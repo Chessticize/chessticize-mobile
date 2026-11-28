@@ -166,7 +166,7 @@ test("landing visuals, anchors, and migration disclosure reflow in a real browse
         }, index);
       }
       const phones = page.locator(".phone-frame");
-      assert.equal(await phones.count(), 5, "all iPhone captures share the device frame");
+      assert.equal(await phones.count(), 6, "all iPhone captures share the device frame");
       for (const phone of await phones.all()) {
         const hardware = await phone.evaluate((element) => {
           const island = getComputedStyle(element, "::before");
@@ -185,7 +185,7 @@ test("landing visuals, anchors, and migration disclosure reflow in a real browse
         assert.ok(hardware.bottom < 0.04,
           "Dynamic Island stays in the status-bar safe area");
       }
-      for (const href of ["#review", "#practice", "#privacy"]) {
+      for (const href of ["#game-review", "#practice", "#privacy"]) {
         assert.equal(await page.locator(`a[href="${href}"]`).count(), 1);
       }
       await page.close();

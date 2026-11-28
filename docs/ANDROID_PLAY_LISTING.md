@@ -1,6 +1,6 @@
 # Android Play Listing and Declarations
 
-Status date: 2026-08-10
+Status date: 2026-11-27
 
 This is the English source of truth for the Android Play listing. The
 machine-readable contract is
@@ -17,53 +17,55 @@ in the owner evidence described by `docs/ANDROID_PLAY_RELEASE.md`.
 - App or game: Game
 - Category: Board
 - Pricing: Free
-- Short description: `Build Tactical Intuition`
+- Short description: `Free offline Game Review, chess puzzles & Maia play—no ads or paywalls.`
 - Full description:
 
 ```text
-Build tactical intuition with focused chess practice—completely free, with no ads or paywalls.
+Review your real games, build tactical intuition, and play human-like AI—completely free, with no ads or paywalls.
 
-Practice. Review. Improve.
+Play. Review. Improve.
 
-Puzzle Sprints
+Free offline Game Review
 
-Solve short, rating-matched puzzle sets against the clock. Build pattern recognition one focused Sprint at a time.
+Import games from Chess.com or Lichess using only your public username (no password), or load PGN files completely offline. Embedded Stockfish analyzes every move locally on your device—jump between Key Moments, inspect move quality, and tap "Why?" to play out refutations on the board.
 
-Arrow Duel
+Turn your mistakes into puzzles
 
-Compare two candidate moves in the same position. Choose the better move, reject the tempting blunder, and practice the opponent's reply.
+Chessticize automatically extracts Standard and Arrow Duel puzzles from the mistakes in your own games. Practice My Game Puzzles directly or enroll them into scheduled Review so you stop repeating the same blunders.
 
-Custom Practice
+Puzzle Sprints & Arrow Duel
 
-Create a Custom Run with the puzzle themes, pace, duration, and difficulty you want to train.
+Solve short, rating-matched puzzle sets against the clock to build pattern recognition. In Arrow Duel, compare two candidate moves in the same position, reject the tempting blunder, and practice the opponent's reply.
+
+Custom Practice & Survival
+
+Create Custom Runs with the themes, pace, duration, and difficulty you want to train—or test your streak in Survival.
 
 Review what you miss
 
 Missed and unclear puzzles enter scheduled Review so they return when due. Replay completed puzzles and explore positions with on-device Stockfish analysis—without changing your Rating or Review schedule.
 
-Track your progress
+Play offline against Maia (Early preview)
 
-Follow separate Ratings for Standard and Arrow Duel, review recent Runs, and filter History to revisit individual puzzles.
+Play full offline games against human-like on-device Maia-2 opponents across Blitz, Rapid, and Classical time controls, with independent ratings and Human or Instant pace. Finished games save automatically to Games for instant Game Review.
 
-Completely free
+Completely free & private
 
-• No ads
-• No subscriptions, paid unlocks, or paywalls
-• No Chessticize account required
-
-Practice offline
-
-Bundled puzzles and Stockfish analysis work on your device. Progress is stored locally, with Android-managed backup available for eligible restore or device transfer when Android backup is enabled.
+• No ads, subscriptions, paid unlocks, or paywalls
+• No Chessticize account required, and no analytics or tracking
+• Bundled puzzles, PGN import, Stockfish Game Review, and Maia play work 100% offline on your device
+• Optional Chess.com and Lichess lookups connect directly from your device with your public username only—no cookies, login tokens, or Chessticize servers
+• Progress is stored locally, with Android-managed backup available for eligible restore or device transfer when Android backup is enabled
 
 Open source
 
-Chessticize is published under GPL-3.0-or-later. Source code, Stockfish, puzzle-data attribution, and licenses are available from Settings and the public project page.
+Chessticize is published under GPL-3.0-or-later. Source code, Stockfish, Maia-2 (MIT), puzzle-data attribution, and licenses are available from Settings.
 
 Also included
 
-• Curated puzzle themes
-• Adjustable pace, duration, and difficulty
-• Scheduled Review and Replay
+• 9 languages with in-app language switching
+• Separate Light and Dark board themes plus classic chess piece sets
+• On-device puzzle difficulty ratings
 • Optional move sounds and haptic feedback
 • Phone, tablet, foldable, and compatible Chromebook layouts
 ```
@@ -135,9 +137,12 @@ Internal and therefore the form is required.
 
 ## Permissions and supported devices
 
-The production manifest intentionally has no `INTERNET` permission. Debug adds
-it only for local Metro tooling. Production requests only:
+From 2.0, production requests only:
 
+- `INTERNET`, requested solely for optional user-triggered, read-only HTTPS
+  public game imports from `https://api.chess.com/pub/...` and
+  `https://lichess.org/api/...` (cleartext traffic remains disabled in release
+  and `scripts/mobile-data-egress-audit.mjs` enforces the allowlist);
 - `POST_NOTIFICATIONS`, after a user opts into local review reminders on
   Android 13 and later; and
 - `RECEIVE_BOOT_COMPLETED`, to restore the next inexact local reminder after

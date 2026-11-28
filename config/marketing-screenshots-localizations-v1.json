@@ -553,6 +553,288 @@
           }
         }
       }
+    },
+    "mobile-2.0": {
+      "frameOrder": [
+        "game-review",
+        "games-hub",
+        "dark-arrow-duel",
+        "maia-play",
+        "practice-home",
+        "review"
+      ],
+      "locales": {
+        "en": {
+          "appStoreLocale": "en-US",
+          "googlePlayLocale": "en-US",
+          "frames": {
+            "game-review": {
+              "headline": "Free Offline Game Review",
+              "altText": "Offline Stockfish Game Review showing a chess position with an evaluation bar, key moment badge, and Why? refutation."
+            },
+            "games-hub": {
+              "headline": "Learn From Your Games",
+              "altText": "Games tab listing imported Chess.com, Lichess, and Maia games with accuracy scores and a My Game Puzzles button."
+            },
+            "dark-arrow-duel": {
+              "headline": "Choose the Best Move",
+              "altText": "Dark mode Arrow Duel chessboard showing two candidate move arrows and active puzzle session progress."
+            },
+            "maia-play": {
+              "headline": "Play Maia Offline",
+              "altText": "Dark mode offline chess match against human-like Maia with live clocks, rating, and Human pace control."
+            },
+            "practice-home": {
+              "headline": "Train Tactics Your Way",
+              "altText": "Practice Home with Sprint and Arrow Duel controls, Play with Maia card, and five-tab bottom navigation."
+            },
+            "review": {
+              "headline": "Make Every Mistake Count",
+              "altText": "Scheduled Review queue with due puzzles from bundled packs and personal games, a start button, and forecast."
+            }
+          }
+        },
+        "zh-Hans": {
+          "appStoreLocale": "zh-Hans",
+          "googlePlayLocale": "zh-CN",
+          "frames": {
+            "game-review": {
+              "headline": "免费离线对局复盘",
+              "altText": "离线 Stockfish 对局复盘界面，展示棋盘、优势条、关键转折点与“为什么？”反驳演示。"
+            },
+            "games-hub": {
+              "headline": "从实战中提炼错题",
+              "altText": "对局标签页展示已导入的 Chess.com、Lichess 与 Maia 对局、准确度及练习我的实战题按钮。"
+            },
+            "dark-arrow-duel": {
+              "headline": "选出更强一步",
+              "altText": "深色模式箭头对决棋盘，展示两个候选着法箭头与当前练习进度。"
+            },
+            "maia-play": {
+              "headline": "离线与 Maia 对弈",
+              "altText": "深色模式下与拟人 AI Maia 离线对弈画面，显示实时棋钟、等级分与拟人节奏开关。"
+            },
+            "practice-home": {
+              "headline": "按你的节奏练战术",
+              "altText": "练习主页展示战术冲刺与箭头对决入口、Maia 对弈卡片以及底部五标签导航栏。"
+            },
+            "review": {
+              "headline": "让每次失误都有收获",
+              "altText": "定时复习队列展示来自内置题库与个人实战的待复习题目、开始按钮与复习预告。"
+            }
+          }
+        },
+        "zh-Hant": {
+          "appStoreLocale": "zh-Hant",
+          "googlePlayLocale": "zh-TW",
+          "frames": {
+            "game-review": {
+              "headline": "免費離線對局覆盤",
+              "altText": "離線 Stockfish 對局覆盤畫面，顯示棋盤、優勢條、關鍵轉折點與「為什麼？」反擊演示。"
+            },
+            "games-hub": {
+              "headline": "從實戰中提煉錯題",
+              "altText": "對局分頁顯示已匯入的 Chess.com、Lichess 與 Maia 對局、準確度及練習我的實戰題按鈕。"
+            },
+            "dark-arrow-duel": {
+              "headline": "選出更強一步",
+              "altText": "深色模式箭頭對決棋盤，顯示兩條候選著法箭頭與目前練習進度。"
+            },
+            "maia-play": {
+              "headline": "離線與 Maia 對弈",
+              "altText": "深色模式下與擬人 AI Maia 離線對弈畫面，顯示即時棋鐘、等級分與擬人節奏切換。"
+            },
+            "practice-home": {
+              "headline": "按你的節奏練戰術",
+              "altText": "練習主頁展示戰術衝刺與箭頭對決入口、Maia 對弈卡片及底部五分頁導覽列。"
+            },
+            "review": {
+              "headline": "讓每次失誤都有收穫",
+              "altText": "定時複習佇列顯示來自內建題庫與個人實戰的待複習題目、開始按鈕與複習預告。"
+            }
+          }
+        },
+        "ja": {
+          "appStoreLocale": "ja",
+          "googlePlayLocale": "ja-JP",
+          "frames": {
+            "game-review": {
+              "headline": "無料オフライン対局振り返り",
+              "altText": "評価バー、重要な局面バッジ、「なぜ？」の反撃手順を表示するオフラインStockfish振り返り画面。"
+            },
+            "games-hub": {
+              "headline": "自分の対局から学ぶ",
+              "altText": "取り込んだChess.com・Lichess・Maia対局と精度、「自分の対局問題を解く」ボタンを表示する対局タブ。"
+            },
+            "dark-arrow-duel": {
+              "headline": "最善の一手を選ぶ",
+              "altText": "2本の候補手矢印と進捗を表示するダークモードのアローデュエル盤面。"
+            },
+            "maia-play": {
+              "headline": "Maiaとオフライン対局",
+              "altText": "時計・レーティング・人間ペース切替付きのダークモードMaiaオフライン対局画面。"
+            },
+            "practice-home": {
+              "headline": "自分のペースで戦術練習",
+              "altText": "スプリント、アローデュエル、Maia対局カードと5タブナビゲーションを表示する練習ホーム。"
+            },
+            "review": {
+              "headline": "すべてのミスを力に",
+              "altText": "同梱パズルと自分の対局からの復習問題、開始ボタン、予定を表示する間隔復習キュー。"
+            }
+          }
+        },
+        "ko": {
+          "appStoreLocale": "ko",
+          "googlePlayLocale": "ko-KR",
+          "frames": {
+            "game-review": {
+              "headline": "무료 오프라인 대국 복기",
+              "altText": "평가 막대, 핵심 국면 배지, ‘왜?’ 반격 수순이 표시된 오프라인 Stockfish 복기 화면."
+            },
+            "games-hub": {
+              "headline": "내 대국에서 배우기",
+              "altText": "가져온 Chess.com·Lichess·Maia 대국 목록, 정확도, 내 대국 문제 풀기 버튼이 있는 대국 탭."
+            },
+            "dark-arrow-duel": {
+              "headline": "최선의 수 고르기",
+              "altText": "두 후보 화살표와 진행률이 표시된 다크 모드 화살표 대결 체스판."
+            },
+            "maia-play": {
+              "headline": "Maia와 오프라인 대국",
+              "altText": "실시간 시계, 레이팅, 사람 페이스 전환이 포함된 다크 모드 Maia 오프라인 대국 화면."
+            },
+            "practice-home": {
+              "headline": "내 방식대로 전술 훈련",
+              "altText": "스프린트·화살표 대결 시작, Maia 대국 카드, 5탭 하단 내비게이션이 있는 연습 홈."
+            },
+            "review": {
+              "headline": "모든 실수를 성장으로",
+              "altText": "내장 퍼즐과 내 대국에서 온 복습 문제, 시작 버튼, 예정 일정을 보여주는 복습 대기열."
+            }
+          }
+        },
+        "es": {
+          "appStoreLocale": "es-ES",
+          "googlePlayLocale": "es-ES",
+          "frames": {
+            "game-review": {
+              "headline": "Análisis Offline Gratis",
+              "altText": "Revisión de partida offline con Stockfish, barra de evaluación, momento clave y refutación ¿Por qué?."
+            },
+            "games-hub": {
+              "headline": "Aprende de Tus Partidas",
+              "altText": "Pestaña Partidas con duelos de Chess.com, Lichess y Maia, precisión y botón para practicar tus errores."
+            },
+            "dark-arrow-duel": {
+              "headline": "Elige la Mejor Jugada",
+              "altText": "Tablero de Duelo de Flechas en modo oscuro con dos flechas candidatas y progreso de la sesión."
+            },
+            "maia-play": {
+              "headline": "Juega Contra Maia Offline",
+              "altText": "Partida offline en modo oscuro contra Maia con relojes en vivo, rating y control de ritmo humano."
+            },
+            "practice-home": {
+              "headline": "Entrena Táctica a Tu Ritmo",
+              "altText": "Inicio de Práctica con Sprint, Duelo de Flechas, tarjeta de Maia y barra inferior de cinco pestañas."
+            },
+            "review": {
+              "headline": "Aprovecha Cada Error",
+              "altText": "Cola de Repaso con puzzles de la base y de tus partidas, botón de inicio y previsión."
+            }
+          }
+        },
+        "de": {
+          "appStoreLocale": "de-DE",
+          "googlePlayLocale": "de-DE",
+          "frames": {
+            "game-review": {
+              "headline": "Gratis Offline-Partieanalyse",
+              "altText": "Lokale Stockfish-Partieanalyse mit Bewertungsbalken, Schlüsselmoment und Warum?-Widerlegung."
+            },
+            "games-hub": {
+              "headline": "Lerne aus Deinen Partien",
+              "altText": "Partien-Tab mit importierten Chess.com-, Lichess- und Maia-Partien, Genauigkeit und Aufgaben-Button."
+            },
+            "dark-arrow-duel": {
+              "headline": "Finde den Besten Zug",
+              "altText": "Pfeilduell-Brett im Dunkelmodus mit zwei Kandidatenpfeilen und laufendem Sitzungsfortschritt."
+            },
+            "maia-play": {
+              "headline": "Offline Gegen Maia Spielen",
+              "altText": "Offline-Partie im Dunkelmodus gegen Maia mit laufenden Uhren, Wertung und menschlichem Tempo."
+            },
+            "practice-home": {
+              "headline": "Trainiere Taktik nach Plan",
+              "altText": "Trainings-Startseite mit Sprint, Pfeilduell, Maia-Karte und Fünf-Tab-Navigation."
+            },
+            "review": {
+              "headline": "Mach Jeden Fehler Wertvoll",
+              "altText": "Wiederholen-Warteschlange mit Aufgaben aus Paket und eigenen Partien, Start-Button und Vorschau."
+            }
+          }
+        },
+        "fr": {
+          "appStoreLocale": "fr-FR",
+          "googlePlayLocale": "fr-FR",
+          "frames": {
+            "game-review": {
+              "headline": "Analyse Hors Ligne Gratuite",
+              "altText": "Analyse locale Stockfish avec barre d'évaluation, moment clé et réfutation Pourquoi ?."
+            },
+            "games-hub": {
+              "headline": "Progressez via Vos Parties",
+              "altText": "Onglet Parties listant les parties Chess.com, Lichess et Maia avec précision et problèmes personnels."
+            },
+            "dark-arrow-duel": {
+              "headline": "Choisissez le Meilleur Coup",
+              "altText": "Échiquier Duel de Flèches en mode sombre avec deux flèches candidates et progression en cours."
+            },
+            "maia-play": {
+              "headline": "Jouez Contre Maia Hors Ligne",
+              "altText": "Partie hors ligne en mode sombre contre Maia avec pendules en direct, Elo et rythme humain."
+            },
+            "practice-home": {
+              "headline": "Travaillez Votre Tactique",
+              "altText": "Accueil Pratique avec Sprint, Duel de Flèches, carte Maia et barre de navigation à cinq onglets."
+            },
+            "review": {
+              "headline": "Tirez Parti de Chaque Erreur",
+              "altText": "File de Révision réunissant problèmes du pack et de vos parties, bouton démarrer et prévisions."
+            }
+          }
+        },
+        "pt-BR": {
+          "appStoreLocale": "pt-BR",
+          "googlePlayLocale": "pt-BR",
+          "frames": {
+            "game-review": {
+              "headline": "Análise Offline Grátis",
+              "altText": "Revisão de partida offline com Stockfish, barra de avaliação, momento-chave e refutação Por quê?."
+            },
+            "games-hub": {
+              "headline": "Aprenda com Suas Partidas",
+              "altText": "Aba Partidas com jogos do Chess.com, Lichess e Maia, precisão e botão para praticar seus erros."
+            },
+            "dark-arrow-duel": {
+              "headline": "Escolha o Melhor Lance",
+              "altText": "Tabuleiro do Duelo de Setas no modo escuro com duas setas candidatas e progresso da sessão."
+            },
+            "maia-play": {
+              "headline": "Jogue Contra Maia Offline",
+              "altText": "Partida offline no modo escuro contra Maia com relógios ao vivo, rating e ritmo humano."
+            },
+            "practice-home": {
+              "headline": "Treine Tática do Seu Jeito",
+              "altText": "Tela inicial de Prática com Sprint, Duelo de Setas, cartão Maia e navegação de cinco abas."
+            },
+            "review": {
+              "headline": "Faça Cada Erro Valer",
+              "altText": "Fila de Revisão com problemas do pacote e das suas partidas, botão iniciar e previsão."
+            }
+          }
+        }
+      }
     }
   }
 }

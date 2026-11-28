@@ -60,18 +60,18 @@ test("Google Play en-US copy is canonical, paste-ready, and within Unicode limit
   assert.notEqual(metadata.fullDescription.trim(), "");
   assert.equal(
     metadata.shortDescription,
-    "Build Tactical Intuition",
+    "Free offline Game Review, chess puzzles & Maia play—no ads or paywalls.",
   );
-  assert.ok(metadata.fullDescription.startsWith("Build tactical intuition"));
+  assert.ok(metadata.fullDescription.startsWith("Review your real games"));
   for (const requiredCopy of [
-    "Practice. Review. Improve.",
-    "Puzzle Sprints",
-    "Arrow Duel",
-    "Custom Practice",
-    "Track your progress",
-    "Completely free",
-    "No ads",
-    "No subscriptions, paid unlocks, or paywalls",
+    "Play. Review. Improve.",
+    "Free offline Game Review",
+    "Turn your mistakes into puzzles",
+    "Puzzle Sprints & Arrow Duel",
+    "Custom Practice & Survival",
+    "Play offline against Maia (Early preview)",
+    "Completely free & private",
+    "No ads, subscriptions, paid unlocks, or paywalls",
   ]) {
     assert.ok(metadata.fullDescription.includes(requiredCopy));
   }

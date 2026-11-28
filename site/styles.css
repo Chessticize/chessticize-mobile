@@ -448,10 +448,16 @@ footer nav a:hover {
   width: 100%;
 }
 
+.games-section {
+  overflow: hidden;
+  padding-block: clamp(92px, 11vw, 146px);
+  scroll-margin-top: 80px;
+}
 .practice-section {
   overflow: hidden;
   padding-block: clamp(92px, 11vw, 146px);
   background: var(--blue-pale);
+  scroll-margin-top: 80px;
 }
 .practice-layout {
   display: grid;

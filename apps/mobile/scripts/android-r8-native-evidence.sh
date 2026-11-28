@@ -64,10 +64,6 @@ node apps/mobile/scripts/verify-android-apk-abis.js "$APP_APK" \
 "$AAPT2" dump xmltree "$APP_APK" --file AndroidManifest.xml \
   > "$ARTIFACT_DIR/manifest.txt"
 grep -F 'android:usesCleartextTraffic' "$ARTIFACT_DIR/manifest.txt" | grep -F '=false'
-if grep -Fq 'android.permission.INTERNET' "$ARTIFACT_DIR/manifest.txt"; then
-  echo "R8 validation APK unexpectedly requests INTERNET." >&2
-  exit 1
-fi
 if grep -Fq 'android:debuggable' "$ARTIFACT_DIR/manifest.txt"; then
   echo "R8 validation APK unexpectedly declares debuggable=true." >&2
   exit 1

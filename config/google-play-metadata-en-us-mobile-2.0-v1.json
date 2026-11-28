@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "metadataId": "google-play-en-us-mobile-2.0-v1",
+  "locale": "en-US",
+  "listingMetadataReference": "config/google-play-metadata-en-us-v1.json",
+  "limits": {
+    "graphicAltTextCharacters": 140
+  },
+  "releaseCampaign": {
+    "id": "mobile-2.0-en-us",
+    "publicVersion": "2.0.0",
+    "status": "capture-plan"
+  },
+  "listingStatus": "draft-pending-owner-approval",
+  "previewAssets": {
+    "screenshots": {
+      "sharedStoryContract": "config/app-store-marketing-story-v1.json#campaigns.mobile-2.0-en-us",
+      "capturePolicy": {
+        "requiredDeviceTypes": [
+          "phone"
+        ],
+        "source": "owner-approved-self-built-android-capture",
+        "presentation": "generic-android-center-punch-hole-no-dynamic-island",
+        "tabletScreenshots": "optional-and-not-in-this-listing-update"
+      },
+      "deviceTypes": [
+        {
+          "id": "phone",
+          "captureCount": 6,
+          "status": "draft-pending-owner-approval"
+        }
+      ],
+      "frames": [
+        {
+          "id": "game-review",
+          "headline": "Free Offline Game Review",
+          "altText": "Offline Stockfish Game Review showing a chess position with an evaluation bar, key moment badge, and Why? refutation."
+        },
+        {
+          "id": "games-hub",
+          "headline": "Learn From Your Games",
+          "altText": "Games tab listing imported Chess.com, Lichess, and Maia games with accuracy scores and a My Game Puzzles button."
+        },
+        {
+          "id": "dark-arrow-duel",
+          "headline": "Choose the Best Move",
+          "altText": "Dark mode Arrow Duel chessboard showing two candidate move arrows and active puzzle session progress."
+        },
+        {
+          "id": "maia-play",
+          "headline": "Play Maia Offline",
+          "altText": "Dark mode offline chess match against human-like Maia with live clocks, rating, and Human pace control."
+        },
+        {
+          "id": "practice-home",
+          "headline": "Train Tactics Your Way",
+          "altText": "Practice Home with Sprint and Arrow Duel controls, Play with Maia card, and five-tab bottom navigation."
+        },
+        {
+          "id": "review",
+          "headline": "Make Every Mistake Count",
+          "altText": "Scheduled Review queue with due puzzles from bundled packs and personal games, a start button, and forecast."
+        }
+      ]
+    }
+  }
+}

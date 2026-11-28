@@ -285,12 +285,12 @@ const publicLandingCopy = [
   landingPageSupport,
   rootReadme
 ].join("\n");
-assert.match(landingPage, /chess puzzle trainer/i);
-assert.match(landingPage, /rating-matched puzzle Sprints/);
+assert.match(landingPage, /offline-first chess trainer/i);
+assert.match(landingPage, /Stockfish[\s\S]*Game Review/);
 assert.match(landingPage, /scheduled Review/);
-assert.match(landingPage, /Chess puzzles for focused practice\./);
-assert.match(landingPage, /Tactical Profile/);
-assert.match(landingPage, /early estimate/);
+assert.match(landingPage, /Review your games\. Sharpen your tactics\./);
+assert.match(landingPage, /Play with Maia/);
+assert.match(landingPage, /early preview/i);
 assert.doesNotMatch(publicLandingCopy, /\badaptive practice\b/i);
 assert.doesNotMatch(publicLandingCopy, /confident weakness|guaranteed weakness/i);
 assert.doesNotMatch(publicLandingCopy, /<script\b/i);

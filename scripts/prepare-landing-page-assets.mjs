@@ -11,11 +11,11 @@ const repoRoot = path.resolve(
 );
 const defaultSourceRoot = path.join(
   repoRoot,
-  "scratch/site-1.7-captures/en"
+  "scratch/site-2.0-captures/en"
 );
 const defaultLocalizedRoot = path.join(
   repoRoot,
-  "scratch/site-1.7-captures/localized"
+  "scratch/site-2.0-captures/localized"
 );
 const cliArgs = process.argv.slice(2);
 const sourceRoot = resolveDirectory(cliArgs, "--source-root", defaultSourceRoot);
@@ -33,7 +33,7 @@ const appManifest = await readJson(path.join(sourceRoot, "manifest.json"));
 const existingManifest = await readOptionalJson(existingManifestPath);
 
 const appSource = {
-  collection: "mobile-1.7/app-store-raw-en",
+  collection: "mobile-2.0/app-store-raw-en",
   appSourceCommit: appManifest.sourceBuild?.sourceCommit,
 };
 assertCommit(appSource.appSourceCommit, "App Store capture manifest");
@@ -47,7 +47,7 @@ if (duoSourceRoot) {
     path.join(duoSourceRoot, "manifest-iphoneDuo.json")
   );
   duoSource = {
-    collection: "mobile-1.7/duo-inner",
+    collection: "mobile-2.0/duo-inner",
     appSourceCommit: duoManifest.captureProvenance?.appSourceCommit
       ?? duoManifest.sourceBuild?.sourceCommit,
     ...(duoManifest.captureProvenance?.testRunnerCommit
@@ -88,19 +88,20 @@ if (duoSourceRoot) {
 }
 
 const frameNames = [
-  "practice-home",
+  "game-review",
+  "games-hub",
   "dark-arrow-duel",
-  "tactical-profile",
-  "focused-run",
-  "survival",
+  "maia-play",
+  "practice-home",
   "review",
 ];
 const localizedPhoneFrames = [
-  "practice-home",
+  "game-review",
+  "games-hub",
   "dark-arrow-duel",
+  "maia-play",
+  "practice-home",
   "review",
-  "tactical-profile",
-  "focused-run",
 ];
 const localizedLocales = [
   "zh-Hans",
@@ -152,7 +153,7 @@ if (localizedRoot) {
     );
   }
   localizedSource = {
-    collection: "mobile-1.7/localized-site-captures",
+    collection: "mobile-2.0/localized-site-captures",
     appSourceCommit: locCommit,
   };
   for (const locale of localizedLocales) {
@@ -169,11 +170,11 @@ if (localizedRoot) {
         locale,
       });
     }
-    const ipadRecord = localizedCapture(ipadLocManifest, locale, "dark-arrow-duel");
+    const ipadRecord = localizedCapture(ipadLocManifest, locale, "game-review");
     localizedJobs.push({
       sourceRoot: localizedRoot,
       source: ipadRecord.file,
-      output: path.join("screenshots", locale, "ipad-dark-arrow-duel.webp"),
+      output: path.join("screenshots", locale, "ipad-game-review.webp"),
       width: 1440,
       quality: 84,
       provenance: localizedSource,
@@ -193,6 +194,17 @@ const obsoleteOutputs = [
   "ipad-01.webp",
   "ipad-03.webp",
   "ipad-06.webp",
+  "phone-tactical-profile.webp",
+  "phone-focused-run.webp",
+  "phone-survival.webp",
+  "ipad-tactical-profile.webp",
+  "ipad-focused-run.webp",
+  "ipad-survival.webp",
+  ...localizedLocales.flatMap((loc) => [
+    path.join(loc, "phone-tactical-profile.webp"),
+    path.join(loc, "phone-focused-run.webp"),
+    path.join(loc, "ipad-dark-arrow-duel.webp"),
+  ]),
 ];
 
 await Promise.all([...screenshotJobs, ...localizedJobs].map(validateJobInput));
@@ -242,7 +254,7 @@ const sources = [
 ];
 const manifest = {
   schemaVersion: 2,
-  sourceCollection: "mobile-1.7-current",
+  sourceCollection: "mobile-2.0-current",
   generator: "scripts/prepare-landing-page-assets.mjs",
   sources,
   assets,

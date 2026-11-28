@@ -369,6 +369,11 @@ interface Props {
   runEloEditingMovedToHome?: boolean;
   settingsCaptureBottomInset?: number;
   initialTab?: MobileBackPrimaryTab;
+  initialMaiaPlayOpen?: boolean;
+  initialGameReview?: {
+    gameId: string;
+    initialPly?: number;
+  };
   onOpenGameReview?: (gameId: string) => void;
   sprintRulesDesignPreview?: SprintRulesDesignPreview;
   sprintStartDelayMs?: number;
@@ -623,6 +628,8 @@ export function PracticePocScreen({
   runEloEditingMovedToHome = false,
   settingsCaptureBottomInset,
   initialTab = "practice",
+  initialMaiaPlayOpen = false,
+  initialGameReview,
   onOpenGameReview,
   sprintRulesDesignPreview,
   sprintStartDelayMs = ARROW_DUEL_LOADING_TRANSITION_MS,
@@ -834,7 +841,7 @@ export function PracticePocScreen({
     start: () => void;
   } | null>(null);
   const [personalBestGuideIntent, setPersonalBestGuideIntent] = useState<PersonalBestGuideIntent | null>(null);
-  const [maiaPlayOpen, setMaiaPlayOpen] = useState(false);
+  const [maiaPlayOpen, setMaiaPlayOpen] = useState(initialMaiaPlayOpen);
   const [personalBestFirstEntryGuideAcknowledged, setPersonalBestFirstEntryGuideAcknowledged] =
     useState(false);
   const [personalBestGuideOpponentReplyEnabled, setPersonalBestGuideOpponentReplyEnabled] =
@@ -1000,8 +1007,12 @@ export function PracticePocScreen({
   const [reviewFiltersExpanded, setReviewFiltersExpanded] = useState(false);
   const [gamesImportModalOpen, setGamesImportModalOpen] = useState(false);
   const [gamesHubView, setGamesHubView] = useState<"games" | "puzzles">("games");
-  const [activeGameReviewId, setActiveGameReviewId] = useState<string | null>(null);
-  const [activeGameReviewInitialPly, setActiveGameReviewInitialPly] = useState<number | null>(null);
+  const [activeGameReviewId, setActiveGameReviewId] = useState<string | null>(
+    initialGameReview?.gameId ?? null
+  );
+  const [activeGameReviewInitialPly, setActiveGameReviewInitialPly] = useState<number | null>(
+    initialGameReview?.initialPly ?? null
+  );
   const [gamePracticeEntries, setGamePracticeEntries] = useState<ReviewEntry[]>([]);
   const [gamePracticeInitialIndex, setGamePracticeInitialIndex] = useState<number>(0);
   const gamePracticeReturnTabRef = useRef<Tab>("games");

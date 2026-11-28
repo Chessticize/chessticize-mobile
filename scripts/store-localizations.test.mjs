@@ -74,6 +74,7 @@ test("localized marketing screenshot copy covers all 9 locales and aligns with c
   const localized = readJson("config/marketing-screenshots-localizations-v1.json");
   const story = readJson("config/app-store-marketing-story-v1.json");
   const play16 = readJson("config/google-play-metadata-en-us-mobile-1.6-v2.json");
+  const play20 = readJson("config/google-play-metadata-en-us-mobile-2.0-v1.json");
 
   const mobile16 = localized.campaigns["mobile-1.6"];
   assert.deepEqual(
@@ -85,20 +86,36 @@ test("localized marketing screenshot copy covers all 9 locales and aligns with c
     play16.previewAssets.screenshots.frames.map((frame) => frame.id)
   );
 
+  const mobile20 = localized.campaigns["mobile-2.0"];
+  assert.ok(mobile20, "missing mobile-2.0 localized screenshot campaign");
+  assert.deepEqual(
+    mobile20.frameOrder,
+    story.campaigns["mobile-2.0-en-us"].frames.map((frame) => frame.id)
+  );
+  assert.deepEqual(
+    mobile20.frameOrder,
+    play20.previewAssets.screenshots.frames.map((frame) => frame.id)
+  );
+
   for (const locale of EXPECTED_APP_LOCALES) {
-    const loc16 = mobile16.locales[locale];
-    assert.ok(loc16, `mobile-1.6 missing locale ${locale}`);
-    for (const frameId of mobile16.frameOrder) {
-      const frame = loc16.frames[frameId];
-      assert.ok(frame, `mobile-1.6[${locale}] missing frame ${frameId}`);
-      assert.ok(
-        charCount(frame.headline) > 0 && charCount(frame.headline) <= localized.limits.headlineCharacters,
-        `mobile-1.6[${locale}].${frameId} headline too long (${charCount(frame.headline)})`
-      );
-      assert.ok(
-        charCount(frame.altText) > 0 && charCount(frame.altText) <= localized.limits.altTextCharacters,
-        `mobile-1.6[${locale}].${frameId} altText too long (${charCount(frame.altText)})`
-      );
+    for (const [campaignName, campaignObj] of [
+      ["mobile-1.6", mobile16],
+      ["mobile-2.0", mobile20],
+    ]) {
+      const locCamp = campaignObj.locales[locale];
+      assert.ok(locCamp, `${campaignName} missing locale ${locale}`);
+      for (const frameId of campaignObj.frameOrder) {
+        const frame = locCamp.frames[frameId];
+        assert.ok(frame, `${campaignName}[${locale}] missing frame ${frameId}`);
+        assert.ok(
+          charCount(frame.headline) > 0 && charCount(frame.headline) <= localized.limits.headlineCharacters,
+          `${campaignName}[${locale}].${frameId} headline too long (${charCount(frame.headline)})`
+        );
+        assert.ok(
+          charCount(frame.altText) > 0 && charCount(frame.altText) <= localized.limits.altTextCharacters,
+          `${campaignName}[${locale}].${frameId} altText too long (${charCount(frame.altText)})`
+        );
+      }
     }
 
     const locV1 = localized.campaigns["v1-core"].locales[locale];
@@ -144,12 +161,13 @@ test("localized static website ships all 9 locales with zero JavaScript and vali
       }
       if (pagePath === `site/${locale}/index.html`) {
         for (const frame of [
-          "phone-practice-home.webp",
+          "phone-game-review.webp",
+          "phone-games-hub.webp",
           "phone-dark-arrow-duel.webp",
+          "phone-maia-play.webp",
+          "phone-practice-home.webp",
           "phone-review.webp",
-          "phone-tactical-profile.webp",
-          "phone-focused-run.webp",
-          "ipad-dark-arrow-duel.webp"
+          "ipad-game-review.webp"
         ]) {
           assert.ok(
             html.includes(`../assets/screenshots/${locale}/${frame}`),

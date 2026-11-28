@@ -136,6 +136,9 @@ function App() {
               arrowDuelTargetCorrect={arrowDuelTargetCorrect}
               currentTimeMs={currentTimeMs}
               customTargetCorrect={customTargetCorrect}
+              initialGameReview={marketingCaptureFixture?.initialGameReview}
+              initialMaiaPlayOpen={marketingCaptureFixture?.initialMaiaPlayOpen}
+              initialTab={marketingCaptureFixture?.initialTab}
               sprintGuidanceEnabled
               puzzleSelectionId={puzzleSelectionId}
               puzzleSelectionSeed={puzzleSelectionSeed}

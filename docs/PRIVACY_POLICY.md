@@ -1,11 +1,11 @@
 # Chessticize Mobile Privacy Policy
 
-Effective date: 2026-11-09
+Effective date: 2026-11-27
 
 Chessticize Mobile is an offline-first chess training app. The current app does not
 create Chessticize accounts, does not show ads, does not use analytics SDKs, and
 does not send your training activity to Chessticize. Private platform-managed
-copies are described below.
+copies and optional user-triggered public game imports are described below.
 
 ## Data Collection
 
@@ -13,15 +13,18 @@ Chessticize Mobile does not collect data from the app.
 
 Training data is stored locally on your device so the app can work offline. This
 local data can include puzzle ratings, sprint history, puzzle attempts, review
-queue state, settings, and local notification preferences. This data is not
-transmitted to Chessticize.
+queue state, imported games, extracted personal game puzzles, linked public
+usernames, Play with Maia games and ratings, settings, and local notification
+preferences. This data is not transmitted to Chessticize.
 
 iCloud Sync defaults on and can be turned off in Settings. When enabled,
-Chessticize Mobile stores incremental progress records in your private iCloud account
-using Apple's CloudKit service so your Apple devices can merge ratings,
-history, review queue state, runs, and selected preferences. Sync enablement
-stays local to each device. Chessticize does not operate a sync server and does
-not have a Chessticize account system for this data.
+Chessticize Mobile stores incremental puzzle progress records in your
+private iCloud account using Apple's CloudKit service so your Apple devices can
+merge puzzle ratings, history, review queue state, runs, and selected
+preferences. Imported games, extracted game puzzles, linked public usernames,
+Play with Maia games/ratings, and sync enablement currently remain local to each
+device. Chessticize does not operate a sync server and does not have a
+Chessticize account system for this data.
 
 On iOS, Settings can prepare a support diagnostics package when you explicitly
 request it. The package can contain a consistent snapshot of the app's local
@@ -54,11 +57,14 @@ companies.
 
 ## Network Use
 
-The current app is designed to practice without a network connection. Puzzle data
-and Stockfish analysis run on device. iCloud Sync uses Apple's iCloud and
-CloudKit network services only while it is enabled. Development builds can
-connect to local developer tooling, but release builds do not require Metro or a
-Chessticize server to practice.
+The current app is designed to work offline first. Bundled puzzles, local PGN
+import, Stockfish analysis and Game Review, and Play with Maia (on-device
+Maia-2) run on device without a network connection. iCloud Sync uses Apple's
+iCloud and CloudKit network services only while it is enabled. Optional
+user-triggered public game imports from Chess.com or Lichess use direct HTTPS
+requests as described below. Development builds can connect to local developer
+tooling, but release builds do not require Metro or a Chessticize server to
+practice.
 
 Preparing support diagnostics can contact Apple's CloudKit service to download
 the latest private progress records. The package is not sent to Chessticize

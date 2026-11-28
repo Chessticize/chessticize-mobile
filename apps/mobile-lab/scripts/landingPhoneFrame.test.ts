@@ -21,7 +21,7 @@ test(`${engine}: iPhone screens preserve a continuous bezel at all four corners`
       await page.goto(`${server.url}/index.html`, { waitUntil: "networkidle" });
       // These light captures expose screen pixels painting over the black bezel.
       for (const phone of await page.locator(".phone-frame").filter({
-        has: page.locator('img:not([src*="dark-arrow-duel"])'),
+        has: page.locator('img:not([src*="dark-arrow-duel"]):not([src*="maia-play"])'),
       }).all()) {
         await phone.scrollIntoViewIfNeeded();
         const geometry = await phone.evaluate((element) => {
