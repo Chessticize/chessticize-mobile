@@ -173,3 +173,23 @@ test("Split View and Stage Manager presets keep their window sizes and insets", 
     left: 0
   });
 });
+
+test("Android phone and tablet presets keep calibrated sizes and layout classes", () => {
+  const expected = {
+    androidPhonePortrait: { size: "412x915", className: "compactPortrait" },
+    androidTabletLandscape: { size: "1280x800", className: "regularLandscape" },
+    androidTabletPortrait: { size: "800x1280", className: "regularPortrait" }
+  } as const;
+  for (const [key, { className, size }] of Object.entries(expected)) {
+    const viewport = LAB_DEVICE_VIEWPORTS[key as keyof typeof expected];
+    assert.equal(`${viewport.width}x${viewport.height}`, size);
+    assert.deepEqual(labSafeAreaMetricsForViewport(viewport.width, viewport.height).insets, viewport.insets);
+    const layout = buildPracticeAdaptiveLayout({
+      fontScale: 1,
+      height: viewport.height,
+      insets: viewport.insets,
+      width: viewport.width
+    });
+    assert.equal(layout.className, className, key);
+  }
+});

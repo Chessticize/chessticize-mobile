@@ -9,6 +9,7 @@ import { GamesHubScreen, type GamesHubScreenProps } from "../../mobile/src/compo
 import type { GamesBatchAnalysisState } from "../../mobile/src/components/games/useGamesBatchAnalysis.ts";
 import type { GamesImportTab } from "../../mobile/src/components/games/GamesImportModal.tsx";
 import { useTheme } from "../../mobile/src/theme/index.ts";
+import { usePracticeViewport } from "../../mobile/src/components/PracticeViewport.tsx";
 
 const STORY_NOW_ISO = "2026-11-27T18:00:00.000Z";
 const STORY_NOW_MS = Date.parse(STORY_NOW_ISO);
@@ -189,6 +190,7 @@ function GamesStoryHost({
 }: GamesStoryHostProps): React.JSX.Element {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const viewport = usePracticeViewport();
   const service = useMemo(
     () => (mode === "populated" ? createPopulatedGamesService() : new PracticeService(new MemoryStore())),
     [mode]
@@ -206,11 +208,12 @@ function GamesStoryHost({
   };
 
   return (
-    <View style={{ backgroundColor: theme.colors.surfaceRaised, flex: 1 }}>
+    <View style={{ backgroundColor: theme.colors.surfaceRaised, flex: 1, height: viewport.height }}>
       <ScrollView
         contentContainerStyle={{
           paddingBottom: insets.bottom + 24,
-          paddingHorizontal: 16,
+          paddingLeft: insets.left + 16,
+          paddingRight: insets.right + 16,
           paddingTop: insets.top + 12
         }}
       >

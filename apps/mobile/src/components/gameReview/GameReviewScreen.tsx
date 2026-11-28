@@ -83,6 +83,9 @@ const BOARD_FRAME_BORDER = 2;
 const REVIEW_CONTENT_HORIZONTAL_PADDING = 12;
 const BOARD_MIN_SIZE = 220;
 const BOARD_MAX_PORTRAIT_SIZE = 500;
+const BOARD_MAX_REGULAR_PORTRAIT_SIZE = 680;
+const REGULAR_PORTRAIT_MAX_WIDTH = 760;
+const REGULAR_PORTRAIT_CHROME_RESERVE = 440;
 const BOARD_MAX_REGULAR_LANDSCAPE_SIZE = 860;
 const BOARD_MAX_COMPACT_LANDSCAPE_SIZE = 440;
 const REGULAR_RAIL_GAP = 24;
@@ -180,8 +183,20 @@ export function GameReviewScreen({
       const raw = Math.min(availableWidth, availableHeight, maxLandscape);
       return Math.max(BOARD_MIN_SIZE, Math.floor(raw));
     }
-    const stageWidth = measuredStageWidth ?? layout.contentWidth - REVIEW_CONTENT_HORIZONTAL_PADDING * 2;
+    const stageWidth = measuredStageWidth ?? (
+      layout.isRegularWidth
+        ? Math.min(layout.contentWidth, REGULAR_PORTRAIT_MAX_WIDTH) - REVIEW_CONTENT_HORIZONTAL_PADDING * 2
+        : layout.contentWidth - REVIEW_CONTENT_HORIZONTAL_PADDING * 2
+    );
     const availableWidth = stageWidth - evalReserve - BOARD_FRAME_BORDER;
+    if (layout.isRegularWidth) {
+      const availableHeight = Math.max(
+        BOARD_MIN_SIZE,
+        layout.contentHeight - REGULAR_PORTRAIT_CHROME_RESERVE
+      );
+      const raw = Math.min(availableWidth, availableHeight, BOARD_MAX_REGULAR_PORTRAIT_SIZE);
+      return Math.max(BOARD_MIN_SIZE, Math.floor(raw));
+    }
     const raw = Math.min(availableWidth, BOARD_MAX_PORTRAIT_SIZE);
     return Math.max(BOARD_MIN_SIZE, Math.floor(raw));
   }, [layout, measuredStageWidth, railGap, railWidth, useHorizontalEvalBar]);
@@ -497,7 +512,12 @@ export function GameReviewScreen({
 
   const headerBar = (
     <View style={layout.usesSessionRail ? styles.railHeader : styles.header}>
-      <View style={styles.headerTopRow}>
+      <View
+        style={[
+          styles.headerTopRow,
+          !layout.usesSessionRail && layout.isRegularWidth ? styles.portraitColumnWide : null
+        ]}
+      >
         {onBack ? (
           <Button
             icon="chevronLeft"
@@ -575,7 +595,10 @@ export function GameReviewScreen({
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={styles.portraitContent}
+          contentContainerStyle={[
+            styles.portraitContent,
+            layout.isRegularWidth ? styles.portraitColumnWide : null
+          ]}
           style={styles.portraitScroll}
           testID="game-review-portrait-scroll"
         >
@@ -1194,6 +1217,11 @@ const useStyles = makeStyles((theme) => ({
     paddingBottom: 20,
     paddingHorizontal: REVIEW_CONTENT_HORIZONTAL_PADDING,
     paddingTop: 10
+  },
+  portraitColumnWide: {
+    alignSelf: "center",
+    maxWidth: REGULAR_PORTRAIT_MAX_WIDTH,
+    width: "100%"
   },
   railHeader: {
     borderBottomColor: theme.colors.border.default,
