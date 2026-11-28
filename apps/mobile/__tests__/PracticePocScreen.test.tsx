@@ -6939,6 +6939,45 @@ describe("PracticePocScreen", () => {
       .toBe("column");
   });
 
+  it("splits Settings into two balanced columns on wide viewports and stacks on compact or large-text viewports", () => {
+    const windowDimensions = ReactNative as unknown as {
+      __setWindowDimensions?: (dimensions: {
+        fontScale: number;
+        height: number;
+        scale: number;
+        width: number;
+      }) => void;
+    };
+    windowDimensions.__setWindowDimensions?.({ width: 1376, height: 1032, scale: 2, fontScale: 1 });
+    const renderer = renderScreen({ practiceService: createMobilePracticeService("random1000") });
+
+    act(() => {
+      findByTestId(renderer, "settings-tab").props.onPress();
+    });
+
+    const columns = findByTestId(renderer, "settings-columns");
+    expect(flattenTestStyle(columns.props.style).flexDirection).toBe("row");
+    const leftColumn = findByTestId(renderer, "settings-column-left");
+    const rightColumn = findByTestId(renderer, "settings-column-right");
+    expect(leftColumn.findByProps({ testID: "settings-language-section" })).toBeTruthy();
+    expect(leftColumn.findByProps({ testID: "settings-appearance-section" })).toBeTruthy();
+    expect(rightColumn.findByProps({ testID: "settings-move-feedback-section" })).toBeTruthy();
+    expect(rightColumn.findByProps({ testID: "settings-notifications-section" })).toBeTruthy();
+    expect(rightColumn.findByProps({ testID: "settings-about-section" })).toBeTruthy();
+
+    act(() => {
+      windowDimensions.__setWindowDimensions?.({ width: 402, height: 874, scale: 3, fontScale: 1 });
+    });
+    expect(() => findByTestId(renderer, "settings-columns")).toThrow();
+    expect(findByTestId(renderer, "settings-language-section")).toBeTruthy();
+    expect(findByTestId(renderer, "settings-appearance-section")).toBeTruthy();
+
+    act(() => {
+      windowDimensions.__setWindowDimensions?.({ width: 1376, height: 1032, scale: 2, fontScale: 1.8 });
+    });
+    expect(() => findByTestId(renderer, "settings-columns")).toThrow();
+  });
+
 
   it("reserves vertical session chrome inside a foldable landscape viewport", () => {
     const densityScale = 420 / 160;

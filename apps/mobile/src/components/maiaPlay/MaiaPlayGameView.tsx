@@ -97,8 +97,10 @@ export interface MaiaPlayGameViewProps {
 
 const BOARD_MIN_SIZE = 220;
 const BOARD_MAX_PORTRAIT_SIZE = 480;
+const BOARD_MAX_REGULAR_PORTRAIT_SIZE = 720;
 const BOARD_MAX_REGULAR_LANDSCAPE_SIZE = 780;
 const BOARD_MAX_COMPACT_LANDSCAPE_SIZE = 380;
+const MAIA_PORTRAIT_REGULAR_CHROME_RESERVE = 280;
 const MAIA_PLAYER_STRIPS_VERTICAL_RESERVE_REGULAR = 96;
 const MAIA_PLAYER_STRIPS_VERTICAL_RESERVE_COMPACT = 80;
 const LOW_TIME_MS = 20_000;
@@ -572,6 +574,16 @@ export function MaiaPlayGameView({
       );
     }
     const stageWidth = measuredStageWidth ?? layout.contentWidth - 24;
+    if (layout.isRegularWidth) {
+      const availableHeight = Math.max(
+        BOARD_MIN_SIZE,
+        layout.contentHeight - MAIA_PORTRAIT_REGULAR_CHROME_RESERVE
+      );
+      return Math.max(
+        BOARD_MIN_SIZE,
+        Math.floor(Math.min(stageWidth - 4, availableHeight, BOARD_MAX_REGULAR_PORTRAIT_SIZE))
+      );
+    }
     return Math.max(BOARD_MIN_SIZE, Math.floor(Math.min(stageWidth - 4, BOARD_MAX_PORTRAIT_SIZE)));
   }, [layout, measuredStageWidth, railGap, railWidth]);
 
@@ -632,7 +644,9 @@ export function MaiaPlayGameView({
     <View
       style={[
         styles.boardColumn,
-        layout.usesSessionRail ? { width: boardSize } : styles.boardColumnPortrait
+        layout.usesSessionRail
+          ? { width: boardSize }
+          : [styles.boardColumnPortrait, layout.isRegularWidth ? { maxWidth: BOARD_MAX_REGULAR_PORTRAIT_SIZE } : null]
       ]}
       onLayout={(event) => {
         const width = Math.floor(event.nativeEvent.layout.width);
@@ -726,7 +740,16 @@ export function MaiaPlayGameView({
   );
 
   const controlsColumn = (
-    <View style={[styles.controlsColumn, layout.usesSessionRail ? { width: railWidth } : null]}>
+    <View
+      style={[
+        styles.controlsColumn,
+        layout.usesSessionRail
+          ? { width: railWidth }
+          : layout.isRegularWidth
+            ? { maxWidth: boardSize }
+            : null
+      ]}
+    >
       {layout.usesSessionRail ? topBarContent : null}
       <View style={styles.moveStripCard}>
         <ScrollView
@@ -821,13 +844,15 @@ export function MaiaPlayGameView({
       ) : (
         <View style={styles.actionRow} testID="maia-game-actions">
           {canAbortMaiaGame(gameState) ? (
-            <Button
-              label={t("maiaPlay.action.abort")}
-              stretch
-              testID="maia-action-abort"
-              variant="secondary"
-              onPress={handleAbort}
-            />
+            <View style={styles.flexButton}>
+              <Button
+                label={t("maiaPlay.action.abort")}
+                stretch
+                testID="maia-action-abort"
+                variant="secondary"
+                onPress={handleAbort}
+              />
+            </View>
           ) : (
             <>
               <View style={styles.flexButton}>
@@ -926,7 +951,7 @@ export function MaiaPlayGameView({
 const useStyles = makeStyles((theme) => ({
   root: {
     flex: 1,
-    backgroundColor: theme.colors.surface
+    backgroundColor: theme.colors.surfaceRaised
   },
   topBar: {
     flexDirection: "row",
@@ -1009,7 +1034,7 @@ const useStyles = makeStyles((theme) => ({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: theme.shape.control,
-    backgroundColor: theme.colors.surfaceRaised,
+    backgroundColor: theme.colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.colors.border.default,
     alignItems: "center"
@@ -1044,7 +1069,7 @@ const useStyles = makeStyles((theme) => ({
   },
   moveStripCard: {
     borderRadius: theme.shape.card,
-    backgroundColor: theme.colors.surfaceRaised,
+    backgroundColor: theme.colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.colors.border.default,
     paddingHorizontal: theme.spacing.row,

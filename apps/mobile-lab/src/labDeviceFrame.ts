@@ -113,6 +113,22 @@ export const LAB_DEVICE_VIEWPORTS = {
     width: 317,
     height: 669,
     insets: { top: 24, right: 0, bottom: 20, left: 0 }
+  },
+  // Calibrated Android phone and tablet presets matching adaptivePracticeLayout.test.tsx.
+  androidPhonePortrait: {
+    width: 412,
+    height: 915,
+    insets: { top: 24, right: 0, bottom: 48, left: 0 }
+  },
+  androidTabletLandscape: {
+    width: 1280,
+    height: 800,
+    insets: { top: 24, right: 0, bottom: 48, left: 0 }
+  },
+  androidTabletPortrait: {
+    width: 800,
+    height: 1280,
+    insets: { top: 24, right: 0, bottom: 48, left: 0 }
   }
 } as const satisfies Record<string, LabDeviceViewport>;
 

@@ -367,4 +367,67 @@ describe("Play with Maia UI", () => {
       renderer.unmount();
     });
   });
+
+  test("scales Maia portrait board for regular-width tablets while keeping compact phones bounded", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const observedSizes: number[] = [];
+    const MockBoard: MaiaPlayBoardComponent = (props) => {
+      observedSizes.push(props.boardSize);
+      return React.createElement(View, { testID: "mock-maia-board" });
+    };
+
+    const { PracticeViewportProvider } = require("../src/components/PracticeViewport.tsx") as typeof import("../src/components/PracticeViewport.tsx");
+
+    let tabletRenderer!: ReactTestRenderer;
+    await act(async () => {
+      tabletRenderer = TestRenderer.create(
+        <PracticeViewportProvider value={{ width: 1032, height: 1376, fontScale: 1 }}>
+          <MaiaPlayScreen
+            BoardComponent={MockBoard}
+            policyModel={null}
+            service={service}
+            onBack={() => undefined}
+            onOpenGameReview={() => undefined}
+          />
+        </PracticeViewportProvider>
+      );
+    });
+    await act(async () => {
+      findByTestId(tabletRenderer.root, "maia-start-game").props.onPress();
+    });
+    const tabletBoardSize = observedSizes[observedSizes.length - 1] ?? 0;
+    expect(tabletBoardSize).toBeGreaterThan(600);
+    expect(tabletBoardSize).toBeLessThanOrEqual(720);
+    await act(async () => {
+      tabletRenderer.unmount();
+    });
+
+    const phoneStore = new MemoryStore();
+    const phoneService = new PracticeService(phoneStore);
+    observedSizes.length = 0;
+    let phoneRenderer!: ReactTestRenderer;
+    await act(async () => {
+      phoneRenderer = TestRenderer.create(
+        <PracticeViewportProvider value={{ width: 402, height: 874, fontScale: 1 }}>
+          <MaiaPlayScreen
+            BoardComponent={MockBoard}
+            policyModel={null}
+            service={phoneService}
+            onBack={() => undefined}
+            onOpenGameReview={() => undefined}
+          />
+        </PracticeViewportProvider>
+      );
+    });
+    await act(async () => {
+      findByTestId(phoneRenderer.root, "maia-start-game").props.onPress();
+    });
+    const phoneBoardSize = observedSizes[observedSizes.length - 1] ?? 0;
+    expect(phoneBoardSize).toBeGreaterThanOrEqual(340);
+    expect(phoneBoardSize).toBeLessThanOrEqual(480);
+    await act(async () => {
+      phoneRenderer.unmount();
+    });
+  });
 });

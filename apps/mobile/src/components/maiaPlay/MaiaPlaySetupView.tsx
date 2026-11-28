@@ -422,7 +422,7 @@ export function MaiaPlaySetupView({
 const useStyles = makeStyles((theme) => ({
   root: {
     flex: 1,
-    backgroundColor: theme.colors.surface
+    backgroundColor: theme.colors.surfaceRaised
   },
   topBar: {
     flexDirection: "row",
@@ -533,7 +533,10 @@ const useStyles = makeStyles((theme) => ({
     opacity: 0.72
   },
   ratingInput: {
-    flex: 1,
+    flexBasis: 0,
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 0,
     textAlign: "center",
     color: theme.colors.text.primary,
     fontSize: 22,
@@ -572,6 +575,7 @@ const useStyles = makeStyles((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    overflow: "hidden",
     paddingHorizontal: theme.spacing.screen,
     minHeight: 48,
     borderRadius: theme.shape.control,
@@ -580,6 +584,7 @@ const useStyles = makeStyles((theme) => ({
     borderColor: theme.colors.border.default
   },
   stepButton: {
+    flexShrink: 0,
     width: 36,
     height: 36,
     borderRadius: 18,

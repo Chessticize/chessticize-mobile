@@ -344,6 +344,30 @@ const preview: Preview = {
             height: `${LAB_DEVICE_VIEWPORTS.duoSplitViewThird.height}px`
           },
           type: "mobile"
+        },
+        androidPhonePortrait: {
+          name: "Android phone · portrait",
+          styles: {
+            width: `${LAB_DEVICE_VIEWPORTS.androidPhonePortrait.width}px`,
+            height: `${LAB_DEVICE_VIEWPORTS.androidPhonePortrait.height}px`
+          },
+          type: "mobile"
+        },
+        androidTabletLandscape: {
+          name: "Android tablet · landscape",
+          styles: {
+            width: `${LAB_DEVICE_VIEWPORTS.androidTabletLandscape.width}px`,
+            height: `${LAB_DEVICE_VIEWPORTS.androidTabletLandscape.height}px`
+          },
+          type: "desktop"
+        },
+        androidTabletPortrait: {
+          name: "Android tablet · portrait",
+          styles: {
+            width: `${LAB_DEVICE_VIEWPORTS.androidTabletPortrait.width}px`,
+            height: `${LAB_DEVICE_VIEWPORTS.androidTabletPortrait.height}px`
+          },
+          type: "tablet"
         }
       }
     }
