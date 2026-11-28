@@ -1,8 +1,9 @@
-import React, { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { Keyboard, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import {
   MAIA_MAX_OPPONENT_RATING,
   MAIA_MIN_RATING,
+  clampMaiaOpponentRating,
   classifyMaiaTimeControl,
   resolveMaiaOpponentRating,
   stepMaiaOpponentRating,
@@ -28,6 +29,7 @@ export interface MaiaPlaySetupViewProps {
   customOpponentRating?: number | null;
   activeGame?: MaiaGameState | null;
   onPatchPreferences: (patch: Partial<MaiaSetupPreferences>) => void;
+  onMatchUserRating?: () => void;
   onChangeInitialRating?: (timeClass: MaiaTimeClass, rating: number) => void;
   onStartGame: () => void;
   onResumeGame: () => void;
@@ -40,6 +42,7 @@ export function MaiaPlaySetupView({
   customOpponentRating = null,
   activeGame,
   onPatchPreferences,
+  onMatchUserRating,
   onStartGame,
   onResumeGame,
   onBack
@@ -56,11 +59,104 @@ export function MaiaPlaySetupView({
     currentRating.rating,
     customOpponentRating
   );
+  const isMatchingUserRating = customOpponentRating === null;
+  const [ratingInputText, setRatingInputText] = useState<string>(String(effectiveOpponentRating));
+  const ratingInputTextRef = useRef<string>(String(effectiveOpponentRating));
+  const [isEditingRating, setIsEditingRating] = useState(false);
+  const isEditingRatingRef = useRef(false);
   const hasResumable = activeGame != null && activeGame.status === "playing";
   const isCompactLandscape = viewport.width > viewport.height && viewport.height < 520;
 
+  useEffect(() => {
+    if (!isEditingRating) {
+      const nextText = String(effectiveOpponentRating);
+      ratingInputTextRef.current = nextText;
+      setRatingInputText(nextText);
+    }
+  }, [effectiveOpponentRating, isEditingRating]);
+
   const updateTimeControl = (timeControl: MaiaTimeControl) => {
     onPatchPreferences({ timeControl });
+  };
+
+  const commitRatingInput = (): void => {
+    if (!isEditingRatingRef.current) {
+      return;
+    }
+    isEditingRatingRef.current = false;
+    setIsEditingRating(false);
+    const trimmed = ratingInputTextRef.current.trim();
+    if (trimmed.length === 0) {
+      const fallback = String(effectiveOpponentRating);
+      ratingInputTextRef.current = fallback;
+      setRatingInputText(fallback);
+      return;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed)) {
+      const fallback = String(effectiveOpponentRating);
+      ratingInputTextRef.current = fallback;
+      setRatingInputText(fallback);
+      return;
+    }
+    const clamped = clampMaiaOpponentRating(parsed);
+    const clampedText = String(clamped);
+    ratingInputTextRef.current = clampedText;
+    setRatingInputText(clampedText);
+    if (clamped !== effectiveOpponentRating || !isMatchingUserRating) {
+      onPatchPreferences({ opponentRating: clamped });
+    }
+  };
+
+  const handleRatingInputChange = (raw: string): void => {
+    const digitsOnly = raw.replace(/[^0-9]/g, "");
+    ratingInputTextRef.current = digitsOnly;
+    setRatingInputText(digitsOnly);
+    if (digitsOnly.length === 0) {
+      return;
+    }
+    const parsed = Number.parseInt(digitsOnly, 10);
+    if (
+      Number.isFinite(parsed) &&
+      parsed >= MAIA_MIN_RATING &&
+      parsed <= MAIA_MAX_OPPONENT_RATING
+    ) {
+      onPatchPreferences({ opponentRating: parsed });
+    }
+  };
+
+  const handleStepOpponentRating = (direction: -1 | 1): void => {
+    isEditingRatingRef.current = false;
+    setIsEditingRating(false);
+    Keyboard?.dismiss?.();
+    const next = stepMaiaOpponentRating(effectiveOpponentRating, direction);
+    const nextText = String(next);
+    ratingInputTextRef.current = nextText;
+    setRatingInputText(nextText);
+    onPatchPreferences({ opponentRating: next });
+  };
+
+  const handleSelectMatchUserRating = (): void => {
+    isEditingRatingRef.current = false;
+    setIsEditingRating(false);
+    Keyboard?.dismiss?.();
+    const matched = resolveMaiaOpponentRating(currentRating.rating, null);
+    const matchedText = String(matched);
+    ratingInputTextRef.current = matchedText;
+    setRatingInputText(matchedText);
+    if (onMatchUserRating) {
+      onMatchUserRating();
+    } else {
+      onPatchPreferences({ opponentRating: matched });
+    }
+  };
+
+  const handleStartPress = (): void => {
+    if (isEditingRatingRef.current) {
+      commitRatingInput();
+    }
+    Keyboard?.dismiss?.();
+    onStartGame();
   };
 
   const timeControlField = (
@@ -115,9 +211,29 @@ export function MaiaPlaySetupView({
 
   const opponentRatingField = (
     <View style={styles.field}>
-      <AppText tone="secondary" variant="caption">
-        {t("maiaPlay.setup.opponentRating")}
-      </AppText>
+      <View style={styles.fieldHeader}>
+        <AppText tone="secondary" variant="caption">
+          {t("maiaPlay.setup.opponentRating")}
+        </AppText>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: isMatchingUserRating }}
+          style={({ pressed }) => [
+            styles.matchPill,
+            isMatchingUserRating ? styles.matchPillActive : null,
+            pressed ? styles.pressed : null
+          ]}
+          testID="maia-match-user-rating"
+          onPress={handleSelectMatchUserRating}
+        >
+          <AppText
+            style={isMatchingUserRating ? styles.matchPillTextActive : styles.matchPillText}
+            variant="caption"
+          >
+            {t("maiaPlay.setup.matchesYours", { rating: currentRating.rating })}
+          </AppText>
+        </Pressable>
+      </View>
       <View
         style={[styles.opponentStepper, isCompactLandscape ? styles.controlCompact : null]}
         testID="maia-opponent-rating-stepper"
@@ -128,28 +244,35 @@ export function MaiaPlaySetupView({
           disabled={effectiveOpponentRating <= MAIA_MIN_RATING}
           style={styles.stepButton}
           testID="maia-opponent-rating-dec"
-          onPress={() =>
-            onPatchPreferences({
-              opponentRating: stepMaiaOpponentRating(effectiveOpponentRating, -1)
-            })
-          }
+          onPress={() => handleStepOpponentRating(-1)}
         >
           <Icon color={theme.colors.text.primary} name="remove" size={18} />
         </Pressable>
-        <AppText testID="maia-opponent-rating-value" variant="numeral">
-          {effectiveOpponentRating}
-        </AppText>
+        <TextInput
+          accessibilityLabel={t("maiaPlay.setup.opponentRating")}
+          keyboardType="number-pad"
+          maxLength={4}
+          returnKeyType="done"
+          selectTextOnFocus
+          style={styles.ratingInput}
+          testID="maia-opponent-rating-value"
+          value={ratingInputText}
+          onBlur={commitRatingInput}
+          onChangeText={handleRatingInputChange}
+          onEndEditing={commitRatingInput}
+          onFocus={() => {
+            isEditingRatingRef.current = true;
+            setIsEditingRating(true);
+          }}
+          onSubmitEditing={commitRatingInput}
+        />
         <Pressable
           accessibilityLabel={t("maiaPlay.setup.increaseOpponentRating")}
           accessibilityRole="button"
           disabled={effectiveOpponentRating >= MAIA_MAX_OPPONENT_RATING}
           style={styles.stepButton}
           testID="maia-opponent-rating-inc"
-          onPress={() =>
-            onPatchPreferences({
-              opponentRating: stepMaiaOpponentRating(effectiveOpponentRating, 1)
-            })
-          }
+          onPress={() => handleStepOpponentRating(1)}
         >
           <Icon color={theme.colors.text.primary} name="add" size={18} />
         </Pressable>
@@ -202,7 +325,7 @@ export function MaiaPlaySetupView({
       size={isCompactLandscape ? "compact" : "regular"}
       stretch
       testID="maia-start-game"
-      onPress={onStartGame}
+      onPress={handleStartPress}
     />
   );
 
@@ -231,6 +354,8 @@ export function MaiaPlaySetupView({
           styles.content,
           isCompactLandscape ? styles.contentCompactLandscape : null
         ]}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         {hasResumable ? (
@@ -374,6 +499,48 @@ const useStyles = makeStyles((theme) => ({
   },
   field: {
     gap: theme.spacing.inline
+  },
+  fieldHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing.inline
+  },
+  matchPill: {
+    minHeight: 26,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: theme.shape.capsule,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.surfaceSunken,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default
+  },
+  matchPillActive: {
+    backgroundColor: theme.colors.accent.s100,
+    borderColor: theme.colors.accent.s600
+  },
+  matchPillText: {
+    color: theme.colors.text.secondary,
+    fontWeight: "600"
+  },
+  matchPillTextActive: {
+    color: theme.colors.accent.s600,
+    fontWeight: "700"
+  },
+  pressed: {
+    opacity: 0.72
+  },
+  ratingInput: {
+    flex: 1,
+    textAlign: "center",
+    color: theme.colors.text.primary,
+    fontSize: 22,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    paddingVertical: 4,
+    paddingHorizontal: 8
   },
   pickerPill: {
     flexDirection: "row",

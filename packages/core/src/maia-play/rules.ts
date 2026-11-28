@@ -108,7 +108,7 @@ export function clampMaiaOpponentRating(rating: number): number {
   if (!Number.isFinite(rating)) {
     return MAIA_DEFAULT_RATING;
   }
-  const rounded = Math.round(rating / MAIA_OPPONENT_RATING_STEP) * MAIA_OPPONENT_RATING_STEP;
+  const rounded = Math.round(rating);
   return Math.max(MAIA_MIN_RATING, Math.min(MAIA_MAX_OPPONENT_RATING, rounded));
 }
 

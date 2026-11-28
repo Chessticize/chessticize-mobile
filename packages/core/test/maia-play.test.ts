@@ -116,8 +116,11 @@ test("both Rated and Unrated honor custom opponent rating and scale Glicko-2 del
   assert.equal(matched.maiaRating, 1392);
   assert.equal(resolveMaiaOpponentRating(1392, null), 1392);
   assert.equal(resolveMaiaOpponentRating(1392, 1600), 1600);
+  assert.equal(resolveMaiaOpponentRating(1392, 1450), 1450);
   assert.equal(stepMaiaOpponentRating(1392, 1), 1400);
   assert.equal(stepMaiaOpponentRating(1392, -1), 1300);
+  assert.equal(stepMaiaOpponentRating(1450, 1), 1500);
+  assert.equal(stepMaiaOpponentRating(1450, -1), 1400);
   assert.equal(stepMaiaOpponentRating(1400, 1), 1500);
   assert.equal(stepMaiaOpponentRating(1400, -1), 1300);
 });
