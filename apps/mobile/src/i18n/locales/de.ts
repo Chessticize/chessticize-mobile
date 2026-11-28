@@ -1576,6 +1576,7 @@ export const deMessages = {
   "games.selection.selectAllFiltered": "Alle gefilterten wählen ({{count}})",
   "games.selection.deselectAll": "Auswahl aufheben",
   "games.selection.deleteSelected": "Löschen ({{count}})",
+  "games.dev.reanalyzeSelected": "Neu analysieren ({{count}})",
   "games.delete.bulkConfirmBody": "Löscht {{count}} ausgewählte Partien samt Analysen, Aufgaben, Review-Einträgen und Übungsverlauf.",
   "games.delete.bulkConfirmAction": "{{count}} Partien löschen",
   "settings.gameReview.section": "Partie-Aufgaben",
@@ -1671,6 +1672,7 @@ export const deMessages = {
   "gameReview.engine.exploringOffset": "+{{count}} erkundet",
   "gameReview.engine.playLineA11y": "Engine-Zug {{san}} spielen, Bewertung {{eval}}",
   "gameReview.summary.title": "Zusammenfassung",
+  "gameReview.dev.reanalyze": "Neu analysieren",
   "gameReview.summary.puzzlesCount": {
     one: "1 Aufgabe aus dieser Partie",
     other: "{{count}} Aufgaben aus dieser Partie"

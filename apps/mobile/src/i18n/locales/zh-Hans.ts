@@ -1546,6 +1546,7 @@ export const zhHansMessages = {
   "games.selection.selectAllFiltered": "全选当前筛选 ({{count}})",
   "games.selection.deselectAll": "取消全选",
   "games.selection.deleteSelected": "删除 ({{count}})",
+  "games.dev.reanalyzeSelected": "重新分析 ({{count}})",
   "games.delete.bulkConfirmBody": "将同时删除所选的 {{count}} 盘对局、分析记录、提取的实战题、对应复习项及这些题的练习记录。",
   "games.delete.bulkConfirmAction": "删除 {{count}} 盘对局",
   "settings.gameReview.section": "实战题复习",
@@ -1641,6 +1642,7 @@ export const zhHansMessages = {
   "gameReview.engine.exploringOffset": "试下 +{{count}} 步",
   "gameReview.engine.playLineA11y": "试下引擎推荐着法 {{san}}，评估 {{eval}}",
   "gameReview.summary.title": "对局总结",
+  "gameReview.dev.reanalyze": "重新分析",
   "gameReview.summary.puzzlesCount": {
     other: "本局生成 {{count}} 道题"
   },

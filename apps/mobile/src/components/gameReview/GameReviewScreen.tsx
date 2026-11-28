@@ -14,6 +14,7 @@ import type {
 import type { PracticeService } from "../../../../../packages/storage/src/practice-service.ts";
 import { makeStyles, useBoardAppearance, useTheme } from "../../theme/index.ts";
 import { useTranslation, type TranslateFn } from "../../i18n/index.ts";
+import { arePracticeTestControlsEnabled } from "../../releaseConfig.ts";
 import {
   emitCommittedMoveFeedback,
   moveFeedbackCueForMove,
@@ -66,6 +67,7 @@ export interface GameReviewScreenProps {
   freeAnalysisDepth?: number;
   checkpointIntervalPlies?: number;
   animateKeyMomentJump?: boolean;
+  devToolsEnabled?: boolean;
   moveFeedbackClient?: MoveFeedbackClient | null;
   BoardComponent?: GameReviewBoardComponent;
   onBack?: () => void;
@@ -100,6 +102,7 @@ export function GameReviewScreen({
   freeAnalysisDepth,
   checkpointIntervalPlies,
   animateKeyMomentJump,
+  devToolsEnabled = arePracticeTestControlsEnabled(),
   moveFeedbackClient = null,
   BoardComponent = Chessboard as unknown as GameReviewBoardComponent,
   onBack,
@@ -412,6 +415,9 @@ export function GameReviewScreen({
           onEnrollAllPuzzles={controller.enrollAllPuzzlesInReview}
           onPracticeGamePuzzles={
             onPracticeGamePuzzles ? () => onPracticeGamePuzzles(game.id) : undefined
+          }
+          onReanalyzeGame={
+            devToolsEnabled && !isScanning ? controller.reanalyzeGame : undefined
           }
           onSelectPuzzle={(puzzle) => {
             if (onPracticeGamePuzzles) {

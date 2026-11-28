@@ -40,6 +40,7 @@ import type { MobileStockfishCapabilities } from "../../platform/mobilePlatformC
 import { createPublicGameImportClient } from "../../platform/publicGameImportClient.ts";
 import { makeStyles, useTheme } from "../../theme/index.ts";
 import { useTranslation } from "../../i18n/index.ts";
+import { arePracticeTestControlsEnabled } from "../../releaseConfig.ts";
 import {
   AppText,
   Badge,
@@ -138,6 +139,7 @@ export interface GamesHubScreenProps {
   batchController?: GamesBatchAnalysisController;
   autoSyncOnMount?: boolean;
   autoSyncStaleMs?: number;
+  devToolsEnabled?: boolean;
   onStoreMutated?: () => void;
 }
 
@@ -163,6 +165,7 @@ export function GamesHubScreen({
   batchController,
   autoSyncOnMount = false,
   autoSyncStaleMs,
+  devToolsEnabled = arePracticeTestControlsEnabled(),
   onStoreMutated
 }: GamesHubScreenProps): React.JSX.Element {
   const nowMs = nowMsProp ?? Date.now();
@@ -1069,6 +1072,47 @@ export function GamesHubScreen({
     refreshHub();
   }, [activeSelectedGameIds, exitSelectMode, refreshHub, service]);
 
+  const handleReanalyzeSelected = useCallback((): void => {
+    if (activeSelectedGameIds.length === 0) {
+      return;
+    }
+    const nowIso = new Date(resolveNowMs()).toISOString();
+    const selectedSet = new Set(activeSelectedGameIds);
+    for (const gameId of activeSelectedGameIds) {
+      service.resetGameAnalysis(gameId, nowIso);
+    }
+    const gamesToReanalyze = filteredGames
+      .filter((game) => selectedSet.has(game.id))
+      .map((game) => {
+        const refreshed = service.getImportedGame(game.id);
+        if (refreshed) {
+          return refreshed;
+        }
+        const fallback: StoredImportedGame = {
+          ...game,
+          analysisStatus: "none",
+          analysisCheckpointPly: 0,
+          updatedAt: nowIso
+        };
+        delete fallback.whiteAccuracy;
+        delete fallback.blackAccuracy;
+        return fallback;
+      });
+    exitSelectMode();
+    refreshHub();
+    if (gamesToReanalyze.length > 0) {
+      batch.startBatch(gamesToReanalyze);
+    }
+  }, [
+    activeSelectedGameIds,
+    batch,
+    exitSelectMode,
+    filteredGames,
+    refreshHub,
+    resolveNowMs,
+    service
+  ]);
+
   useEffect(() => {
     if (effectiveHubView !== "games" || filteredGames.length === 0) {
       exitSelectMode();
@@ -1768,6 +1812,18 @@ export function GamesHubScreen({
                         variant="secondary"
                         onPress={handleToggleSelectAllFiltered}
                       />
+                      {devToolsEnabled ? (
+                        <Button
+                          disabled={activeSelectedGameIds.length === 0}
+                          label={t("games.dev.reanalyzeSelected", {
+                            count: activeSelectedGameIds.length
+                          })}
+                          size="compact"
+                          testID="games-dev-reanalyze-selected"
+                          variant="secondary"
+                          onPress={handleReanalyzeSelected}
+                        />
+                      ) : null}
                       <Button
                         disabled={activeSelectedGameIds.length === 0}
                         label={t("games.selection.deleteSelected", {

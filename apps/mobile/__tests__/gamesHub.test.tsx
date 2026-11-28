@@ -1749,4 +1749,109 @@ describe("GamesHubScreen", () => {
     press(remounted, `games-puzzle-review-toggle-${puzzle1529.id}`);
     expect(service.listReviewQueue().map((e) => e.puzzleId)).toEqual([puzzle1529.id]);
   });
+
+  it("gates dev Re-analyze in Games selection bar behind devToolsEnabled and resets selected games before starting batch analysis", () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    service.upsertImportedGames([
+      makeDraft({ id: "g-reanalyze-1", pgn: SAMPLE_PGN_1 }),
+      makeDraft({ id: "g-reanalyze-2", pgn: SAMPLE_PGN_2 })
+    ]);
+    store.saveGamePlyEvaluations(
+      "g-reanalyze-1",
+      [
+        {
+          gameId: "g-reanalyze-1",
+          ply: 1,
+          moveNumber: 1,
+          color: "w",
+          san: "e4",
+          uci: "e2e4",
+          fenBefore: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+          fenAfter: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+          evalKind: "cp",
+          whiteScore: 20,
+          sideToMoveScore: -20,
+          whiteWinPercent: 52,
+          moverWinPercentBefore: 50,
+          moverWinPercentAfter: 52,
+          winPercentLoss: 0,
+          bestMove: "e2e4",
+          classification: "best",
+          clockBucket: "unknown",
+          isKeyMomentCandidate: false,
+          fromPreExistingEval: false,
+          deepVerified: false
+        }
+      ],
+      {
+        analysisStatus: "complete",
+        analysisCheckpointPly: 1,
+        whiteAccuracy: 91,
+        blackAccuracy: 87
+      }
+    );
+
+    const startBatch = jest.fn();
+    const batchController = {
+      state: {
+        status: "idle" as const,
+        currentIndex: 0,
+        totalGames: 0,
+        currentGameId: null,
+        currentPly: 0,
+        totalPlies: 0,
+        completedGames: 0,
+        generatedPuzzles: 0,
+        errorMessage: null,
+        pausedByBackground: false
+      },
+      startBatch,
+      pause: jest.fn(),
+      resume: jest.fn(),
+      cancel: jest.fn(),
+      dismiss: jest.fn()
+    };
+
+    // Release mode (devToolsEnabled=false): Re-analyze button must be hidden in Select mode.
+    const releaseRenderer = render(
+      <GamesHubScreen
+        batchController={batchController}
+        devToolsEnabled={false}
+        nowMs={NOW_MS}
+        service={service}
+        onOpenGameReview={jest.fn()}
+      />
+    );
+    press(releaseRenderer, "games-select-toggle");
+    expect(hasTestID(releaseRenderer, "games-selection-bar")).toBe(true);
+    expect(hasTestID(releaseRenderer, "games-dev-reanalyze-selected")).toBe(false);
+
+    // Dev mode (devToolsEnabled=true): Re-analyze button resets analysis and starts batch for selected games.
+    const devRenderer = render(
+      <GamesHubScreen
+        batchController={batchController}
+        devToolsEnabled={true}
+        nowMs={NOW_MS}
+        service={service}
+        onOpenGameReview={jest.fn()}
+      />
+    );
+    press(devRenderer, "games-select-toggle");
+    expect(hasTestID(devRenderer, "games-dev-reanalyze-selected")).toBe(true);
+    press(devRenderer, "game-row-g-reanalyze-1");
+    press(devRenderer, "games-dev-reanalyze-selected");
+
+    expect(store.listGamePlyEvaluations("g-reanalyze-1")).toHaveLength(0);
+    const resetGame = service.getImportedGame("g-reanalyze-1");
+    expect(resetGame?.analysisStatus).toBe("none");
+    expect(resetGame?.analysisCheckpointPly).toBe(0);
+    expect(resetGame?.whiteAccuracy).toBeUndefined();
+    expect(resetGame?.blackAccuracy).toBeUndefined();
+    expect(startBatch).toHaveBeenCalledTimes(1);
+    expect(startBatch.mock.calls[0]![0].map((g: { id: string }) => g.id)).toEqual([
+      "g-reanalyze-1"
+    ]);
+    expect(hasTestID(devRenderer, "games-selection-bar")).toBe(false);
+  });
 });

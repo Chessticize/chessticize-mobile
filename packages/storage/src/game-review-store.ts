@@ -156,6 +156,7 @@ export interface GameReviewStore {
     evals: readonly StoredGamePlyEval[],
     statusUpdate: SaveGamePlyEvaluationsStatusUpdate
   ): void;
+  resetGameAnalysis(gameId: string, nowIso?: string): void;
   listGamePlyEvaluations(gameId: string): StoredGamePlyEval[];
   replaceGameUserPuzzles(
     gameId: string,

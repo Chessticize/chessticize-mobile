@@ -2740,6 +2740,27 @@ export class SyncSQLiteStore implements PracticeStore {
     });
   }
 
+  resetGameAnalysis(gameId: string, nowIso = new Date().toISOString()): void {
+    this.transaction(() => {
+      const existing = this.getImportedGame(gameId);
+      if (!existing) {
+        return;
+      }
+      this.db.prepare("DELETE FROM game_ply_evals WHERE game_id = ?").run(gameId);
+      this.db
+        .prepare(
+          `UPDATE imported_games
+           SET analysis_status = 'none',
+               analysis_checkpoint_ply = 0,
+               white_accuracy = NULL,
+               black_accuracy = NULL,
+               updated_at = ?
+           WHERE id = ?`
+        )
+        .run(nowIso, gameId);
+    });
+  }
+
   listGamePlyEvaluations(gameId: string): StoredGamePlyEval[] {
     const rows = this.db
       .prepare(

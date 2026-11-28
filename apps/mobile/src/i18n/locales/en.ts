@@ -1576,6 +1576,7 @@ export const enMessages = {
   "games.selection.selectAllFiltered": "Select all ({{count}})",
   "games.selection.deselectAll": "Deselect all",
   "games.selection.deleteSelected": "Delete ({{count}})",
+  "games.dev.reanalyzeSelected": "Re-analyze ({{count}})",
   "games.delete.bulkConfirmBody": "Deletes {{count}} selected games along with their analyses, extracted puzzles, review entries, and puzzle practice history.",
   "games.delete.bulkConfirmAction": "Delete {{count}} games",
   "settings.gameReview.section": "Game Puzzles",
@@ -1671,6 +1672,7 @@ export const enMessages = {
   "gameReview.engine.exploringOffset": "+{{count}} explored",
   "gameReview.engine.playLineA11y": "Play engine move {{san}}, evaluation {{eval}}",
   "gameReview.summary.title": "Game Summary",
+  "gameReview.dev.reanalyze": "Re-analyze",
   "gameReview.summary.puzzlesCount": {
     one: "1 Puzzle From This Game",
     other: "{{count}} Puzzles From This Game"

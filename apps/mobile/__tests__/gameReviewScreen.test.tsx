@@ -1213,4 +1213,83 @@ describe("GameReviewScreen (#767)", () => {
 
     act(() => renderer.unmount());
   });
+
+  it("gates dev Re-analyze in GameReviewSummaryCard behind devToolsEnabled and reruns analysis from ply 0", async () => {
+    const { store, service, game } = setupAnalyzedStore();
+    expect(store.listGamePlyEvaluations(game.id).length).toBeGreaterThan(0);
+
+    // Release mode (devToolsEnabled=false): Re-analyze button must not render.
+    let releaseRenderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      releaseRenderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+            <GameReviewScreen
+              BoardComponent={MockReviewBoard}
+              devToolsEnabled={false}
+              game={game}
+              practiceService={service}
+              store={store}
+            />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+    expect(queryByTestId(releaseRenderer, "game-review-dev-reanalyze")).toBeNull();
+    act(() => releaseRenderer.unmount());
+
+    // Dev mode (devToolsEnabled=true): tapping Re-analyze clears cached ply evals and triggers fresh Pass-1 -> Pass-2 scan.
+    let analyzeCalls = 0;
+    const engine: GameReviewLiveEngine = {
+      analyze: jest.fn(async (_request: EngineSearchRequest): Promise<EngineAnalysisLine[]> => {
+        analyzeCalls += 1;
+        return [
+          {
+            multipv: 1,
+            depth: 10,
+            move: "e2e4",
+            pv: ["e2e4", "e7e5"],
+            score: { kind: "cp", whiteCentipawns: 25, sideToMoveCentipawns: 25 }
+          }
+        ];
+      })
+    };
+
+    let devRenderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      devRenderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+            <GameReviewScreen
+              BoardComponent={MockReviewBoard}
+              devToolsEnabled={true}
+              engine={engine}
+              game={game}
+              practiceService={service}
+              store={store}
+            />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+
+    // Already analyzed game should not call engine on mount.
+    await flushAsync(4);
+    expect(analyzeCalls).toBe(0);
+
+    const reanalyzeButton = findByTestId(devRenderer, "game-review-dev-reanalyze");
+    expect(reanalyzeButton).toBeTruthy();
+
+    act(() => {
+      reanalyzeButton.props.onPress();
+    });
+
+    // Wait for fresh Pass-1 -> Pass-2 pipeline to complete across all plies.
+    await flushAsync(30);
+    expect(analyzeCalls).toBeGreaterThanOrEqual(PARSED_SAMPLE.plies.length);
+    expect(store.getImportedGame(game.id)?.analysisStatus).toBe("complete");
+    expect(store.listGamePlyEvaluations(game.id).length).toBe(PARSED_SAMPLE.plies.length);
+
+    act(() => devRenderer.unmount());
+  });
 });

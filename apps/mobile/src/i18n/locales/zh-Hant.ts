@@ -1546,6 +1546,7 @@ export const zhHantMessages = {
   "games.selection.selectAllFiltered": "全選目前篩選 ({{count}})",
   "games.selection.deselectAll": "取消全選",
   "games.selection.deleteSelected": "刪除 ({{count}})",
+  "games.dev.reanalyzeSelected": "重新分析 ({{count}})",
   "games.delete.bulkConfirmBody": "將同時刪除所選的 {{count}} 盤對局、分析記錄、擷取的實戰題、對應複習項目及這些題的練習紀錄。",
   "games.delete.bulkConfirmAction": "刪除 {{count}} 盤對局",
   "settings.gameReview.section": "實戰題複習",
@@ -1641,6 +1642,7 @@ export const zhHantMessages = {
   "gameReview.engine.exploringOffset": "試下 +{{count}} 步",
   "gameReview.engine.playLineA11y": "試下引擎推薦著法 {{san}}，評估 {{eval}}",
   "gameReview.summary.title": "對局總結",
+  "gameReview.dev.reanalyze": "重新分析",
   "gameReview.summary.puzzlesCount": {
     other: "本局產生 {{count}} 道題"
   },

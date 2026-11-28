@@ -477,6 +477,10 @@ export class PackBackedPracticeStore implements PracticeStore {
     this.userStore.saveGamePlyEvaluations(gameId, evals, statusUpdate);
   }
 
+  resetGameAnalysis(gameId: string, nowIso?: string): void {
+    this.userStore.resetGameAnalysis(gameId, nowIso);
+  }
+
   listGamePlyEvaluations(gameId: string): StoredGamePlyEval[] {
     return this.userStore.listGamePlyEvaluations(gameId);
   }

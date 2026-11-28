@@ -1576,6 +1576,7 @@ export const ptBRMessages = {
   "games.selection.selectAllFiltered": "Selecionar tudo ({{count}})",
   "games.selection.deselectAll": "Limpar seleção",
   "games.selection.deleteSelected": "Excluir ({{count}})",
+  "games.dev.reanalyzeSelected": "Reanalisar ({{count}})",
   "games.delete.bulkConfirmBody": "Exclui {{count}} partidas selecionadas com suas análises, quebra-cabeças, itens de revisão e histórico de prática.",
   "games.delete.bulkConfirmAction": "Excluir {{count}} partidas",
   "settings.gameReview.section": "Quebra-cabeças das partidas",
@@ -1671,6 +1672,7 @@ export const ptBRMessages = {
   "gameReview.engine.exploringOffset": "+{{count}} explorados",
   "gameReview.engine.playLineA11y": "Jogar lance do motor {{san}}, avaliação {{eval}}",
   "gameReview.summary.title": "Resumo da partida",
+  "gameReview.dev.reanalyze": "Reanalisar",
   "gameReview.summary.puzzlesCount": {
     one: "1 problema desta partida",
     other: "{{count}} problemas desta partida"

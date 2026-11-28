@@ -1546,6 +1546,7 @@ export const koMessages = {
   "games.selection.selectAllFiltered": "필터 결과 전체 선택 ({{count}})",
   "games.selection.deselectAll": "선택 해제",
   "games.selection.deleteSelected": "삭제 ({{count}})",
+  "games.dev.reanalyzeSelected": "다시 분석 ({{count}})",
   "games.delete.bulkConfirmBody": "선택한 {{count}}개의 대국과 분석 기록, 추출된 퍼즐, 복습 항목, 풀이 기록이 함께 삭제됩니다.",
   "games.delete.bulkConfirmAction": "{{count}}개 대국 삭제",
   "settings.gameReview.section": "대국 퍼즐",
@@ -1641,6 +1642,7 @@ export const koMessages = {
   "gameReview.engine.exploringOffset": "탐색 +{{count}}",
   "gameReview.engine.playLineA11y": "엔진 추천 수 {{san}} 두기, 평가 {{eval}}",
   "gameReview.summary.title": "대국 요약",
+  "gameReview.dev.reanalyze": "다시 분석",
   "gameReview.summary.puzzlesCount": {
     other: "이 대국의 퍼즐 {{count}}개"
   },

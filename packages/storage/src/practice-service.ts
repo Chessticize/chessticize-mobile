@@ -374,6 +374,10 @@ export class PracticeService {
     this.store.saveGamePlyEvaluations(gameId, evals, statusUpdate);
   }
 
+  resetGameAnalysis(gameId: string, nowIso?: string): void {
+    this.store.resetGameAnalysis(gameId, nowIso);
+  }
+
   listGamePlyEvaluations(gameId: string): StoredGamePlyEval[] {
     return this.store.listGamePlyEvaluations(gameId);
   }

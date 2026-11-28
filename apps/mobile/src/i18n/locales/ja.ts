@@ -1547,6 +1547,7 @@ export const jaMessages = {
   "games.selection.selectAllFiltered": "表示中をすべて選択 ({{count}})",
   "games.selection.deselectAll": "選択を解除",
   "games.selection.deleteSelected": "削除 ({{count}})",
+  "games.dev.reanalyzeSelected": "再解析 ({{count}})",
   "games.delete.bulkConfirmBody": "選択した {{count}} 局の対局、解析データ、抽出されたパズル、復習項目、解答履歴を削除します。",
   "games.delete.bulkConfirmAction": "{{count}} 局を削除",
   "settings.gameReview.section": "対局パズル",
@@ -1642,6 +1643,7 @@ export const jaMessages = {
   "gameReview.engine.exploringOffset": "変化 +{{count}}",
   "gameReview.engine.playLineA11y": "候補手 {{san}} を指す、評価 {{eval}}",
   "gameReview.summary.title": "対局サマリー",
+  "gameReview.dev.reanalyze": "再解析",
   "gameReview.summary.puzzlesCount": {
     other: "この対局から {{count}} 問"
   },
