@@ -364,6 +364,18 @@ export const jaMessages = {
   "settings.arrowDuel.statusOn": "相手の応手チェックをオン（サバイバル含む）",
   "settings.arrowDuel.statusOff": "アローデュエルは矢印選択のみになりました",
 
+  // Settings — Premove
+  "settings.premove.section": "プリムーブ",
+  "settings.premove.title": "プリムーブ",
+  "settings.premove.single": "1手",
+  "settings.premove.multiple": "複数手",
+  "settings.premove.detailOff": "自分の手番になってから指します。",
+  "settings.premove.detailSingle": "相手の手番中に1手だけ予約できます。",
+  "settings.premove.detailMultiple": "相手の手番中に最大5手まで連続予約できます。",
+  "settings.premove.statusOff": "プリムーブをオフにしました",
+  "settings.premove.statusSingle": "1手プリムーブを有効にしました",
+  "settings.premove.statusMultiple": "複数手プリムーブを有効にしました",
+
   // Settings — Notifications & Review Reminders
   "settings.reminders.section": "通知",
   "settings.reminders.rowLabel": "復習リマインダー",

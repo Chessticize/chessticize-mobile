@@ -376,6 +376,18 @@ export const esMessages = {
   "settings.arrowDuel.statusOn": "Respuestas rivales activadas, incluida Supervivencia",
   "settings.arrowDuel.statusOff": "Duelo de Flechas solo evalúa la flecha elegida",
 
+  // Settings — Premove
+  "settings.premove.section": "Premove",
+  "settings.premove.title": "Premove",
+  "settings.premove.single": "Una",
+  "settings.premove.multiple": "Múltiple",
+  "settings.premove.detailOff": "Espera tu turno antes de mover.",
+  "settings.premove.detailSingle": "Deja preparada una jugada en el turno rival.",
+  "settings.premove.detailMultiple": "Encadena hasta 5 jugadas en el turno rival.",
+  "settings.premove.statusOff": "Premoves desactivados",
+  "settings.premove.statusSingle": "Premove único activado",
+  "settings.premove.statusMultiple": "Premoves múltiples activados",
+
   // Settings — Notifications & Review Reminders
   "settings.reminders.section": "Notificaciones",
   "settings.reminders.rowLabel": "Recordatorios de repaso",

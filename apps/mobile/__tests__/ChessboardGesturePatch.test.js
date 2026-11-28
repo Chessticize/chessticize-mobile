@@ -297,6 +297,52 @@ describe("react-native-chessboard gesture patch", () => {
     expect(patch).toContain("while (sprites.length < MAX_PIECE_SLOTS)");
     expect(patch).toContain("RSXform(0, 0, -pieceSize, -pieceSize)");
   });
+
+  it("supports premove gesture hooks and speculative piece overrides across all package builds", () => {
+    const packageRoot = dirname(require.resolve("react-native-chessboard/package.json"));
+    const gestureSources = [
+      resolve(packageRoot, "src/hooks/use-board-gesture.ts"),
+      resolve(packageRoot, "lib/module/hooks/use-board-gesture.js"),
+      resolve(packageRoot, "lib/commonjs/hooks/use-board-gesture.js")
+    ];
+    for (const sourcePath of gestureSources) {
+      const source = readFileSync(sourcePath, "utf8");
+      expect(source).toContain("onEmptyOrInvalidTap");
+      expect(source).toContain("handleEmptyOrInvalidTap");
+    }
+
+    const executorSources = [
+      resolve(packageRoot, "src/state/move-executor.ts"),
+      resolve(packageRoot, "lib/module/state/move-executor.js"),
+      resolve(packageRoot, "lib/commonjs/state/move-executor.js")
+    ];
+    for (const sourcePath of executorSources) {
+      const source = readFileSync(sourcePath, "utf8");
+      expect(source).toContain("getPremoveColor");
+      expect(source).toContain("getPremoveTargets");
+      expect(source).toContain("onPremove");
+      expect(source).toContain("onPremoveCancel");
+    }
+
+    const stateSources = [
+      resolve(packageRoot, "src/state/use-board-state.ts"),
+      resolve(packageRoot, "lib/module/state/use-board-state.js"),
+      resolve(packageRoot, "lib/commonjs/state/use-board-state.js")
+    ];
+    for (const sourcePath of stateSources) {
+      const source = readFileSync(sourcePath, "utf8");
+      expect(source).toContain("pieceOverrides");
+      expect(source).toContain("hadPieceOverridesRef");
+    }
+
+    const patch = readFileSync(
+      resolve(__dirname, "../../../patches/react-native-chessboard@0.2.0.patch"),
+      "utf8"
+    );
+    expect(patch).toContain("premoveColor");
+    expect(patch).toContain("pieceOverrides");
+    expect(patch).toContain("onEmptyOrInvalidTap");
+  });
 });
 
 function expectAtlasSourcePadsParallelArrays(source, sourcePath) {

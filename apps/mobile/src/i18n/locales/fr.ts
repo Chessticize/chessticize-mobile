@@ -376,6 +376,18 @@ export const frMessages = {
   "settings.arrowDuel.statusOn": "Répliques adverses activées, y compris en Survie",
   "settings.arrowDuel.statusOff": "Duel de Flèches vérifie uniquement votre flèche",
 
+  // Settings — Premove
+  "settings.premove.section": "Premove",
+  "settings.premove.title": "Premove",
+  "settings.premove.single": "Simple",
+  "settings.premove.multiple": "Multiple",
+  "settings.premove.detailOff": "Attendez votre tour avant de jouer.",
+  "settings.premove.detailSingle": "Préparez un coup pendant le tour adverse.",
+  "settings.premove.detailMultiple": "Enchaînez jusqu’à 5 coups pendant le tour adverse.",
+  "settings.premove.statusOff": "Premoves désactivés",
+  "settings.premove.statusSingle": "Premove simple activé",
+  "settings.premove.statusMultiple": "Premoves multiples activés",
+
   // Settings — Notifications & Review Reminders
   "settings.reminders.section": "Notifications",
   "settings.reminders.rowLabel": "Rappels de révision",

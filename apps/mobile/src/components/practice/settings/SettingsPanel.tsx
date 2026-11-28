@@ -34,6 +34,7 @@ import {
   formatWhitePerspectiveScore,
   LANGUAGE_NATIVE_LABELS,
   type LanguagePreference,
+  type PremoveMode,
   RATING_FLOOR,
   type RatingRecord,
   stepManualRating,
@@ -203,6 +204,7 @@ export function SettingsPanel({
   onLanguageChange,
   onMoveFeedbackPreferencesChange,
   pieceSet,
+  premoveSetting,
   reminderPlatform,
   ratings,
   reviewReminderScheduleStatus,
@@ -259,6 +261,10 @@ export function SettingsPanel({
   onMoveFeedbackPreferencesChange: (preferences: MoveFeedbackPreferences) => void;
   onPieceSetChange: (pieceSet: ChessPieceSetId) => void;
   pieceSet: ChessPieceSetId;
+  premoveSetting?: {
+    mode: PremoveMode;
+    onChange: (mode: PremoveMode) => void;
+  };
   reminderPlatform: MobilePlatformCapabilities["reminders"]["platform"];
   ratings: Array<{ label: string; record: RatingRecord }>;
   reviewReminderScheduleStatus: string;
@@ -391,6 +397,50 @@ export function SettingsPanel({
       />
     </SettingsSection>
   );
+
+  const premoveSection = premoveSetting ? (
+    <SettingsSection
+      title={t("settings.premove.section")}
+      testID="settings-premove-section"
+      wide={false}
+    >
+      <SettingsRow
+        label={t("settings.premove.title")}
+        value={premoveSetting.mode === "off"
+          ? t("common.off")
+          : premoveSetting.mode === "multiple"
+            ? t("settings.premove.multiple")
+            : t("settings.premove.single")}
+        detail={premoveSetting.mode === "off"
+          ? t("settings.premove.detailOff")
+          : premoveSetting.mode === "multiple"
+            ? t("settings.premove.detailMultiple")
+            : t("settings.premove.detailSingle")}
+        testID="settings-premove-row"
+      />
+      <SettingsSegmentedRow
+        accessibilityLabel={t("settings.premove.title")}
+        options={[
+          { value: "off", label: t("common.off"), testID: "settings-premove-off" },
+          { value: "single", label: t("settings.premove.single"), testID: "settings-premove-single" },
+          { value: "multiple", label: t("settings.premove.multiple"), testID: "settings-premove-multiple" }
+        ]}
+        testID="settings-premove-controls"
+        value={premoveSetting.mode}
+        onChange={(next) => {
+          const nextMode = next as PremoveMode;
+          premoveSetting.onChange(nextMode);
+          setStatusMessage(
+            nextMode === "off"
+              ? t("settings.premove.statusOff")
+              : nextMode === "multiple"
+                ? t("settings.premove.statusMultiple")
+                : t("settings.premove.statusSingle")
+          );
+        }}
+      />
+    </SettingsSection>
+  ) : null;
 
   const notificationsSection = (
     <SettingsSection title={t("settings.reminders.section")} testID="settings-notifications-section" wide={false}>
@@ -826,6 +876,7 @@ export function SettingsPanel({
           </View>
           <View style={styles.settingsColumn} testID="settings-column-right">
             {moveFeedbackSection}
+            {premoveSection}
             {notificationsSection}
             {arrowDuelSection}
             {gameReviewSection}
@@ -840,6 +891,7 @@ export function SettingsPanel({
           {languageSection}
           {appearanceSection}
           {moveFeedbackSection}
+          {premoveSection}
           {notificationsSection}
           {arrowDuelSection}
           {gameReviewSection}

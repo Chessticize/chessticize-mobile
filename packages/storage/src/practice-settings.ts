@@ -1,11 +1,14 @@
 import {
+  DEFAULT_PREMOVE_MODE,
   defaultOnboardingGuideProgress,
   defaultSprintGuideProgress,
   normalizeLanguagePreference,
+  normalizePremoveMode,
   parseReleaseVersion,
   type ArrowDuelReplyCueStage,
   type LanguagePreference,
   type OnboardingGuideProgress,
+  type PremoveMode,
   type ReviewReminderSettings
 } from "../../core/src/index.ts";
 import {
@@ -64,6 +67,7 @@ export function defaultPracticeSettings(): PracticeSettings {
       soundEnabled: false,
       hapticsEnabled: true
     },
+    premoveMode: DEFAULT_PREMOVE_MODE,
     sprintGuides: defaultSprintGuideProgress(),
     onboarding: defaultOnboardingGuideProgress()
   };
@@ -96,6 +100,7 @@ export function clonePracticeSettings(settings: PracticeSettings): PracticeSetti
       soundEnabled: settings.moveFeedback?.soundEnabled ?? false,
       hapticsEnabled: settings.moveFeedback?.hapticsEnabled ?? true
     },
+    premoveMode: normalizePremoveMode(settings.premoveMode),
     sprintGuides: {
       rulesSeen: settings.sprintGuides?.rulesSeen ?? false,
       activeSessionSeen: settings.sprintGuides?.activeSessionSeen ?? false,
@@ -136,6 +141,7 @@ export function normalizePracticeSettings(settings: PracticeSettings): PracticeS
       soundEnabled: settings.moveFeedback?.soundEnabled ?? false,
       hapticsEnabled: settings.moveFeedback?.hapticsEnabled ?? true
     },
+    premoveMode: normalizePremoveMode(settings.premoveMode),
     sprintGuides: {
       rulesSeen: settings.sprintGuides?.rulesSeen ?? false,
       activeSessionSeen: settings.sprintGuides?.activeSessionSeen ?? false,

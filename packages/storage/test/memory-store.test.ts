@@ -378,6 +378,7 @@ test("PracticeService persists settings through the store boundary", () => {
       soundEnabled: false,
       hapticsEnabled: true
     },
+    premoveMode: "single",
     sprintGuides: {
       rulesSeen: false,
       activeSessionSeen: false,
@@ -413,6 +414,7 @@ test("PracticeService persists settings through the store boundary", () => {
       soundEnabled: false,
       hapticsEnabled: true
     },
+    premoveMode: "single",
     sprintGuides: {
       rulesSeen: true,
       activeSessionSeen: true,
@@ -453,6 +455,7 @@ test("PracticeService persists settings through the store boundary", () => {
       soundEnabled: false,
       hapticsEnabled: true
     },
+    premoveMode: "single",
     sprintGuides: {
       rulesSeen: true,
       activeSessionSeen: true,

@@ -1,6 +1,7 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import type { ReviewReminderDecision } from "../../../../../../packages/core/src/index.ts";
+import type { PremoveMode, ReviewReminderDecision } from "../../../../../../packages/core/src/index.ts";
+import { DEFAULT_PREMOVE_MODE } from "../../../../../../packages/core/src/index.ts";
 import type { ReviewReminderPreference } from "../../../../../../packages/storage/src/practice-store.ts";
 import {
   fingerprintOpaqueToken,
@@ -129,6 +130,9 @@ export function useSettingsController({
     useState<ICloudSyncFailureDiagnostic | undefined>();
   const [moveFeedbackPreferences, setMoveFeedbackPreferences] = useState<MoveFeedbackPreferences>(
     () => service.getSettings().moveFeedback
+  );
+  const [premoveMode, setPremoveModePreference] = useState<PremoveMode>(
+    () => service.getSettings().premoveMode ?? DEFAULT_PREMOVE_MODE
   );
   const [appearance, setAppearancePreference] = useState<AppearancePreference>(
     () => service.getSettings().appearance
@@ -394,6 +398,15 @@ export function useSettingsController({
     setSettingsRevision((current) => current + 1);
   }
 
+  function savePremoveMode(next: PremoveMode): void {
+    const saved = service.saveSettings({
+      ...service.getSettings(),
+      premoveMode: next
+    });
+    setPremoveModePreference(saved.premoveMode ?? DEFAULT_PREMOVE_MODE);
+    setSettingsRevision((current) => current + 1);
+  }
+
   function saveAppearance(next: AppearancePreference): void {
     const saved = service.saveSettings({
       ...service.getSettings(),
@@ -497,6 +510,7 @@ export function useSettingsController({
         setICloudSyncEnabled(syncedSettings.sync.iCloudEnabled);
         setReviewReminderPreference(service.getReviewReminderPreference());
         setMoveFeedbackPreferences(syncedSettings.moveFeedback);
+        setPremoveModePreference(syncedSettings.premoveMode ?? DEFAULT_PREMOVE_MODE);
         setAppearancePreference(syncedSettings.appearance);
         setAppearance(syncedSettings.appearance);
         setLightBoardThemePreference(syncedSettings.lightBoardTheme);
@@ -643,6 +657,7 @@ export function useSettingsController({
     notificationPermissionStatus,
     openReviewReminderSystemSettings,
     pieceSet,
+    premoveMode,
     refreshReviewReminder,
     requestReviewReminderPermission,
     reviewReminderPermissionPromptVisible,
@@ -656,6 +671,7 @@ export function useSettingsController({
     saveLightBoardTheme,
     saveMoveFeedbackPreferences,
     savePieceSet,
+    savePremoveMode,
     saveReviewReminderPreference,
     scheduleDevReviewReminderNotification,
     setICloudSyncEnabled,

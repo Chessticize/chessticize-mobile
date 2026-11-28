@@ -356,6 +356,7 @@ test("SQLite migrates the released iOS 1.0.0 database without losing user semant
         gameReview: { autoAddRecommendedToReview: false, autoSyncCooldownMinutes: 10 },
         notifications: { reviewReminder: { mode: "fixed", fixedLocalTime: "20:30" } },
         moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+        premoveMode: "single",
         sprintGuides: {
           rulesSeen: false,
           activeSessionSeen: false,
@@ -466,6 +467,7 @@ test("SQLite migrates the released iOS 1.0.0 database without losing user semant
         sync: { iCloudEnabled: false },
         notifications: { reviewReminder: { mode: "off" } },
         moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+        premoveMode: "single",
         sprintGuides: {
           rulesSeen: true,
           activeSessionSeen: false,
@@ -623,6 +625,7 @@ test("SQLite migrates the released iOS 1.2.1 database without losing user semant
           reviewReminder: { mode: "fixed", fixedLocalTime: "07:35" }
         },
         moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+        premoveMode: "single",
         sprintGuides: {
           rulesSeen: false,
           activeSessionSeen: false,
@@ -837,6 +840,7 @@ test("SQLite migrates the released iOS 1.2.1 database without losing user semant
       service.saveSettings({
         ...service.getSettings(),
         moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+        premoveMode: "single",
         sprintGuides: {
           rulesSeen: true,
           activeSessionSeen: true,

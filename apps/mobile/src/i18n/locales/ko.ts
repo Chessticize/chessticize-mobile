@@ -363,6 +363,18 @@ export const koMessages = {
   "settings.arrowDuel.statusOn": "상대 응수 켜짐 (서바이벌 포함)",
   "settings.arrowDuel.statusOff": "화살표 대결은 이제 화살표 선택만 확인합니다",
 
+  // Settings — Premove
+  "settings.premove.section": "프리무브",
+  "settings.premove.title": "프리무브",
+  "settings.premove.single": "한 수",
+  "settings.premove.multiple": "연속",
+  "settings.premove.detailOff": "내 차례가 된 뒤에 수를 둡니다.",
+  "settings.premove.detailSingle": "상대 차례에 한 수를 미리 예약합니다.",
+  "settings.premove.detailMultiple": "상대 차례에 최대 5수까지 연속 예약합니다.",
+  "settings.premove.statusOff": "프리무브를 껐습니다",
+  "settings.premove.statusSingle": "한 수 프리무브를 켰습니다",
+  "settings.premove.statusMultiple": "연속 프리무브를 켰습니다",
+
   // Settings — Notifications & Review Reminders
   "settings.reminders.section": "알림",
   "settings.reminders.rowLabel": "복습 알림",

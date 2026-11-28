@@ -3767,6 +3767,35 @@ describe("PracticePocScreen", () => {
       .toBe("Opponent replies are available, including in Survival");
   });
 
+  it("defaults premove setting to Single and persists Off, Single, and Multiple selections", () => {
+    const service = createMobilePracticeService("random1000");
+    const renderer = renderScreen({
+      initialTab: "settings",
+      practiceService: service
+    });
+
+    expect(collectText(findByTestId(renderer, "settings-premove-row"))).toContain("Premove");
+    expect(collectText(findByTestId(renderer, "settings-premove-row"))).toContain("Single");
+    expect(service.getSettings().premoveMode).toBe("single");
+
+    press(renderer, "settings-premove-multiple");
+    expect(service.getSettings().premoveMode).toBe("multiple");
+    expect(collectText(findByTestId(renderer, "settings-premove-row"))).toContain("Multiple");
+    expect(collectText(findByTestId(renderer, "settings-status-message")))
+      .toBe("Multiple premoves enabled");
+
+    press(renderer, "settings-premove-off");
+    expect(service.getSettings().premoveMode).toBe("off");
+    expect(collectText(findByTestId(renderer, "settings-premove-row"))).toContain("Off");
+    expect(collectText(findByTestId(renderer, "settings-status-message")))
+      .toBe("Premoves turned off");
+
+    press(renderer, "settings-premove-single");
+    expect(service.getSettings().premoveMode).toBe("single");
+    expect(collectText(findByTestId(renderer, "settings-status-message")))
+      .toBe("Single premove enabled");
+  });
+
   it("keeps the manual iCloud sync pending for deterministic Interaction Lab review", async () => {
     const renderer = renderLabScenario("settings-ios-sync-syncing");
 
