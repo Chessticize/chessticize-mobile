@@ -10,6 +10,7 @@ import {
 } from "./difficulty.ts";
 
 export const DEFAULT_MAX_RECOMMENDED_PUZZLES_PER_GAME = 2;
+export const MIN_RECOMMENDED_CALIBER_SCORE = 60;
 
 export interface ExternalGameRatingSignal {
   rating: number;
@@ -134,6 +135,14 @@ export function isEligibleForRecommendedGamePuzzleReview(
   options: RecommendedGamePuzzleEligibilityOptions = {}
 ): boolean {
   if (puzzle.archived || options.excludedPuzzleIds?.has(puzzle.id)) {
+    return false;
+  }
+
+  if (
+    puzzle.caliberScore !== undefined &&
+    Number.isFinite(puzzle.caliberScore) &&
+    puzzle.caliberScore < MIN_RECOMMENDED_CALIBER_SCORE
+  ) {
     return false;
   }
 

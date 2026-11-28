@@ -345,4 +345,186 @@ describe("Wave 4 My Game Puzzles closed-loop experience (#768)", () => {
       jest.useRealTimers();
     }
   });
+
+  test("wrong choice on a 3-ply multi-solution Arrow Duel (Nxc6 bxc6 Bxd6) continues guided punishment through Bxd6 before completing", async () => {
+    jest.useFakeTimers();
+    try {
+      const store = new MemoryStore();
+      const service = new PracticeService(store);
+      const game = makeDraft(2, "blitz");
+      service.upsertImportedGames([game]);
+      const decisionFen = "rn1q1rk1/pp3ppp/3bp1b1/8/3Np3/P3P1B1/1PPQBPPP/R3K2R b KQ - 0 13";
+      service.replaceGameUserPuzzles(
+        game.id,
+        [
+          {
+            idSeed: "move13-3ply-multi-solution",
+            ply: 25,
+            moveNumber: 13,
+            puzzleKind: "arrow_duel",
+            momentKind: "own_blunder_punished",
+            userColor: "b",
+            puzzleColor: "b",
+            initialFen: decisionFen,
+            solutionMoves: ["b8c6", "d4c6", "b7c6", "g3d6"],
+            prevCp: -10,
+            cp: 500,
+            winChanceSwing: 0.65,
+            arrowDuel: {
+              bestMove: "d6g3",
+              blunderMove: "b8c6",
+              bestEvalWhite: 10,
+              blunderEvalWhite: 500,
+              punishmentLine: ["d4c6", "b7c6", "g3d6"],
+              decisionFen
+            },
+            themes: ["hangingPiece"],
+            lengthTag: "short",
+            phaseTag: "middlegame",
+            caliberScore: 90,
+            estimatedRating: 1450,
+            ratingSource: "sf_heuristic_v1"
+          }
+        ],
+        {
+          opponentName: "1MohitVerma",
+          timeClass: "blitz"
+        }
+      );
+
+      const capabilities = createTestMobilePlatformCapabilities({ practiceService: service });
+      const renderer = renderWithTheme(<PracticePocScreen platformCapabilities={capabilities} />);
+
+      act(() => {
+        findByTestID(renderer.root, "practice-home-my-game-puzzles")!.props.onPress();
+      });
+
+      const board = findByTestID(renderer.root, "mock-chessboard");
+      expect(board).not.toBeNull();
+
+      // 1. Play wrong arrow (13...Nc6); White auto-plays Nxc6, but puzzle MUST NOT complete yet!
+      await act(async () => {
+        board!.props.onMove({
+          move: { from: "b8", to: "c6" },
+          state: { fen: "r2q1rk1/pp3ppp/2nbp1b1/8/3Np3/P3P1B1/1PPQBPPP/R3K2R w KQ - 1 14" }
+        });
+        await jest.advanceTimersByTimeAsync(5000);
+      });
+
+      expect(findByTestID(renderer.root, "practice-prompt-solved-overlay")).toBeNull();
+
+      // Guided blue arrow should highlight 14...bxc6 so the user doesn't have to guess the defender reply!
+      expect(renderer.root.findAllByProps({ move: "b7c6" }).length).toBeGreaterThan(0);
+
+      // 2. Follow guided blue arrow (14...bxc6); White auto-plays 15. Bxd6 and completes punishment line!
+      const boardAfterNxc6 = findByTestID(renderer.root, "mock-chessboard");
+      await act(async () => {
+        boardAfterNxc6!.props.onMove({
+          move: { from: "b7", to: "c6" },
+          state: { fen: "r2q1rk1/p4ppp/2pbp1b1/8/4p3/P3P1B1/1PPQBPPP/R3K2R w KQ - 0 15" }
+        });
+        await jest.advanceTimersByTimeAsync(5000);
+      });
+
+      expect(findByTestID(renderer.root, "practice-prompt-solved-overlay")).not.toBeNull();
+      const finalBoard = findByTestID(renderer.root, "mock-chessboard");
+      expect(finalBoard?.props.fen).toBe(
+        "r2q1rk1/p4ppp/2pBp1b1/8/4p3/P3P3/1PPQBPPP/R3K2R b KQ - 0 15"
+      );
+      act(() => renderer.unmount());
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("correct choice on a 3-ply own_mistake Arrow Duel with Opponent Reply ON completes cleanly after the 1st unique reply (Nxc6)", async () => {
+    jest.useFakeTimers();
+    try {
+      const store = new MemoryStore();
+      const service = new PracticeService(store);
+      service.saveSettings({
+        ...service.getSettings(),
+        arrowDuel: { opponentReplyEnabled: true }
+      });
+      const game = makeDraft(3, "blitz");
+      service.upsertImportedGames([game]);
+      const decisionFen = "rn1q1rk1/pp3ppp/3bp1b1/8/3Np3/P3P1B1/1PPQBPPP/R3K2R b KQ - 0 13";
+      service.replaceGameUserPuzzles(
+        game.id,
+        [
+          {
+            idSeed: "move13-3ply-own-mistake",
+            ply: 25,
+            moveNumber: 13,
+            puzzleKind: "arrow_duel",
+            momentKind: "own_mistake_punished",
+            userColor: "b",
+            puzzleColor: "b",
+            initialFen: decisionFen,
+            solutionMoves: ["b8c6", "d4c6", "b7c6", "g3d6"],
+            prevCp: -10,
+            cp: 500,
+            winChanceSwing: 0.65,
+            arrowDuel: {
+              bestMove: "d6g3",
+              blunderMove: "b8c6",
+              bestEvalWhite: 10,
+              blunderEvalWhite: 500,
+              punishmentLine: ["d4c6", "b7c6", "g3d6"],
+              decisionFen
+            },
+            themes: ["hangingPiece"],
+            lengthTag: "short",
+            phaseTag: "middlegame",
+            caliberScore: 90,
+            estimatedRating: 1450,
+            ratingSource: "sf_heuristic_v1"
+          }
+        ],
+        {
+          opponentName: "1MohitVerma",
+          timeClass: "blitz"
+        }
+      );
+
+      const capabilities = createTestMobilePlatformCapabilities({ practiceService: service });
+      const renderer = renderWithTheme(<PracticePocScreen platformCapabilities={capabilities} />);
+
+      act(() => {
+        findByTestID(renderer.root, "practice-home-my-game-puzzles")!.props.onPress();
+      });
+
+      const board = findByTestID(renderer.root, "mock-chessboard");
+      expect(board).not.toBeNull();
+
+      // 1. Play the correct Arrow Duel choice (13...Bxg3) -> enters Opponent Reply handoff on blunder board (13...Nc6).
+      await act(async () => {
+        board!.props.onMove({
+          move: { from: "d6", to: "g3" },
+          state: { fen: "rn1q1rk1/pp3ppp/4p1b1/8/3Np3/P3P1b1/1PPQBPPP/R3K2R w KQ - 0 14" }
+        });
+        await jest.advanceTimersByTimeAsync(2000);
+      });
+
+      // 2. Play the unique 1st punishing reply (14. Nxc6) -> MUST solve immediately without forcing an exact non-unique follow-up (Bxd6 vs Qxd6)!
+      const replyBoard = findByTestID(renderer.root, "mock-chessboard");
+      await act(async () => {
+        replyBoard!.props.onMove({
+          move: { from: "d4", to: "c6" },
+          state: { fen: "r2q1rk1/pp3ppp/2Nbp1b1/8/4p3/P3P1B1/1PPQBPPP/R3K2R b KQ - 0 14" }
+        });
+        await jest.advanceTimersByTimeAsync(3000);
+      });
+
+      expect(findByTestID(renderer.root, "practice-prompt-solved-overlay")).not.toBeNull();
+      const solvedReplyBoard = findByTestID(renderer.root, "mock-chessboard");
+      expect(solvedReplyBoard?.props.fen).toBe(
+        "r2q1rk1/pp3ppp/2Nbp1b1/8/4p3/P3P1B1/1PPQBPPP/R3K2R b KQ - 0 14"
+      );
+      expect(solvedReplyBoard?.props.gestureEnabled).toBe(false);
+      act(() => renderer.unmount());
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

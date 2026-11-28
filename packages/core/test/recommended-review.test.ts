@@ -210,3 +210,25 @@ test("excludedPuzzleIds prevents previously removed/retired puzzles from being r
   );
   assert.deepEqual([...selected].sort(), ["g1-keep1", "g1-keep2"]);
 });
+
+test("enforces minimum caliber floor (60) for recommended puzzles while keeping unscored legacy candidates", () => {
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(makeCandidate({ caliberScore: 59 }), {
+      userRating: 1500
+    }),
+    false
+  );
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(makeCandidate({ caliberScore: 60 }), {
+      userRating: 1500
+    }),
+    true
+  );
+  const { caliberScore: _omittedCaliber, ...withoutCaliber } = makeCandidate();
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(withoutCaliber, {
+      userRating: 1500
+    }),
+    true
+  );
+});

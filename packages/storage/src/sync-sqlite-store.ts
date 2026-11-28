@@ -157,6 +157,14 @@ import { selectUserGamePuzzlesFromStore } from "./composite-puzzle-source.ts";
 import {
   extractedGamePuzzleToStoredUserPuzzle,
   filterOutUserGameProgressV2Data,
+  hasMatchingUserPuzzleGradedIdentity,
+  hasSameStoredUserPuzzleContent,
+  isExplicitlyUserArchivedPuzzle,
+  maxIsoTimestamp,
+  nextIsoMillisecond,
+  USER_PUZZLE_CONTENT_REVISION,
+  userPuzzleDecisionKey,
+  userPuzzleReviewContextFor,
   inferUserGameMetaFromStoredGame,
   matchesUserPuzzleFilter,
   sameImportedGameDraft,
@@ -171,6 +179,7 @@ import {
   type StoredImportedGame,
   type StoredUserPuzzle,
   type UpsertImportedGamesResult,
+  type UserPuzzleArchiveReason,
   type UserPuzzleFilter
 } from "./game-review-store.ts";
 
@@ -509,6 +518,8 @@ interface UserPuzzleRow {
   caliber_score: number | null;
   created_at: string;
   archived: number;
+  archive_reason?: UserPuzzleArchiveReason | null;
+  content_revision?: number;
 }
 
 export type SyncSqliteValue =
@@ -533,7 +544,7 @@ export interface SyncSQLiteStoreOptions {
   randomId: () => string;
 }
 
-export const CURRENT_SCHEMA_VERSION = 34;
+export const CURRENT_SCHEMA_VERSION = 35;
 const MAX_SQL_ID_FILTER_VALUES = 400;
 
 interface SQLiteMigration {
@@ -576,7 +587,8 @@ const SQLITE_MIGRATIONS: readonly SQLiteMigration[] = [
   { from: 30, to: 31, apply: migrateV30ToV31 },
   { from: 31, to: 32, apply: migrateV31ToV32 },
   { from: 32, to: 33, apply: migrateV32ToV33 },
-  { from: 33, to: 34, apply: migrateV33ToV34 }
+  { from: 33, to: 34, apply: migrateV33ToV34 },
+  { from: 34, to: 35, apply: migrateV34ToV35 }
 ];
 
 export class SyncSQLiteStore implements PracticeStore {
@@ -2791,36 +2803,104 @@ export class SyncSQLiteStore implements PracticeStore {
       const existingById = new Map(
         existingRows.map((row) => [row.id, userPuzzleFromRow(row)])
       );
+      const existingByDecisionKey = new Map<string, StoredUserPuzzle[]>();
+      for (const prior of existingById.values()) {
+        const decisionKey = userPuzzleDecisionKey(prior);
+        const bucket = existingByDecisionKey.get(decisionKey);
+        if (bucket) {
+          bucket.push(prior);
+        } else {
+          existingByDecisionKey.set(decisionKey, [prior]);
+        }
+      }
 
       const nextStored: StoredUserPuzzle[] = [];
       const nextIds = new Set<string>();
+      const claimedPriorIds = new Set<string>();
+      const winnerByDecisionKey = new Map<string, StoredUserPuzzle>();
       for (const extracted of puzzles) {
         const candidate = extractedGamePuzzleToStoredUserPuzzle(
           gameId,
           extracted,
           { ...effectiveMeta, nowIso }
         );
-        if (nextIds.has(candidate.id)) {
+        const decisionKey = userPuzzleDecisionKey(candidate);
+        const exactPrior = existingById.get(candidate.id);
+        const decisionPriors = existingByDecisionKey.get(decisionKey) ?? [];
+        const sameKindPrior =
+          exactPrior &&
+          !exactPrior.archived &&
+          !claimedPriorIds.has(exactPrior.id) &&
+          hasMatchingUserPuzzleGradedIdentity(exactPrior, candidate)
+            ? exactPrior
+            : (decisionPriors.find(
+                (item) =>
+                  !item.archived &&
+                  !claimedPriorIds.has(item.id) &&
+                  hasMatchingUserPuzzleGradedIdentity(item, candidate)
+              ) ??
+              (exactPrior &&
+              !claimedPriorIds.has(exactPrior.id) &&
+              hasMatchingUserPuzzleGradedIdentity(exactPrior, candidate)
+                ? exactPrior
+                : decisionPriors.find(
+                    (item) =>
+                      !claimedPriorIds.has(item.id) &&
+                      hasMatchingUserPuzzleGradedIdentity(item, candidate)
+                  )));
+        const resolvedId = sameKindPrior?.id ?? candidate.id;
+        if (nextIds.has(resolvedId)) {
           continue;
         }
-        nextIds.add(candidate.id);
-        const prior = existingById.get(candidate.id);
-        const stored = prior
+        nextIds.add(resolvedId);
+        if (sameKindPrior) {
+          claimedPriorIds.add(sameKindPrior.id);
+        }
+        const sameDecisionUnclaimed =
+          !sameKindPrior
+            ? (existingByDecisionKey
+                .get(decisionKey)
+                ?.filter((item) => !claimedPriorIds.has(item.id) && !item.archived) ?? [])
+            : [];
+        const sameKindPreservesUserArchive =
+          sameKindPrior !== undefined && isExplicitlyUserArchivedPuzzle(sameKindPrior);
+        const sameKindRestoringRetired =
+          sameKindPrior !== undefined && sameKindPrior.archived && !sameKindPreservesUserArchive;
+        const sameKindNextRevision = sameKindPrior
+          ? !sameKindRestoringRetired && hasSameStoredUserPuzzleContent(sameKindPrior, candidate)
+            ? Math.max(USER_PUZZLE_CONTENT_REVISION, sameKindPrior.contentRevision ?? 1)
+            : Math.max(USER_PUZZLE_CONTENT_REVISION, (sameKindPrior.contentRevision ?? 1) + 1)
+          : USER_PUZZLE_CONTENT_REVISION;
+        const stored = sameKindPrior
           ? extractedGamePuzzleToStoredUserPuzzle(
               gameId,
               extracted,
               { ...effectiveMeta, nowIso },
-              { createdAt: prior.createdAt, archived: prior.archived }
+              {
+                id: sameKindPrior.id,
+                createdAt: sameKindPrior.createdAt,
+                archived: sameKindPreservesUserArchive,
+                ...(sameKindPreservesUserArchive ? { archiveReason: "user" as const } : {}),
+                contentRevision: sameKindNextRevision
+              }
             )
-          : candidate;
+          : sameDecisionUnclaimed.length > 0
+            ? extractedGamePuzzleToStoredUserPuzzle(
+                gameId,
+                extracted,
+                { ...effectiveMeta, nowIso },
+                {
+                  createdAt: sameDecisionUnclaimed
+                    .map((item) => item.createdAt)
+                    .sort()[0]!,
+                  archived: false,
+                  contentRevision: USER_PUZZLE_CONTENT_REVISION
+                }
+              )
+            : candidate;
         nextStored.push(stored);
-      }
-
-      const deleteStale = this.db.prepare("DELETE FROM user_puzzles WHERE id = ?");
-      for (const priorId of existingById.keys()) {
-        if (!nextIds.has(priorId)) {
-          deleteStale.run(priorId);
-          this.deleteUnreferencedUserPuzzleCacheRow(priorId);
+        if (!winnerByDecisionKey.has(decisionKey)) {
+          winnerByDecisionKey.set(decisionKey, stored);
         }
       }
 
@@ -2830,8 +2910,8 @@ export class SyncSQLiteStore implements PracticeStore {
           initial_fen, solution_moves_json, stockfish_eval, stockfish_best_move,
           stockfish_eval_after_first_move, punishment_line_json, themes_json,
           rating, rating_source, opponent_name, played_at, time_class, clock_remaining_sec,
-          time_spent_sec, caliber_score, created_at, archived
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          time_spent_sec, caliber_score, created_at, archived, archive_reason, content_revision
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           game_id = excluded.game_id,
           game_ply = excluded.game_ply,
@@ -2853,7 +2933,9 @@ export class SyncSQLiteStore implements PracticeStore {
           clock_remaining_sec = excluded.clock_remaining_sec,
           time_spent_sec = excluded.time_spent_sec,
           caliber_score = excluded.caliber_score,
-          archived = excluded.archived`
+          archived = excluded.archived,
+          archive_reason = excluded.archive_reason,
+          content_revision = excluded.content_revision`
       );
       for (const stored of nextStored) {
         upsertUserPuzzle.run(
@@ -2879,14 +2961,54 @@ export class SyncSQLiteStore implements PracticeStore {
           stored.timeSpentSec ?? null,
           stored.caliberScore ?? null,
           stored.createdAt,
-          boolToInt(stored.archived)
+          boolToInt(stored.archived),
+          stored.archived ? (stored.archiveReason ?? "user") : null,
+          stored.contentRevision ?? USER_PUZZLE_CONTENT_REVISION
         );
       }
 
       if (nextStored.length > 0) {
         this.seedPuzzles(nextStored.map(storedUserPuzzleToPuzzle));
+        for (const stored of nextStored) {
+          this.clearGamesV1Tombstone({ kind: "user_puzzle", entityKey: stored.id });
+        }
       }
 
+      const retireStale = this.db.prepare(
+        "UPDATE user_puzzles SET archived = 1, archive_reason = 'retired', content_revision = ? WHERE id = ?"
+      );
+      const staleByDecisionKey = new Map<string, StoredUserPuzzle[]>();
+      for (const [priorId, prior] of existingById) {
+        if (nextIds.has(priorId)) {
+          continue;
+        }
+        const decisionKey = userPuzzleDecisionKey(prior);
+        const bucket = staleByDecisionKey.get(decisionKey);
+        if (bucket) {
+          bucket.push(prior);
+        } else {
+          staleByDecisionKey.set(decisionKey, [prior]);
+        }
+      }
+
+      for (const [decisionKey, stalePriors] of staleByDecisionKey) {
+        const winner = winnerByDecisionKey.get(decisionKey);
+        this.migrateUserPuzzleReviews(stalePriors, winner, nowIso);
+        for (const prior of stalePriors) {
+          // Always retire stale puzzles on reanalysis rather than tombstoning them so attempts
+          // recorded offline on another device remain Replay-readable on every device & fresh restore,
+          // while distinguishing automatic retirement ('retired') from explicit user archive ('user').
+          if (!prior.archived) {
+            const retiredRev = Math.max(
+              USER_PUZZLE_CONTENT_REVISION,
+              (prior.contentRevision ?? 1) + 1
+            );
+            retireStale.run(retiredRev, prior.id);
+          }
+        }
+      }
+
+      const activePuzzleCount = nextStored.filter((item) => !item.archived).length;
       this.db
         .prepare(
           `UPDATE imported_games
@@ -2894,10 +3016,77 @@ export class SyncSQLiteStore implements PracticeStore {
                updated_at = ?
            WHERE id = ?`
         )
-        .run(nextStored.length, nowIso, gameId);
+        .run(activePuzzleCount, nowIso, gameId);
 
       return nextStored;
     });
+  }
+
+  private migrateUserPuzzleReviews(
+    stalePriors: readonly StoredUserPuzzle[],
+    winner: StoredUserPuzzle | undefined,
+    nowIso: string
+  ): void {
+    const selectReviewsForPuzzle = this.db.prepare(
+      "SELECT * FROM review_queue WHERE puzzle_id = ?"
+    );
+    const selectRemovalsForPuzzle = this.db.prepare(
+      "SELECT * FROM review_schedule_removals WHERE puzzle_id = ?"
+    );
+    let migratedActiveReview = false;
+    let latestMigratedReviewAt: string | undefined;
+    let sawExplicitRemoval = false;
+    for (const prior of stalePriors) {
+      const priorReviews = (selectReviewsForPuzzle.all(prior.id) as ReviewRow[]).map(reviewFromRow);
+      for (const priorReview of priorReviews) {
+        const priorChangedAt = priorReview.lastReviewedAt ?? priorReview.enrolledAt ?? nowIso;
+        if (latestMigratedReviewAt === undefined || priorChangedAt > latestMigratedReviewAt) {
+          latestMigratedReviewAt = priorChangedAt;
+        }
+        const removalNow = maxIsoTimestamp(nowIso, priorChangedAt);
+        this.removeReview(
+          {
+            puzzleId: priorReview.puzzleId,
+            mode: priorReview.mode,
+            ratingKey: priorReview.ratingKey
+          },
+          removalNow
+        );
+        migratedActiveReview = true;
+      }
+      if (priorReviews.length === 0) {
+        const priorRemovals = selectRemovalsForPuzzle.all(prior.id) as ReviewRemovalRow[];
+        if (priorRemovals.length > 0) {
+          sawExplicitRemoval = true;
+        }
+      }
+    }
+    if (winner) {
+      const winnerReviewCtx = userPuzzleReviewContextFor(winner);
+      const hasAnyWinnerReview =
+        (selectReviewsForPuzzle.all(winner.id) as ReviewRow[]).length > 0;
+      const winnerRemoval = this.getReviewRemoval(winnerReviewCtx);
+      if (migratedActiveReview && !hasAnyWinnerReview) {
+        const winnerExplicitlyRemovedAtOrAfterPrior =
+          winnerRemoval !== undefined &&
+          (latestMigratedReviewAt === undefined ||
+            winnerRemoval.removedAt >= latestMigratedReviewAt);
+        if (!winnerExplicitlyRemovedAtOrAfterPrior) {
+          const enrollAt =
+            winnerRemoval && nowIso <= winnerRemoval.removedAt
+              ? nextIsoMillisecond(winnerRemoval.removedAt)
+              : nowIso;
+          this.enrollReview(winnerReviewCtx, enrollAt);
+        }
+      } else if (
+        !migratedActiveReview &&
+        sawExplicitRemoval &&
+        !hasAnyWinnerReview &&
+        !winnerRemoval
+      ) {
+        this.removeReview(winnerReviewCtx, nowIso);
+      }
+    }
   }
 
   listUserPuzzles(filter?: UserPuzzleFilter): StoredUserPuzzle[] {
@@ -2984,9 +3173,16 @@ export class SyncSQLiteStore implements PracticeStore {
   }
 
   archiveUserPuzzle(puzzleId: string, archived = true): void {
+    const existing = this.getUserPuzzle(puzzleId);
+    if (!existing) {
+      return;
+    }
+    const nextRev = Math.max(USER_PUZZLE_CONTENT_REVISION, (existing.contentRevision ?? 1) + 1);
     this.db
-      .prepare("UPDATE user_puzzles SET archived = ? WHERE id = ?")
-      .run(boolToInt(archived), puzzleId);
+      .prepare(
+        "UPDATE user_puzzles SET archived = ?, archive_reason = ?, content_revision = ? WHERE id = ?"
+      )
+      .run(boolToInt(archived), archived ? "user" : null, nextRev, puzzleId);
   }
 
   getMaiaRating(timeClass: MaiaTimeClass): MaiaRatingRecord | undefined {
@@ -3466,6 +3662,8 @@ export class SyncSQLiteStore implements PracticeStore {
             this.deleteImportedGameRows(gameId);
           },
           getUserPuzzle: (puzzleId) => this.getUserPuzzle(puzzleId),
+          listUserPuzzlesForGame: (gameId) =>
+            this.listUserPuzzles({ gameId, includeArchived: true }),
           upsertSyncedUserPuzzle: (stored) => {
             this.db
               .prepare(
@@ -3474,8 +3672,8 @@ export class SyncSQLiteStore implements PracticeStore {
                   initial_fen, solution_moves_json, stockfish_eval, stockfish_best_move,
                   stockfish_eval_after_first_move, punishment_line_json, themes_json,
                   rating, rating_source, opponent_name, played_at, time_class, clock_remaining_sec,
-                  time_spent_sec, caliber_score, created_at, archived
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  time_spent_sec, caliber_score, created_at, archived, archive_reason, content_revision
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                   game_id = excluded.game_id,
                   game_ply = excluded.game_ply,
@@ -3498,7 +3696,9 @@ export class SyncSQLiteStore implements PracticeStore {
                   time_spent_sec = excluded.time_spent_sec,
                   caliber_score = excluded.caliber_score,
                   created_at = excluded.created_at,
-                  archived = excluded.archived`
+                  archived = excluded.archived,
+                  archive_reason = excluded.archive_reason,
+                  content_revision = excluded.content_revision`
               )
               .run(
                 stored.id,
@@ -3523,13 +3723,27 @@ export class SyncSQLiteStore implements PracticeStore {
                 stored.timeSpentSec ?? null,
                 stored.caliberScore ?? null,
                 stored.createdAt,
-                boolToInt(stored.archived)
+                boolToInt(stored.archived),
+                stored.archived ? (stored.archiveReason ?? "user") : null,
+                stored.contentRevision ?? 1
               );
             this.seedPuzzles([storedUserPuzzleToPuzzle(stored)]);
           },
           deleteSyncedUserPuzzle: (puzzleId) => {
+            this.db.prepare("DELETE FROM review_queue WHERE puzzle_id = ?").run(puzzleId);
             this.db.prepare("DELETE FROM user_puzzles WHERE id = ?").run(puzzleId);
             this.deleteUnreferencedUserPuzzleCacheRow(puzzleId);
+          },
+          migrateSyncedDuplicateReview: (loser, winner, nowIso) => {
+            this.migrateUserPuzzleReviews([loser], winner, nowIso);
+          },
+          reconcileImportedGamePuzzleCount: (gameId) => {
+            const countRow = this.db
+              .prepare("SELECT COUNT(*) AS count FROM user_puzzles WHERE game_id = ? AND archived = 0")
+              .get(gameId) as { count: number };
+            this.db
+              .prepare("UPDATE imported_games SET puzzle_count = ? WHERE id = ?")
+              .run(countRow.count, gameId);
           },
           importSyncedUserGameProgress: ({ attempts, reviewQueue, reviewRemovals, ratings }) => {
             const res = this.importLocalData({
@@ -3554,7 +3768,8 @@ export class SyncSQLiteStore implements PracticeStore {
           clearTombstone: (identity) => this.clearGamesV1Tombstone(identity),
           listTombstones: () => this.listGamesV1Tombstones()
         },
-        batch
+        batch,
+        statePatch.lastPullAt ?? new Date().toISOString()
       );
       if (syncedHashUpdates.size > 0) {
         this.writeGamesV1SyncedHashes(syncedHashUpdates);
@@ -4788,6 +5003,7 @@ function repairKnownSchemaDrift(db: SyncSqliteDatabase): void {
   migrateV31ToV32(db);
   migrateV32ToV33(db);
   migrateV33ToV34(db);
+  migrateV34ToV35(db);
 }
 
 function hasCurrentSettingsColumns(db: SyncSqliteDatabase): boolean {
@@ -4841,6 +5057,8 @@ function hasGameReviewSchema(db: SyncSqliteDatabase): boolean {
     hasTable(db, "game_ply_evals") &&
     hasTable(db, "user_puzzles") &&
     hasColumn(db, "user_puzzles", "rating_source") &&
+    hasColumn(db, "user_puzzles", "archive_reason") &&
+    hasColumn(db, "user_puzzles", "content_revision") &&
     hasIndex(db, "imported_games_platform_played_at_idx") &&
     hasIndex(db, "imported_games_analysis_status_played_at_idx") &&
     hasIndex(db, "user_puzzles_archived_order_idx");
@@ -6200,6 +6418,21 @@ function migrateV33ToV34(db: SyncSqliteDatabase): void {
   `);
 }
 
+function migrateV34ToV35(db: SyncSqliteDatabase): void {
+  ensureColumn(
+    db,
+    "user_puzzles",
+    "archive_reason",
+    "ALTER TABLE user_puzzles ADD COLUMN archive_reason TEXT CHECK (archive_reason IN ('user', 'retired'))"
+  );
+  ensureColumn(
+    db,
+    "user_puzzles",
+    "content_revision",
+    "ALTER TABLE user_puzzles ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 1"
+  );
+}
+
 function migrateV21ToV22(db: SyncSqliteDatabase): void {
   ensureColumn(
     db,
@@ -6884,7 +7117,11 @@ function userPuzzleFromRow(row: UserPuzzleRow): StoredUserPuzzle {
     ...(row.time_spent_sec === null ? {} : { timeSpentSec: row.time_spent_sec }),
     ...(row.caliber_score === null ? {} : { caliberScore: row.caliber_score }),
     createdAt: row.created_at,
-    archived: intToBool(row.archived)
+    archived: intToBool(row.archived),
+    ...(row.archive_reason === "user" || row.archive_reason === "retired"
+      ? { archiveReason: row.archive_reason }
+      : {}),
+    contentRevision: row.content_revision ?? 1
   };
 }
 

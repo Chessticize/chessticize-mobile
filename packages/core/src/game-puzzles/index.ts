@@ -54,10 +54,13 @@ export type { RelativeScore } from "./score.ts";
 
 export {
   ARROW_DUEL_MATE_SCORE,
+  ARROW_DUEL_MAX_RAW_PV_PLIES,
+  ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES,
   ARROW_DUEL_MIN_BEST_CP,
   ARROW_DUEL_MIN_CP_SWING,
   ARROW_DUEL_MIN_WIN_CHANCE_SWING,
   DEFAULT_ARROW_DUEL_LIMIT,
+  trimPunishmentLineToTacticalPayoff,
   verifyArrowDuelPair
 } from "./arrow-duel.ts";
 export type { VerifyArrowDuelPairParams } from "./arrow-duel.ts";

@@ -293,7 +293,7 @@ export function buildKeyMoments(
 
   for (const puzzle of userPuzzles) {
     coveredPlies.add(puzzle.gamePly);
-    if (puzzle.momentKind.startsWith("opponent_")) {
+    if (puzzle.puzzleKind === "line" && puzzle.momentKind.startsWith("opponent_")) {
       coveredPlies.add(puzzle.gamePly + 1);
     }
     const plyEval = evalByPly.get(puzzle.gamePly);
