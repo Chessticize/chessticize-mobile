@@ -16,7 +16,6 @@ const GITHUB_URL = "https://github.com/Chessticize/chessticize-mobile";
 const PRIVACY_URL = `${GITHUB_URL}/blob/main/docs/PRIVACY_POLICY.md`;
 const LICENSE_URL = `${GITHUB_URL}/blob/main/LICENSE`;
 const DISCUSSIONS_URL = `${GITHUB_URL}/discussions`;
-const WEB_DISCUSSIONS_URL = "https://github.com/Chessticize/chessticize-web/discussions";
 
 function esc(value) {
   return String(value)
@@ -125,23 +124,6 @@ ${hreflangs}
         >${headerLocaleMenu}<a class="nav-source" href="${GITHUB_URL}">${esc(n.source)}</a>
       </nav>
     </header>
-    <aside class="online-notice section-shell" aria-label="${esc(p.onlineNoticeAria)}">
-      <p>
-        ${esc(p.onlineNoticeText)}
-        <a href="${WEB_APP_URL}">app.<wbr />chessticize.com</a>.
-      </p>
-      <a class="button button-primary" href="${WEB_APP_URL}">${esc(p.onlineNoticeButton)}</a>
-      <details class="notice">
-        <summary>${esc(p.onlineNoticeSummary)}</summary>
-        <div class="notice-body">
-          <p>${esc(p.onlineNoticeP1)} <strong>${esc(p.onlineNoticeP1Strong)}</strong></p>
-          <p>
-            ${esc(p.onlineNoticeP2Before)}<a href="${WEB_APP_URL}">app.chessticize.com</a>${esc(p.onlineNoticeP2Mid)}<a href="${WEB_DISCUSSIONS_URL}">${esc(p.onlineNoticeP2Link)}</a>${esc(p.onlineNoticeP2After)}
-          </p>
-          <p>${esc(p.onlineNoticeP3)}</p>
-        </div>
-      </details>
-    </aside>
     <main id="main">
       <section id="puzzle-story" class="hero section-shell" aria-labelledby="hero-title">
         <div class="hero-copy">
