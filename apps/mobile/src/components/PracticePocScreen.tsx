@@ -5493,90 +5493,64 @@ export function PracticePocScreen({
                   activeRunManagementPresentation?.screen === "home"
                   || (!activeRunManagementPresentation && mode !== "custom")
                 ) ? (
-                  <>
-                    <PracticeHome
-                      adaptiveLayout={adaptiveLayout}
-                      mode={mode}
-                      modes={practiceModeSummaries}
-                      currentRating={activeRunManagementPresentation
-                        ? selectedManagedRun?.elo ?? RATING_FLOOR
-                        : currentRating}
-                      maiaPlay={(() => {
-                        const maiaPrefs = service.getMaiaSetupPreferences();
-                        const maiaTimeClass = classifyMaiaTimeControl(maiaPrefs.timeControl);
-                        return {
-                          activeGame: service.getActiveMaiaGame() ?? null,
-                          preferences: maiaPrefs,
-                          rating: service.getMaiaRating(maiaTimeClass)
-                        };
-                      })()}
-                      progress={practiceProgress}
-                      personalBestChallenge={personalBestPresentation}
-                      runManagement={activeRunManagementPresentation}
-                      sprintRulesGuide={sprintRulesGuidePresentation}
-                      sprintRulesGuideVisible={sprintRulesGuideVisible}
-                      tacticalProfile={resolvedTacticalProfilePresentation}
-                      onOpenMaiaPlay={() => setMaiaPlayOpen(true)}
-                      resumableSprint={resumableSprint}
-                      onDismissSprintRulesGuide={() => {
-                        setSprintRulesGuideVisible(false);
-                        if (sprintGuidanceEnabled) {
-                          saveSprintGuideSeen("rules");
-                        }
-                      }}
-                      onOpenSprintRulesGuide={() => setSprintRulesGuideVisible(true)}
-                      onOpenPersonalBestHub={(run) => {
-                        if (run) {
-                          selectPersonalBestPausedRun(run);
-                        }
-                        const showFirstEntryGuide = personalBestChallengeDesignPreview
-                          ? personalBestChallengeDesignPreview.homeGuideOnFirstEntry === true
-                            && !personalBestFirstEntryGuideAcknowledged
-                          : !service.getSurvivalPreferences().guideSeen;
-                        if (showFirstEntryGuide) {
-                          setPersonalBestGuideOpponentReplyEnabled(
-                            run?.opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
-                          );
-                          setPersonalBestHubVisible(false);
-                          setPersonalBestGuideIntent("first-entry");
-                          return;
-                        }
-                        setPersonalBestHubVisible(true);
-                      }}
-                      onSelectMode={setMode}
-                      onStartMode={(nextMode) => startSprint(nextMode)}
-                      onResumeSprint={resumeSprint}
-                      nativeRunReorderScrollController={nativeRunReorderScrollController}
-                      runReorderDesignPreview={runReorderDesignPreview}
-                      onRunReorderFeedbackPreview={playRunReorderPickupFeedback}
-                    />
-                    {userPuzzleCount > 0 ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        style={{
-                          alignItems: "center",
-                          backgroundColor: appTheme.colors.surface,
-                          borderColor: appTheme.colors.border.default,
-                          borderRadius: appTheme.shape.control,
-                          borderWidth: 1,
-                          flexDirection: "row",
-                          justifyContent: "space-between",
-                          marginTop: 10,
-                          paddingHorizontal: 14,
-                          paddingVertical: 10
-                        }}
-                        testID="practice-home-my-game-puzzles"
-                        onPress={() => startMyGamePuzzlesSessionForOptions()}
-                      >
-                        <Text style={{ color: appTheme.colors.text.primary, fontSize: 14, fontWeight: "700" }}>
-                          {t("games.action.practicePuzzles", { count: userPuzzleCount })}
-                        </Text>
-                        <Text style={{ color: appTheme.colors.accent.s500, fontSize: 13, fontWeight: "600" }}>
-                          {t("tabs.games")}
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </>
+                  <PracticeHome
+                    adaptiveLayout={adaptiveLayout}
+                    mode={mode}
+                    modes={practiceModeSummaries}
+                    currentRating={activeRunManagementPresentation
+                      ? selectedManagedRun?.elo ?? RATING_FLOOR
+                      : currentRating}
+                    maiaPlay={(() => {
+                      const maiaPrefs = service.getMaiaSetupPreferences();
+                      const maiaTimeClass = classifyMaiaTimeControl(maiaPrefs.timeControl);
+                      return {
+                        activeGame: service.getActiveMaiaGame() ?? null,
+                        preferences: maiaPrefs,
+                        rating: service.getMaiaRating(maiaTimeClass)
+                      };
+                    })()}
+                    myGamePuzzlesCount={userPuzzleCount}
+                    progress={practiceProgress}
+                    personalBestChallenge={personalBestPresentation}
+                    runManagement={activeRunManagementPresentation}
+                    sprintRulesGuide={sprintRulesGuidePresentation}
+                    sprintRulesGuideVisible={sprintRulesGuideVisible}
+                    tacticalProfile={resolvedTacticalProfilePresentation}
+                    onOpenMaiaPlay={() => setMaiaPlayOpen(true)}
+                    onOpenMyGamePuzzles={() => startMyGamePuzzlesSessionForOptions()}
+                    resumableSprint={resumableSprint}
+                    onDismissSprintRulesGuide={() => {
+                      setSprintRulesGuideVisible(false);
+                      if (sprintGuidanceEnabled) {
+                        saveSprintGuideSeen("rules");
+                      }
+                    }}
+                    onOpenSprintRulesGuide={() => setSprintRulesGuideVisible(true)}
+                    onOpenPersonalBestHub={(run) => {
+                      if (run) {
+                        selectPersonalBestPausedRun(run);
+                      }
+                      const showFirstEntryGuide = personalBestChallengeDesignPreview
+                        ? personalBestChallengeDesignPreview.homeGuideOnFirstEntry === true
+                          && !personalBestFirstEntryGuideAcknowledged
+                        : !service.getSurvivalPreferences().guideSeen;
+                      if (showFirstEntryGuide) {
+                        setPersonalBestGuideOpponentReplyEnabled(
+                          run?.opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
+                        );
+                        setPersonalBestHubVisible(false);
+                        setPersonalBestGuideIntent("first-entry");
+                        return;
+                      }
+                      setPersonalBestHubVisible(true);
+                    }}
+                    onSelectMode={setMode}
+                    onStartMode={(nextMode) => startSprint(nextMode)}
+                    onResumeSprint={resumeSprint}
+                    nativeRunReorderScrollController={nativeRunReorderScrollController}
+                    runReorderDesignPreview={runReorderDesignPreview}
+                    onRunReorderFeedbackPreview={playRunReorderPickupFeedback}
+                  />
                 ) : null}
 
                 {practiceRunEditorVisible && activeRunManagementPresentation ? (

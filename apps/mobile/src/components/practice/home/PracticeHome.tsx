@@ -88,6 +88,7 @@ export function PracticeHome({
   modes,
   currentRating,
   maiaPlay,
+  myGamePuzzlesCount,
   personalBestChallenge,
   progress,
   runManagement,
@@ -97,6 +98,7 @@ export function PracticeHome({
   resumableSprint,
   onDismissSprintRulesGuide,
   onOpenMaiaPlay,
+  onOpenMyGamePuzzles,
   onOpenPersonalBestHub,
   onOpenSprintRulesGuide,
   onSelectMode,
@@ -115,6 +117,7 @@ export function PracticeHome({
     preferences: MaiaSetupPreferences;
     rating: MaiaRatingRecord;
   };
+  myGamePuzzlesCount?: number;
   personalBestChallenge?: PersonalBestChallengeDesignPreview;
   progress: PracticeProgressSummary;
   runManagement?: PracticeRunManagementPresentation;
@@ -124,6 +127,7 @@ export function PracticeHome({
   resumableSprint: SprintState | null;
   onDismissSprintRulesGuide: () => void;
   onOpenMaiaPlay?: () => void;
+  onOpenMyGamePuzzles?: () => void;
   onOpenPersonalBestHub: (run?: PersonalBestPausedRunPresentation) => void;
   onOpenSprintRulesGuide: () => void;
   onSelectMode: (next: SprintMode) => void;
@@ -193,6 +197,16 @@ export function PracticeHome({
               </View>
             </>
           )}
+          {myGamePuzzlesCount && myGamePuzzlesCount > 0 && onOpenMyGamePuzzles ? (
+            <Section rows style={styles.myGamePuzzlesSection}>
+              <ListRow
+                icon="tabGames"
+                testID="practice-home-my-game-puzzles"
+                title={t("games.action.practicePuzzles", { count: myGamePuzzlesCount })}
+                onPress={onOpenMyGamePuzzles}
+              />
+            </Section>
+          ) : null}
         </View>
 
         <View style={[
@@ -2266,6 +2280,9 @@ const useStyles = makeStyles((theme) => ({
   practiceHomePrimaryColumn: {
     gap: theme.spacing.group,
     minWidth: 0
+  },
+  myGamePuzzlesSection: {
+    marginTop: theme.spacing.section - theme.spacing.group
   },
   practiceHomePrimaryColumnWide: {
     flexBasis: 0,
