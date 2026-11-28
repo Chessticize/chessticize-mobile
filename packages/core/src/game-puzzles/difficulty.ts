@@ -1050,11 +1050,13 @@ function ratingSourceForModel(
  * Estimates offline difficulty rating for an extracted personal-game puzzle (`line` or `arrow_duel`).
  *
  * Uses `maia2_sf_v2` (400–3200) when `humanPolicy` is provided; gracefully falls back to `sf_heuristic_v2`.
- * For Arrow Duels:
- * - When the played blunder actually loses (`blunderEvalMover <= -50`) and a refutation exists,
- *   rates the opponent's refutation tactic (`[blunderMove, ...punishmentLine]`) directly.
- * - When the played blunder merely missed a win (`blunderEvalMover > -50`) or has no refutation
- *   (e.g. stalemate blunder), rates the missed winning `bestMove` tactic directly from `decisionFen`.
+ * For Arrow Duels, a solver succeeds by EITHER spotting why `blunderMove` gets refuted (`R_refute`)
+ * OR spotting why `bestMove` wins (`R_verify`):
+ * - Pure defensive blunders (`blunderEvalMover <= -150 && bestEvalMover < 150`): rate `R_refute` only.
+ * - Pure missed wins (`blunderEvalMover >= 50` or no refutation): rate `R_verify` only.
+ * - Overlapping thrown-win / dual-reason duels (`-150 < blunderEvalMover < 50`, or losing blunder when
+ *   `bestEvalMover >= 150`): rate both applicable routes and take `min(R_refute, R_verify)` so an
+ *   obvious tactical refutation is never masked by a subtle quiet best move (or vice versa).
  */
 export async function estimateGamePuzzleDifficulty(
   puzzle: Pick<ExtractedGamePuzzle, "puzzleKind" | "initialFen" | "solutionMoves" | "arrowDuel">,
@@ -1064,74 +1066,92 @@ export async function estimateGamePuzzleDifficulty(
   const sfModel = options.sfHeuristicModel ?? defaultSfHeuristicModel;
   const maiaModel = options.maia2SfModel ?? defaultMaia2SfModel;
 
-  const decisionFen = puzzle.arrowDuel?.decisionFen ?? puzzle.initialFen;
-  let lineMoves: readonly string[] = puzzle.solutionMoves;
+  const rateTacticLine = async (
+    fen: string,
+    moves: readonly string[]
+  ): Promise<{ rating: number; ratingSource: UserGamePuzzleRatingSource }> => {
+    const structFeats = extractDifficultyStructuralFeatures(fen, moves);
+    const sfProbe = await runStockfishV2Probes(fen, moves, engine, {
+      ...(options.signal === undefined ? {} : { signal: options.signal })
+    });
+
+    if (options.humanPolicy && maiaModel) {
+      try {
+        const maiaFeats = await scoreSolverSequenceWithMaia2(
+          sfProbe.solverFens,
+          sfProbe.solverMoves,
+          options.humanPolicy
+        );
+        return {
+          rating: evaluateTreeEnsemble(maiaModel, {
+            ...structFeats,
+            ...sfProbe.features,
+            ...maiaFeats
+          }),
+          ratingSource: ratingSourceForModel(maiaModel, "maia2_sf")
+        };
+      } catch {
+        return {
+          rating: sfModel
+            ? evaluateTreeEnsemble(sfModel, { ...structFeats, ...sfProbe.features })
+            : fallbackLinearHeuristic(structFeats, sfProbe.features),
+          ratingSource: ratingSourceForModel(sfModel, "sf_heuristic")
+        };
+      }
+    }
+    if (sfModel) {
+      return {
+        rating: evaluateTreeEnsemble(sfModel, {
+          ...structFeats,
+          ...sfProbe.features
+        }),
+        ratingSource: ratingSourceForModel(sfModel, "sf_heuristic")
+      };
+    }
+    return {
+      rating: fallbackLinearHeuristic(structFeats, sfProbe.features),
+      ratingSource: "sf_heuristic_v2"
+    };
+  };
 
   if (puzzle.puzzleKind === "arrow_duel" && puzzle.arrowDuel) {
+    const decisionFen = puzzle.arrowDuel.decisionFen || puzzle.initialFen;
     const mover = decisionFen.split(/\s+/)[1] === "b" ? "b" : "w";
+    const bestEvalMover =
+      mover === "w" ? puzzle.arrowDuel.bestEvalWhite : -puzzle.arrowDuel.bestEvalWhite;
     const blunderEvalMover =
       mover === "w" ? puzzle.arrowDuel.blunderEvalWhite : -puzzle.arrowDuel.blunderEvalWhite;
     const hasRefutation = puzzle.arrowDuel.punishmentLine.length > 0;
-    if (blunderEvalMover <= -50 && hasRefutation) {
-      lineMoves = [puzzle.arrowDuel.blunderMove, ...puzzle.arrowDuel.punishmentLine];
-    } else {
-      // Missed-win duel (blunder didn't lose) or empty refutation (e.g. stalemate):
-      // rate the winning best move directly from `decisionFen` (auto-extended along SF PV).
-      lineMoves = ["", puzzle.arrowDuel.bestMove];
-    }
-  }
 
-  const structFeats = extractDifficultyStructuralFeatures(decisionFen, lineMoves);
-  const sfProbe = await runStockfishV2Probes(decisionFen, lineMoves, engine, {
-    ...(options.signal === undefined ? {} : { signal: options.signal })
-  });
+    const shouldRateRefute = hasRefutation && blunderEvalMover < 50;
+    const shouldRateVerify = !hasRefutation || blunderEvalMover > -150 || bestEvalMover >= 150;
 
-  let standardRating: number;
-  let ratingSource: UserGamePuzzleRatingSource;
-
-  if (options.humanPolicy && maiaModel) {
-    try {
-      const maiaFeats = await scoreSolverSequenceWithMaia2(
-        sfProbe.solverFens,
-        sfProbe.solverMoves,
-        options.humanPolicy
+    const results: Array<{ rating: number; ratingSource: UserGamePuzzleRatingSource }> = [];
+    if (shouldRateRefute) {
+      results.push(
+        await rateTacticLine(decisionFen, [
+          puzzle.arrowDuel.blunderMove,
+          ...puzzle.arrowDuel.punishmentLine
+        ])
       );
-      standardRating = evaluateTreeEnsemble(maiaModel, {
-        ...structFeats,
-        ...sfProbe.features,
-        ...maiaFeats
-      });
-      ratingSource = ratingSourceForModel(maiaModel, "maia2_sf");
-    } catch {
-      standardRating = sfModel
-        ? evaluateTreeEnsemble(sfModel, { ...structFeats, ...sfProbe.features })
-        : fallbackLinearHeuristic(structFeats, sfProbe.features);
-      ratingSource = ratingSourceForModel(sfModel, "sf_heuristic");
     }
-  } else if (sfModel) {
-    standardRating = evaluateTreeEnsemble(sfModel, {
-      ...structFeats,
-      ...sfProbe.features
-    });
-    ratingSource = ratingSourceForModel(sfModel, "sf_heuristic");
-  } else {
-    standardRating = fallbackLinearHeuristic(structFeats, sfProbe.features);
-    ratingSource = "sf_heuristic_v2";
-  }
-
-  if (puzzle.puzzleKind === "arrow_duel" && puzzle.arrowDuel) {
+    if (shouldRateVerify) {
+      results.push(await rateTacticLine(decisionFen, ["", puzzle.arrowDuel.bestMove]));
+    }
+    const chosen = results.reduce((best, cur) => (cur.rating < best.rating ? cur : best));
     return {
-      rating: standardRating,
-      standardRating,
-      arrowDuelRating: standardRating,
-      ratingSource
+      rating: chosen.rating,
+      standardRating: chosen.rating,
+      arrowDuelRating: chosen.rating,
+      ratingSource: chosen.ratingSource
     };
   }
 
+  const lineRes = await rateTacticLine(puzzle.initialFen, puzzle.solutionMoves);
   return {
-    rating: standardRating,
-    standardRating,
-    ratingSource
+    rating: lineRes.rating,
+    standardRating: lineRes.rating,
+    ratingSource: lineRes.ratingSource
   };
 }
 

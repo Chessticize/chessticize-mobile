@@ -179,7 +179,7 @@ test("estimateGamePuzzleDifficulty rates missed-win Arrow Duels on bestMove from
     }
   };
 
-  // Missed-win duel: bestMove is +450, blunderMove is still +10 (did NOT lose!)
+  // Missed-win duel: bestMove is +450, blunderMove is still +60 (pure missed win -> only probes decisionFen)
   const missedWin = {
     puzzleKind: "arrow_duel" as const,
     initialFen: decisionFen,
@@ -188,7 +188,7 @@ test("estimateGamePuzzleDifficulty rates missed-win Arrow Duels on bestMove from
       bestMove: "f3g5",
       blunderMove: "d2d3",
       bestEvalWhite: 450,
-      blunderEvalWhite: 10,
+      blunderEvalWhite: 60,
       punishmentLine: ["f8c5"],
       decisionFen
     }
@@ -198,7 +198,63 @@ test("estimateGamePuzzleDifficulty rates missed-win Arrow Duels on bestMove from
   assert.equal(
     probedFens[0],
     decisionFen,
-    "Missed-win Arrow Duel must probe decisionFen (rating bestMove) rather than post-blunder FEN"
+    "Pure missed-win Arrow Duel must probe decisionFen (rating bestMove) rather than post-blunder FEN"
+  );
+  assert.ok(
+    probedFens.every((fen) => fen === decisionFen || fen !== "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R b KQkq - 0 4"),
+    "Pure missed-win Arrow Duel (blunder >= +50) should not waste probes on refutation"
+  );
+});
+
+test("estimateGamePuzzleDifficulty takes min(R_refute, R_verify) on overlapping thrown-win Arrow Duels", async () => {
+  // Real mattikus m36 pattern: Black has -564 (Rf8) vs +33 (Rxb1 allowing obvious Rxd8+ Bf8 Rxf8+).
+  // Refutation Rxd8+ is easy (~1000) while quiet prophylaxis Rf8 looks subtle (~2400); min() keeps it easy!
+  const decisionFen = "3r3k/p5bp/6p1/5n2/4R1K1/5P2/3R3P/1Nr5 b - - 0 36";
+  const probedFens = new Set<string>();
+  const stubEngine: PuzzleExtractionEngine = {
+    async analyze(req) {
+      probedFens.add(req.fen);
+      if (req.fen === decisionFen) {
+        // Subtle bestMove Rf8 only discovered at 128k nodes
+        const found = (req.nodes ?? 0) >= 128000;
+        const m = found ? "d8f8" : "h7h5";
+        return [
+          { multipv: 1, depth: req.depth ?? 16, move: m, pv: [m], score: { kind: "cp", whiteCentipawns: -564, sideToMoveCentipawns: 564 } },
+          { multipv: 2, depth: req.depth ?? 16, move: "g7f6", pv: ["g7f6"], score: { kind: "cp", whiteCentipawns: -500, sideToMoveCentipawns: 500 } }
+        ];
+      }
+      // Obvious back-rank refutation Rxd8+ found at depth 1!
+      return [
+        { multipv: 1, depth: req.depth ?? 18, move: "d2d8", pv: ["d2d8", "g7f8", "d8f8"], score: { kind: "cp", whiteCentipawns: 500, sideToMoveCentipawns: 500 } },
+        { multipv: 2, depth: req.depth ?? 18, move: "b1a3", pv: ["b1a3"], score: { kind: "cp", whiteCentipawns: -200, sideToMoveCentipawns: -200 } }
+      ];
+    }
+  };
+
+  const dualDuel = {
+    puzzleKind: "arrow_duel" as const,
+    initialFen: decisionFen,
+    solutionMoves: ["c1b1", "d2d8", "g7f8", "d8f8"],
+    arrowDuel: {
+      bestMove: "d8f8",
+      blunderMove: "c1b1",
+      bestEvalWhite: -564,
+      blunderEvalWhite: 33,
+      punishmentLine: ["d2d8", "g7f8", "d8f8"],
+      decisionFen
+    }
+  };
+
+  const dualEst = await estimateGamePuzzleDifficulty(dualDuel, stubEngine);
+  const verifyOnlyEst = await estimateGamePuzzleDifficulty(
+    { puzzleKind: "line", initialFen: decisionFen, solutionMoves: ["", "d8f8"] },
+    stubEngine
+  );
+  assert.ok(probedFens.has(decisionFen), "Expected verify route on decisionFen");
+  assert.ok(probedFens.size >= 2, "Expected both refute and verify routes to be probed");
+  assert.ok(
+    dualEst.rating < verifyOnlyEst.rating - 400,
+    `Expected min(R_refute, R_verify) (${dualEst.rating}) to beat subtle verify-only (${verifyOnlyEst.rating}) by >400 Elo`
   );
 });
 
