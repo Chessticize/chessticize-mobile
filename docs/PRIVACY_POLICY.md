@@ -18,13 +18,13 @@ usernames, Play with Maia games and ratings, settings, and local notification
 preferences. This data is not transmitted to Chessticize.
 
 iCloud Sync defaults on and can be turned off in Settings. When enabled,
-Chessticize Mobile stores incremental puzzle progress records in your
+Chessticize Mobile stores incremental progress records in your
 private iCloud account using Apple's CloudKit service so your Apple devices can
-merge puzzle ratings, history, review queue state, runs, and selected
-preferences. Imported games, extracted game puzzles, linked public usernames,
-Play with Maia games/ratings, and sync enablement currently remain local to each
-device. Chessticize does not operate a sync server and does not have a
-Chessticize account system for this data.
+merge puzzle ratings, history, review queue state, runs, imported games and
+extracted game puzzles, linked public usernames, Play with Maia ratings, and
+selected preferences. Device-local preferences such as sync enablement and
+language remain local to each device. Chessticize does not operate a sync server
+and does not have a Chessticize account system for this data.
 
 On iOS, Settings can prepare a support diagnostics package when you explicitly
 request it. The package can contain a consistent snapshot of the app's local

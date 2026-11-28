@@ -23,11 +23,13 @@ Rationale:
   ratings, settings, and reminder preferences are stored locally on device so
   offline practice, Game Review, and Maia play work without a network connection.
 - iCloud Sync defaults on and can be turned off by the user. When enabled, it
-  stores a puzzle progress snapshot in the user's private iCloud account through
-  Apple's CloudKit service. Imported games, extracted game puzzles, linked
-  public usernames, and Play with Maia games/ratings currently stay local on
-  each device. Chessticize does not operate a sync server, does not receive this
-  data, and does not use it for tracking or analytics.
+  stores incremental progress records (puzzle ratings, history, review queue,
+  runs, imported games, extracted game puzzles, linked public usernames, Play
+  with Maia ratings, and selected preferences) in the user's private iCloud
+  account through Apple's CloudKit service. Device-local settings such as sync
+  enablement and language stay local on each device. Chessticize does not
+  operate a sync server, does not receive this data, and does not use it for
+  tracking or analytics.
 - The user can explicitly prepare a local support diagnostics package containing
   a consistent local progress database snapshot, a private CloudKit progress
   snapshot when available, and bounded diagnostic metadata. Chessticize does not
