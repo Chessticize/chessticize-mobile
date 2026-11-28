@@ -228,33 +228,6 @@ footer nav a:hover {
   font-weight: 700;
 }
 
-.online-notice {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 24px;
-  align-items: center;
-  padding-block: 12px;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 0.94rem;
-}
-.online-notice > .button {
-  justify-self: end;
-}
-.online-notice .notice {
-  grid-column: 1 / -1;
-}
-.online-notice p {
-  margin: 0;
-}
-.online-notice > p a {
-  color: var(--blue-deep);
-  font-weight: 650;
-}
-.online-notice > p a:hover {
-  text-decoration-thickness: 2px;
-}
-
 .eyebrow {
   margin: 0 0 14px;
   color: var(--blue);
@@ -711,13 +684,6 @@ footer nav {
 }
 
 @media (max-width: 700px) {
-  .online-notice {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .online-notice > .button {
-    justify-self: start;
-    margin-top: 12px;
-  }
   body {
     font-size: 1rem;
   }

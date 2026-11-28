@@ -49,25 +49,24 @@ describe('public landing page', () => {
     expect(homepage).not.toMatch(/confident weakness|guaranteed weakness/i);
   });
 
-  it('keeps an online-play shortcut visible while the complete update is collapsed', () => {
-    const onlineNotice = homepage.match(/<aside class="online-notice[\s\S]*?<\/aside>/)?.[0];
-    expect(onlineNotice).toMatch(/Looking for online play\? The web app is now at/);
-    expect(onlineNotice).toContain('href="https://app.chessticize.com"');
-    expect(homepage.indexOf('class="online-notice')).toBeLessThan(homepage.indexOf('<main'));
-    expect(onlineNotice).toMatch(
-      /<details class="notice">[\s\S]*?<summary>Read the update<\/summary>/,
-    );
-    expect(homepage).toContain(
-      "Hi everyone! I've been using the offline app myself lately",
-    );
-    expect(homepage).toMatch(
-      /Thank you so much for using it, and sorry about the sudden\s+outage!/,
-    );
-    expect(homepage).toContain('Chessticize is a one-person hobby project');
-    expect(homepage).toContain('chessticize-web Discussions');
-    expect(
-      homepage.match(/href="https:\/\/app\.chessticize\.com"/g),
-    ).toHaveLength(6);
+  it('keeps web play in navigation and the hero without the retired move notice', () => {
+    const config = JSON.parse(read('config/site-localizations-v1.json'));
+    for (const locale of Object.keys(config.locales)) {
+      const page = read(
+        locale === 'en' ? 'site/index.html' : `site/${locale}/index.html`,
+      );
+      const header = page.match(/<header[\s\S]*?<\/header>/)?.[0];
+      const hero = page.match(
+        /<section id="puzzle-story"[\s\S]*?<\/section>/,
+      )?.[0];
+      expect(header).toContain('href="https://app.chessticize.com"');
+      expect(hero).toMatch(
+        /class="button button-light button-store-peer"\s+href="https:\/\/app\.chessticize\.com"/,
+      );
+      expect(page).not.toContain('online-notice');
+    }
+    expect(homepage).not.toContain('Read the update');
+    expect(homepage).not.toContain('sorry about the sudden');
   });
 
   it('keeps install, support, privacy, license, source, and accessibility routes available', () => {
@@ -95,9 +94,6 @@ describe('public landing page', () => {
     expect(homepage).toContain('./accessibility/');
     expect(homepage).toContain('docs/PRIVACY_POLICY.md');
     expect(homepage).toContain('/LICENSE');
-    expect(homepage).toContain(
-      'href="https://github.com/Chessticize/chessticize-web/discussions"',
-    );
     expect(androidPage).toContain('{{ANDROID_APK_URL}}');
     expect(androidPage).toContain(
       'Google Play is the recommended install path',

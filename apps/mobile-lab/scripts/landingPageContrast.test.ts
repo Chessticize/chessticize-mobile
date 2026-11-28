@@ -80,14 +80,11 @@ test("landing notice action and focused skip links have readable rendered contra
     const page = await browser.newPage();
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto(`${server.url}/index.html`, { waitUntil: "networkidle" });
-    const action = page.getByRole("link", {
-      name: "Open the web app",
-      exact: true,
-    });
+    const action = page.locator(".install-actions a.button-store-peer");
     assert.equal(
       await action.isVisible(),
       true,
-      "web app button is visible while the update is collapsed"
+      "Play online hero button is visible without the retired move notice"
     );
     const colors = await action
       .evaluate((element) => {
@@ -96,7 +93,7 @@ test("landing notice action and focused skip links have readable rendered contra
       });
     assert.ok(
       contrastRatio(colors.color, colors.background) >= 4.5,
-      "dark notice action must meet 4.5:1 contrast"
+      "dark Play online button must meet 4.5:1 contrast"
     );
     await page.close();
   } finally {
@@ -105,7 +102,7 @@ test("landing notice action and focused skip links have readable rendered contra
   }
 });
 
-test("landing visuals, anchors, and migration disclosure reflow in a real browser", async () => {
+test("landing visuals, anchors, and locale menu reflow in a real browser", async () => {
   const server = await serve(siteRoot);
   let browser: Browser | undefined;
   try {
@@ -121,29 +118,22 @@ test("landing visuals, anchors, and migration disclosure reflow in a real browse
       const page = await browser.newPage({ viewport });
       await page.goto(`${server.url}/index.html`, { waitUntil: "networkidle" });
       assert.equal(
-        await page.locator(".online-notice > p a").isVisible(),
-        true,
-        "online play must be reachable without opening the update"
+        await page.locator(".online-notice").count(),
+        0,
+        "retired web app move notice must stay removed"
       );
       assert.equal(
-        await page.locator(".notice-body").isVisible(),
-        false,
-        "the full update starts collapsed"
-      );
-      assert.equal(
-        await page
-          .getByRole("link", { name: "Open the web app", exact: true })
-          .isVisible(),
+        await page.locator(".install-actions a.button-store-peer").isVisible(),
         true,
-        "web app button must remain visible outside the disclosure"
+        "Play online button must remain visible in the hero"
       );
       if (viewport.width >= 1024) {
-        const notice = await page.locator(".online-notice").boundingBox();
+        const header = await page.locator("header.site-header").boundingBox();
         const phones = await page.locator(".hero-phones").boundingBox();
-        assert.ok(notice && phones);
+        assert.ok(header && phones);
         assert.ok(
-          phones.y - (notice.y + notice.height) <= 72,
-          "desktop hero must follow the notice without a large empty band"
+          phones.y - (header.y + header.height) <= 96,
+          "desktop hero must follow the header without a large empty band"
         );
       }
       assert.equal(
@@ -196,25 +186,25 @@ test("landing visuals, anchors, and migration disclosure reflow in a real browse
     });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(`${server.url}/index.html`, { waitUntil: "networkidle" });
-    const notice = page.locator("details.notice");
+    const menu = page.locator("details.locale-menu");
     assert.equal(
-      await notice.getAttribute("open"),
+      await menu.getAttribute("open"),
       null,
-      "notice starts collapsed"
+      "locale menu starts collapsed"
     );
-    await page.locator("details.notice summary").focus();
+    await page.locator("details.locale-menu summary").focus();
     await page.keyboard.press("Enter");
     assert.equal(
-      await notice.getAttribute("open"),
+      await menu.getAttribute("open"),
       "",
-      "keyboard opens the notice"
+      "keyboard opens the locale menu"
     );
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth
       ),
       true,
-      "expanded notice must reflow without horizontal overflow"
+      "open locale menu must reflow without horizontal overflow"
     );
     assert.equal(
       await page.evaluate(
