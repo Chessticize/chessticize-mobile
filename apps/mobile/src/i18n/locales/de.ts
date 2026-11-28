@@ -376,6 +376,18 @@ export const deMessages = {
   "settings.arrowDuel.statusOn": "Gegenantworten aktiv, auch in Survival",
   "settings.arrowDuel.statusOff": "Pfeilduell prüft nur deine Pfeilwahl",
 
+  // Settings — Premove
+  "settings.premove.section": "Premove",
+  "settings.premove.title": "Premove",
+  "settings.premove.single": "Einzeln",
+  "settings.premove.multiple": "Mehrfach",
+  "settings.premove.detailOff": "Warte vor dem Ziehen auf deinen Zug.",
+  "settings.premove.detailSingle": "Einen Zug während des gegnerischen Zugs vormerken.",
+  "settings.premove.detailMultiple": "Bis zu 5 Züge während des gegnerischen Zugs aneinanderreihen.",
+  "settings.premove.statusOff": "Premoves deaktiviert",
+  "settings.premove.statusSingle": "Einzelner Premove aktiviert",
+  "settings.premove.statusMultiple": "Mehrfache Premoves aktiviert",
+
   // Settings — Notifications & Review Reminders
   "settings.reminders.section": "Mitteilungen",
   "settings.reminders.rowLabel": "Erinnerungen",

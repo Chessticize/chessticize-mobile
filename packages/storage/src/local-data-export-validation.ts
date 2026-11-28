@@ -6,6 +6,7 @@ import type {
 } from "./practice-store.ts";
 import type { ProgressSyncSnapshot } from "./progress-sync.ts";
 import {
+  isPremoveMode,
   isSupportedLocale,
   OPPONENT_REPLY_MAX_SECONDS,
   parseReleaseVersion,
@@ -116,6 +117,7 @@ function isPracticeSettings(value: unknown): value is PracticeSettings {
     !isRecord(moveFeedback) ||
     typeof moveFeedback.soundEnabled !== "boolean" ||
     typeof moveFeedback.hapticsEnabled !== "boolean" ||
+    !isOptional(value.premoveMode, isPremoveMode) ||
     !isRecord(sprintGuides)
   ) {
     return false;

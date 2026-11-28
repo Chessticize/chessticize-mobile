@@ -1,6 +1,7 @@
 import {
   isUserGamePuzzleId,
   MAIA_TIME_CLASSES,
+  normalizePremoveMode,
   preferredMaiaRatingAnchor,
   preferredReviewScheduleChange,
   recomputeMaiaRatingFromGames,
@@ -8,6 +9,7 @@ import {
   type MaiaRatingAnchorRecord,
   type MaiaSetupPreferences,
   type MaiaTimeClass,
+  type PremoveMode,
   type RatingRecord,
   type ReviewScheduleRemoval,
   type UserGamePuzzleRatingSource
@@ -95,6 +97,7 @@ export interface GamesV1SyncedPreferences {
     autoAddRecommendedToReview: boolean;
     autoSyncCooldownMinutes: GameReviewAutoSyncCooldownMinutes;
   };
+  premoveMode?: PremoveMode;
   maiaSetup: MaiaSetupPreferences;
 }
 
@@ -486,6 +489,7 @@ export function extractGamesV1Preferences(
           DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES
       )
     },
+    premoveMode: normalizePremoveMode(settings.premoveMode),
     maiaSetup: {
       timeControl: { ...maiaSetup.timeControl },
       rated: maiaSetup.rated,
@@ -1348,7 +1352,10 @@ export function applyGamesV1BatchToTarget(
         autoSyncCooldownMinutes: normalizeGameReviewAutoSyncCooldownMinutes(
           batch.preferences.gameReview.autoSyncCooldownMinutes
         )
-      }
+      },
+      ...(batch.preferences.premoveMode !== undefined
+        ? { premoveMode: normalizePremoveMode(batch.preferences.premoveMode) }
+        : {})
     });
     target.saveMaiaSetupPreferences(batch.preferences.maiaSetup);
   }

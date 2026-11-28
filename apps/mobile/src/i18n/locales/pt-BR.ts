@@ -376,6 +376,18 @@ export const ptBRMessages = {
   "settings.arrowDuel.statusOn": "Respostas rivais ativadas, incluindo Sobrevivência",
   "settings.arrowDuel.statusOff": "Duelo de Setas verifica apenas sua seta",
 
+  // Settings — Premove
+  "settings.premove.section": "Premove",
+  "settings.premove.title": "Premove",
+  "settings.premove.single": "Único",
+  "settings.premove.multiple": "Múltiplo",
+  "settings.premove.detailOff": "Aguarde sua vez antes de jogar.",
+  "settings.premove.detailSingle": "Prepare um lance na vez do oponente.",
+  "settings.premove.detailMultiple": "Encadeie até 5 lances na vez do oponente.",
+  "settings.premove.statusOff": "Premoves desativados",
+  "settings.premove.statusSingle": "Premove único ativado",
+  "settings.premove.statusMultiple": "Premoves múltiplos ativados",
+
   // Settings — Notifications & Review Reminders
   "settings.reminders.section": "Notificações",
   "settings.reminders.rowLabel": "Lembretes de revisão",

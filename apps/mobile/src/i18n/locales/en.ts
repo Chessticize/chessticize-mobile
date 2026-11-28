@@ -376,6 +376,18 @@ export const enMessages = {
   "settings.arrowDuel.statusOn": "Opponent replies are available, including in Survival",
   "settings.arrowDuel.statusOff": "Arrow Duel now checks only your arrow choice",
 
+  // Settings — Premove
+  "settings.premove.section": "Premove",
+  "settings.premove.title": "Premove",
+  "settings.premove.single": "Single",
+  "settings.premove.multiple": "Multiple",
+  "settings.premove.detailOff": "Wait for your turn before moving.",
+  "settings.premove.detailSingle": "Queue one move on the opponent’s turn.",
+  "settings.premove.detailMultiple": "Chain up to 5 moves on the opponent’s turn.",
+  "settings.premove.statusOff": "Premoves turned off",
+  "settings.premove.statusSingle": "Single premove enabled",
+  "settings.premove.statusMultiple": "Multiple premoves enabled",
+
   // Settings — Notifications & Review Reminders
   "settings.reminders.section": "Notifications",
   "settings.reminders.rowLabel": "Review Reminders",

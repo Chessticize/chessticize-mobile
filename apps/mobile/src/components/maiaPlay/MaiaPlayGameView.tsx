@@ -6,24 +6,34 @@ import Chessboard, { type ChessboardRef, type MoveResult } from "react-native-ch
 import {
   abortMaiaGame,
   applyMaiaGameMove,
+  applyPremovesToBoard,
   canAbortMaiaGame,
   computeLiveMaiaClocksMs,
   computeMaiaThinkTimeMs,
+  DEFAULT_PREMOVE_MODE,
+  enqueuePremove,
   getMaiaGameTurn,
+  getPremoveTargets,
   isMaiaUserTurn,
+  isPremoveEnabled,
   maiaGameOutcomeForUser,
   maiaOppositeColor,
   offerDrawToMaia,
   pauseMaiaGameClock,
+  premoveSquareHighlights,
   resignMaiaGame,
   resolveMaiaTimeout,
+  resolvePremoveOnTurn,
   resumeMaiaGameClock,
   selectMaiaMove,
   setMaiaGameThinkingPace,
   type HumanPolicyModel,
   type MaiaGameClocksMs,
   type MaiaGameState,
-  type MaiaThinkingPace
+  type MaiaThinkingPace,
+  type PremoveMode,
+  type PremovePromotionPiece,
+  type QueuedPremove
 } from "../../../../../packages/core/src/index.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import {
@@ -62,9 +72,14 @@ export interface MaiaPlayBoardProps {
   fen: string;
   flipped: boolean;
   gestureEnabled: boolean;
+  getPremoveTargets?: (from: Square) => Square[];
   onMove: (result: MoveResult) => void;
+  onPremove?: (move: { from: Square; to: Square; promotion?: PieceSymbol }) => void;
+  onPremoveCancel?: () => void;
+  pieceOverrides?: Readonly<Partial<Record<Square, string | null>>> | null;
+  premoveColor?: "w" | "b" | null;
   spriteSource?: ReturnType<typeof chessPieceSpriteFor>;
-  squareHighlights?: ReturnType<typeof useBoardMoveSquareTints>;
+  squareHighlights?: ReadonlyArray<{ square: Square; color: string }>;
   withLetters?: boolean;
   withNumbers?: boolean;
 }
@@ -85,6 +100,7 @@ export interface MaiaPlayGameViewProps {
   policyModel?: HumanPolicyModel | null;
   moveFeedbackClient?: MoveFeedbackClient | null;
   moveFeedbackSettings?: { soundEnabled: boolean; hapticsEnabled: boolean };
+  premoveMode?: PremoveMode;
   BoardComponent?: MaiaPlayBoardComponent;
   onPersistState: (state: MaiaGameState) => void;
   onFinishGame: (state: MaiaGameState) => MaiaGameState;
@@ -110,6 +126,7 @@ export function MaiaPlayGameView({
   policyModel = null,
   moveFeedbackClient = null,
   moveFeedbackSettings = { soundEnabled: true, hapticsEnabled: true },
+  premoveMode = DEFAULT_PREMOVE_MODE,
   BoardComponent = Chessboard as unknown as MaiaPlayBoardComponent,
   onPersistState,
   onFinishGame,
@@ -139,6 +156,24 @@ export function MaiaPlayGameView({
   const [resignConfirmOpen, setResignConfirmOpen] = useState(false);
   const [drawNotice, setDrawNotice] = useState<string | null>(null);
   const [measuredStageWidth, setMeasuredStageWidth] = useState<number | null>(null);
+  const [premoveQueue, setPremoveQueue] = useState<QueuedPremove[]>([]);
+  const premoveQueueRef = useRef<QueuedPremove[]>(premoveQueue);
+  premoveQueueRef.current = premoveQueue;
+  const premoveModeRef = useRef<PremoveMode>(premoveMode);
+  premoveModeRef.current = premoveMode;
+
+  const setPremoveQueueSync = useCallback((next: QueuedPremove[]) => {
+    premoveQueueRef.current = next;
+    setPremoveQueue(next);
+  }, []);
+
+  useEffect(() => {
+    if (!isPremoveEnabled(premoveMode) && premoveQueueRef.current.length > 0) {
+      setPremoveQueueSync([]);
+    } else if (premoveMode === "single" && premoveQueueRef.current.length > 1) {
+      setPremoveQueueSync(premoveQueueRef.current.slice(0, 1));
+    }
+  }, [premoveMode, setPremoveQueueSync]);
 
   const boardRef = useRef<ChessboardRef | null>(null);
   const moveStripRef = useRef<ScrollView | null>(null);
@@ -177,6 +212,9 @@ export function MaiaPlayGameView({
         clearMaiaTimer();
         maiaPendingRef.current = null;
         setMaiaThinking(false);
+        if (premoveQueueRef.current.length > 0) {
+          setPremoveQueueSync([]);
+        }
         resolved = onFinishGame(next);
       } else if (next.status === "playing") {
         onPersistState(next);
@@ -185,7 +223,7 @@ export function MaiaPlayGameView({
       setGameState(resolved);
       setDisplayClocks(computeLiveMaiaClocksMs(resolved, Date.now()));
     },
-    [clearMaiaTimer, onFinishGame, onPersistState]
+    [clearMaiaTimer, onFinishGame, onPersistState, setPremoveQueueSync]
   );
 
   const emitMoveCue = useCallback(
@@ -201,6 +239,59 @@ export function MaiaPlayGameView({
       );
     },
     [moveFeedbackClient, moveFeedbackSettings]
+  );
+
+  const commitMaiaReplyAndQueuedPremove = useCallback(
+    (
+      stateAfterMaia: MaiaGameState,
+      fenBeforeMaia: string,
+      maiaUci: string,
+      nowMs: number
+    ): boolean => {
+      const queued = premoveQueueRef.current;
+      if (stateAfterMaia.status !== "playing" || queued.length === 0) {
+        if (queued.length > 0) {
+          setPremoveQueueSync([]);
+        }
+        emitMoveCue(fenBeforeMaia, maiaUci, "opponent");
+        commitState(stateAfterMaia);
+        return false;
+      }
+
+      const resolved = resolvePremoveOnTurn({
+        fenAfterOpponent: stateAfterMaia.currentFen,
+        color: stateAfterMaia.userColor,
+        queue: queued
+      });
+
+      if (!resolved.executeUci) {
+        // Queued premove is illegal against Maia's reply — cancel entire queue.
+        setPremoveQueueSync([]);
+        emitMoveCue(fenBeforeMaia, maiaUci, "opponent");
+        commitState(stateAfterMaia);
+        return false;
+      }
+
+      try {
+        const premoveApplied = applyMaiaGameMove(stateAfterMaia, resolved.executeUci, {
+          nowMs,
+          deductClockMs: 0,
+          recordedThinkTimeMs: 0
+        });
+        setPremoveQueueSync(
+          premoveApplied.state.status === "playing" ? resolved.remainingQueue : []
+        );
+        emitMoveCue(stateAfterMaia.currentFen, resolved.executeUci, "user");
+        commitState(premoveApplied.state);
+        return true;
+      } catch {
+        setPremoveQueueSync([]);
+        emitMoveCue(fenBeforeMaia, maiaUci, "opponent");
+        commitState(stateAfterMaia);
+        return false;
+      }
+    },
+    [commitState, emitMoveCue, setPremoveQueueSync]
   );
 
   const commitPendingMaiaMove = useCallback(
@@ -230,6 +321,14 @@ export function MaiaPlayGameView({
           deductClockMs: isInstant ? 0 : elapsed,
           recordedThinkTimeMs: isInstant ? 0 : elapsed
         });
+
+        // If the user already has a premove queued, execute immediately without
+        // waiting on a glide animation (matching Chess.com / Lichess responsiveness).
+        if (premoveQueueRef.current.length > 0) {
+          commitMaiaReplyAndQueuedPremove(applied.state, fenBefore, pending.uci, nowMs);
+          return;
+        }
+
         const parsedMove = arrowFromTo(pending.uci);
         const board = boardRef.current;
 
@@ -265,20 +364,25 @@ export function MaiaPlayGameView({
             ) {
               return;
             }
-            emitMoveCue(fenBefore, pending.uci, "opponent");
-            commitState(applied.state);
-            board.resetBoard?.(applied.state.currentFen);
+            const executedPremove = commitMaiaReplyAndQueuedPremove(
+              applied.state,
+              fenBefore,
+              pending.uci,
+              Date.now()
+            );
+            if (!executedPremove) {
+              board.resetBoard?.(applied.state.currentFen);
+            }
           })();
           return;
         }
 
-        emitMoveCue(fenBefore, pending.uci, "opponent");
-        commitState(applied.state);
+        commitMaiaReplyAndQueuedPremove(applied.state, fenBefore, pending.uci, nowMs);
       } catch {
         // Position changed underneath; ignore stale pending move.
       }
     },
-    [clearMaiaTimer, commitState, emitMoveCue]
+    [clearMaiaTimer, commitMaiaReplyAndQueuedPremove]
   );
 
   const gameId = gameState.id;
@@ -469,6 +573,9 @@ export function MaiaPlayGameView({
       }
       const fenBefore = current.currentFen;
       setDrawNotice(null);
+      if (premoveQueueRef.current.length > 0) {
+        setPremoveQueueSync([]);
+      }
       try {
         const applied = applyMaiaGameMove(current, uci, { nowMs: Date.now() });
         emitMoveCue(fenBefore, uci, "user");
@@ -477,8 +584,50 @@ export function MaiaPlayGameView({
         // Ignore illegal move echo if board raced.
       }
     },
-    [commitState, emitMoveCue]
+    [commitState, emitMoveCue, setPremoveQueueSync]
   );
+
+  const getPremoveTargetsForBoard = useCallback((from: Square): Square[] => {
+    const current = stateRef.current;
+    const mode = premoveModeRef.current;
+    if (current.status !== "playing" || !isPremoveEnabled(mode)) {
+      return [];
+    }
+    const queue = mode === "multiple" ? premoveQueueRef.current : [];
+    return getPremoveTargets(current.currentFen, current.userColor, from, queue) as Square[];
+  }, []);
+
+  const handlePremove = useCallback(
+    (move: { from: Square; to: Square; promotion?: PieceSymbol }) => {
+      const current = stateRef.current;
+      const mode = premoveModeRef.current;
+      if (current.status !== "playing" || isMaiaUserTurn(current) || !isPremoveEnabled(mode)) {
+        return;
+      }
+      const promotion = move.promotion && ["q", "r", "b", "n"].includes(move.promotion)
+        ? (move.promotion as PremovePromotionPiece)
+        : undefined;
+      const next = enqueuePremove({
+        mode,
+        fen: current.currentFen,
+        color: current.userColor,
+        queue: premoveQueueRef.current,
+        move: {
+          from: move.from,
+          to: move.to,
+          ...(promotion ? { promotion } : {})
+        }
+      });
+      setPremoveQueueSync(next.queue);
+    },
+    [setPremoveQueueSync]
+  );
+
+  const handlePremoveCancel = useCallback(() => {
+    if (premoveQueueRef.current.length > 0) {
+      setPremoveQueueSync([]);
+    }
+  }, [setPremoveQueueSync]);
 
   const handleOfferDraw = useCallback(() => {
     const current = stateRef.current;
@@ -597,6 +746,35 @@ export function MaiaPlayGameView({
   const maiaColor = maiaOppositeColor(gameState.userColor);
   const activeTurn = getMaiaGameTurn(gameState);
   const userTurn = isMaiaUserTurn(gameState);
+  const premoveEnabled = gameState.status === "playing" && isPremoveEnabled(premoveMode);
+  const activePremoveColor = premoveEnabled && !userTurn ? gameState.userColor : null;
+  const boardInteractive = gameState.status === "playing" && (userTurn || premoveEnabled);
+  const premovePieceOverrides = useMemo(() => {
+    if (
+      premoveMode !== "multiple" ||
+      !activePremoveColor ||
+      premoveQueue.length === 0
+    ) {
+      return null;
+    }
+    return applyPremovesToBoard(gameState.currentFen, premoveQueue) as Readonly<
+      Partial<Record<Square, string | null>>
+    >;
+  }, [activePremoveColor, gameState.currentFen, premoveMode, premoveQueue]);
+  const boardSquareHighlights = useMemo(() => {
+    const premoveTints = premoveSquareHighlights(
+      premoveQueue,
+      theme.colors.board.premoveSquare
+    ) as Array<{ square: Square; color: string }>;
+    if (premoveTints.length === 0) {
+      return squareTints;
+    }
+    const premoveSquares = new Set(premoveTints.map((item) => item.square));
+    const filteredLastMove = (squareTints ?? []).filter(
+      (item) => !premoveSquares.has(item.square)
+    );
+    return [...filteredLastMove, ...premoveTints];
+  }, [premoveQueue, squareTints, theme.colors.board.premoveSquare]);
   const material = useMemo(() => materialAdvantageFromFen(gameState.currentFen), [gameState.currentFen]);
   const drawAlreadyDeclined = gameState.drawDeclinedAtPly === gameState.moves.length;
 
@@ -677,16 +855,21 @@ export function MaiaPlayGameView({
           ref={supportsBoardRef(BoardComponent) ? boardRef : undefined}
           boardSize={boardSize}
           colors={boardColors as Record<string, string | undefined>}
-          draggableColor={userTurn ? gameState.userColor : null}
+          draggableColor={boardInteractive ? gameState.userColor : null}
           durations={MAIA_BOARD_DURATIONS}
           fen={gameState.currentFen}
           flipped={flipped}
-          gestureEnabled={userTurn}
+          gestureEnabled={boardInteractive}
+          getPremoveTargets={getPremoveTargetsForBoard}
+          pieceOverrides={premovePieceOverrides}
+          premoveColor={activePremoveColor}
           spriteSource={pieceSprite}
-          squareHighlights={squareTints}
+          squareHighlights={boardSquareHighlights}
           withLetters={false}
           withNumbers={false}
           onMove={handleUserBoardMove}
+          onPremove={handlePremove}
+          onPremoveCancel={handlePremoveCancel}
         />
         <BoardCoordinateOverlay boardSize={boardSize} flipped={flipped} />
       </View>

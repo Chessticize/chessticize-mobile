@@ -363,6 +363,18 @@ export const zhHantMessages = {
   "settings.arrowDuel.statusOn": "對手應對已開啟（含生存挑戰）",
   "settings.arrowDuel.statusOff": "箭頭對決現僅檢查箭頭選擇",
 
+  // Settings — Premove
+  "settings.premove.section": "預走棋",
+  "settings.premove.title": "預走棋（Premove）",
+  "settings.premove.single": "單步",
+  "settings.premove.multiple": "多步",
+  "settings.premove.detailOff": "等待輪到自己時再落子。",
+  "settings.premove.detailSingle": "對手回合時可預設一步走法。",
+  "settings.premove.detailMultiple": "對手回合時最多可連續預設 5 步走法。",
+  "settings.premove.statusOff": "已關閉預走棋",
+  "settings.premove.statusSingle": "已開啟單步預走棋",
+  "settings.premove.statusMultiple": "已開啟多步預走棋",
+
   // Settings — Notifications & Review Reminders
   "settings.reminders.section": "通知",
   "settings.reminders.rowLabel": "複習提醒",

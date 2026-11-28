@@ -88,6 +88,7 @@ for (const label of STORE_LABELS) {
         sync: { iCloudEnabled: true },
         notifications: { reviewReminder: { mode: "fixed", fixedLocalTime: "09:45" } },
         moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+        premoveMode: "single",
         sprintGuides: {
           rulesSeen: true,
           activeSessionSeen: true,
@@ -114,6 +115,7 @@ for (const label of STORE_LABELS) {
         sync: { iCloudEnabled: true },
         notifications: { reviewReminder: { mode: "fixed", fixedLocalTime: "09:45" } },
         moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+        premoveMode: "single",
         sprintGuides: {
           rulesSeen: true,
           activeSessionSeen: true,

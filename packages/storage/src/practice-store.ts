@@ -4,6 +4,7 @@ import type {
   AttemptResult,
   CustomSprintConfigRecord,
   LanguagePreference,
+  PremoveMode,
   Puzzle,
   PracticeRunRecord,
   PracticeRunSnapshot,
@@ -184,6 +185,12 @@ export interface PracticeSettings {
     soundEnabled: boolean;
     hapticsEnabled: boolean;
   };
+  /**
+   * Premove behavior across Play with Maia and Puzzles:
+   * "off" disables premoves, "single" queues 1 move (replacing prior),
+   * "multiple" chains up to 5 moves. Defaults to "single".
+   */
+  premoveMode?: PremoveMode;
   sprintGuides: SprintGuideProgress;
 }
 

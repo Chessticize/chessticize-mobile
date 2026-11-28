@@ -7,12 +7,14 @@ import {
   createDefaultRating,
   DEFAULT_MAIA_SETUP_PREFERENCES,
   DEFAULT_OPPONENT_REPLY_SECONDS,
+  DEFAULT_PREMOVE_MODE,
   defaultPuzzleTimingPolicy,
   effectivePuzzleRating,
   enrollReviewContext,
   filterHistoryAttemptsForQuery,
   isUserGamePuzzleId,
   normalizeMaiaSetupPreferences,
+  normalizePremoveMode,
   normalizeThemeSelection,
   normalizeRatingRecord,
   mergePracticeRunCatalogs,
@@ -348,6 +350,7 @@ interface AppSettingsRow {
   review_reminder_fixed_local_time: string | null;
   move_feedback_sound_enabled: number;
   move_feedback_haptics_enabled: number;
+  premove_mode?: string;
   sprint_rules_guide_seen: number;
   sprint_active_session_guide_seen: number;
   sprint_arrow_duel_guide_seen: number;
@@ -544,7 +547,7 @@ export interface SyncSQLiteStoreOptions {
   randomId: () => string;
 }
 
-export const CURRENT_SCHEMA_VERSION = 35;
+export const CURRENT_SCHEMA_VERSION = 36;
 const MAX_SQL_ID_FILTER_VALUES = 400;
 
 interface SQLiteMigration {
@@ -588,7 +591,8 @@ const SQLITE_MIGRATIONS: readonly SQLiteMigration[] = [
   { from: 31, to: 32, apply: migrateV31ToV32 },
   { from: 32, to: 33, apply: migrateV32ToV33 },
   { from: 33, to: 34, apply: migrateV33ToV34 },
-  { from: 34, to: 35, apply: migrateV34ToV35 }
+  { from: 34, to: 35, apply: migrateV34ToV35 },
+  { from: 35, to: 36, apply: migrateV35ToV36 }
 ];
 
 export class SyncSQLiteStore implements PracticeStore {
@@ -1324,6 +1328,7 @@ export class SyncSQLiteStore implements PracticeStore {
           review_reminder_fixed_local_time,
           move_feedback_sound_enabled,
           move_feedback_haptics_enabled,
+          premove_mode,
           sprint_rules_guide_seen,
           sprint_active_session_guide_seen,
           sprint_arrow_duel_guide_seen,
@@ -1332,7 +1337,7 @@ export class SyncSQLiteStore implements PracticeStore {
           onboarding_welcome_seen,
           onboarding_games_guide_seen,
           onboarding_game_review_guide_seen
-        ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           sync_icloud_enabled = excluded.sync_icloud_enabled,
           sync_upload_allowed = excluded.sync_upload_allowed,
@@ -1349,6 +1354,7 @@ export class SyncSQLiteStore implements PracticeStore {
           review_reminder_fixed_local_time = excluded.review_reminder_fixed_local_time,
           move_feedback_sound_enabled = excluded.move_feedback_sound_enabled,
           move_feedback_haptics_enabled = excluded.move_feedback_haptics_enabled,
+          premove_mode = excluded.premove_mode,
           sprint_rules_guide_seen = excluded.sprint_rules_guide_seen,
           sprint_active_session_guide_seen = excluded.sprint_active_session_guide_seen,
           sprint_arrow_duel_guide_seen = excluded.sprint_arrow_duel_guide_seen,
@@ -1378,6 +1384,7 @@ export class SyncSQLiteStore implements PracticeStore {
           : null,
         boolToInt(cloned.moveFeedback.soundEnabled),
         boolToInt(cloned.moveFeedback.hapticsEnabled),
+        normalizePremoveMode(cloned.premoveMode ?? DEFAULT_PREMOVE_MODE),
         boolToInt(cloned.sprintGuides.rulesSeen),
         boolToInt(cloned.sprintGuides.activeSessionSeen),
         boolToInt(cloned.sprintGuides.arrowDuelSeen),
@@ -5004,6 +5011,7 @@ function repairKnownSchemaDrift(db: SyncSqliteDatabase): void {
   migrateV32ToV33(db);
   migrateV33ToV34(db);
   migrateV34ToV35(db);
+  migrateV35ToV36(db);
 }
 
 function hasCurrentSettingsColumns(db: SyncSqliteDatabase): boolean {
@@ -5018,6 +5026,7 @@ function hasCurrentSettingsColumns(db: SyncSqliteDatabase): boolean {
     hasColumn(db, "app_settings", "whats_new_seen_version") &&
     hasColumn(db, "app_settings", "move_feedback_sound_enabled") &&
     hasColumn(db, "app_settings", "move_feedback_haptics_enabled") &&
+    hasColumn(db, "app_settings", "premove_mode") &&
     hasColumn(db, "app_settings", "sprint_rules_guide_seen") &&
     hasColumn(db, "app_settings", "sprint_active_session_guide_seen") &&
     hasColumn(db, "app_settings", "sprint_arrow_duel_guide_seen") &&
@@ -6433,6 +6442,16 @@ function migrateV34ToV35(db: SyncSqliteDatabase): void {
   );
 }
 
+function migrateV35ToV36(db: SyncSqliteDatabase): void {
+  ensureColumn(
+    db,
+    "app_settings",
+    "premove_mode",
+    "ALTER TABLE app_settings ADD COLUMN premove_mode TEXT NOT NULL DEFAULT 'single' " +
+      "CHECK (premove_mode IN ('off', 'single', 'multiple'))"
+  );
+}
+
 function migrateV21ToV22(db: SyncSqliteDatabase): void {
   ensureColumn(
     db,
@@ -6635,6 +6654,7 @@ function settingsFromRow(row: AppSettingsRow): PracticeSettings {
       soundEnabled: intToBool(row.move_feedback_sound_enabled),
       hapticsEnabled: intToBool(row.move_feedback_haptics_enabled)
     },
+    premoveMode: normalizePremoveMode(row.premove_mode),
     sprintGuides: {
       rulesSeen: intToBool(row.sprint_rules_guide_seen),
       activeSessionSeen: intToBool(row.sprint_active_session_guide_seen),

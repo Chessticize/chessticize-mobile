@@ -130,6 +130,7 @@ const colors: ThemeColors = {
     validMoveDot: "rgba(0, 0, 0, 0.38)",
     validMoveCapture: "rgba(0, 0, 0, 0.58)",
     lastMoveSquare: "rgba(10, 111, 224, 0.34)",
+    premoveSquare: "rgba(244, 108, 91, 0.5)",
     promotionOverlay: "rgba(0, 0, 0, 0.62)",
     promotionContainer: "#1C1C1E",
     promotionBorder: "#38383A",

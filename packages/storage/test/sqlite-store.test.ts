@@ -219,6 +219,7 @@ test("SQLite migration preserves legacy settings while adding current safety and
       sync: { iCloudEnabled: false },
       notifications: { reviewReminder: { mode: "fixed", fixedLocalTime: "19:00" } },
       moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+      premoveMode: "single",
       sprintGuides: {
         rulesSeen: false,
         activeSessionSeen: false,
@@ -242,6 +243,7 @@ test("SQLite migration preserves legacy settings while adding current safety and
       sync: { iCloudEnabled: true },
       notifications: { reviewReminder: { mode: "off" } },
       moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+      premoveMode: "single",
       sprintGuides: {
         rulesSeen: true,
         activeSessionSeen: true,
@@ -294,6 +296,7 @@ test("SQLite migration preserves legacy settings while adding current safety and
       review_reminder_fixed_local_time: null,
       move_feedback_sound_enabled: 0,
       move_feedback_haptics_enabled: 1,
+      premove_mode: "single",
       sprint_rules_guide_seen: 1,
       sprint_active_session_guide_seen: 1,
       sprint_arrow_duel_guide_seen: 0,
@@ -919,6 +922,7 @@ test("PracticeService persists SQLite settings across store reopen", async () =>
             soundEnabled: false,
             hapticsEnabled: true
           },
+          premoveMode: "single",
           sprintGuides: {
             rulesSeen: false,
             activeSessionSeen: false,
@@ -954,6 +958,7 @@ test("PracticeService persists SQLite settings across store reopen", async () =>
             soundEnabled: false,
             hapticsEnabled: true
           },
+          premoveMode: "multiple",
           sprintGuides: {
             rulesSeen: true,
             activeSessionSeen: true,
@@ -1009,6 +1014,7 @@ test("PracticeService persists SQLite settings across store reopen", async () =>
             soundEnabled: false,
             hapticsEnabled: true
           },
+          premoveMode: "multiple",
           sprintGuides: {
             rulesSeen: true,
             activeSessionSeen: true,

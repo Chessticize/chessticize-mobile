@@ -9,7 +9,8 @@ import { PracticeService } from "../../../packages/storage/src/practice-service.
 import { GamesHubScreen } from "../src/components/games/GamesHubScreen.tsx";
 import {
   MaiaPlayScreen,
-  type MaiaPlayBoardComponent
+  type MaiaPlayBoardComponent,
+  type MaiaPlayBoardProps
 } from "../src/components/maiaPlay/index.tsx";
 
 function findByTestId(root: ReactTestInstance, testID: string): ReactTestInstance {
@@ -428,6 +429,284 @@ describe("Play with Maia UI", () => {
     expect(phoneBoardSize).toBeLessThanOrEqual(480);
     await act(async () => {
       phoneRenderer.unmount();
+    });
+  });
+
+  test("supports single premove replacement, instant execution with 0 clock cost, and manual cancel", async () => {
+    jest.useFakeTimers();
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    expect(service.getSettings().premoveMode).toBe("single");
+
+    const latestBoard = { current: null as MaiaPlayBoardProps | null };
+    const MockBoard: MaiaPlayBoardComponent = (props) => {
+      latestBoard.current = props;
+      return React.createElement(View, { testID: "mock-maia-board", accessibilityLabel: props.fen });
+    };
+
+    const fakePolicy: HumanPolicyModel = {
+      async scoreMoves(requests) {
+        return requests.map((req) => {
+          const probs: Record<string, number> = {};
+          const preferred = req.moves.includes("e7e5") ? "e7e5" : (req.moves[0] ?? "");
+          for (const move of req.moves) {
+            probs[move] = move === preferred ? 0.92 : 0.08 / Math.max(1, req.moves.length - 1);
+          }
+          return {
+            byElo: Object.fromEntries(
+              req.elos.map((elo) => [elo, { probs, top1Prob: 0.92, entropy: 0.3 }])
+            )
+          };
+        });
+      }
+    };
+
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <MaiaPlayScreen
+          BoardComponent={MockBoard}
+          policyModel={fakePolicy}
+          service={service}
+          onBack={() => undefined}
+          onOpenGameReview={() => undefined}
+        />
+      );
+    });
+
+    await act(async () => {
+      findByTestId(renderer.root, "maia-color-w").props.onPress();
+      findByTestId(renderer.root, "maia-pace-human").props.onPress();
+    });
+    await act(async () => {
+      findByTestId(renderer.root, "maia-start-game").props.onPress();
+    });
+
+    // User plays 1. e4 -> now Maia's turn; board stays interactive for premove
+    await act(async () => {
+      latestBoard.current?.onMove({ move: { from: "e2", to: "e4" } } as never);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latestBoard.current?.gestureEnabled).toBe(true);
+    expect(latestBoard.current?.premoveColor).toBe("w");
+    expect(latestBoard.current?.pieceOverrides).toBeNull();
+    expect(latestBoard.current?.getPremoveTargets?.("d2" as never)).toEqual(
+      expect.arrayContaining(["c3", "d3", "d4", "e3"])
+    );
+
+    // Queue 1st premove g1->f3, then cancel it
+    await act(async () => {
+      latestBoard.current?.onPremove?.({ from: "g1" as never, to: "f3" as never });
+    });
+    expect(latestBoard.current?.squareHighlights?.map((h) => h.square)).toEqual(
+      expect.arrayContaining(["g1", "f3"])
+    );
+    await act(async () => {
+      latestBoard.current?.onPremoveCancel?.();
+    });
+    expect(latestBoard.current?.squareHighlights?.map((h) => h.square)).not.toEqual(
+      expect.arrayContaining(["g1", "f3"])
+    );
+
+    // Queue g1->f3, then replace with d2->d4 (Single mode replaces)
+    await act(async () => {
+      latestBoard.current?.onPremove?.({ from: "g1" as never, to: "f3" as never });
+    });
+    await act(async () => {
+      latestBoard.current?.onPremove?.({ from: "d2" as never, to: "d4" as never });
+    });
+    expect(latestBoard.current?.pieceOverrides).toBeNull();
+    expect(latestBoard.current?.squareHighlights?.map((h) => h.square)).toEqual(
+      expect.arrayContaining(["d2", "d4"])
+    );
+    expect(latestBoard.current?.squareHighlights?.map((h) => h.square)).not.toContain("f3");
+
+    // Maia plays 1... <reply> -> premove 2. d4 executes immediately with 0ms user think time!
+    await act(async () => {
+      findByTestId(renderer.root, "maia-live-pace-instant").props.onPress();
+      jest.advanceTimersByTime(10);
+      await Promise.resolve();
+    });
+
+    const active = service.getActiveMaiaGame();
+    expect(active?.moves.length).toBe(3);
+    expect(active?.moves[0]?.uci).toBe("e2e4");
+    expect(active?.moves[1]?.color).toBe("b");
+    expect(active?.moves[2]?.uci).toBe("d2d4");
+    expect(active?.moves[2]?.thinkTimeMs).toBe(0);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("supports multiple chained premoves with speculative piece overrides and clears on illegal head", async () => {
+    jest.useFakeTimers();
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    service.saveSettings({
+      ...service.getSettings(),
+      premoveMode: "multiple"
+    });
+
+    const latestBoard = { current: null as MaiaPlayBoardProps | null };
+    const MockBoard: MaiaPlayBoardComponent = (props) => {
+      latestBoard.current = props;
+      return React.createElement(View, { testID: "mock-maia-board", accessibilityLabel: props.fen });
+    };
+
+    let maiaTurnIdx = 0;
+    const scriptedReplies = ["e7e5", "b8c6", "g8f6"];
+    const fakePolicy: HumanPolicyModel = {
+      async scoreMoves(requests) {
+        const reply = scriptedReplies[maiaTurnIdx] ?? requests[0]?.moves[0] ?? "";
+        maiaTurnIdx += 1;
+        return requests.map((req) => {
+          const probs: Record<string, number> = {};
+          const chosen = req.moves.includes(reply) ? reply : (req.moves[0] ?? "");
+          for (const move of req.moves) {
+            probs[move] = move === chosen ? 0.95 : 0.05 / Math.max(1, req.moves.length - 1);
+          }
+          return {
+            byElo: Object.fromEntries(
+              req.elos.map((elo) => [elo, { probs, top1Prob: 0.95, entropy: 0.2 }])
+            )
+          };
+        });
+      }
+    };
+
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <MaiaPlayScreen
+          BoardComponent={MockBoard}
+          policyModel={fakePolicy}
+          service={service}
+          onBack={() => undefined}
+          onOpenGameReview={() => undefined}
+        />
+      );
+    });
+
+    await act(async () => {
+      findByTestId(renderer.root, "maia-color-w").props.onPress();
+      findByTestId(renderer.root, "maia-pace-human").props.onPress();
+    });
+    await act(async () => {
+      findByTestId(renderer.root, "maia-start-game").props.onPress();
+    });
+
+    // User plays 1. e4
+    await act(async () => {
+      latestBoard.current?.onMove({ move: { from: "e2", to: "e4" } } as never);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Chain 2 premoves: 2. Nf3 then 3. Ng5
+    await act(async () => {
+      latestBoard.current?.onPremove?.({ from: "g1" as never, to: "f3" as never });
+    });
+    expect(latestBoard.current?.pieceOverrides?.f3).toBe("wn");
+    expect(latestBoard.current?.pieceOverrides?.g1).toBeNull();
+    await act(async () => {
+      latestBoard.current?.onPremove?.({ from: "f3" as never, to: "g5" as never });
+    });
+    expect(latestBoard.current?.pieceOverrides?.g5).toBe("wn");
+    expect(latestBoard.current?.pieceOverrides?.f3).toBeNull();
+    expect(latestBoard.current?.squareHighlights?.map((h) => h.square)).toEqual(
+      expect.arrayContaining(["g1", "f3", "g5"])
+    );
+
+    // Maia plays 1... <reply> -> 2. Nf3 executes immediately, 3. Ng5 stays queued!
+    await act(async () => {
+      findByTestId(renderer.root, "maia-live-pace-instant").props.onPress();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const afterReply1 = service.getActiveMaiaGame();
+    expect(afterReply1?.moves.length).toBe(3);
+    expect(afterReply1?.moves[0]?.uci).toBe("e2e4");
+    expect(afterReply1?.moves[2]?.uci).toBe("g1f3");
+    expect(latestBoard.current?.pieceOverrides?.g5).toBe("wn");
+
+    // Maia plays 2... <reply> (instant timer 120ms) -> 3. Ng5 executes immediately!
+    await act(async () => {
+      jest.advanceTimersByTime(150);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const afterReply2 = service.getActiveMaiaGame();
+    expect(afterReply2?.moves.length).toBe(5);
+    expect(afterReply2?.moves[4]?.uci).toBe("f3g5");
+
+    // Queue an illegal premove (a2->b3 diagonal pawn capture on empty b3) + follow-up
+    await act(async () => {
+      latestBoard.current?.onPremove?.({ from: "a2" as never, to: "b3" as never });
+      latestBoard.current?.onPremove?.({ from: "d2" as never, to: "d4" as never });
+    });
+    // Maia plays 3... <reply> -> a2b3 is illegal so entire queue cancels and it's White's turn!
+    await act(async () => {
+      jest.advanceTimersByTime(150);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const afterReply3 = service.getActiveMaiaGame();
+    expect(afterReply3?.moves.length).toBe(6);
+    expect(latestBoard.current?.premoveColor).toBeNull();
+    expect(latestBoard.current?.pieceOverrides).toBeNull();
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("locks board during Maia turn when premove setting is off", async () => {
+    jest.useFakeTimers();
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    service.saveSettings({
+      ...service.getSettings(),
+      premoveMode: "off"
+    });
+
+    const latestBoard = { current: null as MaiaPlayBoardProps | null };
+    const MockBoard: MaiaPlayBoardComponent = (props) => {
+      latestBoard.current = props;
+      return React.createElement(View, { testID: "mock-maia-board" });
+    };
+
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <MaiaPlayScreen
+          BoardComponent={MockBoard}
+          policyModel={null}
+          service={service}
+          onBack={() => undefined}
+          onOpenGameReview={() => undefined}
+        />
+      );
+    });
+    await act(async () => {
+      findByTestId(renderer.root, "maia-color-w").props.onPress();
+      findByTestId(renderer.root, "maia-pace-human").props.onPress();
+    });
+    await act(async () => {
+      findByTestId(renderer.root, "maia-start-game").props.onPress();
+    });
+    await act(async () => {
+      latestBoard.current?.onMove({ move: { from: "e2", to: "e4" } } as never);
+      await Promise.resolve();
+    });
+
+    expect(latestBoard.current?.gestureEnabled).toBe(false);
+    expect(latestBoard.current?.premoveColor).toBeNull();
+
+    await act(async () => {
+      renderer.unmount();
     });
   });
 });

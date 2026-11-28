@@ -32,6 +32,7 @@ import {
   isUnclearAttemptEligible,
   isReviewOverdue,
   markSprintGuideSeen,
+  isPremoveEnabled,
   markSprintSessionGuidePlanSeen,
   OPPONENT_REPLY_MAX_SECONDS,
   OPPONENT_REPLY_MIN_SECONDS,
@@ -947,6 +948,7 @@ export function PracticePocScreen({
     ));
   const [boardInputLocked, setBoardInputLocked] = useState(false);
   const [boardInputLockMode, setBoardInputLockMode] = useState<BoardInputLockMode>("hard");
+  const [queuedPuzzlePremoveMove, setQueuedPuzzlePremoveMove] = useState<BoardMove | null>(null);
   const [readyArrowDuelBoardKey, setReadyArrowDuelBoardKey] = useState<string | null>(null);
   const [chessboardDebugEvents, setChessboardDebugEvents] = useState<string[]>([]);
   const {
@@ -1348,6 +1350,7 @@ export function PracticePocScreen({
     notificationPermissionStatus,
     openReviewReminderSystemSettings,
     pieceSet,
+    premoveMode,
     refreshReviewReminder,
     requestReviewReminderPermission,
     reviewReminderPermissionPromptVisible,
@@ -1361,6 +1364,7 @@ export function PracticePocScreen({
     saveLightBoardTheme,
     saveMoveFeedbackPreferences,
     savePieceSet,
+    savePremoveMode,
     saveReviewReminderPreference,
     scheduleDevReviewReminderNotification,
     setICloudSyncEnabled,
@@ -1381,6 +1385,8 @@ export function PracticePocScreen({
     refreshState,
     setSettingsRevision
   });
+  const premoveModeRef = useRef(premoveMode);
+  premoveModeRef.current = premoveMode;
 
   useEffect(() => {
     let canceled = false;
@@ -1749,6 +1755,7 @@ export function PracticePocScreen({
       // A hard lock (submit, pause, feedback snapshot) invalidates any premove
       // captured during a reply animation that never got replayed.
       pendingPremoveRef.current = null;
+      setQueuedPuzzlePremoveMove(null);
     }
     boardInputLockedRef.current = nextLocked;
     boardInputLockModeRef.current = nextMode;
@@ -3406,7 +3413,7 @@ export function PracticePocScreen({
       true,
       "opponent-reply",
       puzzleId,
-      isArrowDuelReplyHandoff ? "hard" : "premove"
+      isArrowDuelReplyHandoff || !isPremoveEnabled(premoveModeRef.current) ? "hard" : "premove"
     );
     try {
       try {
@@ -3485,6 +3492,7 @@ export function PracticePocScreen({
       // Whatever interrupted the window (animation error, hard lock), no
       // stale intent may survive to replay against a later position.
       pendingPremoveRef.current = null;
+      setQueuedPuzzlePremoveMove(null);
     }
   }
 
@@ -3519,6 +3527,7 @@ export function PracticePocScreen({
       return true;
     }
     pendingPremoveRef.current = { puzzleId: activePuzzleId as string, move: decision.move, result, context };
+    setQueuedPuzzlePremoveMove(arrowFromTo(decision.move));
     emitTrace({
       type: "premove-queued",
       reason: result ? "board-applied" : "pending-board",
@@ -3537,6 +3546,7 @@ export function PracticePocScreen({
     for (let pass = 0; pass < 4; pass += 1) {
       const pending = pendingPremoveRef.current;
       pendingPremoveRef.current = null;
+      setQueuedPuzzlePremoveMove(null);
       const activeState = stateRef.current;
       const isActive = activeState?.status === "active";
       const replyFen = isActive ? activeState.currentPuzzle?.currentFen ?? null : null;
@@ -3647,6 +3657,7 @@ export function PracticePocScreen({
         puzzleId
       });
       pendingPremoveRef.current = null;
+      setQueuedPuzzlePremoveMove(null);
     }
   }
 
@@ -4041,10 +4052,12 @@ export function PracticePocScreen({
       : null;
   const displayedLastBoardMove = feedbackSnapshot || boardFeedback ? null : lastBoardMove;
   const sessionBoardSquareTints = useBoardMoveSquareTints(
-    submittedMoveForCurrentPuzzle ?? displayedLastBoardMove,
-    submittedMoveForCurrentPuzzle
-      ? moveFeedbackTint(appTheme, boardFeedback?.result ?? "wrong")
-      : appTheme.colors.board.lastMoveSquare
+    queuedPuzzlePremoveMove ?? submittedMoveForCurrentPuzzle ?? displayedLastBoardMove,
+    queuedPuzzlePremoveMove
+      ? appTheme.colors.board.premoveSquare
+      : submittedMoveForCurrentPuzzle
+        ? moveFeedbackTint(appTheme, boardFeedback?.result ?? "wrong")
+        : appTheme.colors.board.lastMoveSquare
   );
   const arrowDuelBoardRenderKey =
     displayedPuzzle?.kind === "arrow_duel" && state && displayedBoardFen
@@ -5953,6 +5966,10 @@ export function PracticePocScreen({
                 pieceSet={pieceSet}
                 moveFeedbackPreferences={moveFeedbackPreferences}
                 moveFeedbackPreviewer={moveFeedbackSettings?.preview}
+                premoveSetting={{
+                  mode: premoveMode,
+                  onChange: savePremoveMode
+                }}
                 showSprintGuideReset={
                   sprintGuidanceEnabled
                   || sprintRulesDesignPreview?.showSettingsReset === true

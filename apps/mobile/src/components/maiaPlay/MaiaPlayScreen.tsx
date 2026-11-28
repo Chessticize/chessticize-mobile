@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   classifyMaiaTimeControl,
   createMaiaGameState,
+  DEFAULT_PREMOVE_MODE,
   type HumanPolicyModel,
   type MaiaGameState,
   type MaiaRatingRecord,
@@ -216,6 +217,7 @@ export function MaiaPlayScreen({
         moveFeedbackClient={moveFeedbackClient}
         moveFeedbackSettings={service.getSettings().moveFeedback}
         policyModel={resolvedPolicyModel}
+        premoveMode={service.getSettings().premoveMode ?? DEFAULT_PREMOVE_MODE}
         onExit={() => {
           setRevision((r) => r + 1);
           onBack();
