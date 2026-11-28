@@ -285,10 +285,10 @@ const publicLandingCopy = [
   landingPageSupport,
   rootReadme
 ].join("\n");
-assert.match(landingPage, /offline-first chess trainer/i);
-assert.match(landingPage, /Stockfish[\s\S]*Game Review/);
+assert.match(landingPage, /chess puzzle trainer/i);
+assert.match(landingPage, /Arrow Duel/);
 assert.match(landingPage, /scheduled Review/);
-assert.match(landingPage, /Review your games\. Sharpen your tactics\./);
+assert.match(landingPage, /Chess puzzles for sharper intuition\./);
 assert.match(landingPage, /Play with Maia/);
 assert.match(landingPage, /early preview/i);
 assert.doesNotMatch(publicLandingCopy, /\badaptive practice\b/i);

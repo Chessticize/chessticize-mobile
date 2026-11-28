@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Chessticize 是一款免费、开源、离线优先的国际象棋训练应用：内置 Stockfish 对局复盘、实战错题、战术题与 Maia 离线对弈。" />
+    <meta name="description" content="Chessticize 是一款免费、开源、离线优先的国际象棋战术题训练应用：战术冲刺、箭头对决与定时复习磨练棋感，并支持从实战提炼错题、免费离线 Stockfish 复盘与 Maia 对弈。" />
     <meta name="theme-color" content="#f7fbff" />
     <link rel="canonical" href="https://chessticize.com/zh-Hans/" />
     <link rel="alternate" hreflang="en" href="https://chessticize.com/" />
@@ -19,10 +19,10 @@
     <link rel="icon" href="../assets/app-icon-192.png" sizes="192x192" />
     <link rel="stylesheet" href="../styles.css" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Chessticize — 免费离线国际象棋复盘与战术题" />
-    <meta property="og:description" content="离线 Stockfish 对局复盘、实战错题、箭头对决、定时复习与 Maia 离线对弈。" />
-    <meta property="og:image" content="https://chessticize.com/assets/screenshots/zh-Hans/phone-game-review.webp" />
-    <title>Chessticize — 免费离线国际象棋复盘与战术题训练</title>
+    <meta property="og:title" content="Chessticize — 国际象棋战术题与箭头对决" />
+    <meta property="og:description" content="通过免费离线战术冲刺、箭头对决与定时复习培养棋感，还能把实战失误变成专属习题，附带离线 Stockfish 复盘与 Maia 对弈。" />
+    <meta property="og:image" content="https://chessticize.com/assets/screenshots/zh-Hans/phone-practice-home.webp" />
+    <title>Chessticize — 国际象棋战术题与箭头对决训练</title>
   </head>
   <body>
     <a class="skip-link" href="#main">跳至正文</a>
@@ -31,7 +31,7 @@
         ><img src="../assets/app-icon-192.png" width="42" height="42" alt="" /><span>Chessticize</span></a
       >
       <nav aria-label="主导航">
-        <a href="#game-review">对局复盘</a><a href="#practice">战术与复习</a
+        <a href="#practice">战术与复习</a><a href="#game-review">更多功能</a
         ><a href="#privacy">隐私</a><a href="./support/">支持</a
         ><a href="https://app.chessticize.com">网页版</a
         ><details class="locale-menu"><summary aria-label="语言: 简体中文"><svg class="locale-globe" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>简体中文</span><svg class="locale-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><ul class="locale-menu-list" aria-label="语言"><li><a href="../" lang="en">English</a></li><li><a href="../zh-Hans/" lang="zh-Hans" aria-current="page">简体中文</a></li><li><a href="../zh-Hant/" lang="zh-Hant">繁體中文</a></li><li><a href="../ja/" lang="ja">日本語</a></li><li><a href="../ko/" lang="ko">한국어</a></li><li><a href="../es/" lang="es">Español</a></li><li><a href="../de/" lang="de">Deutsch</a></li><li><a href="../fr/" lang="fr">Français</a></li><li><a href="../pt-BR/" lang="pt-BR">Português (Brasil)</a></li></ul></details><a class="nav-source" href="https://github.com/Chessticize/chessticize-mobile">源代码</a>
@@ -57,8 +57,8 @@
     <main id="main">
       <section id="puzzle-story" class="hero section-shell" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <h1 id="hero-title">复盘实战对局，精进战术直觉。</h1>
-          <p class="hero-lede">导入 Chess.com、Lichess 或 PGN 对局进行免费离线 Stockfish 复盘，把实战失误转化为专属习题，配合箭头对决训练，或随时离线与 Maia 对弈。</p>
+          <h1 id="hero-title">专注战术题，磨练棋感直觉。</h1>
+          <p class="hero-lede">通过短时战术冲刺、箭头对决与定时复习培养棋感——也支持从自己的实战中提炼错题。</p>
           <p class="hero-fact">免费 · 离线优先 · 无广告 · 无需账号。</p>
           <div class="install-actions" aria-label="安装 Chessticize">
             <a class="store-badge-link" href="https://apps.apple.com/us/app/chessticize/id6788610123" aria-label="在 App Store 下载 Chessticize"
@@ -72,43 +72,43 @@
             >
           </div>
         </div>
-        <div class="hero-phones" aria-label="iPhone 上的 Chessticize：对局复盘与箭头对决">
+        <div class="hero-phones" aria-label="iPhone 上的 Chessticize：练习主页与箭头对决">
           <figure class="phone-frame">
-            <img src="../assets/screenshots/zh-Hans/phone-game-review.webp" width="660" height="1434" alt="iPhone 上的 Chessticize 离线 Stockfish 对局复盘界面" fetchpriority="high" />
+            <img src="../assets/screenshots/zh-Hans/phone-practice-home.webp" width="660" height="1434" alt="iPhone 上的 Chessticize 2.0 练习主页与五标签导航" fetchpriority="high" />
           </figure>
           <figure class="phone-frame">
             <img src="../assets/screenshots/zh-Hans/phone-dark-arrow-duel.webp" width="660" height="1434" alt="深色模式下 iPhone 上的 Chessticize 箭头对决题目" fetchpriority="high" />
           </figure>
         </div>
       </section>
-      <section id="game-review" class="games-section" aria-labelledby="games-title">
+      <section id="practice" class="practice-section" aria-labelledby="practice-title">
         <div class="section-shell practice-layout">
           <div class="section-copy practice-copy">
-            <h2 id="games-title">把每一盘实战，变成你的专属训练。</h2>
-            <p>仅需公开用户名即可导入 Chess.com 或 Lichess 对局（无需密码），或纯离线导入 PGN。内置 Stockfish 标出关键转折点、用「为什么？」演示反击，并把实战漏着变成标准题与箭头对决题。想离线下一整盘？试试抢先体验的 Maia 拟人 AI 对弈，下完即可复盘。</p>
+            <h2 id="practice-title">让每次失误都有收获，包括你的实战。</h2>
+            <p>答错与存疑题目会在到期时回到定时复习。导入 Chess.com、Lichess 或 PGN 对局，把真实漏着也变成专属习题。</p>
           </div>
-          <div class="practice-phones" aria-label="iPhone 上的对局中心与 Maia 离线对弈">
-            <figure class="phone-frame">
-              <img src="../assets/screenshots/zh-Hans/phone-games-hub.webp" width="660" height="1434" alt="iPhone 上展示已导入对局与实战题入口的 Chessticize 对局标签页" loading="lazy" />
+          <div class="practice-phones" aria-label="iPhone 上的定时复习与我的实战题">
+            <figure class="phone-frame focused-run-phone">
+              <img src="../assets/screenshots/zh-Hans/phone-review.webp" width="660" height="1434" alt="iPhone 上显示今日待复习题目的 Chessticize 复习界面" loading="lazy" />
             </figure>
             <figure class="phone-frame">
-              <img src="../assets/screenshots/zh-Hans/phone-maia-play.webp" width="660" height="1434" alt="深色模式下 iPhone 上与 Maia 离线对弈的 Chessticize 画面" loading="lazy" />
+              <img src="../assets/screenshots/zh-Hans/phone-games-hub.webp" width="660" height="1434" alt="iPhone 上展示已导入对局与实战题入口的 Chessticize 对局标签页" loading="lazy" />
             </figure>
           </div>
         </div>
       </section>
-      <section id="practice" class="practice-section" aria-labelledby="practice-title">
+      <section id="game-review" class="games-section" aria-labelledby="games-title">
         <div class="section-shell practice-layout">
           <div class="section-copy practice-copy">
-            <h2 id="practice-title">专注战术训练与定时复习。</h2>
-            <p>通过等级分匹配的战术冲刺、生存模式或自定义训练提升算路速度，也可基于战术画像的初步估计预览专项训练。无论是内置题库还是你自己的实战错题，答错与存疑的题目都会在到期时回到定时复习。</p>
+            <h2 id="games-title">附带离线功能：对局复盘与 Maia。</h2>
+            <p>用内置 Stockfish 免费无限离线复盘对局，或随时离线与 Maia（抢先体验）下一盘完整棋局。</p>
           </div>
-          <div class="practice-phones" aria-label="iPhone 上的练习主页与定时复习">
+          <div class="practice-phones" aria-label="iPhone 上的离线 Stockfish 对局复盘与 Maia 对弈">
             <figure class="phone-frame">
-              <img src="../assets/screenshots/zh-Hans/phone-practice-home.webp" width="660" height="1434" alt="iPhone 上的 Chessticize 2.0 练习主页与五标签导航" loading="lazy" />
+              <img src="../assets/screenshots/zh-Hans/phone-game-review.webp" width="660" height="1434" alt="iPhone 上的 Chessticize 离线 Stockfish 对局复盘界面" loading="lazy" />
             </figure>
-            <figure class="phone-frame focused-run-phone">
-              <img src="../assets/screenshots/zh-Hans/phone-review.webp" width="660" height="1434" alt="iPhone 上显示今日待复习题目的 Chessticize 复习界面" loading="lazy" />
+            <figure class="phone-frame">
+              <img src="../assets/screenshots/zh-Hans/phone-maia-play.webp" width="660" height="1434" alt="深色模式下 iPhone 上与 Maia 离线对弈的 Chessticize 画面" loading="lazy" />
             </figure>
           </div>
         </div>
@@ -117,14 +117,14 @@
         <div class="section-shell private-layout">
           <div class="section-copy private-copy">
             <h2 id="private-title">隐私优先，为棋盘留出更大空间。</h2>
-            <p>内置题库、PGN 导入、Stockfish 复盘与 Maia 对弈均在本地完全离线运行，无广告也无需 Chessticize 账号。可选的 Chess.com 与 Lichess 导入仅用公开用户名由设备直连读取。在 iPhone 与 iPad 上，可选开启私密 iCloud 同步以在你的 Apple 设备间合并战术题进度。</p>
+            <p>做题、PGN、Stockfish 与 Maia 均完全离线，无广告、无需账号。可选的对局导入仅读取公开用户名，Apple 设备支持私密 iCloud 同步。</p>
             <div class="inline-links">
               <a href="https://github.com/Chessticize/chessticize-mobile/blob/main/docs/PRIVACY_POLICY.md">阅读隐私政策</a><a href="https://github.com/Chessticize/chessticize-mobile/blob/main/LICENSE">查看 GPL 许可证</a>
             </div>
           </div>
           <div class="wide-screens" aria-label="iPad 与 iPhone Duo 上的 Chessticize">
             <figure class="wide-frame ipad-frame">
-              <img src="../assets/screenshots/zh-Hans/ipad-game-review.webp" width="1440" height="1080" alt="iPad 横屏下的 Chessticize 离线 Stockfish 对局复盘界面" loading="lazy" />
+              <img src="../assets/screenshots/zh-Hans/ipad-practice-home.webp" width="1440" height="1080" alt="iPad 横屏下的 Chessticize 练习主页" loading="lazy" />
             </figure>
             <figure class="wide-frame duo-frame">
               <img src="../assets/screenshots/duo-dark-arrow-duel.webp" width="1440" height="1013" alt="iPhone Duo 内屏上的 Chessticize 箭头对决棋盘" loading="lazy" />
@@ -146,7 +146,7 @@
           <a class="brand footer-brand" href="./"
             ><img src="../assets/app-icon-192.png" width="36" height="36" alt="" /><span>Chessticize</span></a
           >
-          <p>免费、私密、离线优先的国际象棋对局复盘与战术题训练。</p>
+          <p>免费、私密、离线优先的国际象棋战术题与箭头对决训练。</p>
         </div>
         <nav aria-label="页脚导航">
           <a href="https://apps.apple.com/us/app/chessticize/id6788610123">App Store</a><a href="https://play.google.com/store/apps/details?id=com.chessticize.mobile">Google Play</a

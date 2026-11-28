@@ -88,20 +88,20 @@ if (duoSourceRoot) {
 }
 
 const frameNames = [
-  "game-review",
-  "games-hub",
-  "dark-arrow-duel",
-  "maia-play",
   "practice-home",
+  "dark-arrow-duel",
   "review",
+  "games-hub",
+  "game-review",
+  "maia-play",
 ];
 const localizedPhoneFrames = [
-  "game-review",
-  "games-hub",
-  "dark-arrow-duel",
-  "maia-play",
   "practice-home",
+  "dark-arrow-duel",
   "review",
+  "games-hub",
+  "game-review",
+  "maia-play",
 ];
 const localizedLocales = [
   "zh-Hans",
@@ -170,11 +170,11 @@ if (localizedRoot) {
         locale,
       });
     }
-    const ipadRecord = localizedCapture(ipadLocManifest, locale, "game-review");
+    const ipadRecord = localizedCapture(ipadLocManifest, locale, "practice-home");
     localizedJobs.push({
       sourceRoot: localizedRoot,
       source: ipadRecord.file,
-      output: path.join("screenshots", locale, "ipad-game-review.webp"),
+      output: path.join("screenshots", locale, "ipad-practice-home.webp"),
       width: 1440,
       quality: 84,
       provenance: localizedSource,
@@ -204,6 +204,7 @@ const obsoleteOutputs = [
     path.join(loc, "phone-tactical-profile.webp"),
     path.join(loc, "phone-focused-run.webp"),
     path.join(loc, "ipad-dark-arrow-duel.webp"),
+    path.join(loc, "ipad-game-review.webp"),
   ]),
 ];
 

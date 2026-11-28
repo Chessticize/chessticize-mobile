@@ -17,25 +17,17 @@ in the owner evidence described by `docs/ANDROID_PLAY_RELEASE.md`.
 - App or game: Game
 - Category: Board
 - Pricing: Free
-- Short description: `Free offline Game Review, chess puzzles & Maia play—no ads or paywalls.`
+- Short description: `Free offline chess puzzles & Arrow Duel to build intuition—plus Game Review.`
 - Full description:
 
 ```text
-Review your real games, build tactical intuition, and play human-like AI—completely free, with no ads or paywalls.
+Build real tactical intuition—completely free, offline, and without ads or paywalls.
 
-Play. Review. Improve.
-
-Free offline Game Review
-
-Import games from Chess.com or Lichess using only your public username (no password), or load PGN files completely offline. Embedded Stockfish analyzes every move locally on your device—jump between Key Moments, inspect move quality, and tap "Why?" to play out refutations on the board.
-
-Turn your mistakes into puzzles
-
-Chessticize automatically extracts Standard and Arrow Duel puzzles from the mistakes in your own games. Practice My Game Puzzles directly or enroll them into scheduled Review so you stop repeating the same blunders.
+Solve. Compare. Remember.
 
 Puzzle Sprints & Arrow Duel
 
-Solve short, rating-matched puzzle sets against the clock to build pattern recognition. In Arrow Duel, compare two candidate moves in the same position, reject the tempting blunder, and practice the opponent's reply.
+Solve short, rating-matched puzzle sets against the clock to build fast pattern recognition. In Arrow Duel, compare two candidate moves in the same position, reject the tempting blunder, and practice the opponent's reply.
 
 Custom Practice & Survival
 
@@ -45,9 +37,14 @@ Review what you miss
 
 Missed and unclear puzzles enter scheduled Review so they return when due. Replay completed puzzles and explore positions with on-device Stockfish analysis—without changing your Rating or Review schedule.
 
-Play offline against Maia (Early preview)
+Turn your own games into puzzles
 
-Play full offline games against human-like on-device Maia-2 opponents across Blitz, Rapid, and Classical time controls, with independent ratings and Human or Instant pace. Finished games save automatically to Games for instant Game Review.
+Import games from Chess.com or Lichess using only your public username (no password), or load PGN files completely offline. Chessticize extracts Standard and Arrow Duel puzzles straight from your own mistakes so you can practice My Game Puzzles or add them to scheduled Review.
+
+Built-in offline extras: Game Review & Maia play
+
+• Free offline Game Review: embedded Stockfish analyzes your imported games locally with no daily limits—jump between Key Moments and tap "Why?" to play out refutations on the board.
+• Play with Maia (Early preview): play full offline games against human-like on-device Maia-2 opponents across Blitz, Rapid, and Classical time controls, then review finished games right away.
 
 Completely free & private
 

@@ -26,26 +26,25 @@ const appStoreUrl = 'https://apps.apple.com/us/app/chessticize/id6788610123';
 const googlePlayUrl =
   'https://play.google.com/store/apps/details?id=com.chessticize.mobile';
 const screenshotOutputs = [
-  'phone-game-review.webp',
-  'phone-dark-arrow-duel.webp',
-  'phone-games-hub.webp',
-  'phone-maia-play.webp',
   'phone-practice-home.webp',
+  'phone-dark-arrow-duel.webp',
   'phone-review.webp',
-  'ipad-game-review.webp',
+  'phone-games-hub.webp',
+  'phone-game-review.webp',
+  'phone-maia-play.webp',
+  'ipad-practice-home.webp',
   'duo-dark-arrow-duel.webp',
 ];
 
 describe('public landing page', () => {
-  it('describes the shipped 2.0 Game Review, Maia, and practice loop without overstating estimates', () => {
-    expect(homepage).toContain('Review your games. Sharpen your tactics.');
-    expect(homepage).toMatch(/Stockfish\s+Game Review/);
+  it('describes the shipped 2.0 puzzle, Arrow Duel, and offline extras loop concisely without overstating estimates', () => {
+    expect(homepage).toContain('Chess puzzles for sharper intuition.');
+    expect(homepage).toContain('puzzle Sprints');
     expect(homepage).toContain('Arrow Duel');
-    expect(homepage).toContain('Play with Maia');
+    expect(homepage).toContain('Game Review');
+    expect(homepage).toMatch(/Maia\s+\(early\s+preview\)/);
     expect(homepage).toContain('scheduled Review');
     expect(homepage).toContain('Free. Offline-first. No ads or account.');
-    expect(homepage).toContain('Tactical Profile');
-    expect(homepage).toContain('early estimate');
     expect(homepage).not.toMatch(/adaptive practice/i);
     expect(homepage).not.toMatch(/confident weakness|guaranteed weakness/i);
   });

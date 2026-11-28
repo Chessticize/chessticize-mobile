@@ -267,18 +267,19 @@ check(
   "English App Store metadata fits the current field limits",
   appStoreMetadata.appName?.value === "Chessticize: Chess Puzzles" &&
     appStoreMetadata.appName?.decision === "expand" &&
-    appStoreMetadata.subtitle === "Free Game Review & Puzzles" &&
+    appStoreMetadata.subtitle === "Build Tactical Intuition" &&
     Array.from(appStoreMetadata.appName.value).length <= appStoreMetadata.limits.appNameCharacters &&
     Array.from(appStoreMetadata.subtitle).length <= appStoreMetadata.limits.subtitleCharacters &&
     Array.from(appStoreMetadata.promotionalText).length <= appStoreMetadata.limits.promotionalTextCharacters &&
     Array.from(appStoreMetadata.description).length <= appStoreMetadata.limits.descriptionCharacters &&
     Buffer.byteLength(appStoreMetadata.keywords, "utf8") <= appStoreMetadata.limits.keywordsBytes &&
     !appStoreMetadata.keywords.includes(", ") &&
-    appStoreMetadata.promotionalText.includes("Stockfish Game Review") &&
-    appStoreMetadata.promotionalText.includes("Maia") &&
-    appStoreMetadata.description.startsWith("Review your real games") &&
-    appStoreMetadata.description.includes("FREE OFFLINE GAME REVIEW") &&
+    appStoreMetadata.promotionalText.includes("Arrow Duel") &&
+    appStoreMetadata.promotionalText.includes("Game Review") &&
+    appStoreMetadata.description.startsWith("Build real tactical intuition") &&
     appStoreMetadata.description.includes("SOLVE PUZZLES WITH INTENT") &&
+    appStoreMetadata.description.includes("REINFORCE INTUITION WITH YOUR OWN GAMES") &&
+    appStoreMetadata.description.includes("BUILT-IN OFFLINE EXTRAS") &&
     !appStoreMetadata.description.includes("Tactical Profile") &&
     !appStoreMetadata.description.includes("weakness") &&
     appStoreMetadata.currentVersionWhatsNew?.sourceTag === iosReleaseTag &&
@@ -302,7 +303,7 @@ check(
 check(
   "Store metadata document contains upload-ready public fields",
   storeAssets.includes("| App name | `Chessticize: Chess Puzzles` |") &&
-    storeAssets.includes("| Subtitle | `Free Game Review & Puzzles` |") &&
+    storeAssets.includes("| Subtitle | `Build Tactical Intuition` |") &&
     storeAssets.includes("config/app-store-metadata-en-us-v1.json") &&
     storeAssets.includes("| Support URL | `https://chessticize.com/support/` |") &&
     storeAssets.includes("| Marketing URL | `https://chessticize.com/` |") &&

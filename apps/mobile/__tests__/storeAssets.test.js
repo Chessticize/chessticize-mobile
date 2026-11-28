@@ -68,10 +68,11 @@ describe("App Store assets document", () => {
   it("tracks the current release without marketing inferred weaknesses", () => {
     expect(storeAssetsDoc).toContain("2.0 preparation source of truth");
     expect(appStoreMetadata.issue).toBe(413);
-    expect(appStoreMetadata.description).toContain("FREE OFFLINE GAME REVIEW");
     expect(appStoreMetadata.description).toContain("SOLVE PUZZLES WITH INTENT");
+    expect(appStoreMetadata.description).toContain("REINFORCE INTUITION WITH YOUR OWN GAMES");
+    expect(appStoreMetadata.description).toContain("BUILT-IN OFFLINE EXTRAS");
     expect(appStoreMetadata.description).toContain("Custom Runs");
-    expect(appStoreMetadata.description).toContain("PLAY OFFLINE AGAINST MAIA");
+    expect(appStoreMetadata.description).toContain("Play with Maia");
     expect(appStoreMetadata.description).not.toContain("Tactical Profile");
     expect(appStoreMetadata.description).not.toContain("weakness");
     expect(appStoreMetadata.promotionalText).not.toContain("Tactical Profile");
@@ -94,13 +95,13 @@ describe("App Store assets document", () => {
     expect(appName.evaluatedCandidates).toContain("Chessticize: Chess Puzzles");
     expect(Array.from(appName.value)).toHaveLength(26);
     expect(Array.from(appName.value).length).toBeLessThanOrEqual(limits.appNameCharacters);
-    expect(subtitle).toBe("Free Game Review & Puzzles");
+    expect(subtitle).toBe("Build Tactical Intuition");
     expect(Array.from(subtitle).length).toBeLessThanOrEqual(limits.subtitleCharacters);
     expect(Array.from(promotionalText).length).toBeLessThanOrEqual(
       limits.promotionalTextCharacters
     );
     expect(promotionalText).toBe(
-      "Free, no-ads, open-source chess trainer. Import Chess.com or Lichess games for offline Stockfish Game Review, turn mistakes into puzzles, and play Maia offline."
+      "Free, no-ads, open-source chess puzzle trainer. Build tactical intuition with Sprints, Arrow Duel, and Review—plus puzzles from your games, Game Review, and Maia play."
     );
     expect(Array.from(description).length).toBeLessThanOrEqual(limits.descriptionCharacters);
     expect(Buffer.byteLength(keywords, "utf8")).toBeLessThanOrEqual(limits.keywordsBytes);
@@ -115,10 +116,13 @@ describe("App Store assets document", () => {
   it("uses concrete puzzle language and the owner-approved keyword order", () => {
     const keywords = appStoreMetadata.keywords.split(",");
 
-    expect(appStoreMetadata.promotionalText).toContain("Stockfish Game Review");
-    expect(appStoreMetadata.description).toContain("chess trainer");
+    expect(appStoreMetadata.promotionalText).toContain("Arrow Duel");
+    expect(appStoreMetadata.description).toContain("chess puzzle trainer");
     expect(keywords).toEqual([
       "tactics",
+      "intuition",
+      "arrow duel",
+      "sprint",
       "analysis",
       "stockfish",
       "maia",
@@ -127,11 +131,7 @@ describe("App Store assets document", () => {
       "training",
       "elo",
       "offline",
-      "checkmate",
-      "bot",
-      "ai",
-      "engine",
-      "sprint"
+      "mate"
     ]);
     expect(new Set(keywords).size).toBe(keywords.length);
     expect(keywords.every((keyword) => keyword.length >= 2)).toBe(true);

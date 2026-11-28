@@ -1,15 +1,19 @@
 #!/usr/bin/env node
 /**
- * Chessticize 2.0 Option A Multi-Locale Photo Studio Compositor
+ * Chessticize 2.0 V2 PPO Multi-Locale Store Screenshot Compositor
  *
- * Composes immutable native 2.0 captures into 24-bit opaque store screenshots
- * across all 9 locales:
- *  - App Store iPhone 6.9" Portrait (1320 x 2868) using Photo Studio A iPhone hardware
- *    templates with seamless header erasure + crisp Sharp SVG localized headlines.
- *  - App Store iPad 13" Landscape (2752 x 2064) using Photo Studio A iPad hardware
- *    templates with seamless header erasure + crisp Sharp SVG localized headlines.
- *  - Google Play Android Phone Portrait (1080 x 1920) using text-free Photo Studio
- *    background plates + unbranded Android punch-hole handset + Sharp SVG headline (<= 20% top).
+ * Implements the PR #736 V2 Product Page Optimization visual direction across all 9 locales:
+ *  - App Store iPhone 6.9" Portrait (1320 x 2868):
+ *      Enlarged bottom-bleed (~82% width) authentic Photo Studio A Titanium iPhone,
+ *      crisp optical Dynamic Island, localized category eyebrow pill, and bold 134px headlines.
+ *  - App Store iPad 13" Landscape (2752 x 2064):
+ *      Enlarged (~80% width) authentic Photo Studio A iPad landscape frame,
+ *      localized category eyebrow pill, and bold 112px headlines.
+ *  - Google Play Android Phone Portrait (1080 x 1920):
+ *      Photographic Studio Samsung Galaxy S26 Ultra Titanium Black hardware frame
+ *      (~80.4% width, bottom-bleed, brushed titanium rail + right-side buttons + optical
+ *      Infinity-O punch-hole camera), Photo Studio A sky/chess-prop plates, localized
+ *      eyebrow pill, and bold 84px headlines.
  */
 
 import crypto from "node:crypto";
@@ -29,47 +33,269 @@ const LOCALIZED_COPY_PATH = path.join(
   REPO_ROOT,
   "config/marketing-screenshots-localizations-v1.json"
 );
+const S26_ULTRA_PLATE_PATH = path.join(
+  ASSETS_DIR,
+  "galaxy-s26-ultra-studio-plate-v1.jpg"
+);
+const DUO_CHROME_DIR = path.join(ASSETS_DIR, "apple-duo-chrome");
 
-const FRAME_ORDER = [
-  "game-review",
-  "games-hub",
-  "dark-arrow-duel",
-  "maia-play",
-  "practice-home",
-  "review",
+const DUO_FOLDED_W = 1398;
+const DUO_FOLDED_H = 2034;
+const DUO_UNFOLDED_W = 2853;
+const DUO_UNFOLDED_H = 2007;
+
+// 10-frame alternating iPhone Duo sequence (5 Folded 1398x2034 + 5 Unfolded 2853x2007),
+// following the 2.0 Puzzle & Arrow Duel first -> Review & My Game Puzzles -> Offline Extras arc.
+const DUO_10_FRAMES = [
+  {
+    num: "01",
+    mode: "folded",
+    id: "folded-practice-home",
+    frameId: "practice-home",
+    plate: "photo-studio-background-01-android-phone-v1.png",
+  },
+  {
+    num: "02",
+    mode: "unfolded",
+    id: "unfolded-dark-arrow-duel",
+    frameId: "dark-arrow-duel",
+    plate: "photo-studio-frame-02-ipad-landscape-v2.png",
+    customHeadlineKey: "unfold-calculate",
+  },
+  {
+    num: "03",
+    mode: "folded",
+    id: "folded-dark-arrow-duel",
+    frameId: "dark-arrow-duel",
+    plate: "photo-studio-background-02-android-phone-v1.png",
+  },
+  {
+    num: "04",
+    mode: "unfolded",
+    id: "unfolded-practice-home",
+    frameId: "practice-home",
+    plate: "photo-studio-frame-16-01-ipad-landscape-v3.png",
+    customHeadlineKey: "expand-practice",
+  },
+  {
+    num: "05",
+    mode: "folded",
+    id: "folded-review",
+    frameId: "review",
+    plate: "photo-studio-background-04-android-phone-v1.png",
+  },
+  {
+    num: "06",
+    mode: "unfolded",
+    id: "unfolded-review",
+    frameId: "review",
+    plate: "photo-studio-frame-04-ipad-landscape-v2.png",
+    customHeadlineKey: "unfolded-review",
+  },
+  {
+    num: "07",
+    mode: "folded",
+    id: "folded-games-hub",
+    frameId: "games-hub",
+    plate: "photo-studio-background-03-android-phone-v1.png",
+  },
+  {
+    num: "08",
+    mode: "unfolded",
+    id: "unfolded-game-review",
+    frameId: "game-review",
+    plate: "photo-studio-frame-16-04-ipad-landscape-v3.png",
+  },
+  {
+    num: "09",
+    mode: "folded",
+    id: "folded-game-review",
+    frameId: "game-review",
+    plate: "photo-studio-background-05-android-phone-v1.png",
+    customHeadlineKey: "folded-game-review",
+  },
+  {
+    num: "10",
+    mode: "unfolded",
+    id: "unfolded-maia-play",
+    frameId: "maia-play",
+    plate: "photo-studio-frame-16-05-ipad-landscape-v3.png",
+  },
 ];
 
-// Map each 2.0 frame to a distinct Photo Studio A visual template (unique frosted chess prop).
+const DUO_EXTRA_HEADLINES = {
+  en: {
+    "unfold-calculate": "Unfold to Calculate Deeper",
+    "expand-practice": "Expand Your Practice",
+    "unfolded-review": "Review Every Miss on Both Halves",
+    "folded-game-review": "Analyze Key Moments",
+  },
+  "zh-Hans": {
+    "unfold-calculate": "展开双屏，算路更深",
+    "expand-practice": "大屏开启战术训练",
+    "unfolded-review": "双屏专注间隔复习",
+    "folded-game-review": "逐手复盘关键转折",
+  },
+  "zh-Hant": {
+    "unfold-calculate": "展開雙螢幕，算路更深",
+    "expand-practice": "大螢幕開啟戰術訓練",
+    "unfolded-review": "雙螢幕專注定時複習",
+    "folded-game-review": "逐手覆盤關鍵轉折",
+  },
+  ja: {
+    "unfold-calculate": "開いて深く読む",
+    "expand-practice": "大画面でパズル練習",
+    "unfolded-review": "両画面でじっくり復習",
+    "folded-game-review": "重要局面をすぐ解析",
+  },
+  ko: {
+    "unfold-calculate": "펼쳐서 더 깊게 수읽기",
+    "expand-practice": "큰 화면으로 전술 훈련",
+    "unfolded-review": "양면 화면으로 집중 복습",
+    "folded-game-review": "핵심 국면 정밀 분석",
+  },
+  es: {
+    "unfold-calculate": "Despliega para Calcular Más",
+    "expand-practice": "Amplía Tu Práctica",
+    "unfolded-review": "Repasa Cada Error en Grande",
+    "folded-game-review": "Analiza Momentos Clave",
+  },
+  de: {
+    "unfold-calculate": "Aufklappen und Tiefer Rechnen",
+    "expand-practice": "Mehr Raum fürs Training",
+    "unfolded-review": "Gezielte Wiederholung im Großformat",
+    "folded-game-review": "Schlüsselmomente Prüfen",
+  },
+  fr: {
+    "unfold-calculate": "Dépliez pour Calculer Plus Loin",
+    "expand-practice": "Élargissez Votre Pratique",
+    "unfolded-review": "Révisez Chaque Erreur en Grand",
+    "folded-game-review": "Analysez les Moments Clés",
+  },
+  "pt-BR": {
+    "unfold-calculate": "Abra para Calcular Mais Fundo",
+    "expand-practice": "Expanda Seu Treino",
+    "unfolded-review": "Revise Cada Erro em Tela Cheia",
+    "folded-game-review": "Analise Momentos-Chave",
+  },
+};
+
+const FRAME_ORDER = [
+  "practice-home",
+  "dark-arrow-duel",
+  "review",
+  "games-hub",
+  "game-review",
+  "maia-play",
+];
+
+// Each 2.0 frame pairs with a distinct Photo Studio A template & clean sky/chess-prop plate.
 const TEMPLATES = {
-  "game-review": {
+  "practice-home": {
     iphone: "photo-studio-frame-16-01-iphone-portrait-v3.png",
     ipad: "photo-studio-frame-16-01-ipad-landscape-v3.png",
-    androidBg: "photo-studio-background-01-android-phone-v1.png",
-  },
-  "games-hub": {
-    iphone: "photo-studio-frame-16-03-iphone-portrait-v3.png",
-    ipad: "photo-studio-frame-16-03-ipad-landscape-v3.png",
-    androidBg: "photo-studio-background-03-android-phone-v1.png",
+    cleanPlate: "photo-studio-background-01-android-phone-v1.png",
   },
   "dark-arrow-duel": {
     iphone: "photo-studio-frame-02-iphone-portrait-v2.png",
     ipad: "photo-studio-frame-02-ipad-landscape-v2.png",
-    androidBg: "photo-studio-background-02-android-phone-v1.png",
-  },
-  "maia-play": {
-    iphone: "photo-studio-frame-16-05-iphone-portrait-v3.png",
-    ipad: "photo-studio-frame-16-05-ipad-landscape-v3.png",
-    androidBg: "photo-studio-background-05-android-phone-v1.png",
-  },
-  "practice-home": {
-    iphone: "photo-studio-frame-16-04-iphone-portrait-v3.png",
-    ipad: "photo-studio-frame-16-04-ipad-landscape-v3.png",
-    androidBg: "photo-studio-background-04-android-phone-v1.png",
+    cleanPlate: "photo-studio-background-02-android-phone-v1.png",
   },
   review: {
     iphone: "photo-studio-frame-04-iphone-portrait-v2.png",
     ipad: "photo-studio-frame-04-ipad-landscape-v2.png",
-    androidBg: "photo-studio-background-06-android-phone-v1.png",
+    cleanPlate: "photo-studio-background-04-android-phone-v1.png",
+  },
+  "games-hub": {
+    iphone: "photo-studio-frame-16-03-iphone-portrait-v3.png",
+    ipad: "photo-studio-frame-16-03-ipad-landscape-v3.png",
+    cleanPlate: "photo-studio-background-03-android-phone-v1.png",
+  },
+  "game-review": {
+    iphone: "photo-studio-frame-16-04-iphone-portrait-v3.png",
+    ipad: "photo-studio-frame-16-04-ipad-landscape-v3.png",
+    cleanPlate: "photo-studio-background-05-android-phone-v1.png",
+  },
+  "maia-play": {
+    iphone: "photo-studio-frame-16-05-iphone-portrait-v3.png",
+    ipad: "photo-studio-frame-16-05-ipad-landscape-v3.png",
+    cleanPlate: "photo-studio-background-06-android-phone-v1.png",
+  },
+};
+
+// Localized V2 PPO category eyebrow pills for all 9 locales.
+const CATEGORY_PILLS = {
+  en: {
+    "practice-home": "PUZZLE SPRINTS",
+    "dark-arrow-duel": "ARROW DUEL",
+    review: "SPACED REVIEW",
+    "games-hub": "MY GAME PUZZLES",
+    "game-review": "FREE GAME REVIEW",
+    "maia-play": "PLAY WITH MAIA",
+  },
+  "zh-Hans": {
+    "practice-home": "战术冲刺",
+    "dark-arrow-duel": "箭头对决",
+    review: "定时复习",
+    "games-hub": "我的实战题",
+    "game-review": "免费离线复盘",
+    "maia-play": "MAIA 离线对弈",
+  },
+  "zh-Hant": {
+    "practice-home": "戰術衝刺",
+    "dark-arrow-duel": "箭頭對決",
+    review: "定時複習",
+    "games-hub": "我的實戰題",
+    "game-review": "免費離線覆盤",
+    "maia-play": "MAIA 離線對弈",
+  },
+  ja: {
+    "practice-home": "パズルスプリント",
+    "dark-arrow-duel": "アローデュエル",
+    review: "間隔復習",
+    "games-hub": "自分の対局問題",
+    "game-review": "無料オフライン解析",
+    "maia-play": "MAIA 対局",
+  },
+  ko: {
+    "practice-home": "퍼즐 스프린트",
+    "dark-arrow-duel": "화살표 대결",
+    review: "예약 복습",
+    "games-hub": "내 대국 문제",
+    "game-review": "무료 오프라인 복기",
+    "maia-play": "MAIA 대국",
+  },
+  es: {
+    "practice-home": "SPRINTS TÁCTICOS",
+    "dark-arrow-duel": "DUELO DE FLECHAS",
+    review: "REPASO ESPACIADO",
+    "games-hub": "MIS PUZLES",
+    "game-review": "ANÁLISIS GRATIS",
+    "maia-play": "JUGAR CON MAIA",
+  },
+  de: {
+    "practice-home": "TAKTIK-SPRINTS",
+    "dark-arrow-duel": "PFEILDUELL",
+    review: "WIEDERHOLUNG",
+    "games-hub": "PARTIE-AUFGABEN",
+    "game-review": "PARTIEANALYSE",
+    "maia-play": "GEGEN MAIA",
+  },
+  fr: {
+    "practice-home": "SPRINTS TACTIQUES",
+    "dark-arrow-duel": "DUEL DE FLÈCHES",
+    review: "RÉVISION",
+    "games-hub": "MES PARTIES",
+    "game-review": "ANALYSE GRATUITE",
+    "maia-play": "JOUER AVEC MAIA",
+  },
+  "pt-BR": {
+    "practice-home": "SPRINTS TÁTICOS",
+    "dark-arrow-duel": "DUELO DE SETAS",
+    review: "REVISÃO",
+    "games-hub": "MINHAS PARTIDAS",
+    "game-review": "REVISÃO GRÁTIS",
+    "maia-play": "JOGAR COM MAIA",
   },
 };
 
@@ -90,20 +316,33 @@ function parseArgs(argv) {
     captureRoot: path.join(REPO_ROOT, "scratch/site-2.0-captures"),
     outputDir: path.join(REPO_ROOT, "scratch/store-assets/2.0-composed"),
     locales: ALL_LOCALES,
-    platforms: ["app-store-iphone", "app-store-ipad", "google-play"],
+    platforms: [
+      "app-store-iphone",
+      "app-store-iphone-duo",
+      "app-store-ipad",
+      "google-play",
+    ],
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--capture-root") opts.captureRoot = path.resolve(argv[++i]);
     else if (arg === "--output-dir") opts.outputDir = path.resolve(argv[++i]);
-    else if (arg === "--locales") opts.locales = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
-    else if (arg === "--platforms") opts.platforms = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
+    else if (arg === "--locales")
+      opts.locales = argv[++i]
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    else if (arg === "--platforms")
+      opts.platforms = argv[++i]
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
   }
   return opts;
 }
 
 function escapeXml(value) {
-  return String(value)
+  return String(value ?? "")
     .replace(/&/gu, "&amp;")
     .replace(/</gu, "&lt;")
     .replace(/>/gu, "&gt;")
@@ -122,12 +361,37 @@ function fontFamilyForLocale(locale) {
     case "ko":
       return "Apple SD Gothic Neo, Noto Sans CJK KR, sans-serif";
     default:
-      return "SF Pro Display, -apple-system, Helvetica Neue, Arial, sans-serif";
+      return "-apple-system, SF Pro Display, Helvetica Neue, Arial, sans-serif";
   }
 }
 
 function isCjkLocale(locale) {
-  return locale === "zh-Hans" || locale === "zh-Hant" || locale === "ja" || locale === "ko";
+  return (
+    locale === "zh-Hans" ||
+    locale === "zh-Hant" ||
+    locale === "ja" ||
+    locale === "ko"
+  );
+}
+
+function visualUnits(text) {
+  let units = 0;
+  for (const ch of Array.from(text)) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (
+      (cp >= 0x2e80 && cp <= 0x9fff) ||
+      (cp >= 0xac00 && cp <= 0xd7af) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xff00 && cp <= 0xffef)
+    ) {
+      units += 1.04;
+    } else if (ch === " ") {
+      units += 0.34;
+    } else {
+      units += 0.62;
+    }
+  }
+  return units;
 }
 
 function wrapHeadline(headline, locale, maxCharsPerLine, maxLines = 2) {
@@ -142,7 +406,6 @@ function wrapHeadline(headline, locale, maxCharsPerLine, maxLines = 2) {
   }
   const words = text.split(" ");
   if (words.length <= 1) return [text];
-  // Find the most balanced 2-line split.
   let bestSplit = null;
   let bestScore = Infinity;
   for (let i = 1; i < words.length; i += 1) {
@@ -159,176 +422,514 @@ function wrapHeadline(headline, locale, maxCharsPerLine, maxLines = 2) {
     }
   }
   if (bestSplit) return bestSplit;
-  // Fallback: split nearest middle word boundary.
   const mid = Math.ceil(words.length / 2);
   return [words.slice(0, mid).join(" "), words.slice(mid).join(" ")];
 }
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? Math.round((sorted[mid - 1] + sorted[mid]) / 2)
+    : sorted[mid];
 }
 
-/**
- * Find the largest dark connected component (the photographic device bezel)
- * below the headline band, then infer its outer bounds and inner screen opening.
- */
-async function detectPhotographicDevice(templatePath, targetWidth, targetHeight) {
-  const resized = await sharp(templatePath)
-    .resize(targetWidth, targetHeight, { fit: "cover", position: "centre", kernel: sharp.kernel.lanczos3 })
-    .ensureAlpha()
+function isDarkPixel(data, idx, threshold) {
+  return (
+    data[idx] <= threshold &&
+    data[idx + 1] <= threshold &&
+    data[idx + 2] <= threshold
+  );
+}
+
+async function largestDarkComponent(sceneBuffer, threshold = 58, minSearchY = 0) {
+  const { data, info } = await sharp(sceneBuffer)
+    .removeAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
+  const { width, height, channels } = info;
+  const visited = new Uint8Array(width * height);
+  const queue = new Int32Array(width * height);
+  let largest = null;
 
-  const { data, info } = resized;
-  const w = info.width;
-  const h = info.height;
-  const ch = info.channels;
-
-  // Threshold dark bezel pixels below top 16% of canvas.
-  const minSearchY = Math.round(h * 0.16);
-  const visited = new Uint8Array(w * h);
-  const isDark = (idx) => {
-    const o = idx * ch;
-    return data[o] < 72 && data[o + 1] < 72 && data[o + 2] < 76;
-  };
-
-  let bestComponent = null;
-  const queue = new Int32Array(w * h);
-
-  for (let y = minSearchY; y < h; y += 2) {
-    for (let x = 0; x < w; x += 2) {
-      const start = y * w + x;
-      if (visited[start] || !isDark(start)) continue;
+  for (let y = minSearchY; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const pixel = y * width + x;
+      if (visited[pixel] || !isDarkPixel(data, pixel * channels, threshold))
+        continue;
       let head = 0;
       let tail = 0;
-      queue[tail++] = start;
-      visited[start] = 1;
-      let minX = x, maxX = x, minY = y, maxY = y;
+      queue[tail++] = pixel;
+      visited[pixel] = 1;
       const pixels = [];
+      let minX = width;
+      let maxX = 0;
+      let minY = height;
+      let maxY = 0;
       while (head < tail) {
-        const curr = queue[head++];
-        const cx = curr % w;
-        const cy = (curr - cx) / w;
-        pixels.push(curr);
+        const cur = queue[head++];
+        pixels.push(cur);
+        const cx = cur % width;
+        const cy = (cur - cx) / width;
         if (cx < minX) minX = cx;
         if (cx > maxX) maxX = cx;
         if (cy < minY) minY = cy;
         if (cy > maxY) maxY = cy;
-        const neighbors = [
-          cx > 0 ? curr - 1 : -1,
-          cx + 1 < w ? curr + 1 : -1,
-          cy > minSearchY ? curr - w : -1,
-          cy + 1 < h ? curr + w : -1,
-        ];
-        for (const n of neighbors) {
-          if (n >= 0 && !visited[n] && isDark(n)) {
-            visited[n] = 1;
-            queue[tail++] = n;
+        if (
+          cx > 0 &&
+          !visited[cur - 1] &&
+          isDarkPixel(data, (cur - 1) * channels, threshold)
+        ) {
+          visited[cur - 1] = 1;
+          queue[tail++] = cur - 1;
+        }
+        if (
+          cx + 1 < width &&
+          !visited[cur + 1] &&
+          isDarkPixel(data, (cur + 1) * channels, threshold)
+        ) {
+          visited[cur + 1] = 1;
+          queue[tail++] = cur + 1;
+        }
+        if (
+          cy > minSearchY &&
+          !visited[cur - width] &&
+          isDarkPixel(data, (cur - width) * channels, threshold)
+        ) {
+          visited[cur - width] = 1;
+          queue[tail++] = cur - width;
+        }
+        if (
+          cy + 1 < height &&
+          !visited[cur + width] &&
+          isDarkPixel(data, (cur + width) * channels, threshold)
+        ) {
+          visited[cur + width] = 1;
+          queue[tail++] = cur + width;
+        }
+      }
+      if (!largest || pixels.length > largest.pixels.length) {
+        largest = { bounds: { minX, maxX, minY, maxY }, pixels };
+      }
+    }
+  }
+  if (!largest) throw new Error("Could not find dark bezel component");
+  return { ...largest, width, height };
+}
+
+function findScreenRect(component) {
+  const member = new Uint8Array(component.width * component.height);
+  for (const p of component.pixels) member[p] = 1;
+  const { minX, maxX, minY, maxY } = component.bounds;
+  const innerLefts = [];
+  const innerRights = [];
+  const rowStart = Math.round(minY + (maxY - minY) * 0.32);
+  const rowEnd = Math.round(minY + (maxY - minY) * 0.68);
+  const midX = (minX + maxX) / 2;
+  for (let y = rowStart; y <= rowEnd; y += 3) {
+    let il = null;
+    let ir = null;
+    for (let x = minX; x <= maxX; x += 1) {
+      if (!member[y * component.width + x]) continue;
+      if (x < midX) il = x + 1;
+      else if (ir === null) ir = x - 1;
+    }
+    if (il !== null && ir !== null) {
+      innerLefts.push(il);
+      innerRights.push(ir);
+    }
+  }
+  const innerTops = [];
+  const innerBottoms = [];
+  const colStart = Math.round(minX + (maxX - minX) * 0.32);
+  const colEnd = Math.round(minX + (maxX - minX) * 0.68);
+  const midY = (minY + maxY) / 2;
+  for (let x = colStart; x <= colEnd; x += 3) {
+    let it = null;
+    let ib = null;
+    for (let y = minY; y <= maxY; y += 1) {
+      if (!member[y * component.width + x]) continue;
+      if (y < midY) it = y + 1;
+      else if (ib === null) ib = y - 1;
+    }
+    if (it !== null && ib !== null) {
+      innerTops.push(it);
+      innerBottoms.push(ib);
+    }
+  }
+  const left = median(innerLefts);
+  const right = median(innerRights);
+  const top = median(innerTops);
+  const bottom = median(innerBottoms);
+  return { left, top, width: right - left + 1, height: bottom - top + 1 };
+}
+
+function buildExactScreenMask(
+  component,
+  screenRect,
+  barrierDilation = 1,
+  bleedOut = 0
+) {
+  const { width, height } = component;
+  const barrier = new Uint8Array(width * height);
+  for (const p of component.pixels) {
+    const x = p % width;
+    const y = (p - x) / width;
+    for (let oy = -barrierDilation; oy <= barrierDilation; oy += 1) {
+      for (let ox = -barrierDilation; ox <= barrierDilation; ox += 1) {
+        const nx = x + ox;
+        const ny = y + oy;
+        if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
+          barrier[ny * width + nx] = 1;
+        }
+      }
+    }
+  }
+  let filled = new Uint8Array(width * height);
+  const queue = new Int32Array(width * height);
+  let head = 0;
+  let tail = 0;
+  const seed =
+    Math.round(screenRect.top + screenRect.height / 2) * width +
+    Math.round(screenRect.left + screenRect.width / 2);
+  queue[tail++] = seed;
+  filled[seed] = 1;
+  const { minX, maxX, minY, maxY } = component.bounds;
+  while (head < tail) {
+    const cur = queue[head++];
+    const x = cur % width;
+    const y = (cur - x) / width;
+    if (x > minX && !filled[cur - 1] && !barrier[cur - 1]) {
+      filled[cur - 1] = 1;
+      queue[tail++] = cur - 1;
+    }
+    if (x < maxX && !filled[cur + 1] && !barrier[cur + 1]) {
+      filled[cur + 1] = 1;
+      queue[tail++] = cur + 1;
+    }
+    if (y > minY && !filled[cur - width] && !barrier[cur - width]) {
+      filled[cur - width] = 1;
+      queue[tail++] = cur - width;
+    }
+    if (y < maxY && !filled[cur + width] && !barrier[cur + width]) {
+      filled[cur + width] = 1;
+      queue[tail++] = cur + width;
+    }
+  }
+  for (let b = 0; b < bleedOut; b += 1) {
+    const next = new Uint8Array(filled);
+    for (let i = 0; i < width * height; i += 1) {
+      if (!filled[i]) continue;
+      const x = i % width;
+      const y = (i - x) / width;
+      if (x > 0) next[i - 1] = 1;
+      if (x + 1 < width) next[i + 1] = 1;
+      if (y > 0) next[i - width] = 1;
+      if (y + 1 < height) next[i + width] = 1;
+    }
+    filled = next;
+  }
+  const rgba = Buffer.alloc(width * height * 4, 255);
+  for (let i = 0; i < width * height; i += 1) {
+    rgba[i * 4 + 3] = filled[i] ? 255 : 0;
+  }
+  return { buffer: rgba, filled, width, height, channels: 4 };
+}
+
+function transformRect(rect, crop, target) {
+  const sx = target.width / crop.width;
+  const sy = target.height / crop.height;
+  return {
+    left: Math.round((rect.left - crop.left) * sx),
+    top: Math.round((rect.top - crop.top) * sy),
+    width: Math.round(rect.width * sx),
+    height: Math.round(rect.height * sy),
+  };
+}
+
+/**
+ * Prepare reusable Photographic Samsung Galaxy S26 Ultra layers from studio plate:
+ *  - shadowPng: exterior studio shadow (multiply blend, zero white halo)
+ *  - bezelPng: 3D brushed titanium rail + right-side Volume/Power keys + piano-black inner bezel
+ *  - screenMaskPng: exact flood-filled inner display mask dilated under bezel edge
+ */
+async function preparePhotographicS26UltraTemplate() {
+  const plateBuf = await fs.readFile(S26_ULTRA_PLATE_PATH);
+  const { data, info } = await sharp(plateBuf)
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const { width, height, channels } = info;
+
+  const darkComp = await largestDarkComponent(plateBuf, 65, 0);
+  const screenRect = findScreenRect(darkComp);
+  const whiteCoreComp = await largestDarkComponent(plateBuf, 248, 0);
+  const innerPureWhite = buildExactScreenMask(whiteCoreComp, screenRect, 0, 0);
+  const screenUnderlayMask = buildExactScreenMask(darkComp, screenRect, 0, 5);
+
+  const ext = new Uint8Array(width * height);
+  const q = new Int32Array(width * height);
+  let head = 0;
+  let tail = 0;
+  q[tail++] = 0;
+  ext[0] = 1;
+  while (head < tail) {
+    const cur = q[head++];
+    const x = cur % width;
+    const y = (cur - x) / width;
+    const nbs = [
+      x > 0 ? cur - 1 : -1,
+      x + 1 < width ? cur + 1 : -1,
+      y > 0 ? cur - width : -1,
+      y + 1 < height ? cur + width : -1,
+    ];
+    for (const nb of nbs) {
+      if (nb < 0 || ext[nb]) continue;
+      const idx = nb * channels;
+      const lum = (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
+      if (lum > 238) {
+        ext[nb] = 1;
+        q[tail++] = nb;
+      }
+    }
+  }
+
+  const nearExt = new Uint8Array(width * height);
+  const nearInner = new Uint8Array(width * height);
+  for (let y = 6; y < height - 6; y += 1) {
+    for (let x = 6; x < width - 6; x += 1) {
+      const i = y * width + x;
+      if (!ext[i]) {
+        for (let oy = -2; oy <= 2; oy += 1) {
+          for (let ox = -2; ox <= 2; ox += 1) {
+            if (ext[(y + oy) * width + (x + ox)]) nearExt[i] = 1;
           }
         }
       }
-      if (!bestComponent || pixels.length > bestComponent.pixels.length) {
-        bestComponent = { pixels, bounds: { minX, maxX, minY, maxY } };
+      if (!innerPureWhite.filled[i]) {
+        for (let oy = -5; oy <= 5; oy += 1) {
+          for (let ox = -5; ox <= 5; ox += 1) {
+            if (innerPureWhite.filled[(y + oy) * width + (x + ox)]) {
+              nearInner[i] = 1;
+              break;
+            }
+          }
+          if (nearInner[i]) break;
+        }
       }
     }
   }
 
-  if (!bestComponent) {
-    throw new Error(`Could not detect device bezel in ${templatePath}`);
-  }
+  const bezelRgba = Buffer.alloc(width * height * 4, 0);
+  const shadowRgb = Buffer.alloc(width * height * 3, 255);
 
-  const member = new Uint8Array(w * h);
-  for (const p of bestComponent.pixels) member[p] = 1;
-  const { minX, maxX, minY, maxY } = bestComponent.bounds;
+  for (let i = 0; i < width * height; i += 1) {
+    const r = data[i * channels];
+    const g = data[i * channels + 1];
+    const b = data[i * channels + 2];
+    const lum = (r + g + b) / 3;
 
-  // Inner screen edges from center cross-sections.
-  const innerLefts = [];
-  const innerRights = [];
-  for (let y = Math.round(minY + (maxY - minY) * 0.3); y <= Math.round(minY + (maxY - minY) * 0.7); y += 4) {
-    const mid = (minX + maxX) / 2;
-    let l = null, r = null;
-    for (let x = minX; x <= maxX; x += 1) {
-      if (!member[y * w + x]) continue;
-      if (x < mid) l = x + 1;
-      else if (r === null) r = x - 1;
+    if (ext[i]) {
+      const s = lum >= 250 ? 255 : Math.round(255 - (250 - lum) * 0.85);
+      shadowRgb[i * 3] = s;
+      shadowRgb[i * 3 + 1] = s;
+      shadowRgb[i * 3 + 2] = Math.min(255, s + 2);
+      continue;
     }
-    if (l !== null && r !== null) {
-      innerLefts.push(l);
-      innerRights.push(r);
-    }
-  }
+    if (innerPureWhite.filled[i]) continue;
 
-  const innerTops = [];
-  const innerBottoms = [];
-  for (let x = Math.round(minX + (maxX - minX) * 0.3); x <= Math.round(minX + (maxX - minX) * 0.7); x += 4) {
-    const mid = (minY + maxY) / 2;
-    let t = null, b = null;
-    for (let y = minY; y <= maxY; y += 1) {
-      if (!member[y * w + x]) continue;
-      if (y < mid) t = y + 1;
-      else if (b === null) b = y - 1;
-    }
-    if (t !== null && b !== null) {
-      innerTops.push(t);
-      innerBottoms.push(b);
-    }
-  }
+    let alpha = 255;
+    let outR = r;
+    let outG = g;
+    let outB = b;
 
-  const screenLeft = median(innerLefts);
-  const screenRight = median(innerRights);
-  const screenTop = median(innerTops);
-  const screenBottom = median(innerBottoms);
-
-  // Build exact closed interior mask via flood-fill from screen center inside bezel.
-  const screenMask = new Uint8Array(w * h);
-  const centerIdx = Math.round((screenTop + screenBottom) / 2) * w + Math.round((screenLeft + screenRight) / 2);
-  let head = 0, tail = 0;
-  queue[tail++] = centerIdx;
-  screenMask[centerIdx] = 1;
-  while (head < tail) {
-    const curr = queue[head++];
-    const cx = curr % w;
-    const cy = (curr - cx) / w;
-    const neighbors = [
-      cx > minX ? curr - 1 : -1,
-      cx < maxX ? curr + 1 : -1,
-      cy > minY ? curr - w : -1,
-      cy < maxY ? curr + w : -1,
-    ];
-    for (const n of neighbors) {
-      if (n >= 0 && !screenMask[n] && !member[n]) {
-        screenMask[n] = 1;
-        queue[tail++] = n;
+    if (nearExt[i] && lum > 175) {
+      const a = Math.max(0, Math.min(1, (246 - lum) / 72));
+      alpha = Math.round(a * 255);
+      if (a > 0.05) {
+        outR = Math.max(0, Math.min(255, Math.round((r - (1 - a) * 255) / a)));
+        outG = Math.max(0, Math.min(255, Math.round((g - (1 - a) * 255) / a)));
+        outB = Math.max(0, Math.min(255, Math.round((b - (1 - a) * 255) / a)));
       }
+    } else if (nearInner[i]) {
+      const a = Math.max(0, Math.min(1, (250 - lum) / 238));
+      alpha = Math.round(a * 255);
+      outR = 5;
+      outG = 7;
+      outB = 10;
     }
+
+    bezelRgba[i * 4] = outR;
+    bezelRgba[i * 4 + 1] = outG;
+    bezelRgba[i * 4 + 2] = outB;
+    bezelRgba[i * 4 + 3] = alpha;
   }
 
-  // Dilate mask by 2px into dark bezel edge to eliminate any bright halo seam.
-  const dilated = new Uint8Array(screenMask);
-  for (let y = Math.max(1, screenTop - 6); y < Math.min(h - 1, screenBottom + 6); y += 1) {
-    for (let x = Math.max(1, screenLeft - 6); x < Math.min(w - 1, screenRight + 6); x += 1) {
-      const idx = y * w + x;
-      if (screenMask[idx]) continue;
-      if (
-        screenMask[idx - 1] || screenMask[idx + 1] ||
-        screenMask[idx - w] || screenMask[idx + w]
-      ) {
-        dilated[idx] = 1;
-      }
-    }
-  }
+  return {
+    width,
+    height,
+    screenRect,
+    bezelPng: await sharp(bezelRgba, {
+      raw: { width, height, channels: 4 },
+    })
+      .png()
+      .toBuffer(),
+    shadowPng: await sharp(shadowRgb, {
+      raw: { width, height, channels: 3 },
+    })
+      .png()
+      .toBuffer(),
+    screenMaskPng: await sharp(screenUnderlayMask.buffer, {
+      raw: { width, height, channels: 4 },
+    })
+      .png()
+      .toBuffer(),
+  };
+}
 
-  // Option A: Seamlessly erase the old baked-in English headline above the device bezel
-  // using a per-column smooth vertical studio gradient from top edge to just above bezel.
-  const cleanTopY = 12;
-  const cleanBottomY = Math.max(cleanTopY + 40, minY - 24);
+/**
+ * Pre-prepare enlarged bottom-bleed Photo Studio A Titanium iPhone template (PR #736 geometry).
+ */
+async function prepareZoomedIOSFrameTemplate(iphoneTemplatePath, cleanPlatePath) {
+  const target = { width: 1320, height: 2868 };
+  const rawSceneBuf = await fs.readFile(iphoneTemplatePath);
+  const component = await largestDarkComponent(rawSceneBuf, 58, 422);
+  const skyCoverH = component.bounds.minY + 2;
+
+  const skyFeatherMask = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="853" height="${skyCoverH}">
+      <defs>
+        <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#fff" stop-opacity="1"/>
+          <stop offset="96%" stop-color="#fff" stop-opacity="1"/>
+          <stop offset="100%" stop-color="#fff" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <rect width="853" height="${skyCoverH}" fill="url(#fade)"/>
+    </svg>`
+  );
+  const skyPatch = await sharp(cleanPlatePath)
+    .extract({ left: 0, top: 0, width: 853, height: skyCoverH })
+    .composite([{ input: skyFeatherMask, blend: "dest-in" }])
+    .png()
+    .toBuffer();
+
+  const cleanPhotoScene853 = await sharp(rawSceneBuf)
+    .composite([{ input: skyPatch, left: 0, top: 0 }])
+    .png()
+    .toBuffer();
+
+  const detectedScreen = findScreenRect(component);
+  const exactMask = buildExactScreenMask(component, detectedScreen, 1, 0);
+
+  // Pad top sky by 180px so crop window pushes Titanium iPhone lower (~82% width, bottom-bleed!)
+  const skyTopPad = 180;
+  const topStrip = await sharp(cleanPlatePath)
+    .extract({ left: 0, top: 0, width: 853, height: skyTopPad })
+    .png()
+    .toBuffer();
+
+  const paddedSceneH = 1844 + skyTopPad;
+  const paddedScene853 = await sharp({
+    create: {
+      width: 853,
+      height: paddedSceneH,
+      channels: 3,
+      background: "#F5F8FD",
+    },
+  })
+    .composite([
+      { input: topStrip, left: 0, top: 0 },
+      { input: cleanPhotoScene853, left: 0, top: skyTopPad },
+    ])
+    .png()
+    .toBuffer();
+
+  const paddedMaskBuf = Buffer.alloc(853 * paddedSceneH * 4, 0);
+  exactMask.buffer.copy(paddedMaskBuf, skyTopPad * 853 * 4);
+
+  const expectedAspect = 1320 / 2868;
+  const normW = Math.round(detectedScreen.height * expectedAspect);
+  const paddedScreenRect = {
+    ...detectedScreen,
+    left: Math.round(detectedScreen.left + (detectedScreen.width - normW) / 2),
+    width: normW,
+    top: detectedScreen.top + skyTopPad,
+  };
+
+  const phoneCenterX = Math.round(
+    (component.bounds.minX + component.bounds.maxX) / 2
+  );
+  const cropW = 626;
+  const cropH = 1360;
+  const cropTop = Math.max(0, Math.round(paddedScreenRect.top - 475));
+  const crop = {
+    left: Math.max(0, Math.min(853 - cropW, Math.round(phoneCenterX - cropW / 2))),
+    top: cropTop,
+    width: cropW,
+    height: cropH,
+  };
+
+  const outputScreen = transformRect(paddedScreenRect, crop, target);
+  const outputBezelTop = Math.round(
+    (component.bounds.minY + skyTopPad - crop.top) * (target.height / crop.height)
+  );
+
+  const [scene1320, resizedMask] = await Promise.all([
+    sharp(paddedScene853)
+      .extract(crop)
+      .resize(target.width, target.height, {
+        fit: "fill",
+        kernel: sharp.kernel.lanczos3,
+      })
+      .png()
+      .toBuffer(),
+    sharp(paddedMaskBuf, {
+      raw: { width: 853, height: paddedSceneH, channels: 4 },
+    })
+      .extract(crop)
+      .resize(target.width, target.height, {
+        fit: "fill",
+        kernel: sharp.kernel.lanczos3,
+      })
+      .png()
+      .toBuffer(),
+  ]);
+
+  return { scene1320, resizedMask, outputScreen, outputBezelTop, target };
+}
+
+/**
+ * Pre-prepare enlarged Photo Studio A iPad 13" landscape template (~80% width, matching V2 PPO style).
+ */
+async function prepareZoomedIPadTemplate(ipadTemplatePath) {
+  const target = { width: 2752, height: 2064 };
+  const rawBuf = await fs.readFile(ipadTemplatePath);
+  const { data, info } = await sharp(rawBuf)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const w = info.width;
+  const h = info.height;
+  const ch = info.channels;
+
+  const component = await largestDarkComponent(rawBuf, 58, Math.round(h * 0.14));
+  const detectedScreen = findScreenRect(component);
+  const exactMask = buildExactScreenMask(component, detectedScreen, 1, 1);
+
+  // Seamlessly erase baked-in English header above iPad bezel.
+  const cleanTopY = 8;
+  const cleanBottomY = Math.max(cleanTopY + 24, component.bounds.minY - 12);
   const cleanedData = Buffer.from(data);
   for (let x = 0; x < w; x += 1) {
     const topOff = (cleanTopY * w + x) * ch;
     const botOff = (cleanBottomY * w + x) * ch;
-    const r0 = data[topOff], g0 = data[topOff + 1], b0 = data[topOff + 2];
-    const r1 = data[botOff], g1 = data[botOff + 1], b1 = data[botOff + 2];
+    const r0 = data[topOff];
+    const g0 = data[topOff + 1];
+    const b0 = data[topOff + 2];
+    const r1 = data[botOff];
+    const g1 = data[botOff + 1];
+    const b1 = data[botOff + 2];
     for (let y = 0; y <= cleanBottomY; y += 1) {
       const t = y <= cleanTopY ? 0 : (y - cleanTopY) / (cleanBottomY - cleanTopY);
       const o = (y * w + x) * ch;
@@ -338,233 +939,1040 @@ async function detectPhotographicDevice(templatePath, targetWidth, targetHeight)
       cleanedData[o + 3] = 255;
     }
   }
-
-  const cleanedTemplatePng = await sharp(cleanedData, {
+  const cleanScene = await sharp(cleanedData, {
     raw: { width: w, height: h, channels: ch },
   })
-    .png({ compressionLevel: 6 })
+    .png()
     .toBuffer();
 
-  // Extract mask crop matching screen bounding box.
-  const screenWidth = screenRight - screenLeft + 1;
-  const screenHeight = screenBottom - screenTop + 1;
-  const maskRgba = Buffer.alloc(screenWidth * screenHeight * 4);
-  for (let y = 0; y < screenHeight; y += 1) {
-    for (let x = 0; x < screenWidth; x += 1) {
-      const inside = dilated[(screenTop + y) * w + (screenLeft + x)];
-      const o = (y * screenWidth + x) * 4;
-      maskRgba[o] = 255;
-      maskRgba[o + 1] = 255;
-      maskRgba[o + 2] = 255;
-      maskRgba[o + 3] = inside ? 255 : 0;
-    }
-  }
-  const screenMaskPng = await sharp(maskRgba, {
-    raw: { width: screenWidth, height: screenHeight, channels: 4 },
+  // Pad top sky slightly so zoom-crop enlarges the iPad to ~80% canvas width while keeping full screen visible!
+  const skyTopPad = 140;
+  const topStrip = await sharp(cleanScene)
+    .extract({ left: 0, top: 0, width: w, height: Math.min(skyTopPad, cleanBottomY) })
+    .resize(w, skyTopPad, { fit: "fill" })
+    .png()
+    .toBuffer();
+
+  const paddedH = h + skyTopPad;
+  const paddedScene = await sharp({
+    create: { width: w, height: paddedH, channels: 3, background: "#F5F8FD" },
   })
-    .png({ compressionLevel: 6 })
+    .composite([
+      { input: topStrip, left: 0, top: 0 },
+      { input: cleanScene, left: 0, top: skyTopPad },
+    ])
+    .png()
     .toBuffer();
 
-  return {
-    cleanedTemplatePng,
-    screenMaskPng,
-    deviceBounds: { left: minX, top: minY, width: maxX - minX + 1, height: maxY - minY + 1 },
-    screenRect: { left: screenLeft, top: screenTop, width: screenWidth, height: screenHeight },
+  const paddedMaskBuf = Buffer.alloc(w * paddedH * 4, 0);
+  exactMask.buffer.copy(paddedMaskBuf, skyTopPad * w * 4);
+
+  const paddedScreenRect = {
+    ...detectedScreen,
+    top: detectedScreen.top + skyTopPad,
   };
+  const ipadW = component.bounds.maxX - component.bounds.minX + 1;
+  const ipadCenterX = Math.round(
+    (component.bounds.minX + component.bounds.maxX) / 2
+  );
+  // Target iPad width = 79% of canvas -> cropW = ipadW / 0.79, 4:3 cropH
+  const cropW = Math.min(w, Math.round(ipadW / 0.79));
+  const cropH = Math.round(cropW * (target.height / target.width));
+  // Position iPad so its bottom bezel sits ~24px above bottom edge (full iPad screen visible, 1.5x larger!)
+  const ipadBottomPadded = component.bounds.maxY + skyTopPad;
+  const desiredBottomInCrop = Math.round(cropH * 0.985);
+  const cropTop = Math.max(
+    0,
+    Math.min(paddedH - cropH, ipadBottomPadded - desiredBottomInCrop)
+  );
+  const crop = {
+    left: Math.max(0, Math.min(w - cropW, Math.round(ipadCenterX - cropW / 2))),
+    top: cropTop,
+    width: cropW,
+    height: cropH,
+  };
+
+  const outputScreen = transformRect(paddedScreenRect, crop, target);
+  const outputBezelTop = Math.round(
+    (component.bounds.minY + skyTopPad - crop.top) * (target.height / crop.height)
+  );
+
+  const [scene2752, resizedMask] = await Promise.all([
+    sharp(paddedScene)
+      .extract(crop)
+      .resize(target.width, target.height, {
+        fit: "fill",
+        kernel: sharp.kernel.lanczos3,
+      })
+      .png()
+      .toBuffer(),
+    sharp(paddedMaskBuf, {
+      raw: { width: w, height: paddedH, channels: 4 },
+    })
+      .extract(crop)
+      .resize(target.width, target.height, {
+        fit: "fill",
+        kernel: sharp.kernel.lanczos3,
+      })
+      .png()
+      .toBuffer(),
+  ]);
+
+  return { scene2752, resizedMask, outputScreen, outputBezelTop, target };
 }
 
-function buildHeadlineSvg({
+function buildV2HeaderSvg({
   canvasWidth,
-  canvasHeight,
   headerHeight,
+  pillText,
   headline,
   locale,
-  baseFontSize,
+  pillFont,
+  pillH,
+  pillPadX,
+  baseTitleFont,
   maxCharsPerLine,
-  maxLines = 2,
+  maxLines,
+  addTopSkyVeil = false,
 }) {
-  const lines = wrapHeadline(headline, locale, maxCharsPerLine, maxLines);
-  // Adjust font size slightly if a single line is long so it always fits safely with margin.
-  const longestLineLen = Math.max(...lines.map((l) => Array.from(l).length));
-  const widthFactor = isCjkLocale(locale) ? 1.02 : 0.62;
-  const maxTextWidth = canvasWidth * 0.86;
-  const fittedSize = Math.min(
-    baseFontSize,
-    Math.floor(maxTextWidth / Math.max(1, longestLineLen * widthFactor))
-  );
-  const lineHeight = Math.round(fittedSize * (isCjkLocale(locale) ? 1.24 : 1.15));
-  const totalBlockHeight = fittedSize + (lines.length - 1) * lineHeight;
-  const startY = Math.round((headerHeight - totalBlockHeight) / 2 + fittedSize * 0.84);
-  const letterSpacing = isCjkLocale(locale) ? "0" : `${Math.round(fittedSize * -0.03)}`;
   const fontFamily = fontFamilyForLocale(locale);
+  const isCjk = isCjkLocale(locale);
+  const lines = wrapHeadline(headline, locale, maxCharsPerLine, maxLines);
 
-  const tspans = lines
+  // Measure pill width cleanly for both Latin and CJK scripts
+  const pillUnits = visualUnits(pillText);
+  const pillLetterSpacing = isCjk ? 1.4 : 2.2;
+  const pillW = Math.min(
+    Math.round(canvasWidth * 0.78),
+    Math.round(
+      pillUnits * pillFont +
+        Math.max(0, Array.from(pillText).length - 1) * pillLetterSpacing +
+        pillPadX * 2
+    )
+  );
+  const pillX = Math.round((canvasWidth - pillW) / 2);
+
+  // Fit headline cleanly within 88% of canvas width
+  const maxUnits = Math.max(...lines.map((l) => visualUnits(l)));
+  const maxTextW = canvasWidth * 0.88;
+  const titleFont = Math.min(
+    baseTitleFont,
+    Math.floor(maxTextW / Math.max(1, maxUnits))
+  );
+  const titleLine = Math.round(titleFont * (isCjk ? 1.22 : 1.11));
+  const titleLetterSpacing = isCjk ? "0" : `${(-titleFont * 0.025).toFixed(1)}`;
+
+  const pillToTitleGap = Math.round(titleFont * (lines.length === 1 ? 0.56 : 0.42));
+  const titleBlockH = titleFont + (lines.length - 1) * titleLine;
+  const totalContentH = pillH + pillToTitleGap + titleBlockH;
+  const pillY = Math.max(
+    Math.round(pillH * 0.55),
+    Math.round((headerHeight - totalContentH) / 2)
+  );
+  const titleY1 = Math.round(pillY + pillH + pillToTitleGap + titleFont * 0.84);
+
+  const veil = addTopSkyVeil
+    ? `<defs>
+        <linearGradient id="topSkyVeil" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#F7FAFE" stop-opacity="0.90"/>
+          <stop offset="72%" stop-color="#F7FAFE" stop-opacity="0.38"/>
+          <stop offset="100%" stop-color="#F7FAFE" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <rect width="${canvasWidth}" height="${headerHeight}" fill="url(#topSkyVeil)"/>`
+    : "";
+
+  const strokeW = canvasWidth >= 1300 ? 2.5 : 2;
+  const titleNodes = lines
     .map(
       (line, idx) =>
-        `<tspan x="${Math.round(canvasWidth / 2)}" y="${startY + idx * lineHeight}">${escapeXml(line)}</tspan>`
+        `<text x="${canvasWidth / 2}" y="${titleY1 + idx * titleLine}" text-anchor="middle"
+              font-family="${escapeXml(fontFamily)}"
+              font-size="${titleFont}" font-weight="800" letter-spacing="${titleLetterSpacing}" fill="#071226">${escapeXml(line)}</text>`
     )
-    .join("");
+    .join("\n");
 
   return Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${canvasWidth}" height="${canvasHeight}" viewBox="0 0 ${canvasWidth} ${canvasHeight}">
-  <text fill="#071326" font-family="${escapeXml(fontFamily)}" font-size="${fittedSize}" font-weight="800" letter-spacing="${letterSpacing}" text-anchor="middle">${tspans}</text>
-</svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${canvasWidth}" height="${headerHeight}">
+      ${veil}
+      <rect x="${pillX}" y="${pillY}" width="${pillW}" height="${pillH}" rx="${Math.round(pillH / 2)}" fill="#E0EEFF" stroke="#B8D8FF" stroke-width="${strokeW}"/>
+      <text x="${canvasWidth / 2}" y="${Math.round(pillY + pillH * (isCjk ? 0.65 : 0.67))}" text-anchor="middle"
+            font-family="${escapeXml(fontFamily)}"
+            font-size="${pillFont}" font-weight="800" letter-spacing="${pillLetterSpacing}" fill="#005CE6">${escapeXml(pillText)}</text>
+      ${titleNodes}
+    </svg>`
   );
 }
 
-function dynamicIslandSvg(screenRect) {
-  const pillW = Math.round(screenRect.width * 0.285);
-  const pillH = Math.round(pillW * 0.285);
-  const rx = Math.round(pillH / 2);
-  const left = Math.round(screenRect.left + (screenRect.width - pillW) / 2);
-  const top = Math.round(screenRect.top + screenRect.height * 0.011);
-  return {
-    svg: Buffer.from(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${pillW}" height="${pillH}"><rect width="100%" height="100%" rx="${rx}" fill="#050608"/></svg>`
-    ),
-    left,
-    top,
-  };
-}
+async function composeV2IOSFrame({ template, capturePath, pillText, headline, locale }) {
+  const { scene1320, resizedMask, outputScreen, outputBezelTop, target } = template;
 
-async function composePhotographicOptionA({
-  templateInfo,
-  capturePath,
-  headline,
-  locale,
-  canvasWidth,
-  canvasHeight,
-  isIphone,
-}) {
-  const { cleanedTemplatePng, screenMaskPng, deviceBounds, screenRect } = templateInfo;
-  const fittedCapture = await sharp(capturePath)
-    .resize(screenRect.width, screenRect.height, {
-      fit: "cover",
-      position: "top",
+  const screenResized = await sharp(capturePath)
+    .resize(outputScreen.width, outputScreen.height, {
+      fit: "fill",
       kernel: sharp.kernel.lanczos3,
     })
-    .ensureAlpha()
-    .composite([{ input: screenMaskPng, blend: "dest-in" }])
-    .png({ compressionLevel: 6 })
+    .png()
     .toBuffer();
 
-  const headerHeight = Math.max(120, deviceBounds.top - 16);
-  const headlineSvg = buildHeadlineSvg({
-    canvasWidth,
-    canvasHeight,
+  const visibleH = Math.min(outputScreen.height, target.height - outputScreen.top);
+  const croppedScreen = await sharp(screenResized)
+    .extract({ left: 0, top: 0, width: outputScreen.width, height: visibleH })
+    .png()
+    .toBuffer();
+
+  const screenLayer = await sharp({
+    create: {
+      width: target.width,
+      height: target.height,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([{ input: croppedScreen, left: outputScreen.left, top: outputScreen.top }])
+    .png()
+    .toBuffer();
+
+  const maskedScreen = await sharp(screenLayer)
+    .composite([{ input: resizedMask, blend: "dest-in" }])
+    .png()
+    .toBuffer();
+
+  const diW = Math.round(outputScreen.width * 0.292);
+  const diH = Math.round(outputScreen.width * 0.078);
+  const diLeft = Math.round(outputScreen.left + (outputScreen.width - diW) / 2);
+  const diTop = Math.round(outputScreen.top + outputScreen.width * 0.036);
+  const lensX = Math.round(diW * 0.8);
+  const lensY = Math.round(diH * 0.5);
+  const lensR = Math.round(diH * 0.22);
+  const diSvg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${diW}" height="${diH}">
+      <rect width="100%" height="100%" rx="${Math.round(diH / 2)}" fill="#030406"/>
+      <circle cx="${lensX}" cy="${lensY}" r="${lensR}" fill="#0B1526"/>
+      <circle cx="${lensX - 2}" cy="${lensY - 2}" r="${Math.max(2, Math.round(lensR * 0.35))}" fill="#2E5B9E" opacity="0.55"/>
+    </svg>`
+  );
+
+  const headerHeight = Math.max(520, outputBezelTop - 24);
+  const headerSvg = buildV2HeaderSvg({
+    canvasWidth: target.width,
     headerHeight,
+    pillText,
     headline,
     locale,
-    baseFontSize: isIphone ? 112 : 114,
-    maxCharsPerLine: isIphone ? 15 : 32,
-    maxLines: isIphone ? 2 : 1,
-  });
-
-  const composites = [
-    { input: fittedCapture, left: screenRect.left, top: screenRect.top },
-    { input: headlineSvg, left: 0, top: 0 },
-  ];
-  if (isIphone) {
-    const island = dynamicIslandSvg(screenRect);
-    composites.push({ input: island.svg, left: island.left, top: island.top });
-  }
-
-  return sharp(cleanedTemplatePng)
-    .composite(composites)
-    .removeAlpha()
-    .png({ adaptiveFiltering: false, compressionLevel: 9 })
-    .toBuffer();
-}
-
-async function composeGooglePlayFrame({
-  bgPath,
-  capturePath,
-  headline,
-  locale,
-}) {
-  const canvasW = 1080;
-  const canvasH = 1920;
-  const headerMaxH = Math.floor(canvasH * 0.2); // Strict Google Play <= 20% top band!
-
-  // Deterministic unbranded Android handset geometry with centered circular punch hole.
-  const captureMeta = await sharp(capturePath).metadata();
-  const aspect = (captureMeta.width ?? 1080) / (captureMeta.height ?? 2400);
-  const frameTop = headerMaxH + 26;
-  const frameBottomMargin = 54;
-  const maxFrameH = canvasH - frameTop - frameBottomMargin;
-  const bezelPad = 18;
-  const screenH = maxFrameH - bezelPad * 2;
-  const screenW = Math.min(Math.round(canvasW * 0.72), Math.round(screenH * aspect));
-  const actualScreenH = Math.round(screenW / aspect);
-  const frameW = screenW + bezelPad * 2;
-  const frameH = actualScreenH + bezelPad * 2;
-  const frameX = Math.round((canvasW - frameW) / 2);
-  const frameY = Math.round(frameTop + (maxFrameH - frameH) / 2);
-  const screenX = frameX + bezelPad;
-  const screenY = frameY + bezelPad;
-  const outerR = 54;
-  const innerR = 40;
-
-  const bgBuf = await sharp(bgPath)
-    .resize(canvasW, canvasH, { fit: "cover", position: "centre", kernel: sharp.kernel.lanczos3 })
-    .png({ compressionLevel: 6 })
-    .toBuffer();
-
-  const frameSvg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${canvasW}" height="${canvasH}" viewBox="0 0 ${canvasW} ${canvasH}">
-  <defs>
-    <filter id="sh" x="-25%" y="-25%" width="150%" height="160%">
-      <feGaussianBlur stdDeviation="24"/>
-    </filter>
-  </defs>
-  <rect x="${frameX}" y="${frameY + 22}" width="${frameW}" height="${frameH}" rx="${outerR}" fill="#18324F" opacity="0.34" filter="url(#sh)"/>
-  <rect x="${frameX}" y="${frameY}" width="${frameW}" height="${frameH}" rx="${outerR}" fill="#2E3642"/>
-  <rect x="${frameX + 4}" y="${frameY + 4}" width="${frameW - 8}" height="${frameH - 8}" rx="${outerR - 4}" fill="#0D1117"/>
-</svg>`);
-
-  const screenMask = Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${screenW}" height="${actualScreenH}"><rect width="100%" height="100%" rx="${innerR}" fill="#fff"/></svg>`
-  );
-  const roundedCapture = await sharp(capturePath)
-    .resize(screenW, actualScreenH, { fit: "cover", position: "top", kernel: sharp.kernel.lanczos3 })
-    .ensureAlpha()
-    .composite([{ input: screenMask, blend: "dest-in" }])
-    .png({ compressionLevel: 6 })
-    .toBuffer();
-
-  // Small centered circular punch-hole camera (never Dynamic Island).
-  const holeR = 11;
-  const holeCx = Math.round(screenX + screenW / 2);
-  const holeCy = Math.round(screenY + 24);
-  const punchHoleSvg = Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${canvasW}" height="${canvasH}"><circle cx="${holeCx}" cy="${holeCy}" r="${holeR}" fill="#050608"/><circle cx="${holeCx}" cy="${holeCy}" r="4.5" fill="#102030"/></svg>`
-  );
-
-  const headlineSvg = buildHeadlineSvg({
-    canvasWidth: canvasW,
-    canvasHeight: canvasH,
-    headerHeight: headerMaxH,
-    headline,
-    locale,
-    baseFontSize: 82,
-    maxCharsPerLine: 16,
+    pillFont: 38,
+    pillH: 76,
+    pillPadX: 42,
+    baseTitleFont: 132,
+    maxCharsPerLine: 15,
     maxLines: 2,
+    addTopSkyVeil: false,
   });
 
-  return sharp(bgBuf)
+  return sharp(scene1320)
     .composite([
-      { input: frameSvg, left: 0, top: 0 },
-      { input: roundedCapture, left: screenX, top: screenY },
-      { input: punchHoleSvg, left: 0, top: 0 },
-      { input: headlineSvg, left: 0, top: 0 },
+      { input: maskedScreen, left: 0, top: 0 },
+      { input: diSvg, left: diLeft, top: diTop },
+      { input: headerSvg, left: 0, top: 0 },
     ])
     .removeAlpha()
     .png({ adaptiveFiltering: false, compressionLevel: 9 })
     .toBuffer();
 }
 
+async function composeV2IPadFrame({ template, capturePath, pillText, headline, locale }) {
+  const { scene2752, resizedMask, outputScreen, outputBezelTop, target } = template;
+
+  const screenResized = await sharp(capturePath)
+    .resize(outputScreen.width, outputScreen.height, {
+      fit: "cover",
+      position: "top",
+      kernel: sharp.kernel.lanczos3,
+    })
+    .png()
+    .toBuffer();
+
+  const visibleH = Math.min(outputScreen.height, target.height - outputScreen.top);
+  const croppedScreen = await sharp(screenResized)
+    .extract({ left: 0, top: 0, width: outputScreen.width, height: visibleH })
+    .png()
+    .toBuffer();
+
+  const screenLayer = await sharp({
+    create: {
+      width: target.width,
+      height: target.height,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([{ input: croppedScreen, left: outputScreen.left, top: outputScreen.top }])
+    .png()
+    .toBuffer();
+
+  const maskedScreen = await sharp(screenLayer)
+    .composite([{ input: resizedMask, blend: "dest-in" }])
+    .png()
+    .toBuffer();
+
+  const headerHeight = Math.max(260, outputBezelTop - 16);
+  const headerSvg = buildV2HeaderSvg({
+    canvasWidth: target.width,
+    headerHeight,
+    pillText,
+    headline,
+    locale,
+    pillFont: 34,
+    pillH: 66,
+    pillPadX: 38,
+    baseTitleFont: 112,
+    maxCharsPerLine: 34,
+    maxLines: 1,
+    addTopSkyVeil: false,
+  });
+
+  return sharp(scene2752)
+    .composite([
+      { input: maskedScreen, left: 0, top: 0 },
+      { input: headerSvg, left: 0, top: 0 },
+    ])
+    .removeAlpha()
+    .png({ adaptiveFiltering: false, compressionLevel: 9 })
+    .toBuffer();
+}
+
+async function composeV2GooglePlayFrame({
+  cleanPlatePath,
+  s26Template,
+  capturePath,
+  pillText,
+  headline,
+  locale,
+}) {
+  const W = 1080;
+  const H = 1920;
+
+  const bgBuf = await sharp(cleanPlatePath)
+    .resize(W, H, { fit: "cover", position: "centre", kernel: sharp.kernel.lanczos3 })
+    .png()
+    .toBuffer();
+
+  const screenBuf = await fs.readFile(capturePath);
+  const screenMeta = await sharp(screenBuf).metadata();
+
+  // Scale S26 Ultra so inner screen width = 812px (outer Titanium frame ≈ 868px = 80.4% of 1080px!)
+  const targetScreenW = 812;
+  const scale = targetScreenW / s26Template.screenRect.width;
+  const scaledPlateW = Math.round(s26Template.width * scale);
+  const scaledPlateH = Math.round(s26Template.height * scale);
+
+  const scaledScreenLeftInPlate = Math.round(s26Template.screenRect.left * scale);
+  const scaledScreenTopInPlate = Math.round(s26Template.screenRect.top * scale);
+  const scaledScreenW = Math.round(s26Template.screenRect.width * scale);
+  const scaledScreenH = Math.round(
+    (scaledScreenW * (screenMeta.height ?? 2400)) / (screenMeta.width ?? 1080)
+  );
+
+  const screenLeftOnCanvas = Math.round((W - scaledScreenW) / 2);
+  const screenTopOnCanvas = 466; // Pushes S26 Ultra lower -> huge screen area, bottom-bleed!
+
+  const plateLeftOnCanvas = screenLeftOnCanvas - scaledScreenLeftInPlate;
+  const plateTopOnCanvas = screenTopOnCanvas - scaledScreenTopInPlate;
+
+  const [scaledBezel, scaledShadow, scaledMask, resizedScreen] = await Promise.all([
+    sharp(s26Template.bezelPng)
+      .resize(scaledPlateW, scaledPlateH, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .png()
+      .toBuffer(),
+    sharp(s26Template.shadowPng)
+      .resize(scaledPlateW, scaledPlateH, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .png()
+      .toBuffer(),
+    sharp(s26Template.screenMaskPng)
+      .resize(scaledPlateW, scaledPlateH, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .png()
+      .toBuffer(),
+    sharp(screenBuf)
+      .resize(scaledScreenW, scaledScreenH, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .png()
+      .toBuffer(),
+  ]);
+
+  const cropLeft = plateLeftOnCanvas < 0 ? -plateLeftOnCanvas : 0;
+  const cropTop = plateTopOnCanvas < 0 ? -plateTopOnCanvas : 0;
+  const pasteLeft = Math.max(0, plateLeftOnCanvas);
+  const pasteTop = Math.max(0, plateTopOnCanvas);
+  const pasteW = Math.min(scaledPlateW - cropLeft, W - pasteLeft);
+  const pasteH = Math.min(scaledPlateH - cropTop, H - pasteTop);
+
+  const [shadowCrop, maskCrop, bezelCrop] = await Promise.all([
+    sharp(scaledShadow)
+      .extract({ left: cropLeft, top: cropTop, width: pasteW, height: pasteH })
+      .png()
+      .toBuffer(),
+    sharp(scaledMask)
+      .extract({ left: cropLeft, top: cropTop, width: pasteW, height: pasteH })
+      .png()
+      .toBuffer(),
+    sharp(scaledBezel)
+      .extract({ left: cropLeft, top: cropTop, width: pasteW, height: pasteH })
+      .png()
+      .toBuffer(),
+  ]);
+
+  const shadowCanvas = await sharp({
+    create: { width: W, height: H, channels: 3, background: "#FFFFFF" },
+  })
+    .composite([{ input: shadowCrop, left: pasteLeft, top: pasteTop }])
+    .png()
+    .toBuffer();
+
+  const maskCanvas = await sharp({
+    create: {
+      width: W,
+      height: H,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([{ input: maskCrop, left: pasteLeft, top: pasteTop }])
+    .png()
+    .toBuffer();
+
+  const bezelCanvas = await sharp({
+    create: {
+      width: W,
+      height: H,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([{ input: bezelCrop, left: pasteLeft, top: pasteTop }])
+    .png()
+    .toBuffer();
+
+  const visibleScreenH = Math.min(scaledScreenH, H - screenTopOnCanvas);
+  const croppedScreen = await sharp(resizedScreen)
+    .extract({ left: 0, top: 0, width: scaledScreenW, height: visibleScreenH })
+    .png()
+    .toBuffer();
+
+  const screenCanvas = await sharp({
+    create: {
+      width: W,
+      height: H,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([{ input: croppedScreen, left: screenLeftOnCanvas, top: screenTopOnCanvas }])
+    .png()
+    .toBuffer();
+
+  const maskedScreen = await sharp(screenCanvas)
+    .composite([{ input: maskCanvas, blend: "dest-in" }])
+    .png()
+    .toBuffer();
+
+  // Optical Infinity-O Front Camera Punch-Hole (never Dynamic Island!)
+  const camR = Math.round(scaledScreenW * 0.0145);
+  const camSize = camR * 2 + 4;
+  const camLeft = Math.round(W / 2 - camSize / 2);
+  const camTop = Math.round(screenTopOnCanvas + scaledScreenW * 0.026 - camSize / 2);
+  const camSvg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${camSize}" height="${camSize}">
+      <circle cx="${camSize / 2}" cy="${camSize / 2}" r="${camR}" fill="#040508"/>
+      <circle cx="${camSize / 2}" cy="${camSize / 2}" r="${Math.round(camR * 0.62)}" fill="#0C172B"/>
+      <circle cx="${camSize / 2 - 2}" cy="${camSize / 2 - 2}" r="${Math.max(1.8, camR * 0.24)}" fill="#3B6CB7" opacity="0.58"/>
+    </svg>`
+  );
+
+  const headerSvg = buildV2HeaderSvg({
+    canvasWidth: W,
+    headerHeight: 432,
+    pillText,
+    headline,
+    locale,
+    pillFont: 27,
+    pillH: 52,
+    pillPadX: 30,
+    baseTitleFont: 84,
+    maxCharsPerLine: 16,
+    maxLines: 2,
+    addTopSkyVeil: true,
+  });
+
+  return sharp(bgBuf)
+    .composite([
+      { input: shadowCanvas, left: 0, top: 0, blend: "multiply" },
+      { input: maskedScreen, left: 0, top: 0 },
+      { input: bezelCanvas, left: 0, top: 0 },
+      { input: camSvg, left: camLeft, top: camTop },
+      { input: headerSvg, left: 0, top: 0 },
+    ])
+    .removeAlpha()
+    .png({ adaptiveFiltering: false, compressionLevel: 9 })
+    .toBuffer();
+}
+
+/**
+ * Enhance Apple's official phone15 Folded iPhone Duo chrome with Natural/Space Titanium
+ * book-spine hinge shading, perimeter rail, and brushed side buttons.
+ */
+async function buildFoldedDuoTemplate() {
+  const { data, info } = await sharp(
+    path.join(DUO_CHROME_DIR, "phone15-composite-3x.png")
+  )
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const enhanced = Buffer.from(data);
+  const w = info.width;
+  const h = info.height;
+
+  for (let y = 0; y < h; y += 1) {
+    const vHighlight = 0.85 + 0.3 * Math.sin((y / h) * Math.PI);
+    for (let x = 0; x < w; x += 1) {
+      const idx = (y * w + x) * 4;
+      if (enhanced[idx + 3] < 10) continue;
+      const r = enhanced[idx];
+      const lum = (enhanced[idx] + enhanced[idx + 1] + enhanced[idx + 2]) / 3;
+
+      if (x <= 51 && r >= 28) {
+        if (x >= 3 && x <= 5) {
+          enhanced[idx] = 166;
+          enhanced[idx + 1] = 171;
+          enhanced[idx + 2] = 180;
+        } else if (x >= 6 && x <= 34) {
+          const dist = Math.abs(x - 20) / 14.5;
+          const cyl = Math.max(0, 1 - dist * dist);
+          const isHingeCap = y < 44 || y > h - 44;
+          const base = isHingeCap ? 98 : 66 + 56 * cyl;
+          const v = Math.min(220, Math.round(base * vHighlight));
+          enhanced[idx] = v;
+          enhanced[idx + 1] = Math.min(224, v + 3);
+          enhanced[idx + 2] = Math.min(232, v + 9);
+        } else if (x >= 35 && x <= 39) {
+          const v = x <= 36 ? 26 : 142;
+          enhanced[idx] = v;
+          enhanced[idx + 1] = v + (x > 36 ? 4 : 0);
+          enhanced[idx + 2] = v + (x > 36 ? 10 : 2);
+        } else {
+          const v = Math.min(185, Math.round(86 * vHighlight));
+          enhanced[idx] = v;
+          enhanced[idx + 1] = v + 2;
+          enhanced[idx + 2] = v + 6;
+        }
+      } else if (lum >= 35) {
+        const boost = r >= 100 ? 48 : 54;
+        enhanced[idx] = Math.min(200, enhanced[idx] + boost);
+        enhanced[idx + 1] = Math.min(204, enhanced[idx + 1] + boost + 2);
+        enhanced[idx + 2] = Math.min(212, enhanced[idx + 2] + boost + 7);
+      } else {
+        enhanced[idx] = 8;
+        enhanced[idx + 1] = 10;
+        enhanced[idx + 2] = 13;
+      }
+    }
+  }
+
+  const padW = 1560;
+  const padH = 2140;
+  const offX = 12;
+  const offY = 14;
+
+  const baseBody = await sharp(enhanced, {
+    raw: { width: w, height: h, channels: 4 },
+  })
+    .png()
+    .toBuffer();
+  const volBtn = await sharp(path.join(DUO_CHROME_DIR, "phone15-vol-btn-3x.png"))
+    .modulate({ brightness: 1.55 })
+    .png()
+    .toBuffer();
+  const powerBtn = await sharp(
+    path.join(DUO_CHROME_DIR, "phone15-power-btn-3x.png")
+  )
+    .modulate({ brightness: 1.55 })
+    .png()
+    .toBuffer();
+
+  const hingeCapSvg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${padW}" height="${padH}">
+      <rect x="${offX + 10}" y="${offY + 2}" width="28" height="6" rx="2.5" fill="#9AA2AE" fill-opacity="0.82"/>
+      <rect x="${offX + 10}" y="${offY + h - 8}" width="28" height="6" rx="2.5" fill="#8A929E" fill-opacity="0.78"/>
+      <line x1="${offX + 37}" y1="${offY + 6}" x2="${offX + 37}" y2="${offY + h - 6}" stroke="#121418" stroke-width="2" stroke-opacity="0.78"/>
+      <rect x="${offX + 1497}" y="${offY + 188}" width="17" height="4" fill="#3B414B" fill-opacity="0.75"/>
+      <rect x="${offX + 1497}" y="${offY + h - 192}" width="17" height="4" fill="#3B414B" fill-opacity="0.75"/>
+    </svg>`
+  );
+
+  const chassisBuf = await sharp({
+    create: {
+      width: padW,
+      height: padH,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([
+      { input: volBtn, left: offX + 708, top: Math.max(0, offY - 8) },
+      { input: volBtn, left: offX + 948, top: Math.max(0, offY - 8) },
+      { input: powerBtn, left: offX + 1496, top: offY + 606 },
+      { input: baseBody, left: offX, top: offY },
+      { input: hingeCapSvg, left: 0, top: 0 },
+    ])
+    .png()
+    .toBuffer();
+
+  const outerMask = await sharp(
+    path.join(DUO_CHROME_DIR, "duo-outer-mask-1x.png")
+  )
+    .ensureAlpha()
+    .toBuffer();
+
+  return {
+    chassisBuf,
+    padW,
+    padH,
+    screenLeft: offX + 78,
+    screenTop: offY + 42,
+    outerMask,
+  };
+}
+
+/**
+ * Build Unfolded iPhone Duo inner-landscape hardware template (enlarged to 2080x1485 shell).
+ */
+async function buildUnfoldedDuoTemplate() {
+  const SHELL_W = 2080;
+  const SHELL_H = 1485;
+  const BEZEL = 38;
+  const SCREEN_W = SHELL_W - BEZEL * 2;
+  const SCREEN_H = SHELL_H - BEZEL * 2;
+
+  const { data, info } = await sharp(
+    path.join(DUO_CHROME_DIR, "phone14-composite-3x.png")
+  )
+    .rotate(90)
+    .resize(SHELL_W, SHELL_H, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const enhanced = Buffer.from(data);
+  const midX = Math.floor(SHELL_W / 2);
+
+  for (let y = 0; y < SHELL_H; y += 1) {
+    const vSheen = 0.9 + 0.2 * Math.sin((y / SHELL_H) * Math.PI);
+    for (let x = 0; x < SHELL_W; x += 1) {
+      const i = (y * SHELL_W + x) * 4;
+      if (enhanced[i + 3] < 10) continue;
+      const lum = (enhanced[i] + enhanced[i + 1] + enhanced[i + 2]) / 3;
+      const isCenterSeam =
+        Math.abs(x - midX) <= 3 && (y < BEZEL || y >= SHELL_H - BEZEL);
+
+      if (lum >= 45) {
+        if (isCenterSeam) {
+          enhanced[i] = Math.min(220, Math.round(enhanced[i] * 0.95));
+          enhanced[i + 1] = Math.min(224, Math.round(enhanced[i + 1] * 0.98));
+          enhanced[i + 2] = Math.min(232, Math.round(enhanced[i + 2] * 1.03));
+        } else {
+          const lift = enhanced[i] > 100 ? 32 : 44;
+          enhanced[i] = Math.min(205, Math.round((enhanced[i] + lift) * vSheen));
+          enhanced[i + 1] = Math.min(
+            208,
+            Math.round((enhanced[i + 1] + lift + 2) * vSheen)
+          );
+          enhanced[i + 2] = Math.min(
+            216,
+            Math.round((enhanced[i + 2] + lift + 6) * vSheen)
+          );
+        }
+      } else {
+        enhanced[i] = 8;
+        enhanced[i + 1] = 10;
+        enhanced[i + 2] = 13;
+      }
+    }
+  }
+
+  const rotatedMask = await sharp(
+    path.join(DUO_CHROME_DIR, "duo-inner-mask-1x.png")
+  )
+    .rotate(90)
+    .resize(SCREEN_W, SCREEN_H, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+    .ensureAlpha()
+    .png()
+    .toBuffer();
+
+  const PAD_LEFT = 12;
+  const PAD_TOP = 12;
+  const CANVAS_W = SHELL_W + 24;
+  const CANVAS_H = SHELL_H + 24;
+
+  const resizedShell = await sharp(enhanced, {
+    raw: { width: info.width, height: info.height, channels: 4 },
+  })
+    .png()
+    .toBuffer();
+
+  const centerSpineX = Math.round(PAD_LEFT + SHELL_W / 2);
+  const hingeAndButtonsSvg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${CANVAS_W}" height="${CANVAS_H}">
+      <defs>
+        <linearGradient id="capGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#484F5A"/>
+          <stop offset="28%" stop-color="#8C95A2"/>
+          <stop offset="46%" stop-color="#D2DAE6"/>
+          <stop offset="50%" stop-color="#1A1D22"/>
+          <stop offset="54%" stop-color="#BDC5D2"/>
+          <stop offset="76%" stop-color="#7E8794"/>
+          <stop offset="100%" stop-color="#454C56"/>
+        </linearGradient>
+        <linearGradient id="btnTopGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#C6CEDB"/>
+          <stop offset="55%" stop-color="#848D9A"/>
+          <stop offset="100%" stop-color="#4A515C"/>
+        </linearGradient>
+        <linearGradient id="btnLeftGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#C2CAD7"/>
+          <stop offset="55%" stop-color="#808996"/>
+          <stop offset="100%" stop-color="#464D58"/>
+        </linearGradient>
+      </defs>
+      <rect x="${PAD_LEFT + Math.round(SHELL_W * 0.72)}" y="${PAD_TOP - 7}" width="150" height="9" rx="3.5" fill="url(#btnTopGrad)"/>
+      <rect x="${PAD_LEFT - 7}" y="${PAD_TOP + 265}" width="9" height="96" rx="3.5" fill="url(#btnLeftGrad)"/>
+      <rect x="${PAD_LEFT - 7}" y="${PAD_TOP + 385}" width="9" height="96" rx="3.5" fill="url(#btnLeftGrad)"/>
+      <rect x="${centerSpineX - 31}" y="${PAD_TOP - 5}" width="62" height="15" rx="4" fill="url(#capGrad)"/>
+      <line x1="${centerSpineX}" y1="${PAD_TOP - 5}" x2="${centerSpineX}" y2="${PAD_TOP + BEZEL}" stroke="#DCE2EB" stroke-width="1.6" stroke-opacity="0.46"/>
+      <rect x="${centerSpineX - 31}" y="${PAD_TOP + SHELL_H - 10}" width="62" height="15" rx="4" fill="url(#capGrad)"/>
+      <line x1="${centerSpineX}" y1="${PAD_TOP + SHELL_H - BEZEL}" x2="${centerSpineX}" y2="${PAD_TOP + SHELL_H + 5}" stroke="#DCE2EB" stroke-width="1.6" stroke-opacity="0.42"/>
+    </svg>`
+  );
+
+  const hardwareShell = await sharp({
+    create: {
+      width: CANVAS_W,
+      height: CANVAS_H,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([
+      { input: hingeAndButtonsSvg, left: 0, top: 0 },
+      { input: resizedShell, left: PAD_LEFT, top: PAD_TOP },
+      { input: hingeAndButtonsSvg, left: 0, top: 0 },
+    ])
+    .png()
+    .toBuffer();
+
+  return {
+    hardwareShell,
+    shellW: SHELL_W,
+    shellH: SHELL_H,
+    padLeft: PAD_LEFT,
+    padTop: PAD_TOP,
+    bezel: BEZEL,
+    screenW: SCREEN_W,
+    screenH: SCREEN_H,
+    rotatedMask,
+  };
+}
+
+function cleanSkyAndOldIpadForDuo(rgbBuf, width, height) {
+  const out = Buffer.from(rgbBuf);
+  for (let y = 145; y <= 435; y += 1) {
+    let wy = 1;
+    if (y < 175) wy = 0.5 - 0.5 * Math.cos((Math.PI * (y - 145)) / 30);
+    else if (y > 405) wy = 0.5 - 0.5 * Math.cos((Math.PI * (435 - y)) / 30);
+
+    let lR = 0, lG = 0, lB = 0, lc = 0;
+    for (let x = 210; x <= 265; x += 1) {
+      const idx = (y * width + x) * 3;
+      lR += out[idx]; lG += out[idx + 1]; lB += out[idx + 2]; lc += 1;
+    }
+    lR /= lc; lG /= lc; lB /= lc;
+
+    let rR = 0, rG = 0, rB = 0, rc = 0;
+    for (let x = 2585; x <= 2640; x += 1) {
+      const idx = (y * width + x) * 3;
+      rR += out[idx]; rG += out[idx + 1]; rB += out[idx + 2]; rc += 1;
+    }
+    rR /= rc; rG /= rc; rB /= rc;
+
+    for (let x = 280; x <= 2570; x += 1) {
+      let wx = 1;
+      if (x < 330) wx = 0.5 - 0.5 * Math.cos((Math.PI * (x - 280)) / 50);
+      else if (x > 2520) wx = 0.5 - 0.5 * Math.cos((Math.PI * (2570 - x)) / 50);
+      const w = wx * wy;
+      const t = (x - 237) / (2612 - 237);
+      const idx = (y * width + x) * 3;
+      out[idx] = Math.round(out[idx] * (1 - w) + (lR + (rR - lR) * t) * w);
+      out[idx + 1] = Math.round(out[idx + 1] * (1 - w) + (lG + (rG - lG) * t) * w);
+      out[idx + 2] = Math.round(out[idx + 2] * (1 - w) + (lB + (rB - lB) * t) * w);
+    }
+  }
+
+  const patchBoxes = [
+    { x0: 550, x1: 740, y0: 430, y1: 610, refTop: 418, refBot: null, refSideX0: 505, refSideX1: 545 },
+    { x0: 2110, x1: 2295, y0: 430, y1: 610, refTop: 418, refBot: null, refSideX0: 2300, refSideX1: 2330 },
+    { x0: 550, x1: 740, y0: 1590, y1: 1775, refTop: null, refBot: 1790, refSideX0: 505, refSideX1: 545 },
+    { x0: 2110, x1: 2295, y0: 1590, y1: 1775, refTop: null, refBot: 1790, refSideX0: 2300, refSideX1: 2330 },
+  ];
+  for (const box of patchBoxes) {
+    for (let y = box.y0; y <= box.y1; y += 1) {
+      let sR = 0, sG = 0, sB = 0, sc = 0;
+      for (let rx = box.refSideX0; rx <= box.refSideX1; rx += 1) {
+        const idx = (y * width + rx) * 3;
+        sR += out[idx]; sG += out[idx + 1]; sB += out[idx + 2]; sc += 1;
+      }
+      sR /= sc; sG /= sc; sB /= sc;
+      for (let x = box.x0; x <= box.x1; x += 1) {
+        const refY = box.refTop !== null ? box.refTop : box.refBot;
+        const vIdx = (refY * width + x) * 3;
+        const idx = (y * width + x) * 3;
+        const estR = 0.55 * sR + 0.45 * out[vIdx];
+        const estG = 0.55 * sG + 0.45 * out[vIdx + 1];
+        const estB = 0.55 * sB + 0.45 * out[vIdx + 2];
+        const curLum = (out[idx] + out[idx + 1] + out[idx + 2]) / 3;
+        if (curLum < (estR + estG + estB) / 3 - 5) {
+          out[idx] = Math.round(estR);
+          out[idx + 1] = Math.round(estG);
+          out[idx + 2] = Math.round(estB);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+async function composeV2DuoFoldedFrame({
+  platePath,
+  foldedTpl,
+  capturePath,
+  pillText,
+  headline,
+  locale,
+}) {
+  const bgBuf = await sharp(platePath)
+    .extract({ left: 0, top: 340, width: 853, height: 1241 })
+    .resize(DUO_FOLDED_W, DUO_FOLDED_H, {
+      fit: "fill",
+      kernel: sharp.kernel.lanczos3,
+    })
+    .removeAlpha()
+    .png()
+    .toBuffer();
+
+  // Fit native Duo outer capture (1398x2034) or top-aligned fallback cleanly into outerMask
+  const fittedScreen = await sharp(capturePath)
+    .resize(DUO_FOLDED_W, DUO_FOLDED_H, {
+      fit: "cover",
+      position: "top",
+      kernel: sharp.kernel.lanczos3,
+    })
+    .ensureAlpha()
+    .composite([{ input: foldedTpl.outerMask, blend: "dest-in" }])
+    .png()
+    .toBuffer();
+
+  const assembledFull = await sharp(foldedTpl.chassisBuf)
+    .composite([
+      {
+        input: fittedScreen,
+        left: foldedTpl.screenLeft,
+        top: foldedTpl.screenTop,
+      },
+    ])
+    .png()
+    .toBuffer();
+
+  // Enlarged V2 PPO Folded Duo (~76% canvas width = 1060px wide -> 1454px tall)
+  const resizedUnit = await sharp(assembledFull)
+    .resize({ width: 1060, kernel: sharp.kernel.lanczos3 })
+    .png()
+    .toBuffer();
+  const unitMeta = await sharp(resizedUnit).metadata();
+  const unitLeft = Math.round((DUO_FOLDED_W - unitMeta.width) / 2);
+  const unitTop = 486;
+  const shadowCy = Math.min(DUO_FOLDED_H - 22, unitTop + unitMeta.height - 6);
+
+  const shadowSvg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${DUO_FOLDED_W}" height="${DUO_FOLDED_H}">
+      <defs>
+        <filter id="fBlur" x="-15%" y="-80%" width="130%" height="260%">
+          <feGaussianBlur stdDeviation="16"/>
+        </filter>
+      </defs>
+      <ellipse cx="${Math.round(DUO_FOLDED_W / 2)}" cy="${shadowCy}" rx="460" ry="22" fill="#6E869E" fill-opacity="0.32" filter="url(#fBlur)"/>
+    </svg>`
+  );
+
+  const headerSvg = buildV2HeaderSvg({
+    canvasWidth: DUO_FOLDED_W,
+    headerHeight: 468,
+    pillText,
+    headline,
+    locale,
+    pillFont: 34,
+    pillH: 64,
+    pillPadX: 36,
+    baseTitleFont: 96,
+    maxCharsPerLine: 16,
+    maxLines: 2,
+    addTopSkyVeil: true,
+  });
+
+  return sharp(bgBuf)
+    .composite([
+      { input: shadowSvg, left: 0, top: 0 },
+      { input: resizedUnit, left: unitLeft, top: unitTop },
+      { input: headerSvg, left: 0, top: 0 },
+    ])
+    .removeAlpha()
+    .png({ adaptiveFiltering: false, compressionLevel: 9 })
+    .toBuffer();
+}
+
+async function composeV2DuoUnfoldedFrame({
+  platePath,
+  unfoldedTpl,
+  capturePath,
+  pillText,
+  headline,
+  locale,
+}) {
+  const croppedPlate = await sharp(platePath)
+    .extract({ left: 40, top: 0, width: 1456, height: 1024 })
+    .toBuffer();
+
+  const { data: rawBg, info } = await sharp(croppedPlate)
+    .resize(DUO_UNFOLDED_W, DUO_UNFOLDED_H, {
+      fit: "fill",
+      kernel: sharp.kernel.lanczos3,
+    })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const cleanBgBuf = await sharp(
+    cleanSkyAndOldIpadForDuo(rawBg, info.width, info.height),
+    { raw: { width: DUO_UNFOLDED_W, height: DUO_UNFOLDED_H, channels: 3 } }
+  )
+    .png()
+    .toBuffer();
+
+  const maskedScreen = await sharp(capturePath)
+    .resize(unfoldedTpl.screenW, unfoldedTpl.screenH, {
+      fit: "cover",
+      position: "centre",
+      kernel: sharp.kernel.lanczos3,
+    })
+    .ensureAlpha()
+    .composite([{ input: unfoldedTpl.rotatedMask, blend: "dest-in" }])
+    .png()
+    .toBuffer();
+
+  const SHELL_POS_LEFT = Math.round((DUO_UNFOLDED_W - unfoldedTpl.shellW) / 2);
+  const SHELL_POS_TOP = 428;
+  const DEVICE_LEFT = SHELL_POS_LEFT - unfoldedTpl.padLeft;
+  const DEVICE_TOP = SHELL_POS_TOP - unfoldedTpl.padTop;
+  const SCREEN_POS_LEFT = SHELL_POS_LEFT + unfoldedTpl.bezel;
+  const SCREEN_POS_TOP = SHELL_POS_TOP + unfoldedTpl.bezel;
+  const shadowY = SHELL_POS_TOP + unfoldedTpl.shellH + 8;
+
+  const shadowSvg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${DUO_UNFOLDED_W}" height="${DUO_UNFOLDED_H}">
+      <defs>
+        <filter id="uBlur" x="-15%" y="-80%" width="130%" height="260%">
+          <feGaussianBlur stdDeviation="16"/>
+        </filter>
+      </defs>
+      <ellipse cx="${Math.round(DUO_UNFOLDED_W * 0.33)}" cy="${shadowY}" rx="480" ry="22" fill="#6E869E" fill-opacity="0.26" filter="url(#uBlur)"/>
+      <ellipse cx="${Math.round(DUO_UNFOLDED_W * 0.67)}" cy="${shadowY}" rx="480" ry="22" fill="#6E869E" fill-opacity="0.26" filter="url(#uBlur)"/>
+      <ellipse cx="${Math.round(DUO_UNFOLDED_W * 0.5)}" cy="${shadowY - 8}" rx="200" ry="12" fill="#6E869E" fill-opacity="0.16" filter="url(#uBlur)"/>
+    </svg>`
+  );
+
+  const headerSvg = buildV2HeaderSvg({
+    canvasWidth: DUO_UNFOLDED_W,
+    headerHeight: 412,
+    pillText,
+    headline,
+    locale,
+    pillFont: 34,
+    pillH: 66,
+    pillPadX: 38,
+    baseTitleFont: 112,
+    maxCharsPerLine: 34,
+    maxLines: 1,
+    addTopSkyVeil: false,
+  });
+
+  return sharp(cleanBgBuf)
+    .composite([
+      { input: shadowSvg, left: 0, top: 0 },
+      { input: unfoldedTpl.hardwareShell, left: DEVICE_LEFT, top: DEVICE_TOP },
+      { input: maskedScreen, left: SCREEN_POS_LEFT, top: SCREEN_POS_TOP },
+      { input: headerSvg, left: 0, top: 0 },
+    ])
+    .removeAlpha()
+    .png({ adaptiveFiltering: false, compressionLevel: 9 })
+    .toBuffer();
+}
+
+async function buildDuoCarouselSheet(items) {
+  const sheetW = 2400;
+  const pad = 36;
+  const cardH = 380;
+  const colGap = 20;
+  const rowGap = 28;
+  const sheetH = pad * 2 + cardH * 2 + rowGap;
+
+  const composites = [];
+  for (let r = 0; r < 2; r += 1) {
+    const rowItems = items.slice(r * 5, r * 5 + 5);
+    const widths = rowItems.map((it) =>
+      it.mode === "folded"
+        ? Math.round((cardH * DUO_FOLDED_W) / DUO_FOLDED_H)
+        : Math.round((cardH * DUO_UNFOLDED_W) / DUO_UNFOLDED_H)
+    );
+    const totalW = widths.reduce((a, b) => a + b, 0) + colGap * 4;
+    let curX = Math.round((sheetW - totalW) / 2);
+    const curY = pad + r * (cardH + rowGap);
+    for (let c = 0; c < rowItems.length; c += 1) {
+      const thumb = await sharp(rowItems[c].buf)
+        .resize(widths[c], cardH, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+        .png()
+        .toBuffer();
+      composites.push({ input: thumb, left: curX, top: curY });
+      curX += widths[c] + colGap;
+    }
+  }
+
+  return sharp({
+    create: {
+      width: sheetW,
+      height: sheetH,
+      channels: 3,
+      background: { r: 238, g: 244, b: 250 },
+    },
+  })
+    .composite(composites)
+    .png({ compressionLevel: 8 })
+    .toBuffer();
+}
+
 async function buildContactSheet(buffers, cols, thumbW) {
   const thumbs = await Promise.all(
-    buffers.map((buf) => sharp(buf).resize({ width: thumbW }).png().toBuffer({ resolveWithObject: true }))
+    buffers.map((buf) =>
+      sharp(buf)
+        .resize({ width: thumbW })
+        .png()
+        .toBuffer({ resolveWithObject: true })
+    )
   );
   const thumbH = thumbs[0].info.height;
   const gap = 24;
@@ -578,7 +1986,12 @@ async function buildContactSheet(buffers, cols, thumbW) {
     top: pad + Math.floor(i / cols) * (thumbH + gap),
   }));
   return sharp({
-    create: { width: sheetW, height: sheetH, channels: 3, background: { r: 238, g: 244, b: 250 } },
+    create: {
+      width: sheetW,
+      height: sheetH,
+      channels: 3,
+      background: { r: 238, g: 244, b: 250 },
+    },
   })
     .composite(composites)
     .png({ compressionLevel: 8 })
@@ -602,29 +2015,50 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const locData = JSON.parse(await fs.readFile(LOCALIZED_COPY_PATH, "utf8"));
   const campaign20 = locData.campaigns["mobile-2.0"];
-  if (!campaign20) throw new Error("Missing mobile-2.0 in marketing-screenshots-localizations-v1.json");
+  if (!campaign20) {
+    throw new Error(
+      "Missing mobile-2.0 in marketing-screenshots-localizations-v1.json"
+    );
+  }
 
   await fs.mkdir(opts.outputDir, { recursive: true });
 
-  // Pre-detect photographic device masks once per template (fast reuse across all 9 locales!).
-  const templateCache = { iphone: {}, ipad: {} };
+  // Pre-build hardware templates once and reuse across all 9 locales.
+  const iosTemplates = {};
+  const ipadTemplates = {};
+  let s26Template = null;
+  let duoFoldedTpl = null;
+  let duoUnfoldedTpl = null;
+
   if (opts.platforms.includes("app-store-iphone")) {
     for (const frameId of FRAME_ORDER) {
-      const tplPath = path.join(ASSETS_DIR, TEMPLATES[frameId].iphone);
-      templateCache.iphone[frameId] = await detectPhotographicDevice(tplPath, 1320, 2868);
+      iosTemplates[frameId] = await prepareZoomedIOSFrameTemplate(
+        path.join(ASSETS_DIR, TEMPLATES[frameId].iphone),
+        path.join(ASSETS_DIR, TEMPLATES[frameId].cleanPlate)
+      );
     }
+  }
+  if (opts.platforms.includes("app-store-iphone-duo")) {
+    [duoFoldedTpl, duoUnfoldedTpl] = await Promise.all([
+      buildFoldedDuoTemplate(),
+      buildUnfoldedDuoTemplate(),
+    ]);
   }
   if (opts.platforms.includes("app-store-ipad")) {
     for (const frameId of FRAME_ORDER) {
-      const tplPath = path.join(ASSETS_DIR, TEMPLATES[frameId].ipad);
-      templateCache.ipad[frameId] = await detectPhotographicDevice(tplPath, 2752, 2064);
+      ipadTemplates[frameId] = await prepareZoomedIPadTemplate(
+        path.join(ASSETS_DIR, TEMPLATES[frameId].ipad)
+      );
     }
+  }
+  if (opts.platforms.includes("google-play")) {
+    s26Template = await preparePhotographicS26UltraTemplate();
   }
 
   const manifest = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     campaign: "mobile-2.0",
-    compositionStyle: "photo-studio-a-option-a-svg-headlines",
+    compositionStyle: "v2-ppo-enlarged-hardware-with-category-pills",
     generatedAt: new Date().toISOString(),
     artifacts: [],
   };
@@ -632,35 +2066,52 @@ async function main() {
   for (const locale of opts.locales) {
     const locEntry = campaign20.locales[locale];
     if (!locEntry) throw new Error(`Missing locale ${locale} in mobile-2.0`);
+    const pills = CATEGORY_PILLS[locale] ?? CATEGORY_PILLS.en;
 
     const resolveCapture = async (deviceDir, frameId) => {
       const locPath =
         locale === "en"
           ? path.join(opts.captureRoot, "en", deviceDir, `${frameId}.png`)
-          : path.join(opts.captureRoot, "localized", locale, deviceDir, `${frameId}.png`);
+          : path.join(
+              opts.captureRoot,
+              "localized",
+              locale,
+              deviceDir,
+              `${frameId}.png`
+            );
       if (await fileExists(locPath)) return locPath;
-      // Fallback to English capture if localized capture for a secondary device wasn't requested.
-      const enFallback = path.join(opts.captureRoot, "en", deviceDir, `${frameId}.png`);
+      const enFallback = path.join(
+        opts.captureRoot,
+        "en",
+        deviceDir,
+        `${frameId}.png`
+      );
       if (await fileExists(enFallback)) return enFallback;
       throw new Error(`Missing capture for ${locale}/${deviceDir}/${frameId}.png`);
     };
 
     // 1. App Store iPhone 6.9"
     if (opts.platforms.includes("app-store-iphone")) {
-      const outDir = path.join(opts.outputDir, "app-store", locEntry.appStoreLocale, "iphone-6.9-inch-portrait");
+      const outDir = path.join(
+        opts.outputDir,
+        "app-store",
+        locEntry.appStoreLocale,
+        "iphone-6.9-inch-portrait"
+      );
       await fs.mkdir(outDir, { recursive: true });
       const bufs = [];
       for (let i = 0; i < FRAME_ORDER.length; i += 1) {
         const frameId = FRAME_ORDER[i];
-        const capturePath = await resolveCapture("iphone-6.9-inch-portrait", frameId);
-        const buf = await composePhotographicOptionA({
-          templateInfo: templateCache.iphone[frameId],
+        const capturePath = await resolveCapture(
+          "iphone-6.9-inch-portrait",
+          frameId
+        );
+        const buf = await composeV2IOSFrame({
+          template: iosTemplates[frameId],
           capturePath,
+          pillText: pills[frameId],
           headline: locEntry.frames[frameId].headline,
           locale,
-          canvasWidth: 1320,
-          canvasHeight: 2868,
-          isIphone: true,
         });
         const fileName = `0${i + 1}-${frameId}.png`;
         await fs.writeFile(path.join(outDir, fileName), buf);
@@ -670,6 +2121,7 @@ async function main() {
           device: "iphone-6.9-inch-portrait",
           locale: locEntry.appStoreLocale,
           frameId,
+          pill: pills[frameId],
           headline: locEntry.frames[frameId].headline,
           file: path.relative(opts.outputDir, path.join(outDir, fileName)),
           width: 1320,
@@ -679,26 +2131,129 @@ async function main() {
       }
       if (locale === "en" || locale === "zh-Hans") {
         const sheet = await buildContactSheet(bufs, 6, 260);
-        await fs.writeFile(path.join(opts.outputDir, `contact-sheet-app-store-iphone-${locale}.png`), sheet);
+        await fs.writeFile(
+          path.join(opts.outputDir, `contact-sheet-app-store-iphone-${locale}.png`),
+          sheet
+        );
+      }
+    }
+
+    // 1b. App Store iPhone Duo (10 alternating: 5 Folded 1398x2034 + 5 Unfolded 2853x2007)
+    if (opts.platforms.includes("app-store-iphone-duo")) {
+      const outDir = path.join(
+        opts.outputDir,
+        "app-store",
+        locEntry.appStoreLocale,
+        "iphone-duo-10frames"
+      );
+      await fs.mkdir(outDir, { recursive: true });
+      const extraHeadlines = DUO_EXTRA_HEADLINES[locale] ?? DUO_EXTRA_HEADLINES.en;
+      const duoItems = [];
+      for (const spec of DUO_10_FRAMES) {
+        const nativeDir =
+          spec.mode === "folded"
+            ? "iphone-duo-outer-portrait"
+            : "iphone-duo-inner-landscape";
+        const fallbackDir =
+          spec.mode === "folded"
+            ? "iphone-6.9-inch-portrait"
+            : "ipad-13-inch-landscape";
+        const nativePath =
+          locale === "en"
+            ? path.join(opts.captureRoot, "en", nativeDir, `${spec.frameId}.png`)
+            : path.join(
+                opts.captureRoot,
+                "localized",
+                locale,
+                nativeDir,
+                `${spec.frameId}.png`
+              );
+        const hasNative = await fileExists(nativePath);
+        const capturePath = hasNative
+          ? nativePath
+          : await resolveCapture(fallbackDir, spec.frameId);
+        const headline = spec.customHeadlineKey
+          ? extraHeadlines[spec.customHeadlineKey]
+          : locEntry.frames[spec.frameId].headline;
+        const platePath = path.join(ASSETS_DIR, spec.plate);
+
+        const buf =
+          spec.mode === "folded"
+            ? await composeV2DuoFoldedFrame({
+                platePath,
+                foldedTpl: duoFoldedTpl,
+                capturePath,
+                pillText: pills[spec.frameId],
+                headline,
+                locale,
+              })
+            : await composeV2DuoUnfoldedFrame({
+                platePath,
+                unfoldedTpl: duoUnfoldedTpl,
+                capturePath,
+                pillText: pills[spec.frameId],
+                headline,
+                locale,
+              });
+
+        const fileName = `${spec.num}-${spec.id}.png`;
+        await fs.writeFile(path.join(outDir, fileName), buf);
+        duoItems.push({ mode: spec.mode, buf });
+        manifest.artifacts.push({
+          platform: "app-store",
+          device:
+            spec.mode === "folded"
+              ? "iphone-duo-folded-outer"
+              : "iphone-duo-unfolded-inner",
+          locale: locEntry.appStoreLocale,
+          frameId: spec.id,
+          sourceFrameId: spec.frameId,
+          mode: spec.mode,
+          captureSource: hasNative
+            ? "native-duo"
+            : `preview-fallback-from-${fallbackDir}`,
+          pill: pills[spec.frameId],
+          headline,
+          file: path.relative(opts.outputDir, path.join(outDir, fileName)),
+          width: spec.mode === "folded" ? DUO_FOLDED_W : DUO_UNFOLDED_W,
+          height: spec.mode === "folded" ? DUO_FOLDED_H : DUO_UNFOLDED_H,
+          sha256: await sha256Buffer(buf),
+        });
+      }
+      if (locale === "en" || locale === "zh-Hans") {
+        const sheet = await buildDuoCarouselSheet(duoItems);
+        await fs.writeFile(
+          path.join(
+            opts.outputDir,
+            `contact-sheet-app-store-iphone-duo-${locale}.png`
+          ),
+          sheet
+        );
       }
     }
 
     // 2. App Store iPad 13" Landscape
     if (opts.platforms.includes("app-store-ipad")) {
-      const outDir = path.join(opts.outputDir, "app-store", locEntry.appStoreLocale, "ipad-13-inch-landscape");
+      const outDir = path.join(
+        opts.outputDir,
+        "app-store",
+        locEntry.appStoreLocale,
+        "ipad-13-inch-landscape"
+      );
       await fs.mkdir(outDir, { recursive: true });
       const bufs = [];
       for (let i = 0; i < FRAME_ORDER.length; i += 1) {
         const frameId = FRAME_ORDER[i];
-        const capturePath = await resolveCapture("ipad-13-inch-landscape", frameId);
-        const buf = await composePhotographicOptionA({
-          templateInfo: templateCache.ipad[frameId],
+        const capturePath = await resolveCapture(
+          "ipad-13-inch-landscape",
+          frameId
+        );
+        const buf = await composeV2IPadFrame({
+          template: ipadTemplates[frameId],
           capturePath,
+          pillText: pills[frameId],
           headline: locEntry.frames[frameId].headline,
           locale,
-          canvasWidth: 2752,
-          canvasHeight: 2064,
-          isIphone: false,
         });
         const fileName = `0${i + 1}-${frameId}.png`;
         await fs.writeFile(path.join(outDir, fileName), buf);
@@ -708,6 +2263,7 @@ async function main() {
           device: "ipad-13-inch-landscape",
           locale: locEntry.appStoreLocale,
           frameId,
+          pill: pills[frameId],
           headline: locEntry.frames[frameId].headline,
           file: path.relative(opts.outputDir, path.join(outDir, fileName)),
           width: 2752,
@@ -717,22 +2273,34 @@ async function main() {
       }
       if (locale === "en" || locale === "zh-Hans") {
         const sheet = await buildContactSheet(bufs, 3, 460);
-        await fs.writeFile(path.join(opts.outputDir, `contact-sheet-app-store-ipad-${locale}.png`), sheet);
+        await fs.writeFile(
+          path.join(opts.outputDir, `contact-sheet-app-store-ipad-${locale}.png`),
+          sheet
+        );
       }
     }
 
-    // 3. Google Play Android Phone Portrait
+    // 3. Google Play Android Phone Portrait (Galaxy S26 Ultra)
     if (opts.platforms.includes("google-play")) {
-      const outDir = path.join(opts.outputDir, "google-play", locEntry.googlePlayLocale, "phone-portrait");
+      const outDir = path.join(
+        opts.outputDir,
+        "google-play",
+        locEntry.googlePlayLocale,
+        "phone-portrait"
+      );
       await fs.mkdir(outDir, { recursive: true });
       const bufs = [];
       for (let i = 0; i < FRAME_ORDER.length; i += 1) {
         const frameId = FRAME_ORDER[i];
-        const capturePath = await resolveCapture("android-phone-portrait", frameId);
-        const bgPath = path.join(ASSETS_DIR, TEMPLATES[frameId].androidBg);
-        const buf = await composeGooglePlayFrame({
-          bgPath,
+        const capturePath = await resolveCapture(
+          "android-phone-portrait",
+          frameId
+        );
+        const buf = await composeV2GooglePlayFrame({
+          cleanPlatePath: path.join(ASSETS_DIR, TEMPLATES[frameId].cleanPlate),
+          s26Template,
           capturePath,
+          pillText: pills[frameId],
           headline: locEntry.frames[frameId].headline,
           locale,
         });
@@ -744,6 +2312,7 @@ async function main() {
           device: "phone-portrait",
           locale: locEntry.googlePlayLocale,
           frameId,
+          pill: pills[frameId],
           headline: locEntry.frames[frameId].headline,
           altText: locEntry.frames[frameId].altText,
           file: path.relative(opts.outputDir, path.join(outDir, fileName)),
@@ -754,10 +2323,13 @@ async function main() {
       }
       if (locale === "en" || locale === "zh-Hans") {
         const sheet = await buildContactSheet(bufs, 6, 260);
-        await fs.writeFile(path.join(opts.outputDir, `contact-sheet-google-play-${locale}.png`), sheet);
+        await fs.writeFile(
+          path.join(opts.outputDir, `contact-sheet-google-play-${locale}.png`),
+          sheet
+        );
       }
     }
-    console.log(`Composed locale ${locale}`);
+    console.log(`Composed V2 PPO locale ${locale}`);
   }
 
   await fs.writeFile(
@@ -765,7 +2337,9 @@ async function main() {
     `${JSON.stringify(manifest, null, 2)}\n`,
     "utf8"
   );
-  console.log(`Done! Generated ${manifest.artifacts.length} store screenshot PNGs in ${opts.outputDir}`);
+  console.log(
+    `Done! Generated ${manifest.artifacts.length} V2 PPO store screenshot PNGs in ${opts.outputDir}`
+  );
 }
 
 main().catch((err) => {

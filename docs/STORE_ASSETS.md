@@ -41,9 +41,9 @@ Connect's stricter 100-byte reference.
 | Field | Value | Release rule |
 | --- | --- | --- |
 | App name | `Chessticize: Chess Puzzles` | Preserve the brand while making the product category explicit; 26 / 30 characters. |
-| Subtitle | `Free Game Review & Puzzles` | Highlight 2.0 offline Game Review alongside Puzzles without repeating the app name; 26 / 30 characters. |
-| Promotional text | `Free, no-ads, open-source chess trainer. Import Chess.com or Lichess games for offline Stockfish Game Review, turn mistakes into puzzles, and play Maia offline.` | 160 / 170 characters. |
-| Keywords | `tactics,analysis,stockfish,maia,pgn,blunder,training,elo,offline,checkmate,bot,ai,engine,sprint` | 95 / 100 UTF-8 bytes; owner-approved search terms in submission order, with no spaces after commas, repeated entries, category names, or third-party trademarks. |
+| Subtitle | `Build Tactical Intuition` | State the core tactical-intuition benefit without repeating the app name; 24 / 30 characters. |
+| Promotional text | `Free, no-ads, open-source chess puzzle trainer. Build tactical intuition with Sprints, Arrow Duel, and Review—plus puzzles from your games, Game Review, and Maia play.` | 167 / 170 characters. |
+| Keywords | `tactics,intuition,arrow duel,sprint,analysis,stockfish,maia,pgn,blunder,training,elo,offline,mate` | 97 / 100 UTF-8 bytes; owner-approved search terms in submission order, with no spaces after commas, repeated entries, category names, or third-party trademarks. |
 | Support URL | `https://chessticize.com/support/` | Stable public support, bug-report, feature-request, and private-contact entry point. |
 | Marketing URL | `https://chessticize.com/` | Stable public product page with iOS and Android install paths. |
 | Accessibility URL | `https://chessticize.com/accessibility/` | Current support and known limitations; do not use this page to imply an undeclared feature. |
@@ -58,42 +58,35 @@ Use `Chessticize: Chess Puzzles` for the App Store product name. It preserves
 the distinctive brand while telling first-time visitors what the app is, and
 its 26 characters remain within Apple's limit. `Chess Puzzles` describes the
 product more concretely than the evaluated `Chess Tactics` alternative. Use
-`Free Game Review & Puzzles` as the complementary 2.0 subtitle highlighting
-free offline Game Review alongside tactical practice. The installed iOS
-display name remains `Chessticize`.
+`Build Tactical Intuition` as the complementary subtitle stating the core
+training benefit. The installed iOS display name remains `Chessticize`.
 
 ### Description
 
 Copy the complete plain-text block below into App Store Connect:
 
 ```text
-Review your real games, train your tactics, and play human-like AI—free, private, and without ads or a Chessticize account.
+Build real tactical intuition—free, offline, and without ads or paywalls.
 
-Chessticize is a free, open-source chess trainer built to work offline first. Import games from Chess.com, Lichess, or PGN files for unlimited on-device Stockfish Game Review, turn your real mistakes into personal puzzles, sharpen pattern recognition with focused Sprints and Arrow Duel, or play full offline games against Maia.
-
-FREE OFFLINE GAME REVIEW
-
-• Import games from Chess.com or Lichess using only your public username (no password), or import PGN files completely offline.
-• Analyze games locally with embedded Stockfish—no daily limits, subscriptions, or paywalls.
-• Jump straight to Key Moments, inspect move quality, and tap "Why?" to play out refutations on the board.
-• Review accuracy and tactical insights across your imported games.
-
-TURN YOUR MISTAKES INTO PUZZLES
-
-• Automatically extract Standard and Arrow Duel puzzles from the blunders and missed tactics in your own games.
-• Practice My Game Puzzles directly, or add the ones you want to scheduled Review so you stop repeating the same mistakes.
+Chessticize is a free, open-source chess puzzle trainer built to work offline first. Train fast pattern recognition with focused Puzzle Sprints and Arrow Duel, turn real mistakes from your own games into personal puzzles, and keep missed tactics in scheduled Review—with free offline Stockfish Game Review and Maia play built in.
 
 SOLVE PUZZLES WITH INTENT
 
-• Puzzle Sprint: solve short, rating-matched sets against the clock.
+• Puzzle Sprint: solve short, rating-matched puzzle sets against the clock to sharpen pattern recognition.
 • Arrow Duel: compare two candidate moves in the same position, reject the tempting blunder, and find the opponent's reply.
-• Custom Runs & Survival: pick themes, pace, and difficulty, or test your streak in Survival.
-• Scheduled Review & Replay: missed and unclear puzzles return when due; explore any position freely with on-device Stockfish without affecting your Rating or Review schedule.
+• Custom Runs & Survival: pick themes, pace, duration, and difficulty, or test your streak in Survival.
+• Scheduled Review & Replay: missed and unclear puzzles return when due; explore any completed position freely with on-device Stockfish without affecting your Rating or Review schedule.
 
-PLAY OFFLINE AGAINST MAIA (EARLY PREVIEW)
+REINFORCE INTUITION WITH YOUR OWN GAMES
 
-• Play full offline games against human-like on-device Maia-2 opponents across Blitz, Rapid, and Classical time controls with independent ratings and Human or Instant pace.
-• Every finished game saves automatically to Games for instant Game Review.
+• Import games from Chess.com or Lichess using only your public username (no password), or import PGN files completely offline.
+• Automatically turn the blunders and missed tactics from your real games into personal Standard and Arrow Duel puzzles.
+• Practice My Game Puzzles directly, or send them into scheduled Review so you stop repeating the same mistakes.
+
+BUILT-IN OFFLINE EXTRAS
+
+• Free offline Game Review: analyze your imported games locally with embedded Stockfish, jump to Key Moments, and tap "Why?" to play out refutations on the board—no daily limits or paywalls.
+• Play with Maia (Early preview): play full offline games against human-like on-device Maia-2 opponents across Blitz, Rapid, and Classical time controls, then review any finished game right away.
 
 PRIVATE BY DESIGN
 

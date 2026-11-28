@@ -161,13 +161,13 @@ test("localized static website ships all 9 locales with zero JavaScript and vali
       }
       if (pagePath === `site/${locale}/index.html`) {
         for (const frame of [
-          "phone-game-review.webp",
-          "phone-games-hub.webp",
-          "phone-dark-arrow-duel.webp",
-          "phone-maia-play.webp",
           "phone-practice-home.webp",
+          "phone-dark-arrow-duel.webp",
           "phone-review.webp",
-          "ipad-game-review.webp"
+          "phone-games-hub.webp",
+          "phone-game-review.webp",
+          "phone-maia-play.webp",
+          "ipad-practice-home.webp"
         ]) {
           assert.ok(
             html.includes(`../assets/screenshots/${locale}/${frame}`),
