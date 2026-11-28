@@ -59,7 +59,7 @@ h2 {
 }
 h1 {
   max-width: 670px;
-  font-size: clamp(3rem, 5.7vw, 5.75rem);
+  font-size: clamp(2.85rem, 4.9vw, 4.75rem);
 }
 h2 {
   max-width: 720px;

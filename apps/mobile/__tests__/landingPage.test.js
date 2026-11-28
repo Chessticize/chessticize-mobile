@@ -139,19 +139,19 @@ describe('public landing page', () => {
     );
   });
 
-  it('ships approved 1.7 screenshot derivatives with verifiable provenance', () => {
+  it('ships approved 2.0 screenshot derivatives with verifiable provenance', () => {
     expect(manifest.schemaVersion).toBe(2);
-    expect(manifest.sourceCollection).toBe('mobile-1.7-current');
+    expect(manifest.sourceCollection).toBe('mobile-2.0-current');
     expect(manifest.generator).toBe('scripts/prepare-landing-page-assets.mjs');
     expect(manifest.sources).toEqual(
       expect.arrayContaining([
         {
-          collection: 'mobile-1.7/app-store-raw-en',
-          appSourceCommit: 'da056ef2a6b1d25f3d854572bd12db316418354b',
+          collection: 'mobile-2.0/app-store-raw-en',
+          appSourceCommit: '83a8a5272ee60fdd3c66e9704fd0b5291976bf52',
         },
         {
-          collection: 'mobile-1.7/localized-site-captures',
-          appSourceCommit: 'da056ef2a6b1d25f3d854572bd12db316418354b',
+          collection: 'mobile-2.0/localized-site-captures',
+          appSourceCommit: '83a8a5272ee60fdd3c66e9704fd0b5291976bf52',
         },
         {
           collection: 'mobile-1.6/duo-inner-b2ba-final',
@@ -160,7 +160,7 @@ describe('public landing page', () => {
         },
       ]),
     );
-    expect(manifest.assets).toHaveLength(63);
+    expect(manifest.assets).toHaveLength(71);
     expect(assetGenerator).toContain('--source-root');
     expect(assetGenerator).toContain('--duo-source-root');
     expect(assetGenerator).toContain('withoutEnlargement: true');
@@ -177,9 +177,9 @@ describe('public landing page', () => {
       expect(asset.height).toBeGreaterThan(0);
       expect(asset.source).not.toMatch(/^\//);
       expect(asset.source).not.toMatch(/Users\/|scratch\//);
-      if (asset.source.startsWith('mobile-1.7/')) {
+      if (asset.source.startsWith('mobile-2.0/')) {
         expect(asset.sourceCommit).toBe(
-          'da056ef2a6b1d25f3d854572bd12db316418354b',
+          '83a8a5272ee60fdd3c66e9704fd0b5291976bf52',
         );
       }
       if (asset.source.startsWith('mobile-1.6/')) {

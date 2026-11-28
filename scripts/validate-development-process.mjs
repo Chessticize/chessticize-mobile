@@ -324,11 +324,11 @@ assert.match(androidDownloadPageModule, /assets\.length !== 3/);
 assert.match(androidDownloadPageModule, /com\.chessticize\.mobile/);
 assert.match(landingPageAssetGenerator, /--source-root/);
 assert.equal(landingPageAssetManifest.schemaVersion, 2);
-assert.equal(landingPageAssetManifest.sourceCollection, "mobile-1.7-current");
-assert.equal(landingPageAssetManifest.assets.length, 63);
+assert.equal(landingPageAssetManifest.sourceCollection, "mobile-2.0-current");
+assert.equal(landingPageAssetManifest.assets.length, 71);
 assert.ok(
   landingPageAssetManifest.sources.some(
-    ({ appSourceCommit }) => appSourceCommit === "da056ef2a6b1d25f3d854572bd12db316418354b"
+    ({ appSourceCommit }) => appSourceCommit === "83a8a5272ee60fdd3c66e9704fd0b5291976bf52"
   )
 );
 assert.ok(
