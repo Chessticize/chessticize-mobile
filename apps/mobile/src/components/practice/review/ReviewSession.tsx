@@ -990,7 +990,11 @@ export function ReviewSession({
         return;
       }
 
-      if (currentEntry.source === "due") {
+      if (currentEntry.source === "due" || currentEntry.puzzle.source === "user_game") {
+        setReviewState({
+          kind: "arrow_duel",
+          duel: result.state
+        });
         setFeedback(result.feedback);
         recordCurrentReviewResult("correct", {
           submittedMove: result.feedback.submittedMove,

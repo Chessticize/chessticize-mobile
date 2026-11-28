@@ -22,12 +22,18 @@ import type {
   SearchLimitConfig
 } from "./types.ts";
 
-export const ARROW_DUEL_MIN_BEST_CP = -75;
+export const ARROW_DUEL_MIN_BEST_CP = -150;
 export const ARROW_DUEL_MIN_CP_SWING = 200;
 export const ARROW_DUEL_MIN_WIN_CHANCE_SWING = 0.35;
+export const ARROW_DUEL_MAX_STILL_WINNING_BLUNDER_CP = 200;
+export const ARROW_DUEL_DECISIVE_LOSING_BLUNDER_CP = -200;
+export const ARROW_DUEL_THROWN_WIN_BEST_CP = 300;
+export const ARROW_DUEL_THROWN_WIN_MAX_BLUNDER_CP = 150;
+export const ARROW_DUEL_LARGE_SWING_CP = 350;
 export const ARROW_DUEL_MATE_SCORE = 10000;
-export const ARROW_DUEL_MAX_RAW_PV_PLIES = 6;
-export const ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES = 5;
+export const ARROW_DUEL_MAX_RAW_PV_PLIES = 8;
+export const ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES = 7;
+const MAX_PV_CONTINUATION_SEARCHES = 3;
 
 export const DEFAULT_ARROW_DUEL_LIMIT: SearchLimitConfig = {
   depth: 18,
@@ -138,10 +144,21 @@ export async function verifyArrowDuelPair(
   if (bestCpMover < ARROW_DUEL_MIN_BEST_CP) {
     return null;
   }
+  if (blunderCpMover >= ARROW_DUEL_MAX_STILL_WINNING_BLUNDER_CP) {
+    return null;
+  }
   if (bestCpMover - blunderCpMover < ARROW_DUEL_MIN_CP_SWING) {
     return null;
   }
   if (winChances(bestMoverScore) - winChances(blunderMoverScore) < ARROW_DUEL_MIN_WIN_CHANCE_SWING) {
+    return null;
+  }
+  const isDecisiveOutcomeChange =
+    blunderCpMover <= ARROW_DUEL_DECISIVE_LOSING_BLUNDER_CP ||
+    (bestCpMover >= ARROW_DUEL_THROWN_WIN_BEST_CP &&
+      blunderCpMover <= ARROW_DUEL_THROWN_WIN_MAX_BLUNDER_CP) ||
+    bestCpMover - blunderCpMover >= ARROW_DUEL_LARGE_SWING_CP;
+  if (!isDecisiveOutcomeChange) {
     return null;
   }
 
@@ -174,6 +191,53 @@ export async function verifyArrowDuelPair(
         maxPunishmentPlies
       );
     }
+  }
+  let extraSearches = 0;
+  while (
+    punishmentLine.length > 0 &&
+    punishmentLine.length < maxPunishmentPlies &&
+    extraSearches < MAX_PV_CONTINUATION_SEARCHES
+  ) {
+    const tailState = replayMoveSequence(blunderCheckBoard.fen(), punishmentLine);
+    if (!tailState || tailState.board.isGameOver()) {
+      break;
+    }
+    const endsOnDefenderMove = punishmentLine.length % 2 === 0;
+    const hasImmediateRecapture = tailState.lastMove
+      ? tailState.board
+          .moves({ verbose: true })
+          .some((candidate) => candidate.to === tailState.lastMove!.to && Boolean(candidate.captured))
+      : false;
+    const endsInTacticalTension =
+      punishmentLine.length === 1 ||
+      Boolean(tailState.lastMove?.captured) ||
+      tailState.board.inCheck() ||
+      hasImmediateRecapture;
+    if (!endsOnDefenderMove && !endsInTacticalTension) {
+      break;
+    }
+    extraSearches += 1;
+    const contLines = await engine.analyze({
+      fen: tailState.board.fen(),
+      ...limit,
+      multiPv: 1,
+      priority: "batch",
+      ...(signal !== undefined ? { signal } : {})
+    });
+    const contLine = pickTopLine(contLines);
+    if (!contLine) {
+      break;
+    }
+    const continuation = extractLegalPunishmentLine(
+      tailState.board.fen(),
+      "",
+      contLine.pv.length > 0 ? contLine.pv : [contLine.move],
+      maxPunishmentPlies - punishmentLine.length
+    );
+    if (continuation.length === 0) {
+      break;
+    }
+    punishmentLine = [...punishmentLine, ...continuation];
   }
 
   return {
@@ -253,13 +317,45 @@ function materialBalanceFor(board: Chess, side: "w" | "b"): number {
   return balance;
 }
 
+function replayMoveSequence(
+  startFen: string,
+  moves: readonly string[]
+): { board: Chess; lastMove: ReturnType<Chess["move"]> | null } | null {
+  try {
+    const board = new Chess(startFen);
+    let lastMove: ReturnType<Chess["move"]> | null = null;
+    for (const raw of moves) {
+      const parsed = parseUciMove(normalizeUci(raw));
+      if (!parsed) {
+        return null;
+      }
+      lastMove = board.move({
+        from: parsed.from,
+        to: parsed.to,
+        ...(parsed.promotion ? { promotion: parsed.promotion } : {})
+      });
+      if (!lastMove) {
+        return null;
+      }
+    }
+    return { board, lastMove };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Trim a raw Stockfish refutation PV after `blunderMove` to the tactical payoff:
  * - Always keeps at least ply 1 (the opponent's immediate punishing reply).
- * - Extends in opponent-ending pairs (`3`, `5`, ...) whenever the opponent delivers mate/promotion,
- *   increases net material advantage (e.g. `Nxc6 bxc6 Bxd6` winning a bishop), or continues a
- *   forcing capture/check after a user recapture or check escape.
- * - Stops early before quiet positional continuations (e.g. `Qxf3 gxf3 Rad8 Kf2` -> `["g2f3"]`).
+ * - Measures material gain relative to `fenAfterBlunder` (immediately after the blunder, before
+ *   the punishment begins) so capturing blunders like `Ne2+ -> Kf2 Re7 Rxe2` still see the won piece.
+ * - Evaluates each punisher ply (`1, 3, 5, 7, ...`) by its immediate post-exchange settled gain
+ *   (`min(gain[i], gain[i+1])` if the defender immediately recaptures, else `gain[i]`), which is
+ *   immune to unrelated queen trades occurring later in the PV.
+ * - Runs through forced checkmate if mate occurs within `maxPlies`.
+ * - Never leaves a sacrifice unresolved (`settledGain[0] < 0`, e.g. `Bxf7+ Kxf7 Ne5+ Ke8 Qxg4`).
+ * - Stops extending once a clear tactical gain (>= 2 pawns) is locked in unless a subsequent ply
+ *   produces a meaningful additional gain (>= +2 pawns, e.g. winning an exchange, piece, or promotion).
  */
 export function trimPunishmentLineToTacticalPayoff(
   fenAfterBlunder: string,
@@ -280,18 +376,17 @@ export function trimPunishmentLineToTacticalPayoff(
   }
 
   const punishingSide = board.turn();
+  const baselineMaterial = materialBalanceFor(board, punishingSide);
+
   const played: Array<{
     uci: string;
     isCapture: boolean;
-    isCheck: boolean;
     isCheckmate: boolean;
-    isPromotion: boolean;
-    wasInCheckBefore: boolean;
-    materialBalance: number;
+    materialGain: number;
   }> = [];
 
   for (const rawMove of fullLine) {
-    // Allow one lookahead ply beyond `oddCap` so we can detect immediate recaptures.
+    // Allow one lookahead ply beyond `oddCap` so we can detect immediate recaptures at `oddCap`.
     if (played.length >= oddCap + 1) {
       break;
     }
@@ -300,7 +395,6 @@ export function trimPunishmentLineToTacticalPayoff(
     if (!parsed) {
       break;
     }
-    const wasInCheckBefore = board.inCheck();
     let moveResult: ReturnType<Chess["move"]> | null = null;
     try {
       moveResult = board.move({
@@ -317,11 +411,8 @@ export function trimPunishmentLineToTacticalPayoff(
     played.push({
       uci,
       isCapture: Boolean(moveResult.captured),
-      isCheck: board.inCheck(),
       isCheckmate: board.isCheckmate(),
-      isPromotion: Boolean(moveResult.promotion),
-      wasInCheckBefore,
-      materialBalance: materialBalanceFor(board, punishingSide)
+      materialGain: materialBalanceFor(board, punishingSide) - baselineMaterial
     });
   }
 
@@ -329,33 +420,38 @@ export function trimPunishmentLineToTacticalPayoff(
     return [];
   }
 
-  let endIndex = 1;
-  let bestMaterialAtCutoff = played[0]!.materialBalance;
   const maxOppIndex = Math.min(played.length, oddCap);
 
-  for (let i = 2; i < maxOppIndex; i += 2) {
-    const userMove = played[i - 1]!;
-    const oppMove = played[i]!;
-    const immediateRecapture = played[i + 1];
-    const stableMaterial =
-      immediateRecapture && immediateRecapture.isCapture
-        ? Math.min(oppMove.materialBalance, immediateRecapture.materialBalance)
-        : oppMove.materialBalance;
-    const gainedMaterial = stableMaterial > bestMaterialAtCutoff;
-    const continuesForcingSequence =
-      (oppMove.isCapture || oppMove.isCheck) &&
-      (userMove.isCapture || userMove.wasInCheckBefore || userMove.isCheck);
-
-    if (oppMove.isCheckmate || oppMove.isPromotion || gainedMaterial || continuesForcingSequence) {
-      endIndex = i + 1;
-      bestMaterialAtCutoff = Math.max(bestMaterialAtCutoff, stableMaterial);
-      if (oppMove.isCheckmate) {
-        break;
-      }
-    } else {
-      break;
+  // If checkmate occurs on any punisher ply within the cap, demonstrate through mate.
+  for (let i = 0; i < maxOppIndex; i += 2) {
+    if (played[i]!.isCheckmate) {
+      return played.slice(0, i + 1).map((step) => step.uci);
     }
   }
 
-  return played.slice(0, endIndex).map((step) => step.uci);
+  const settledGainAt = (oppIndex: number): number => {
+    const oppStep = played[oppIndex]!;
+    const replyStep = played[oppIndex + 1];
+    if (replyStep && replyStep.isCapture) {
+      return Math.min(oppStep.materialGain, replyStep.materialGain);
+    }
+    return oppStep.materialGain;
+  };
+
+  let bestEndIndex = 1;
+  let bestSettledGain = settledGainAt(0);
+
+  for (let i = 2; i < maxOppIndex; i += 2) {
+    const candidateGain = settledGainAt(i);
+    const shouldExtend =
+      bestSettledGain >= 2
+        ? candidateGain >= bestSettledGain + 2
+        : candidateGain > bestSettledGain;
+    if (shouldExtend) {
+      bestSettledGain = candidateGain;
+      bestEndIndex = i + 1;
+    }
+  }
+
+  return played.slice(0, bestEndIndex).map((step) => step.uci);
 }

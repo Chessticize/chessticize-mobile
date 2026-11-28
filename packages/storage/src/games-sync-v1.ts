@@ -14,7 +14,11 @@ import {
 } from "../../core/src/index.ts";
 import { preferredAttemptHistoryRow } from "./attempt-sync.ts";
 import {
+  compareCanonicalUserPuzzleDecisionWinner,
+  isExplicitlyUserArchivedPuzzle,
   isUserGameRatingKey,
+  USER_PUZZLE_CONTENT_REVISION,
+  userPuzzleDecisionKey,
   type GameAnalysisStatus,
   type LinkedGameAccount,
   type LinkedGameAccountPlatform,
@@ -373,9 +377,47 @@ export function mergeImportedGameBundles(
   };
 }
 
+function storedUserPuzzleContentSignature(puzzle: StoredUserPuzzle): string {
+  return [
+    puzzle.solutionMoves.join(","),
+    puzzle.punishmentLine?.join(",") ?? "",
+    puzzle.momentKind,
+    puzzle.themes.join(","),
+    puzzle.stockfishBestMove ?? "",
+    puzzle.stockfishEval ?? "",
+    puzzle.stockfishEvalAfterFirstMove ?? "",
+    puzzle.caliberScore ?? "",
+    puzzle.gamePly,
+    puzzle.gameMoveNumber,
+    puzzle.clockRemainingSec ?? "",
+    puzzle.timeSpentSec ?? "",
+    puzzle.archived ? "1" : "0",
+    puzzle.archiveReason ?? ""
+  ].join("|");
+}
+
+function compareStoredUserPuzzleContent(left: StoredUserPuzzle, right: StoredUserPuzzle): number {
+  const leftRev = left.contentRevision ?? 1;
+  const rightRev = right.contentRevision ?? 1;
+  if (leftRev !== rightRev) {
+    return leftRev - rightRev;
+  }
+  if (left.createdAt !== right.createdAt) {
+    // Earlier createdAt wins when contentRevision is tied.
+    return left.createdAt < right.createdAt ? 1 : -1;
+  }
+  const leftSig = storedUserPuzzleContentSignature(left);
+  const rightSig = storedUserPuzzleContentSignature(right);
+  if (leftSig !== rightSig) {
+    return leftSig > rightSig ? 1 : -1;
+  }
+  return 0;
+}
+
 /**
- * Deterministic merge for two `StoredUserPuzzle` records with the same deterministic `id`.
- * Prefers higher difficulty rating provenance (`maia2_sf_v1 > sf_heuristic_v1 > game_anchor`),
+ * Deterministic, commutative merge for two `StoredUserPuzzle` records with the same `id`.
+ * Prefers newer `contentRevision` (so both punishment-line shortening and extension converge cleanly
+ * over legacy rev-1 copies), higher difficulty rating provenance (`maia2_sf_v1 > sf_heuristic_v1 > game_anchor`),
  * preserves archived state monotonically, and converges across devices regardless of sync order.
  */
 export function mergeStoredUserPuzzles(
@@ -386,23 +428,40 @@ export function mergeStoredUserPuzzles(
   const incomingQuality = incoming.ratingSource
     ? (RATING_SOURCE_RANK[incoming.ratingSource] ?? 0)
     : 0;
+  const base = compareStoredUserPuzzleContent(incoming, local) > 0 ? incoming : local;
   const ratingWinner =
     incomingQuality > localQuality
       ? incoming
       : localQuality > incomingQuality
         ? local
-        : incoming.createdAt < local.createdAt
-          ? incoming
-          : local;
-  const base = incoming.createdAt < local.createdAt ? incoming : local;
+        : incoming.createdAt !== local.createdAt
+          ? incoming.createdAt < local.createdAt
+            ? incoming
+            : local
+          : incoming.rating !== local.rating
+            ? incoming.rating > local.rating
+              ? incoming
+              : local
+            : base;
+  const userArchived =
+    isExplicitlyUserArchivedPuzzle(local) || isExplicitlyUserArchivedPuzzle(incoming);
+  const mergedArchived = userArchived ? true : Boolean(base.archived);
+  const mergedArchiveReason = userArchived
+    ? "user"
+    : mergedArchived
+      ? (base.archiveReason ?? "retired")
+      : undefined;
+  const { archiveReason: _ignoredArchiveReason, ...baseWithoutArchiveReason } = base;
   return {
-    ...base,
+    ...baseWithoutArchiveReason,
     rating: ratingWinner.rating,
     ...(ratingWinner.ratingSource !== undefined
       ? { ratingSource: ratingWinner.ratingSource }
       : {}),
-    archived: Boolean(local.archived || incoming.archived),
-    createdAt: local.createdAt <= incoming.createdAt ? local.createdAt : incoming.createdAt
+    archived: mergedArchived,
+    ...(mergedArchiveReason !== undefined ? { archiveReason: mergedArchiveReason } : {}),
+    createdAt: local.createdAt <= incoming.createdAt ? local.createdAt : incoming.createdAt,
+    contentRevision: Math.max(local.contentRevision ?? 1, incoming.contentRevision ?? 1)
   };
 }
 
@@ -986,8 +1045,15 @@ export interface GamesV1BatchApplyTarget {
   upsertSyncedImportedGameBundle(bundle: GamesV1ImportedGameBundle): void;
   deleteImportedGameWithoutTombstone(gameId: string): void;
   getUserPuzzle(puzzleId: string): StoredUserPuzzle | undefined;
+  listUserPuzzlesForGame(gameId: string): StoredUserPuzzle[];
   upsertSyncedUserPuzzle(puzzle: StoredUserPuzzle): void;
   deleteSyncedUserPuzzle(puzzleId: string): void;
+  migrateSyncedDuplicateReview(
+    loser: StoredUserPuzzle,
+    winner: StoredUserPuzzle,
+    nowIso: string
+  ): void;
+  reconcileImportedGamePuzzleCount(gameId: string): void;
   importSyncedUserGameProgress(input: {
     attempts: AttemptHistoryRow[];
     reviewQueue: ExportedReviewQueueState[];
@@ -1011,9 +1077,11 @@ export interface GamesV1BatchApplyTarget {
  */
 export function applyGamesV1BatchToTarget(
   target: GamesV1BatchApplyTarget,
-  batch: GamesV1RemoteMergeBatch
+  batch: GamesV1RemoteMergeBatch,
+  nowIso = new Date().toISOString()
 ): GamesV1ApplyResult {
   const result: GamesV1ApplyResult = { ...EMPTY_APPLY_RESULT };
+  const touchedGameIds = new Set<string>();
 
   // 1) Record & apply incoming tombstones first.
   const incomingTombstonesByKey = new Map<string, GamesV1Tombstone>();
@@ -1063,6 +1131,7 @@ export function applyGamesV1BatchToTarget(
       case "user_puzzle": {
         const localPuzzle = target.getUserPuzzle(tombstone.entityKey);
         if (localPuzzle && tombstone.deletedAt >= localPuzzle.createdAt) {
+          touchedGameIds.add(localPuzzle.gameId);
           target.deleteSyncedUserPuzzle(tombstone.entityKey);
           result.tombstonesApplied += 1;
         }
@@ -1113,13 +1182,15 @@ export function applyGamesV1BatchToTarget(
         )
       : incoming;
     target.upsertSyncedImportedGameBundle(merged);
+    touchedGameIds.add(incoming.game.id);
     if (tomb && incoming.game.updatedAt > tomb.deletedAt) {
       target.clearTombstone({ kind: "imported_game", entityKey: incoming.game.id });
     }
     result.importedGames += 1;
   }
 
-  // 4) Merge user puzzles deterministically (preferring higher ratingSource provenance).
+  // 4) Merge user puzzles deterministically (preferring newer contentRevision and higher ratingSource),
+  // and deduplicate same-decision puzzles created independently on legacy + fresh devices.
   for (const incoming of batch.userPuzzles) {
     const gameTomb = allTombstonesByKey.get(
       gamesV1IdentityMapKey({ kind: "imported_game", entityKey: incoming.gameId })
@@ -1139,10 +1210,38 @@ export function applyGamesV1BatchToTarget(
     const localPuzzle = target.getUserPuzzle(incoming.id);
     const merged = localPuzzle ? mergeStoredUserPuzzles(localPuzzle, incoming) : incoming;
     target.upsertSyncedUserPuzzle(merged);
+    touchedGameIds.add(merged.gameId);
     result.userPuzzles += 1;
+
+    if (!merged.archived) {
+      const mergedDecisionKey = userPuzzleDecisionKey(merged);
+      let currentWinner = merged;
+      for (const sibling of target.listUserPuzzlesForGame(merged.gameId)) {
+        if (
+          sibling.archived ||
+          sibling.id === currentWinner.id ||
+          userPuzzleDecisionKey(sibling) !== mergedDecisionKey
+        ) {
+          continue;
+        }
+        const siblingWins =
+          compareCanonicalUserPuzzleDecisionWinner(sibling, currentWinner) > 0;
+        const winner = siblingWins ? sibling : currentWinner;
+        const loser = siblingWins ? currentWinner : sibling;
+        target.upsertSyncedUserPuzzle({
+          ...loser,
+          archived: true,
+          archiveReason: isExplicitlyUserArchivedPuzzle(loser) ? "user" : "retired",
+          contentRevision: Math.max(USER_PUZZLE_CONTENT_REVISION, (loser.contentRevision ?? 1) + 1)
+        });
+        target.migrateSyncedDuplicateReview(loser, winner, nowIso);
+        currentWinner = winner;
+      }
+    }
   }
 
-  // 5) Import ug_* attempts, review queue, removals, and ratings (only for live user puzzles).
+  // 5) Import ug_* attempts, review queue, removals, and ratings (for any synced puzzle definition,
+  // including archived historical puzzles so fresh restores keep historical Replay attempts intact).
   const validAttempts = batch.ugAttempts.filter((attempt) =>
     Boolean(target.getUserPuzzle(attempt.puzzleId))
   );
@@ -1166,6 +1265,27 @@ export function applyGamesV1BatchToTarget(
     });
     result.ugAttempts += importedProgress.attempts;
     result.ugReviewQueue += importedProgress.reviewQueue;
+
+    // If a synced Review schedule targeted an archived duplicate puzzle while a canonical active
+    // sibling exists for the same decision, migrate the schedule to the active canonical winner.
+    for (const item of validReviewQueue) {
+      const puzzle = target.getUserPuzzle(item.puzzleId);
+      if (!puzzle || !puzzle.archived) {
+        continue;
+      }
+      const decisionKey = userPuzzleDecisionKey(puzzle);
+      const activeWinner = target
+        .listUserPuzzlesForGame(puzzle.gameId)
+        .find((candidate) => !candidate.archived && userPuzzleDecisionKey(candidate) === decisionKey);
+      if (activeWinner) {
+        target.migrateSyncedDuplicateReview(puzzle, activeWinner, nowIso);
+      }
+    }
+  }
+
+  // Reconcile stored active puzzleCount on every game touched by this batch.
+  for (const gameId of touchedGameIds) {
+    target.reconcileImportedGamePuzzleCount(gameId);
   }
 
   // 6) Merge Maia rating anchors & rated games ledger, then deterministically recompute Maia ratings.

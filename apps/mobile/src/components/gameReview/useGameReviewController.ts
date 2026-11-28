@@ -4,6 +4,7 @@ import {
   evaluateGamePass1,
   extractGamePuzzles,
   gameReviewReportToPlyEvalInputs,
+  normalizeGameRatingToPuzzleScale,
   parsePgnGame,
   selectRecommendedGamePuzzleIds,
   submitArrowDuelChoice,
@@ -361,8 +362,12 @@ export function useGameReviewController({
         setAnalysisStatus("pass1_done");
         setScanPhase("extracting_pass2");
 
-        const userRating =
+        const rawUserRating =
           game.userColor === "w" ? game.white.rating : game.black.rating;
+        const userRating =
+          rawUserRating !== undefined && Number.isFinite(rawUserRating)
+            ? normalizeGameRatingToPuzzleScale(rawUserRating, game.platform, game.timeClass)
+            : undefined;
         const humanPolicy = createNativeHumanPolicyModel();
         let extraction;
         try {

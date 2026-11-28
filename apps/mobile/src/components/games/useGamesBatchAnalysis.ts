@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import {
   EngineSearchAbortedError,
+  normalizeGameRatingToPuzzleScale,
   runFullGameReviewPipeline,
   type EvaluateGamePass1Options,
   type ExtractGamePuzzlesOptions,
@@ -394,8 +395,16 @@ export function useGamesBatchAnalysis({
       );
 
       try {
-        const userRating =
+        const rawUserRating =
           latestGame.userColor === "w" ? latestGame.white.rating : latestGame.black.rating;
+        const userRating =
+          rawUserRating !== undefined && Number.isFinite(rawUserRating)
+            ? normalizeGameRatingToPuzzleScale(
+                rawUserRating,
+                latestGame.platform,
+                latestGame.timeClass
+              )
+            : undefined;
         const result = await runFullGameReviewPipeline({
           gameId: latestGame.id,
           pgn: latestGame.pgn,
