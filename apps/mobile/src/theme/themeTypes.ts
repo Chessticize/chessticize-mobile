@@ -86,6 +86,7 @@ export type BoardColors = {
   validMoveDot: string;
   validMoveCapture: string;
   lastMoveSquare: string;
+  premoveSquare: string;
   // Promotion dialog surfaces (patched react-native-chessboard).
   promotionOverlay: string;
   promotionContainer: string;

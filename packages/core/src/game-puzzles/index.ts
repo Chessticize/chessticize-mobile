@@ -54,10 +54,13 @@ export type { RelativeScore } from "./score.ts";
 
 export {
   ARROW_DUEL_MATE_SCORE,
+  ARROW_DUEL_MAX_RAW_PV_PLIES,
+  ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES,
   ARROW_DUEL_MIN_BEST_CP,
   ARROW_DUEL_MIN_CP_SWING,
   ARROW_DUEL_MIN_WIN_CHANCE_SWING,
   DEFAULT_ARROW_DUEL_LIMIT,
+  trimPunishmentLineToTacticalPayoff,
   verifyArrowDuelPair
 } from "./arrow-duel.ts";
 export type { VerifyArrowDuelPairParams } from "./arrow-duel.ts";
@@ -89,14 +92,20 @@ export {
   DIFFICULTY_MAX_RATING,
   DIFFICULTY_MIN_RATING,
   DIFFICULTY_SF_DEPTHS,
+  DIFFICULTY_SF_NODE_RUNGS,
   MAIA2_MOBILE_ELOS,
+  MAIA2_V2_CENTROIDS,
+  SF_HEURISTIC_V2_MAX_REVIEW_ABOVE_USER_RATING,
   estimateGamePuzzleDifficulty,
   evaluateTreeEnsemble,
   extractDifficultyMaia2Features,
   extractDifficultyStockfishFeatures,
   extractDifficultyStructuralFeatures,
+  extractDifficultyV2Features,
   getDefaultDifficultyModels,
   isWithinReviewDifficultyBand,
+  maxReviewDifficultyMarginForSource,
+  normalizeGameRatingToPuzzleScale,
   registerDefaultDifficultyModels,
   solvePromptedArrowDuelRating
 } from "./difficulty.ts";
@@ -104,6 +113,7 @@ export type {
   EstimatePuzzleDifficultyOptions,
   ExportedDecisionTree,
   ExportedTreeEnsemble,
+  ExportedTreePointModel,
   HumanPolicyEloStats,
   HumanPolicyModel,
   HumanPolicyMoveRequest,
@@ -135,10 +145,14 @@ export { MAIA2_MOVE_TO_INDEX, MAIA2_MOVE_VOCAB } from "./maia2-vocab.ts";
 
 export {
   DEFAULT_MAX_RECOMMENDED_PUZZLES_PER_GAME,
+  computeEffectiveReviewBenchmarkRating,
   isEligibleForRecommendedGamePuzzleReview,
   selectRecommendedGamePuzzleIds
 } from "./recommended-review.ts";
 export type {
+  EffectiveReviewBenchmarkInput,
+  ExternalGameRatingSignal,
+  InternalRatingSignal,
   RecommendedGamePuzzleCandidate,
   RecommendedGamePuzzleEligibilityOptions,
   SelectRecommendedGamePuzzlesOptions

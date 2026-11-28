@@ -141,10 +141,10 @@ index de72beac3b9cda50edb7a8f34b1630cfdd2bd8cf..fe51c7c4283043ef1a03b41c5eeabcfa
    }))));
  });
 diff --git a/lib/commonjs/components/skia/gesture-board.js b/lib/commonjs/components/skia/gesture-board.js
-index 7ddc0516545a4e1e16774f520123aaa883c235c0..10439d456e312ea7890156fc36ce4b4ca856ea5a 100644
+index 7ddc0516545a4e1e16774f520123aaa883c235c0..14833f4fa10a69459bed50f245bf4391e24a84dd 100644
 --- a/lib/commonjs/components/skia/gesture-board.js
 +++ b/lib/commonjs/components/skia/gesture-board.js
-@@ -20,13 +20,17 @@ var _promotionDialog = require("../promotion-dialog");
+@@ -20,14 +20,22 @@ var _promotionDialog = require("../promotion-dialog");
  function _interopRequireWildcard(e, t) { if ("function" == typeof WeakMap) var r = new WeakMap(), n = new WeakMap(); return (_interopRequireWildcard = function (e, t) { if (!t && e && e.__esModule) return e; var o, i, f = { __proto__: null, default: e }; if (null === e || "object" != typeof e && "function" != typeof e) return f; if (o = t ? n : r) { if (o.has(e)) return o.get(e); o.set(e, f); } for (const t in e) "default" !== t && {}.hasOwnProperty.call(e, t) && ((i = (o = Object.defineProperty) && Object.getOwnPropertyDescriptor(e, t)) && (i.get || i.set) ? o(f, t, i) : f[t] = e[t]); return f; })(e, t); }
  const styles = _reactNative.StyleSheet.create({
    container: {
@@ -157,13 +157,19 @@ index 7ddc0516545a4e1e16774f520123aaa883c235c0..10439d456e312ea7890156fc36ce4b4c
    onMove,
    onIllegalMove,
    renderEffect,
+-  spriteSource
 +  onReady,
 +  blocksExternalGesture,
 +  positionKey,
-   spriteSource
++  spriteSource,
++  premoveColor = null,
++  getPremoveTargets,
++  onPremove,
++  onPremoveCancel
  }, ref) => {
    const {
-@@ -37,6 +41,21 @@ const GestureBoard = exports.GestureBoard = /*#__PURE__*/(0, _react.forwardRef)(
+     chess
+@@ -37,6 +45,21 @@ const GestureBoard = exports.GestureBoard = /*#__PURE__*/(0, _react.forwardRef)(
    const {
      image: spriteImage
    } = (0, _pieceImages.usePieceSpriteSheet)(spriteSource);
@@ -185,7 +191,7 @@ index 7ddc0516545a4e1e16774f520123aaa883c235c0..10439d456e312ea7890156fc36ce4b4c
  
    // Effect state for shader effects (all SharedValues for reactivity)
    const effectCenterX = (0, _reactNativeReanimated.useSharedValue)(0);
-@@ -86,6 +105,12 @@ const GestureBoard = exports.GestureBoard = /*#__PURE__*/(0, _react.forwardRef)(
+@@ -86,6 +109,12 @@ const GestureBoard = exports.GestureBoard = /*#__PURE__*/(0, _react.forwardRef)(
      promotionInfoRef.current = null;
      setShowPromotion(false);
    }, [boardState, config]);
@@ -198,7 +204,47 @@ index 7ddc0516545a4e1e16774f520123aaa883c235c0..10439d456e312ea7890156fc36ce4b4c
  
    // Trigger effect on game events
    const triggerEffect = (0, _react.useCallback)((trigger, kingColor) => {
-@@ -135,7 +160,8 @@ const GestureBoard = exports.GestureBoard = /*#__PURE__*/(0, _react.forwardRef)(
+@@ -123,11 +152,37 @@ const GestureBoard = exports.GestureBoard = /*#__PURE__*/(0, _react.forwardRef)(
+     progress: effectProgress,
+     trigger: effectTrigger
+   }), [effectCenterX, effectCenterY, effectProgress, effectTrigger]);
++  const premoveCallbacksRef = (0, _react.useRef)({
++    premoveColor,
++    getPremoveTargets,
++    onPremove,
++    onPremoveCancel
++  });
++  premoveCallbacksRef.current = {
++    premoveColor,
++    getPremoveTargets,
++    onPremove,
++    onPremoveCancel
++  };
++  const getPremoveColorStable = (0, _react.useCallback)(() => premoveCallbacksRef.current.premoveColor ?? null, []);
++  const getPremoveTargetsStable = (0, _react.useCallback)(from => premoveCallbacksRef.current.getPremoveTargets ? premoveCallbacksRef.current.getPremoveTargets(from) : [], []);
++  const handlePremoveStable = (0, _react.useCallback)(move => {
++    if (premoveCallbacksRef.current.onPremove) premoveCallbacksRef.current.onPremove(move);
++  }, []);
++  const handlePremoveCancelStable = (0, _react.useCallback)(() => {
++    if (premoveCallbacksRef.current.premoveColor && premoveCallbacksRef.current.onPremoveCancel) {
++      premoveCallbacksRef.current.onPremoveCancel();
++    }
++  }, []);
+   const moveExecutor = (0, _react.useMemo)(() => (0, _moveExecutor.createMoveExecutor)(chess, boardState, config, {
+     onMove: handleMove,
+     onPromotionRequired: handlePromotionRequired,
+-    effectSharedValues
+-  }), [chess, boardState, config, handleMove, handlePromotionRequired, effectSharedValues]);
++    effectSharedValues,
++    getPremoveColor: getPremoveColorStable,
++    getPremoveTargets: getPremoveTargetsStable,
++    onPremove: handlePremoveStable,
++    onPremoveCancel: handlePremoveCancelStable
++  }), [chess, boardState, config, handleMove, handlePromotionRequired, effectSharedValues, getPremoveColorStable, getPremoveTargetsStable, handlePremoveStable, handlePremoveCancelStable]);
+ 
+   // Setup ref API
+   (0, _useChessboardRef.useChessboardRef)({
+@@ -135,7 +190,8 @@ const GestureBoard = exports.GestureBoard = /*#__PURE__*/(0, _react.forwardRef)(
      chess,
      boardState,
      moveExecutor,
@@ -208,15 +254,18 @@ index 7ddc0516545a4e1e16774f520123aaa883c235c0..10439d456e312ea7890156fc36ce4b4c
    });
    const gesture = (0, _useBoardGesture.useBoardGesture)({
      boardState,
-@@ -144,6 +170,7 @@ const GestureBoard = exports.GestureBoard = /*#__PURE__*/(0, _react.forwardRef)(
+@@ -144,7 +200,9 @@ const GestureBoard = exports.GestureBoard = /*#__PURE__*/(0, _react.forwardRef)(
      // Lock the board while the promotion picker is open so a second drag
      // can't start (and re-trigger) another promotion.
      gestureEnabled: config.gestureEnabled && !showPromotion,
+-    onIllegalMove
 +    blocksExternalGesture,
-     onIllegalMove
++    onIllegalMove,
++    onEmptyOrInvalidTap: handlePremoveCancelStable
    });
    const containerStyle = (0, _react.useMemo)(() => [styles.container, {
-@@ -172,7 +199,8 @@ const GestureBoard = exports.GestureBoard = /*#__PURE__*/(0, _react.forwardRef)(
+     width: config.boardSize
+@@ -172,7 +230,8 @@ const GestureBoard = exports.GestureBoard = /*#__PURE__*/(0, _react.forwardRef)(
      color: promotionInfoRef.current.color,
      onSelect: handlePromotionSelect,
      onCancel: handlePromotionCancel,
@@ -333,15 +382,17 @@ index d4a7146591891ed0ac8381633f06b668cb1b7ad0..83fc26beae5f0e14a951d3e88a55ac1e
        sprites,
        transforms
 diff --git a/lib/commonjs/hooks/use-board-gesture.js b/lib/commonjs/hooks/use-board-gesture.js
-index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb8aa1181d 100644
+index 26deda8bb43c022624db07d6ea463a1028f082f9..8c2f507fe3da101add0551e9da37077418eadfee 100644
 --- a/lib/commonjs/hooks/use-board-gesture.js
 +++ b/lib/commonjs/hooks/use-board-gesture.js
-@@ -14,12 +14,14 @@ const useBoardGesture = ({
+@@ -14,12 +14,15 @@ const useBoardGesture = ({
    config,
    moveExecutor,
    gestureEnabled,
+-  onIllegalMove
 +  blocksExternalGesture,
-   onIllegalMove
++  onIllegalMove,
++  onEmptyOrInvalidTap
  }) => {
    const {
      pieceSize,
@@ -352,7 +403,7 @@ index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb
    } = config;
  
    // Track the currently dragged piece
-@@ -29,11 +31,25 @@ const useBoardGesture = ({
+@@ -29,11 +32,25 @@ const useBoardGesture = ({
    // Offset between touch point and piece position (to follow finger exactly)
    const touchOffsetX = (0, _reactNativeReanimated.useSharedValue)(0);
    const touchOffsetY = (0, _reactNativeReanimated.useSharedValue)(0);
@@ -381,7 +432,17 @@ index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb
  
    // Stable callback for selectPiece
    const handleSelectPiece = (0, _react.useCallback)(square => {
-@@ -55,17 +71,32 @@ const useBoardGesture = ({
+@@ -44,6 +61,9 @@ const useBoardGesture = ({
+   const handleIllegalMove = (0, _react.useCallback)((from, to) => {
+     onIllegalMove === null || onIllegalMove === void 0 || onIllegalMove(from, to);
+   }, [onIllegalMove]);
++  const handleEmptyOrInvalidTap = (0, _react.useCallback)(() => {
++    onEmptyOrInvalidTap === null || onEmptyOrInvalidTap === void 0 || onEmptyOrInvalidTap();
++  }, [onEmptyOrInvalidTap]);
+   const gesture = (0, _react.useMemo)(() => {
+     const panGesture = _reactNativeGestureHandler.Gesture.Pan().enabled(gestureEnabled).minDistance(5) // Require some movement before starting drag
+     .onBegin(event => {
+@@ -55,17 +75,32 @@ const useBoardGesture = ({
          y
        } = event;
        const square = (0, _useBoardState.positionToSquare)(x, y, pieceSize, flipped);
@@ -423,7 +484,7 @@ index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb
        }
      }).onStart(() => {
        'worklet';
-@@ -76,16 +107,23 @@ const useBoardGesture = ({
+@@ -76,16 +111,23 @@ const useBoardGesture = ({
        const squareState = boardState.squares[square];
        const piece = squareState.piece.get();
        const turn = boardState.turn.get();
@@ -451,7 +512,7 @@ index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb
      }).onUpdate(event => {
        'worklet';
  
-@@ -97,25 +135,45 @@ const useBoardGesture = ({
+@@ -97,25 +139,45 @@ const useBoardGesture = ({
        // Subtracting pieceSize/2 converts from center back to top-left (translateX/Y)
        squareState.translateX.set(event.x - touchOffsetX.get() - pieceSize / 2);
        squareState.translateY.set(event.y - touchOffsetY.get() - pieceSize / 2);
@@ -501,7 +562,7 @@ index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb
  
        // If not own piece, just snap back (can't make moves with opponent's pieces)
        if (!isOwnPiece) {
-@@ -147,6 +205,17 @@ const useBoardGesture = ({
+@@ -147,6 +209,17 @@ const useBoardGesture = ({
          draggedSquare.set(null);
          return;
        }
@@ -519,7 +580,15 @@ index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb
  
        // Invalid move - snap back to original position and clear selection
        const originalPos = (0, _useBoardState.squareToPosition)(square, pieceSize, flipped);
-@@ -172,6 +241,7 @@ const useBoardGesture = ({
+@@ -158,6 +231,7 @@ const useBoardGesture = ({
+       // Notify about illegal move (only if actually moved to different square)
+       if (targetSquare !== square) {
+         (0, _reactNativeWorklets.scheduleOnRN)(handleIllegalMove, square, targetSquare);
++        (0, _reactNativeWorklets.scheduleOnRN)(handleEmptyOrInvalidTap);
+       }
+       draggedSquare.set(null);
+     }).onFinalize(() => {
+@@ -172,6 +246,7 @@ const useBoardGesture = ({
            squareState.zIndex.set(0);
          }
        }
@@ -527,7 +596,7 @@ index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb
        draggedSquare.set(null);
      });
  
-@@ -187,20 +257,30 @@ const useBoardGesture = ({
+@@ -187,20 +262,32 @@ const useBoardGesture = ({
        const selectedSquare = boardState.selectedSquare.get();
        const piece = boardState.squares[square].piece.get();
        const turn = boardState.turn.get();
@@ -541,6 +610,8 @@ index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb
 +          boardState.selectedSquare.set(square);
 +          boardState.validMoves.set([]);
            (0, _reactNativeWorklets.scheduleOnRN)(handleSelectPiece, square);
++        } else {
++          (0, _reactNativeWorklets.scheduleOnRN)(handleEmptyOrInvalidTap);
          }
          return;
        }
@@ -562,7 +633,7 @@ index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb
          return;
        }
  
-@@ -213,18 +293,38 @@ const useBoardGesture = ({
+@@ -213,18 +300,39 @@ const useBoardGesture = ({
  
        // Case 4: Tapped on another own piece - switch selection
        if (isOwnPiece) {
@@ -586,6 +657,7 @@ index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb
 +      // Case 6: Invalid target - deselect
        boardState.selectedSquare.set(null);
        boardState.validMoves.set([]);
++      (0, _reactNativeWorklets.scheduleOnRN)(handleEmptyOrInvalidTap);
      });
  
 -    // Combine gestures - pan takes precedence
@@ -601,7 +673,7 @@ index 26deda8bb43c022624db07d6ea463a1028f082f9..3f254c3319f5f012d0a48506936b13cb
 +    // Tap should not wait for the pan candidate to settle. A real drag still
 +    // wins once it crosses minDistance before the tap can activate on release.
 +    return _reactNativeGestureHandler.Gesture.Race(tapGesture, panGesture);
-+  }, [boardState, pieceSize, flipped, draggedSquare, dragStartX, dragStartY, touchOffsetX, touchOffsetY, selectedAtTouchStart, dragActivated, animations, gestureEnabled, blocksExternalGesture, draggableColor, handleTryMove, handleSelectPiece, handleIllegalMove]);
++  }, [boardState, pieceSize, flipped, draggedSquare, dragStartX, dragStartY, touchOffsetX, touchOffsetY, selectedAtTouchStart, dragActivated, animations, gestureEnabled, blocksExternalGesture, draggableColor, handleTryMove, handleSelectPiece, handleIllegalMove, handleEmptyOrInvalidTap]);
    return gesture;
  };
  exports.useBoardGesture = useBoardGesture;
@@ -632,46 +704,59 @@ index 759528090f2fb7b1e3ddc0bdc47841ceea24c1ab..707ae1b5cff77c98be2a98beba293947
      return (0, _getChessboardState.getChessboardState)(chess);
    }, [chess]);
 diff --git a/lib/commonjs/index.js b/lib/commonjs/index.js
-index 360d75d327324795ca72a43b37965b1ea2bc19d9..b72d8157424094f16b0d79a66fa6228180328b85 100644
+index 360d75d327324795ca72a43b37965b1ea2bc19d9..aa1301c12ffec7662f2d39817ca2c923035d01f6 100644
 --- a/lib/commonjs/index.js
 +++ b/lib/commonjs/index.js
-@@ -12,6 +12,7 @@ const Chessboard = exports.Chessboard = /*#__PURE__*/(0, _react.forwardRef)(({
+@@ -12,6 +12,8 @@ const Chessboard = exports.Chessboard = /*#__PURE__*/(0, _react.forwardRef)(({
    fen,
    boardSize,
    gestureEnabled,
 +  draggableColor,
++  pieceOverrides,
    flipped,
    withLetters,
    withNumbers,
-@@ -20,6 +21,8 @@ const Chessboard = exports.Chessboard = /*#__PURE__*/(0, _react.forwardRef)(({
+@@ -20,13 +22,21 @@ const Chessboard = exports.Chessboard = /*#__PURE__*/(0, _react.forwardRef)(({
    onMove,
    onIllegalMove,
    renderEffect,
 +  onReady,
 +  blocksExternalGesture,
    spriteSource,
-   fontSource
+-  fontSource
++  fontSource,
++  premoveColor,
++  getPremoveTargets,
++  onPremove,
++  onPremoveCancel
  }, ref) => {
-@@ -27,6 +30,7 @@ const Chessboard = exports.Chessboard = /*#__PURE__*/(0, _react.forwardRef)(({
+   return /*#__PURE__*/_react.default.createElement(_state.BoardStateProvider, {
      fen: fen,
      boardSize: boardSize,
      gestureEnabled: gestureEnabled,
 +    draggableColor: draggableColor,
++    pieceOverrides: pieceOverrides,
      flipped: flipped,
      withLetters: withLetters,
      withNumbers: withNumbers,
-@@ -38,6 +42,9 @@ const Chessboard = exports.Chessboard = /*#__PURE__*/(0, _react.forwardRef)(({
+@@ -38,7 +48,14 @@ const Chessboard = exports.Chessboard = /*#__PURE__*/(0, _react.forwardRef)(({
      onMove: onMove,
      onIllegalMove: onIllegalMove,
      renderEffect: renderEffect,
+-    spriteSource: spriteSource
 +    onReady: onReady,
 +    blocksExternalGesture: blocksExternalGesture,
 +    positionKey: fen,
-     spriteSource: spriteSource
++    spriteSource: spriteSource,
++    premoveColor: premoveColor,
++    getPremoveTargets: getPremoveTargets,
++    onPremove: onPremove,
++    onPremoveCancel: onPremoveCancel
    }));
  });
+ Chessboard.displayName = 'Chessboard';
 diff --git a/lib/commonjs/state/board-state-context.js b/lib/commonjs/state/board-state-context.js
-index cfd52d5394e32d3972be93c85977c62f4ad30885..c102fb6e746d7cddad822637ebe2c21ffe36cee6 100644
+index cfd52d5394e32d3972be93c85977c62f4ad30885..5a277d7d4c040b63154f22188c1ca3ddfaf80a80 100644
 --- a/lib/commonjs/state/board-state-context.js
 +++ b/lib/commonjs/state/board-state-context.js
 @@ -19,7 +19,14 @@ const defaultColors = {
@@ -690,15 +775,16 @@ index cfd52d5394e32d3972be93c85977c62f4ad30885..c102fb6e746d7cddad822637ebe2c21f
  };
  const defaultDurations = {
    move: 150
-@@ -34,6 +41,7 @@ const BoardStateProvider = ({
+@@ -34,6 +41,8 @@ const BoardStateProvider = ({
    fen,
    boardSize = DEFAULT_BOARD_SIZE,
    gestureEnabled = true,
 +  draggableColor = null,
++  pieceOverrides = null,
    flipped = false,
    withLetters = true,
    withNumbers = true,
-@@ -46,6 +54,7 @@ const BoardStateProvider = ({
+@@ -46,6 +55,7 @@ const BoardStateProvider = ({
      boardSize,
      pieceSize,
      gestureEnabled,
@@ -706,7 +792,7 @@ index cfd52d5394e32d3972be93c85977c62f4ad30885..c102fb6e746d7cddad822637ebe2c21f
      flipped,
      withLetters,
      withNumbers,
-@@ -59,7 +68,7 @@ const BoardStateProvider = ({
+@@ -59,11 +69,11 @@ const BoardStateProvider = ({
      },
      animations: defaultAnimations,
      fontSource: fontSource ?? null
@@ -715,8 +801,13 @@ index cfd52d5394e32d3972be93c85977c62f4ad30885..c102fb6e746d7cddad822637ebe2c21f
    const {
      boardState,
      chess
+-  } = (0, _useBoardState.useBoardState)(fen, pieceSize, flipped);
++  } = (0, _useBoardState.useBoardState)(fen, pieceSize, flipped, pieceOverrides);
+   const value = (0, _react.useMemo)(() => ({
+     boardState,
+     chess,
 diff --git a/lib/commonjs/state/move-executor.js b/lib/commonjs/state/move-executor.js
-index 983112b3bfd62a93c150077851c9cdc0e6fc5c48..fd4d3bed09b97b0ede1de7994e52aeb42fa2bcb2 100644
+index 983112b3bfd62a93c150077851c9cdc0e6fc5c48..7ed778641ce0ac61aff4f72159f7e41fa6813881 100644
 --- a/lib/commonjs/state/move-executor.js
 +++ b/lib/commonjs/state/move-executor.js
 @@ -61,51 +61,56 @@ const createMoveExecutor = (chess, boardState, config, callbacks) => {
@@ -841,7 +932,101 @@ index 983112b3bfd62a93c150077851c9cdc0e6fc5c48..fd4d3bed09b97b0ede1de7994e52aeb4
      }
  
      // Handle en passant - remove the captured pawn
-@@ -240,82 +245,92 @@ const createMoveExecutor = (chess, boardState, config, callbacks) => {
+@@ -170,6 +175,74 @@ const createMoveExecutor = (chess, boardState, config, callbacks) => {
+   };
+   const tryMove = (from, to, promotionPiece) => {
+     return new Promise(resolve => {
++      const premoveColor = callbacks.getPremoveColor ? callbacks.getPremoveColor() : null;
++      if (premoveColor && chess.turn() !== premoveColor) {
++        const targets = callbacks.getPremoveTargets ? callbacks.getPremoveTargets(from) : [];
++        const fromState = boardState.squares[from];
++        const originPos = (0, _useBoardState.squareToPosition)(from, pieceSize, flipped);
++        if (!targets.includes(to)) {
++          fromState.translateX.set(originPos.x);
++          fromState.translateY.set(originPos.y);
++          fromState.scale.set(1);
++          fromState.zIndex.set(0);
++          boardState.selectedSquare.set(null);
++          boardState.validMoves.set([]);
++          if (callbacks.onPremoveCancel) callbacks.onPremoveCancel();
++          resolve(undefined);
++          return;
++        }
++        const pieceCode = fromState.piece.get();
++        const isPremovePromo = pieceCode === `${premoveColor}p` && (premoveColor === 'w' && to[1] === '8' || premoveColor === 'b' && to[1] === '1');
++        const commitPremove = chosenPromotion => {
++          fromState.translateX.set(originPos.x);
++          fromState.translateY.set(originPos.y);
++          fromState.scale.set(1);
++          fromState.zIndex.set(0);
++          boardState.selectedSquare.set(null);
++          boardState.validMoves.set([]);
++          if (callbacks.onPremove) {
++            callbacks.onPremove({
++              from,
++              to,
++              ...(chosenPromotion ? {
++                promotion: chosenPromotion
++              } : {})
++            });
++          }
++          resolve({
++            from,
++            to,
++            color: premoveColor,
++            piece: pieceCode ? pieceCode[1] : 'p',
++            ...(chosenPromotion ? {
++              promotion: chosenPromotion
++            } : {})
++          });
++        };
++        if (isPremovePromo) {
++          if (promotionPiece) {
++            commitPremove(promotionPiece);
++          } else if (callbacks.onPromotionRequired) {
++            callbacks.onPromotionRequired({
++              from,
++              to,
++              color: premoveColor,
++              complete: piece => {
++                commitPremove(piece);
++              },
++              cancel: () => {
++                resolve(undefined);
++              }
++            });
++          } else {
++            commitPremove('q');
++          }
++        } else {
++          commitPremove();
++        }
++        return;
++      }
++
+       // Resolve only once the move animation has settled (executeMove's
+       // completion fires on the JS thread). Invalid moves resolve right away.
+       const attempt = piece => {
+@@ -216,6 +289,18 @@ const createMoveExecutor = (chess, boardState, config, callbacks) => {
+     });
+   };
+   const selectPiece = square => {
++    const premoveColor = callbacks.getPremoveColor ? callbacks.getPremoveColor() : null;
++    if (premoveColor && chess.turn() !== premoveColor) {
++      const pieceCode = boardState.squares[square].piece.get();
++      if (!pieceCode || pieceCode[0] !== premoveColor) {
++        boardState.selectedSquare.set(null);
++        boardState.validMoves.set([]);
++        return;
++      }
++      boardState.selectedSquare.set(square);
++      boardState.validMoves.set(callbacks.getPremoveTargets ? callbacks.getPremoveTargets(square) : []);
++      return;
++    }
+     const piece = chess.get(square);
+ 
+     // Can only select own pieces
+@@ -240,82 +325,92 @@ const createMoveExecutor = (chess, boardState, config, callbacks) => {
        } catch {
          // Invalid FEN — leave the chess instance untouched and bail out so
          // the board state stays consistent with what's actually on screen.
@@ -993,10 +1178,25 @@ index 983112b3bfd62a93c150077851c9cdc0e6fc5c48..fd4d3bed09b97b0ede1de7994e52aeb4
    const undo = () => {
      const move = chess.undo();
 diff --git a/lib/commonjs/state/use-board-state.js b/lib/commonjs/state/use-board-state.js
-index 0a6faf6b1ec0b5ac518104d513f3e1a0a9c1a9b6..4a9ba5a255d44f8f9a140019f6f351a2263f57c8 100644
+index 0a6faf6b1ec0b5ac518104d513f3e1a0a9c1a9b6..9f567617a4b4a7962711b872185916981803674d 100644
 --- a/lib/commonjs/state/use-board-state.js
 +++ b/lib/commonjs/state/use-board-state.js
-@@ -125,8 +125,11 @@ const useBoardState = (initialFen, pieceSize, flipped = false) => {
+@@ -80,7 +80,7 @@ const createHighlightStates = () => {
+   }
+   return states;
+ };
+-const useBoardState = (initialFen, pieceSize, flipped = false) => {
++const useBoardState = (initialFen, pieceSize, flipped = false, pieceOverrides = null) => {
+   const chessRef = (0, _react.useRef)(null);
+   if (!chessRef.current) {
+     chessRef.current = new _chess.Chess(initialFen);
+@@ -121,12 +121,17 @@ const useBoardState = (initialFen, pieceSize, flipped = false) => {
+     pieceSize,
+     flipped
+   };
++  const pieceOverridesRef = (0, _react.useRef)(pieceOverrides);
++  pieceOverridesRef.current = pieceOverrides;
+ 
    // squareStates were created once with the *initial* flipped value, so toggling
    // `flipped` at runtime would otherwise leave un-moved pieces stuck at their
    // original positions. A flip/resize is an orientation/scale change, not a
@@ -1010,7 +1210,7 @@ index 0a6faf6b1ec0b5ac518104d513f3e1a0a9c1a9b6..4a9ba5a255d44f8f9a140019f6f351a2
    const isFirstLayoutRef = (0, _react.useRef)(true);
    (0, _react.useEffect)(() => {
      if (isFirstLayoutRef.current) {
-@@ -135,7 +138,6 @@ const useBoardState = (initialFen, pieceSize, flipped = false) => {
+@@ -135,7 +140,6 @@ const useBoardState = (initialFen, pieceSize, flipped = false) => {
      }
      for (const square of _types.SQUARES) {
        const state = squareStates[square];
@@ -1018,7 +1218,7 @@ index 0a6faf6b1ec0b5ac518104d513f3e1a0a9c1a9b6..4a9ba5a255d44f8f9a140019f6f351a2
        const pos = squareToPosition(square, pieceSize, flipped);
        state.translateX.set(pos.x);
        state.translateY.set(pos.y);
-@@ -155,6 +157,14 @@ const useBoardState = (initialFen, pieceSize, flipped = false) => {
+@@ -155,6 +159,14 @@ const useBoardState = (initialFen, pieceSize, flipped = false) => {
        isFirstFenRef.current = false;
        return;
      }
@@ -1033,6 +1233,48 @@ index 0a6faf6b1ec0b5ac518104d513f3e1a0a9c1a9b6..4a9ba5a255d44f8f9a140019f6f351a2
      if (!initialFen) {
        chess.reset();
      } else {
+@@ -170,9 +182,10 @@ const useBoardState = (initialFen, pieceSize, flipped = false) => {
+       pieceSize: ps,
+       flipped: fl
+     } = layoutRef.current;
++    const overrides = pieceOverridesRef.current;
+     for (const square of _types.SQUARES) {
+       const state = squareStates[square];
+-      const piece = getPieceCodeFromBoard(chess, square);
++      const piece = overrides ? overrides[square] ?? null : getPieceCodeFromBoard(chess, square);
+       const pos = squareToPosition(square, ps, fl);
+       state.piece.set(piece);
+       state.translateX.set(pos.x);
+@@ -193,6 +206,29 @@ const useBoardState = (initialFen, pieceSize, flipped = false) => {
+   // `initialFen` is the ONLY legitimate reset trigger. `pieceSize`/`flipped`
+   // are read from layoutRef so flips/resizes don't reload the position.
+   initialFen, chess, squareStates, highlightStates, turn, selectedSquare, validMoves, lastMove, isCheck, kingInCheckSquare]);
++  const hadPieceOverridesRef = (0, _react.useRef)(Boolean(pieceOverrides));
++  (0, _react.useEffect)(() => {
++    if (!pieceOverrides && !hadPieceOverridesRef.current) {
++      return;
++    }
++    hadPieceOverridesRef.current = Boolean(pieceOverrides);
++    const {
++      pieceSize: ps,
++      flipped: fl
++    } = layoutRef.current;
++    for (const square of _types.SQUARES) {
++      const state = squareStates[square];
++      const piece = pieceOverrides ? pieceOverrides[square] ?? null : getPieceCodeFromBoard(chess, square);
++      const pos = squareToPosition(square, ps, fl);
++      state.piece.set(piece);
++      state.translateX.set(pos.x);
++      state.translateY.set(pos.y);
++      state.scale.set(1);
++      state.zIndex.set(0);
++    }
++    selectedSquare.set(null);
++    validMoves.set([]);
++  }, [pieceOverrides, chess, squareStates, selectedSquare, validMoves]);
+   const boardState = (0, _react.useMemo)(() => ({
+     squares: squareStates,
+     highlights: highlightStates,
 diff --git a/lib/module/components/promotion-dialog.js b/lib/module/components/promotion-dialog.js
 index 5bf64b655079b16368383257bc53bc3bce4d8418..99bbe8eeb42a23f261e50962deeb88560e5b3549 100644
 --- a/lib/module/components/promotion-dialog.js
@@ -1179,7 +1421,7 @@ index 5bf64b655079b16368383257bc53bc3bce4d8418..99bbe8eeb42a23f261e50962deeb8856
    }))));
  });
 diff --git a/lib/module/components/skia/gesture-board.js b/lib/module/components/skia/gesture-board.js
-index 79598f3cce08d079d2a004ed0563f1194fd7d31c..ac659e89ae39b15cac07db7d8dca07dc4f2f0a0f 100644
+index 79598f3cce08d079d2a004ed0563f1194fd7d31c..e43bf580d794a7cc08a3e32b06e4a1c874e53c9c 100644
 --- a/lib/module/components/skia/gesture-board.js
 +++ b/lib/module/components/skia/gesture-board.js
 @@ -1,4 +1,4 @@
@@ -1188,7 +1430,7 @@ index 79598f3cce08d079d2a004ed0563f1194fd7d31c..ac659e89ae39b15cac07db7d8dca07dc
  import { View, StyleSheet } from 'react-native';
  import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
  import { useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
-@@ -13,13 +13,17 @@ import { SkiaBoard } from './skia-board';
+@@ -13,14 +13,22 @@ import { SkiaBoard } from './skia-board';
  import { PromotionDialog } from '../promotion-dialog';
  const styles = StyleSheet.create({
    container: {
@@ -1201,13 +1443,19 @@ index 79598f3cce08d079d2a004ed0563f1194fd7d31c..ac659e89ae39b15cac07db7d8dca07dc
    onMove,
    onIllegalMove,
    renderEffect,
+-  spriteSource
 +  onReady,
 +  blocksExternalGesture,
 +  positionKey,
-   spriteSource
++  spriteSource,
++  premoveColor = null,
++  getPremoveTargets,
++  onPremove,
++  onPremoveCancel
  }, ref) => {
    const {
-@@ -30,6 +34,21 @@ export const GestureBoard = /*#__PURE__*/forwardRef(({
+     chess
+@@ -30,6 +38,21 @@ export const GestureBoard = /*#__PURE__*/forwardRef(({
    const {
      image: spriteImage
    } = usePieceSpriteSheet(spriteSource);
@@ -1229,7 +1477,7 @@ index 79598f3cce08d079d2a004ed0563f1194fd7d31c..ac659e89ae39b15cac07db7d8dca07dc
  
    // Effect state for shader effects (all SharedValues for reactivity)
    const effectCenterX = useSharedValue(0);
-@@ -79,6 +98,12 @@ export const GestureBoard = /*#__PURE__*/forwardRef(({
+@@ -79,6 +102,12 @@ export const GestureBoard = /*#__PURE__*/forwardRef(({
      promotionInfoRef.current = null;
      setShowPromotion(false);
    }, [boardState, config]);
@@ -1242,7 +1490,47 @@ index 79598f3cce08d079d2a004ed0563f1194fd7d31c..ac659e89ae39b15cac07db7d8dca07dc
  
    // Trigger effect on game events
    const triggerEffect = useCallback((trigger, kingColor) => {
-@@ -128,7 +153,8 @@ export const GestureBoard = /*#__PURE__*/forwardRef(({
+@@ -116,11 +145,37 @@ export const GestureBoard = /*#__PURE__*/forwardRef(({
+     progress: effectProgress,
+     trigger: effectTrigger
+   }), [effectCenterX, effectCenterY, effectProgress, effectTrigger]);
++  const premoveCallbacksRef = useRef({
++    premoveColor,
++    getPremoveTargets,
++    onPremove,
++    onPremoveCancel
++  });
++  premoveCallbacksRef.current = {
++    premoveColor,
++    getPremoveTargets,
++    onPremove,
++    onPremoveCancel
++  };
++  const getPremoveColorStable = useCallback(() => premoveCallbacksRef.current.premoveColor ?? null, []);
++  const getPremoveTargetsStable = useCallback(from => premoveCallbacksRef.current.getPremoveTargets ? premoveCallbacksRef.current.getPremoveTargets(from) : [], []);
++  const handlePremoveStable = useCallback(move => {
++    if (premoveCallbacksRef.current.onPremove) premoveCallbacksRef.current.onPremove(move);
++  }, []);
++  const handlePremoveCancelStable = useCallback(() => {
++    if (premoveCallbacksRef.current.premoveColor && premoveCallbacksRef.current.onPremoveCancel) {
++      premoveCallbacksRef.current.onPremoveCancel();
++    }
++  }, []);
+   const moveExecutor = useMemo(() => createMoveExecutor(chess, boardState, config, {
+     onMove: handleMove,
+     onPromotionRequired: handlePromotionRequired,
+-    effectSharedValues
+-  }), [chess, boardState, config, handleMove, handlePromotionRequired, effectSharedValues]);
++    effectSharedValues,
++    getPremoveColor: getPremoveColorStable,
++    getPremoveTargets: getPremoveTargetsStable,
++    onPremove: handlePremoveStable,
++    onPremoveCancel: handlePremoveCancelStable
++  }), [chess, boardState, config, handleMove, handlePromotionRequired, effectSharedValues, getPremoveColorStable, getPremoveTargetsStable, handlePremoveStable, handlePremoveCancelStable]);
+ 
+   // Setup ref API
+   useChessboardRef({
+@@ -128,7 +183,8 @@ export const GestureBoard = /*#__PURE__*/forwardRef(({
      chess,
      boardState,
      moveExecutor,
@@ -1252,15 +1540,18 @@ index 79598f3cce08d079d2a004ed0563f1194fd7d31c..ac659e89ae39b15cac07db7d8dca07dc
    });
    const gesture = useBoardGesture({
      boardState,
-@@ -137,6 +163,7 @@ export const GestureBoard = /*#__PURE__*/forwardRef(({
+@@ -137,7 +193,9 @@ export const GestureBoard = /*#__PURE__*/forwardRef(({
      // Lock the board while the promotion picker is open so a second drag
      // can't start (and re-trigger) another promotion.
      gestureEnabled: config.gestureEnabled && !showPromotion,
+-    onIllegalMove
 +    blocksExternalGesture,
-     onIllegalMove
++    onIllegalMove,
++    onEmptyOrInvalidTap: handlePremoveCancelStable
    });
    const containerStyle = useMemo(() => [styles.container, {
-@@ -165,7 +192,8 @@ export const GestureBoard = /*#__PURE__*/forwardRef(({
+     width: config.boardSize
+@@ -165,7 +223,8 @@ export const GestureBoard = /*#__PURE__*/forwardRef(({
      color: promotionInfoRef.current.color,
      onSelect: handlePromotionSelect,
      onCancel: handlePromotionCancel,
@@ -1377,15 +1668,17 @@ index efa0ca0d342d28c1d44eed586d831d294159c2d9..61a50214e449b4e31e358704aa703a3f
        sprites,
        transforms
 diff --git a/lib/module/hooks/use-board-gesture.js b/lib/module/hooks/use-board-gesture.js
-index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb484e6765 100644
+index 504126e4dc0a469cf5b00913e176e360322a1194..3e2db1381caef703f564290cc458e0221c766ad6 100644
 --- a/lib/module/hooks/use-board-gesture.js
 +++ b/lib/module/hooks/use-board-gesture.js
-@@ -8,12 +8,14 @@ export const useBoardGesture = ({
+@@ -8,12 +8,15 @@ export const useBoardGesture = ({
    config,
    moveExecutor,
    gestureEnabled,
+-  onIllegalMove
 +  blocksExternalGesture,
-   onIllegalMove
++  onIllegalMove,
++  onEmptyOrInvalidTap
  }) => {
    const {
      pieceSize,
@@ -1396,7 +1689,7 @@ index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb
    } = config;
  
    // Track the currently dragged piece
-@@ -23,11 +25,25 @@ export const useBoardGesture = ({
+@@ -23,11 +26,25 @@ export const useBoardGesture = ({
    // Offset between touch point and piece position (to follow finger exactly)
    const touchOffsetX = useSharedValue(0);
    const touchOffsetY = useSharedValue(0);
@@ -1425,7 +1718,17 @@ index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb
  
    // Stable callback for selectPiece
    const handleSelectPiece = useCallback(square => {
-@@ -49,17 +65,32 @@ export const useBoardGesture = ({
+@@ -38,6 +55,9 @@ export const useBoardGesture = ({
+   const handleIllegalMove = useCallback((from, to) => {
+     onIllegalMove === null || onIllegalMove === void 0 || onIllegalMove(from, to);
+   }, [onIllegalMove]);
++  const handleEmptyOrInvalidTap = useCallback(() => {
++    onEmptyOrInvalidTap === null || onEmptyOrInvalidTap === void 0 || onEmptyOrInvalidTap();
++  }, [onEmptyOrInvalidTap]);
+   const gesture = useMemo(() => {
+     const panGesture = Gesture.Pan().enabled(gestureEnabled).minDistance(5) // Require some movement before starting drag
+     .onBegin(event => {
+@@ -49,17 +69,32 @@ export const useBoardGesture = ({
          y
        } = event;
        const square = positionToSquare(x, y, pieceSize, flipped);
@@ -1467,7 +1770,7 @@ index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb
        }
      }).onStart(() => {
        'worklet';
-@@ -70,16 +101,23 @@ export const useBoardGesture = ({
+@@ -70,16 +105,23 @@ export const useBoardGesture = ({
        const squareState = boardState.squares[square];
        const piece = squareState.piece.get();
        const turn = boardState.turn.get();
@@ -1495,7 +1798,7 @@ index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb
      }).onUpdate(event => {
        'worklet';
  
-@@ -91,25 +129,45 @@ export const useBoardGesture = ({
+@@ -91,25 +133,45 @@ export const useBoardGesture = ({
        // Subtracting pieceSize/2 converts from center back to top-left (translateX/Y)
        squareState.translateX.set(event.x - touchOffsetX.get() - pieceSize / 2);
        squareState.translateY.set(event.y - touchOffsetY.get() - pieceSize / 2);
@@ -1545,7 +1848,7 @@ index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb
  
        // If not own piece, just snap back (can't make moves with opponent's pieces)
        if (!isOwnPiece) {
-@@ -141,6 +199,17 @@ export const useBoardGesture = ({
+@@ -141,6 +203,17 @@ export const useBoardGesture = ({
          draggedSquare.set(null);
          return;
        }
@@ -1563,7 +1866,15 @@ index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb
  
        // Invalid move - snap back to original position and clear selection
        const originalPos = squareToPosition(square, pieceSize, flipped);
-@@ -166,6 +235,7 @@ export const useBoardGesture = ({
+@@ -152,6 +225,7 @@ export const useBoardGesture = ({
+       // Notify about illegal move (only if actually moved to different square)
+       if (targetSquare !== square) {
+         scheduleOnRN(handleIllegalMove, square, targetSquare);
++        scheduleOnRN(handleEmptyOrInvalidTap);
+       }
+       draggedSquare.set(null);
+     }).onFinalize(() => {
+@@ -166,6 +240,7 @@ export const useBoardGesture = ({
            squareState.zIndex.set(0);
          }
        }
@@ -1571,7 +1882,7 @@ index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb
        draggedSquare.set(null);
      });
  
-@@ -181,20 +251,30 @@ export const useBoardGesture = ({
+@@ -181,20 +256,32 @@ export const useBoardGesture = ({
        const selectedSquare = boardState.selectedSquare.get();
        const piece = boardState.squares[square].piece.get();
        const turn = boardState.turn.get();
@@ -1585,6 +1896,8 @@ index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb
 +          boardState.selectedSquare.set(square);
 +          boardState.validMoves.set([]);
            scheduleOnRN(handleSelectPiece, square);
++        } else {
++          scheduleOnRN(handleEmptyOrInvalidTap);
          }
          return;
        }
@@ -1606,7 +1919,7 @@ index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb
          return;
        }
  
-@@ -207,18 +287,38 @@ export const useBoardGesture = ({
+@@ -207,18 +294,39 @@ export const useBoardGesture = ({
  
        // Case 4: Tapped on another own piece - switch selection
        if (isOwnPiece) {
@@ -1630,6 +1943,7 @@ index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb
 +      // Case 6: Invalid target - deselect
        boardState.selectedSquare.set(null);
        boardState.validMoves.set([]);
++      scheduleOnRN(handleEmptyOrInvalidTap);
      });
  
 -    // Combine gestures - pan takes precedence
@@ -1645,7 +1959,7 @@ index 504126e4dc0a469cf5b00913e176e360322a1194..c09174430003ba109c895bb474aad9eb
 +    // Tap should not wait for the pan candidate to settle. A real drag still
 +    // wins once it crosses minDistance before the tap can activate on release.
 +    return Gesture.Race(tapGesture, panGesture);
-+  }, [boardState, pieceSize, flipped, draggedSquare, dragStartX, dragStartY, touchOffsetX, touchOffsetY, selectedAtTouchStart, dragActivated, animations, gestureEnabled, blocksExternalGesture, draggableColor, handleTryMove, handleSelectPiece, handleIllegalMove]);
++  }, [boardState, pieceSize, flipped, draggedSquare, dragStartX, dragStartY, touchOffsetX, touchOffsetY, selectedAtTouchStart, dragActivated, animations, gestureEnabled, blocksExternalGesture, draggableColor, handleTryMove, handleSelectPiece, handleIllegalMove, handleEmptyOrInvalidTap]);
    return gesture;
  };
  //# sourceMappingURL=use-board-gesture.js.map
@@ -1677,46 +1991,59 @@ index 0c7aa00855119b0b99285596e024cf51f18409ce..a61c64e89088a25600b3dadd6cce3b3a
      return getChessboardState(chess);
    }, [chess]);
 diff --git a/lib/module/index.js b/lib/module/index.js
-index 7cee33e75529b83bea5c7216e4b89be54c9fb520..ad70cac42f9a03c9934ec526a71a19339680a629 100644
+index 7cee33e75529b83bea5c7216e4b89be54c9fb520..7846a1c6ee82f609d6cecdc44de32c54d00c3b02 100644
 --- a/lib/module/index.js
 +++ b/lib/module/index.js
-@@ -5,6 +5,7 @@ const Chessboard = /*#__PURE__*/forwardRef(({
+@@ -5,6 +5,8 @@ const Chessboard = /*#__PURE__*/forwardRef(({
    fen,
    boardSize,
    gestureEnabled,
 +  draggableColor,
++  pieceOverrides,
    flipped,
    withLetters,
    withNumbers,
-@@ -13,6 +14,8 @@ const Chessboard = /*#__PURE__*/forwardRef(({
+@@ -13,13 +15,21 @@ const Chessboard = /*#__PURE__*/forwardRef(({
    onMove,
    onIllegalMove,
    renderEffect,
 +  onReady,
 +  blocksExternalGesture,
    spriteSource,
-   fontSource
+-  fontSource
++  fontSource,
++  premoveColor,
++  getPremoveTargets,
++  onPremove,
++  onPremoveCancel
  }, ref) => {
-@@ -20,6 +23,7 @@ const Chessboard = /*#__PURE__*/forwardRef(({
+   return /*#__PURE__*/React.createElement(BoardStateProvider, {
      fen: fen,
      boardSize: boardSize,
      gestureEnabled: gestureEnabled,
 +    draggableColor: draggableColor,
++    pieceOverrides: pieceOverrides,
      flipped: flipped,
      withLetters: withLetters,
      withNumbers: withNumbers,
-@@ -31,6 +35,9 @@ const Chessboard = /*#__PURE__*/forwardRef(({
+@@ -31,7 +41,14 @@ const Chessboard = /*#__PURE__*/forwardRef(({
      onMove: onMove,
      onIllegalMove: onIllegalMove,
      renderEffect: renderEffect,
+-    spriteSource: spriteSource
 +    onReady: onReady,
 +    blocksExternalGesture: blocksExternalGesture,
 +    positionKey: fen,
-     spriteSource: spriteSource
++    spriteSource: spriteSource,
++    premoveColor: premoveColor,
++    getPremoveTargets: getPremoveTargets,
++    onPremove: onPremove,
++    onPremoveCancel: onPremoveCancel
    }));
  });
+ Chessboard.displayName = 'Chessboard';
 diff --git a/lib/module/state/board-state-context.js b/lib/module/state/board-state-context.js
-index 9c5fc37c72a09fa6a338aba03bd0433d0c09573e..2f03cddb0f694120a243c41d5f79ca01e023af9e 100644
+index 9c5fc37c72a09fa6a338aba03bd0433d0c09573e..f874cc2bab0d7a2d658035db2a6053ff2a8e93ef 100644
 --- a/lib/module/state/board-state-context.js
 +++ b/lib/module/state/board-state-context.js
 @@ -12,7 +12,14 @@ const defaultColors = {
@@ -1735,15 +2062,16 @@ index 9c5fc37c72a09fa6a338aba03bd0433d0c09573e..2f03cddb0f694120a243c41d5f79ca01
  };
  const defaultDurations = {
    move: 150
-@@ -27,6 +34,7 @@ export const BoardStateProvider = ({
+@@ -27,6 +34,8 @@ export const BoardStateProvider = ({
    fen,
    boardSize = DEFAULT_BOARD_SIZE,
    gestureEnabled = true,
 +  draggableColor = null,
++  pieceOverrides = null,
    flipped = false,
    withLetters = true,
    withNumbers = true,
-@@ -39,6 +47,7 @@ export const BoardStateProvider = ({
+@@ -39,6 +48,7 @@ export const BoardStateProvider = ({
      boardSize,
      pieceSize,
      gestureEnabled,
@@ -1751,7 +2079,7 @@ index 9c5fc37c72a09fa6a338aba03bd0433d0c09573e..2f03cddb0f694120a243c41d5f79ca01
      flipped,
      withLetters,
      withNumbers,
-@@ -52,7 +61,7 @@ export const BoardStateProvider = ({
+@@ -52,11 +62,11 @@ export const BoardStateProvider = ({
      },
      animations: defaultAnimations,
      fontSource: fontSource ?? null
@@ -1760,8 +2088,13 @@ index 9c5fc37c72a09fa6a338aba03bd0433d0c09573e..2f03cddb0f694120a243c41d5f79ca01
    const {
      boardState,
      chess
+-  } = useBoardState(fen, pieceSize, flipped);
++  } = useBoardState(fen, pieceSize, flipped, pieceOverrides);
+   const value = useMemo(() => ({
+     boardState,
+     chess,
 diff --git a/lib/module/state/move-executor.js b/lib/module/state/move-executor.js
-index f2f179f71c94846c9cbe456e5889ac1b5c0714d9..9f691db1754d1ddbb52947bb111a126cdb3b6ee0 100644
+index f2f179f71c94846c9cbe456e5889ac1b5c0714d9..5d0a4eba466db3b093c240c92968a5d1feaea2d9 100644
 --- a/lib/module/state/move-executor.js
 +++ b/lib/module/state/move-executor.js
 @@ -1,5 +1,5 @@
@@ -1894,7 +2227,101 @@ index f2f179f71c94846c9cbe456e5889ac1b5c0714d9..9f691db1754d1ddbb52947bb111a126c
      }
  
      // Handle en passant - remove the captured pawn
-@@ -234,82 +239,85 @@ export const createMoveExecutor = (chess, boardState, config, callbacks) => {
+@@ -164,6 +169,74 @@ export const createMoveExecutor = (chess, boardState, config, callbacks) => {
+   };
+   const tryMove = (from, to, promotionPiece) => {
+     return new Promise(resolve => {
++      const premoveColor = callbacks.getPremoveColor ? callbacks.getPremoveColor() : null;
++      if (premoveColor && chess.turn() !== premoveColor) {
++        const targets = callbacks.getPremoveTargets ? callbacks.getPremoveTargets(from) : [];
++        const fromState = boardState.squares[from];
++        const originPos = squareToPosition(from, pieceSize, flipped);
++        if (!targets.includes(to)) {
++          fromState.translateX.set(originPos.x);
++          fromState.translateY.set(originPos.y);
++          fromState.scale.set(1);
++          fromState.zIndex.set(0);
++          boardState.selectedSquare.set(null);
++          boardState.validMoves.set([]);
++          if (callbacks.onPremoveCancel) callbacks.onPremoveCancel();
++          resolve(undefined);
++          return;
++        }
++        const pieceCode = fromState.piece.get();
++        const isPremovePromo = pieceCode === `${premoveColor}p` && (premoveColor === 'w' && to[1] === '8' || premoveColor === 'b' && to[1] === '1');
++        const commitPremove = chosenPromotion => {
++          fromState.translateX.set(originPos.x);
++          fromState.translateY.set(originPos.y);
++          fromState.scale.set(1);
++          fromState.zIndex.set(0);
++          boardState.selectedSquare.set(null);
++          boardState.validMoves.set([]);
++          if (callbacks.onPremove) {
++            callbacks.onPremove({
++              from,
++              to,
++              ...(chosenPromotion ? {
++                promotion: chosenPromotion
++              } : {})
++            });
++          }
++          resolve({
++            from,
++            to,
++            color: premoveColor,
++            piece: pieceCode ? pieceCode[1] : 'p',
++            ...(chosenPromotion ? {
++              promotion: chosenPromotion
++            } : {})
++          });
++        };
++        if (isPremovePromo) {
++          if (promotionPiece) {
++            commitPremove(promotionPiece);
++          } else if (callbacks.onPromotionRequired) {
++            callbacks.onPromotionRequired({
++              from,
++              to,
++              color: premoveColor,
++              complete: piece => {
++                commitPremove(piece);
++              },
++              cancel: () => {
++                resolve(undefined);
++              }
++            });
++          } else {
++            commitPremove('q');
++          }
++        } else {
++          commitPremove();
++        }
++        return;
++      }
++
+       // Resolve only once the move animation has settled (executeMove's
+       // completion fires on the JS thread). Invalid moves resolve right away.
+       const attempt = piece => {
+@@ -210,6 +283,18 @@ export const createMoveExecutor = (chess, boardState, config, callbacks) => {
+     });
+   };
+   const selectPiece = square => {
++    const premoveColor = callbacks.getPremoveColor ? callbacks.getPremoveColor() : null;
++    if (premoveColor && chess.turn() !== premoveColor) {
++      const pieceCode = boardState.squares[square].piece.get();
++      if (!pieceCode || pieceCode[0] !== premoveColor) {
++        boardState.selectedSquare.set(null);
++        boardState.validMoves.set([]);
++        return;
++      }
++      boardState.selectedSquare.set(square);
++      boardState.validMoves.set(callbacks.getPremoveTargets ? callbacks.getPremoveTargets(square) : []);
++      return;
++    }
+     const piece = chess.get(square);
+ 
+     // Can only select own pieces
+@@ -234,82 +319,85 @@ export const createMoveExecutor = (chess, boardState, config, callbacks) => {
        } catch {
          // Invalid FEN — leave the chess instance untouched and bail out so
          // the board state stays consistent with what's actually on screen.
@@ -2039,10 +2466,25 @@ index f2f179f71c94846c9cbe456e5889ac1b5c0714d9..9f691db1754d1ddbb52947bb111a126c
    const undo = () => {
      const move = chess.undo();
 diff --git a/lib/module/state/use-board-state.js b/lib/module/state/use-board-state.js
-index 70c2cecb9088e81c71bbda522458e5602b3ccfe6..5445a48d5e9faf642f4462debe9b09893f0a0c5f 100644
+index 70c2cecb9088e81c71bbda522458e5602b3ccfe6..1ef942a90eba7cf0cc2ee207eb938bd93839921b 100644
 --- a/lib/module/state/use-board-state.js
 +++ b/lib/module/state/use-board-state.js
-@@ -117,8 +117,11 @@ export const useBoardState = (initialFen, pieceSize, flipped = false) => {
+@@ -72,7 +72,7 @@ const createHighlightStates = () => {
+   }
+   return states;
+ };
+-export const useBoardState = (initialFen, pieceSize, flipped = false) => {
++export const useBoardState = (initialFen, pieceSize, flipped = false, pieceOverrides = null) => {
+   const chessRef = useRef(null);
+   if (!chessRef.current) {
+     chessRef.current = new Chess(initialFen);
+@@ -113,12 +113,17 @@ export const useBoardState = (initialFen, pieceSize, flipped = false) => {
+     pieceSize,
+     flipped
+   };
++  const pieceOverridesRef = useRef(pieceOverrides);
++  pieceOverridesRef.current = pieceOverrides;
+ 
    // squareStates were created once with the *initial* flipped value, so toggling
    // `flipped` at runtime would otherwise leave un-moved pieces stuck at their
    // original positions. A flip/resize is an orientation/scale change, not a
@@ -2056,7 +2498,7 @@ index 70c2cecb9088e81c71bbda522458e5602b3ccfe6..5445a48d5e9faf642f4462debe9b0989
    const isFirstLayoutRef = useRef(true);
    useEffect(() => {
      if (isFirstLayoutRef.current) {
-@@ -127,7 +130,6 @@ export const useBoardState = (initialFen, pieceSize, flipped = false) => {
+@@ -127,7 +132,6 @@ export const useBoardState = (initialFen, pieceSize, flipped = false) => {
      }
      for (const square of SQUARES) {
        const state = squareStates[square];
@@ -2064,7 +2506,7 @@ index 70c2cecb9088e81c71bbda522458e5602b3ccfe6..5445a48d5e9faf642f4462debe9b0989
        const pos = squareToPosition(square, pieceSize, flipped);
        state.translateX.set(pos.x);
        state.translateY.set(pos.y);
-@@ -147,6 +149,14 @@ export const useBoardState = (initialFen, pieceSize, flipped = false) => {
+@@ -147,6 +151,14 @@ export const useBoardState = (initialFen, pieceSize, flipped = false) => {
        isFirstFenRef.current = false;
        return;
      }
@@ -2079,6 +2521,48 @@ index 70c2cecb9088e81c71bbda522458e5602b3ccfe6..5445a48d5e9faf642f4462debe9b0989
      if (!initialFen) {
        chess.reset();
      } else {
+@@ -162,9 +174,10 @@ export const useBoardState = (initialFen, pieceSize, flipped = false) => {
+       pieceSize: ps,
+       flipped: fl
+     } = layoutRef.current;
++    const overrides = pieceOverridesRef.current;
+     for (const square of SQUARES) {
+       const state = squareStates[square];
+-      const piece = getPieceCodeFromBoard(chess, square);
++      const piece = overrides ? overrides[square] ?? null : getPieceCodeFromBoard(chess, square);
+       const pos = squareToPosition(square, ps, fl);
+       state.piece.set(piece);
+       state.translateX.set(pos.x);
+@@ -185,6 +198,29 @@ export const useBoardState = (initialFen, pieceSize, flipped = false) => {
+   // `initialFen` is the ONLY legitimate reset trigger. `pieceSize`/`flipped`
+   // are read from layoutRef so flips/resizes don't reload the position.
+   initialFen, chess, squareStates, highlightStates, turn, selectedSquare, validMoves, lastMove, isCheck, kingInCheckSquare]);
++  const hadPieceOverridesRef = useRef(Boolean(pieceOverrides));
++  useEffect(() => {
++    if (!pieceOverrides && !hadPieceOverridesRef.current) {
++      return;
++    }
++    hadPieceOverridesRef.current = Boolean(pieceOverrides);
++    const {
++      pieceSize: ps,
++      flipped: fl
++    } = layoutRef.current;
++    for (const square of SQUARES) {
++      const state = squareStates[square];
++      const piece = pieceOverrides ? pieceOverrides[square] ?? null : getPieceCodeFromBoard(chess, square);
++      const pos = squareToPosition(square, ps, fl);
++      state.piece.set(piece);
++      state.translateX.set(pos.x);
++      state.translateY.set(pos.y);
++      state.scale.set(1);
++      state.zIndex.set(0);
++    }
++    selectedSquare.set(null);
++    validMoves.set([]);
++  }, [pieceOverrides, chess, squareStates, selectedSquare, validMoves]);
+   const boardState = useMemo(() => ({
+     squares: squareStates,
+     highlights: highlightStates,
 diff --git a/lib/typescript/components/promotion-dialog.d.ts b/lib/typescript/components/promotion-dialog.d.ts
 index 081f8868f04493844a57aaeb340048baacd3b203..0ccfa19839ebbeade3968893ab9e635962018d7c 100644
 --- a/lib/typescript/components/promotion-dialog.d.ts
@@ -2098,17 +2582,19 @@ index 081f8868f04493844a57aaeb340048baacd3b203..0ccfa19839ebbeade3968893ab9e6359
  export declare const PromotionDialog: React.FC<PromotionDialogProps>;
  export {};
 diff --git a/lib/typescript/components/skia/gesture-board.d.ts b/lib/typescript/components/skia/gesture-board.d.ts
-index 879929871b8cf9abe7953a6992f7c038f0592d5f..6f6dcbdca8c30769e833fcd58fd1cdd716f9032e 100644
+index 879929871b8cf9abe7953a6992f7c038f0592d5f..b9b8b08440fdb35b6785bbc82627d68d81901edb 100644
 --- a/lib/typescript/components/skia/gesture-board.d.ts
 +++ b/lib/typescript/components/skia/gesture-board.d.ts
-@@ -1,5 +1,6 @@
+@@ -1,6 +1,7 @@
  import React from 'react';
  import type { ImageSourcePropType } from 'react-native';
+-import type { Square } from 'chess.js';
 +import type { GestureType } from 'react-native-gesture-handler';
- import type { Square } from 'chess.js';
++import type { PieceSymbol, Square } from 'chess.js';
  import { MoveResult } from '../../state/move-executor';
  import { ChessboardRef } from '../../hooks/use-chessboard-ref';
-@@ -8,6 +9,13 @@ export interface GestureBoardProps {
+ import type { EffectParams } from '../../types';
+@@ -8,6 +9,21 @@ export interface GestureBoardProps {
      onMove?: (result: MoveResult) => void;
      onIllegalMove?: (from: Square, to: Square) => void;
      renderEffect?: (params: EffectParams) => React.ReactNode;
@@ -2120,6 +2606,14 @@ index 879929871b8cf9abe7953a6992f7c038f0592d5f..6f6dcbdca8c30769e833fcd58fd1cdd7
 +        square: Square;
 +        color: string;
 +    }>;
++    premoveColor?: 'w' | 'b' | null;
++    getPremoveTargets?: (from: Square) => Square[];
++    onPremove?: (move: {
++        from: Square;
++        to: Square;
++        promotion?: PieceSymbol;
++    }) => void;
++    onPremoveCancel?: () => void;
  }
  export declare const GestureBoard: React.ForwardRefExoticComponent<GestureBoardProps & React.RefAttributes<ChessboardRef>>;
 diff --git a/lib/typescript/hooks/use-board-gesture.d.ts b/lib/typescript/hooks/use-board-gesture.d.ts
@@ -2164,16 +2658,18 @@ index b3a8a75fde04559b7e81ef8b8aef53d9081e5924..2891ce73615664cb9c791ee6d3e813ce
  }
  interface UseChessboardRefProps {
 diff --git a/lib/typescript/index.d.ts b/lib/typescript/index.d.ts
-index ac1a1357c8b5352dd97d856282ef96f056f45622..b0ff7d2b7ff9987c70573b0be019c1c72978a810 100644
+index ac1a1357c8b5352dd97d856282ef96f056f45622..e138717e796616d02dd735d30e2f69b666035afb 100644
 --- a/lib/typescript/index.d.ts
 +++ b/lib/typescript/index.d.ts
-@@ -1,5 +1,6 @@
+@@ -1,6 +1,7 @@
  import React from 'react';
  import type { ImageSourcePropType } from 'react-native';
+-import type { Move, Square } from 'chess.js';
 +import type { GestureType } from 'react-native-gesture-handler';
- import type { Move, Square } from 'chess.js';
++import type { Move, PieceSymbol, Square } from 'chess.js';
  import type { BoardStateProviderProps } from './state';
  import type { MoveResult } from './state/move-executor';
+ import type { ChessboardRef } from './hooks';
 @@ -10,6 +11,13 @@ export interface ChessboardProps extends Omit<BoardStateProviderProps, 'children
      onMove?: (result: MoveResult) => void;
      onIllegalMove?: (from: Square, to: Square) => void;
@@ -2188,7 +2684,7 @@ index ac1a1357c8b5352dd97d856282ef96f056f45622..b0ff7d2b7ff9987c70573b0be019c1c7
      /**
       * Optional custom piece sprite sheet. Must match the standard
       * 6×2 / 128px-cell layout (row 0 = white p,n,b,r,q,k; row 1 =
-@@ -22,6 +30,14 @@ export interface ChessboardProps extends Omit<BoardStateProviderProps, 'children
+@@ -22,6 +30,22 @@ export interface ChessboardProps extends Omit<BoardStateProviderProps, 'children
       * system font when omitted.
       */
      fontSource?: ImageSourcePropType;
@@ -2200,25 +2696,36 @@ index ac1a1357c8b5352dd97d856282ef96f056f45622..b0ff7d2b7ff9987c70573b0be019c1c7
 +        square: Square;
 +        color: string;
 +    }>;
++    premoveColor?: 'w' | 'b' | null;
++    getPremoveTargets?: (from: Square) => Square[];
++    onPremove?: (move: {
++        from: Square;
++        to: Square;
++        promotion?: PieceSymbol;
++    }) => void;
++    onPremoveCancel?: () => void;
  }
  declare const Chessboard: React.ForwardRefExoticComponent<ChessboardProps & React.RefAttributes<ChessboardRef>>;
  export default Chessboard;
 diff --git a/lib/typescript/state/board-state-context.d.ts b/lib/typescript/state/board-state-context.d.ts
-index 9df5d29a4e894d52f6ff4c7036342a60eb2529f7..a1179eda7258a44362521fceb030b5a2f3595fef 100644
+index 9df5d29a4e894d52f6ff4c7036342a60eb2529f7..fac4b8bc5c086097936fc38e4481d6807e6542b7 100644
 --- a/lib/typescript/state/board-state-context.d.ts
 +++ b/lib/typescript/state/board-state-context.d.ts
-@@ -1,5 +1,6 @@
+@@ -1,6 +1,7 @@
  import React from 'react';
  import { Chess } from 'chess.js';
-+import type { Color } from 'chess.js';
- import type { BoardState, BoardConfig } from './types';
+-import type { BoardState, BoardConfig } from './types';
++import type { Color, Square } from 'chess.js';
++import type { BoardState, BoardConfig, PieceCode } from './types';
  import type { ImageSourcePropType } from 'react-native';
  type BoardContextValue = {
-@@ -12,6 +13,7 @@ export type BoardStateProviderProps = {
+     boardState: BoardState;
+@@ -12,6 +13,8 @@ export type BoardStateProviderProps = {
      fen?: string;
      boardSize?: number;
      gestureEnabled?: boolean;
 +    draggableColor?: Color | null;
++    pieceOverrides?: Readonly<Partial<Record<Square, PieceCode>>> | null;
      flipped?: boolean;
      withLetters?: boolean;
      withNumbers?: boolean;
@@ -2460,7 +2967,7 @@ index a3f67bf02f45b674772813bdf03f4b25c56f070e..d6f85c3b63ec768014112c66e3140fe3
      );
    }
 diff --git a/src/components/skia/gesture-board.tsx b/src/components/skia/gesture-board.tsx
-index b4a278cc2ada84715a4916324b459952ab33c942..57f5298745a0a4de1f6cdaaa86bbd74ad373f0d6 100644
+index b4a278cc2ada84715a4916324b459952ab33c942..98f3c51b908b5b32a5c05c2ebeee4cda17b147e1 100644
 --- a/src/components/skia/gesture-board.tsx
 +++ b/src/components/skia/gesture-board.tsx
 @@ -2,11 +2,13 @@ import React, {
@@ -2498,7 +3005,7 @@ index b4a278cc2ada84715a4916324b459952ab33c942..57f5298745a0a4de1f6cdaaa86bbd74a
  interface PromotionInfo {
    from: Square;
    to: Square;
-@@ -53,16 +66,53 @@ export interface GestureBoardProps {
+@@ -53,16 +66,61 @@ export interface GestureBoardProps {
    onMove?: (result: MoveResult) => void;
    onIllegalMove?: (from: Square, to: Square) => void;
    renderEffect?: (params: EffectParams) => React.ReactNode;
@@ -2507,6 +3014,10 @@ index b4a278cc2ada84715a4916324b459952ab33c942..57f5298745a0a4de1f6cdaaa86bbd74a
 +  positionKey?: string;
    spriteSource?: ImageSourcePropType;
 +  squareHighlights?: ReadonlyArray<{ square: Square; color: string }>;
++  premoveColor?: 'w' | 'b' | null;
++  getPremoveTargets?: (from: Square) => Square[];
++  onPremove?: (move: { from: Square; to: Square; promotion?: PieceSymbol }) => void;
++  onPremoveCancel?: () => void;
  }
  
  export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
@@ -2521,6 +3032,10 @@ index b4a278cc2ada84715a4916324b459952ab33c942..57f5298745a0a4de1f6cdaaa86bbd74a
 +      positionKey,
 +      spriteSource,
 +      squareHighlights,
++      premoveColor = null,
++      getPremoveTargets,
++      onPremove,
++      onPremoveCancel,
 +    },
 +    ref
 +  ) => {
@@ -2553,7 +3068,7 @@ index b4a278cc2ada84715a4916324b459952ab33c942..57f5298745a0a4de1f6cdaaa86bbd74a
      // Effect state for shader effects (all SharedValues for reactivity)
      const effectCenterX = useSharedValue(0);
      const effectCenterY = useSharedValue(0);
-@@ -71,30 +121,46 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
+@@ -71,30 +129,46 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
        'checkmate' | 'check' | 'stalemate' | ''
      >('');
  
@@ -2605,7 +3120,7 @@ index b4a278cc2ada84715a4916324b459952ab33c942..57f5298745a0a4de1f6cdaaa86bbd74a
        // The drag gesture animated the pawn into the back-rank target square
        // and raised its zIndex; chess.move() was deferred until the user picked
        // a promotion piece. Cancel means we never execute the move, so snap
-@@ -121,9 +187,31 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
+@@ -121,9 +195,31 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
          info.cancel();
        }
        promotionInfoRef.current = null;
@@ -2638,7 +3153,68 @@ index b4a278cc2ada84715a4916324b459952ab33c942..57f5298745a0a4de1f6cdaaa86bbd74a
      // Trigger effect on game events
      const triggerEffect = useCallback(
        (trigger: EffectTrigger, kingColor: 'w' | 'b') => {
-@@ -208,6 +296,7 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
+@@ -184,12 +280,49 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
+       [effectCenterX, effectCenterY, effectProgress, effectTrigger]
+     );
+ 
++    const premoveCallbacksRef = useRef({
++      premoveColor,
++      getPremoveTargets,
++      onPremove,
++      onPremoveCancel,
++    });
++    premoveCallbacksRef.current = {
++      premoveColor,
++      getPremoveTargets,
++      onPremove,
++      onPremoveCancel,
++    };
++
++    const getPremoveColorStable = useCallback(
++      () => premoveCallbacksRef.current.premoveColor ?? null,
++      []
++    );
++    const getPremoveTargetsStable = useCallback(
++      (from: Square) => premoveCallbacksRef.current.getPremoveTargets?.(from) ?? [],
++      []
++    );
++    const handlePremoveStable = useCallback(
++      (move: { from: Square; to: Square; promotion?: PieceSymbol }) => {
++        premoveCallbacksRef.current.onPremove?.(move);
++      },
++      []
++    );
++    const handlePremoveCancelStable = useCallback(() => {
++      if (premoveCallbacksRef.current.premoveColor) {
++        premoveCallbacksRef.current.onPremoveCancel?.();
++      }
++    }, []);
++
+     const moveExecutor = useMemo(
+       () =>
+         createMoveExecutor(chess, boardState, config, {
+           onMove: handleMove,
+           onPromotionRequired: handlePromotionRequired,
+           effectSharedValues,
++          getPremoveColor: getPremoveColorStable,
++          getPremoveTargets: getPremoveTargetsStable,
++          onPremove: handlePremoveStable,
++          onPremoveCancel: handlePremoveCancelStable,
+         }),
+       [
+         chess,
+@@ -198,6 +331,10 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
+         handleMove,
+         handlePromotionRequired,
+         effectSharedValues,
++        getPremoveColorStable,
++        getPremoveTargetsStable,
++        handlePremoveStable,
++        handlePremoveCancelStable,
+       ]
+     );
+ 
+@@ -208,6 +345,7 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
        boardState,
        moveExecutor,
        defaultHighlightColor: config.colors.lastMoveHighlight,
@@ -2646,15 +3222,17 @@ index b4a278cc2ada84715a4916324b459952ab33c942..57f5298745a0a4de1f6cdaaa86bbd74a
      });
  
      const gesture = useBoardGesture({
-@@ -217,6 +306,7 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
+@@ -217,7 +355,9 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
        // Lock the board while the promotion picker is open so a second drag
        // can't start (and re-trigger) another promotion.
        gestureEnabled: config.gestureEnabled && !showPromotion,
 +      blocksExternalGesture,
        onIllegalMove,
++      onEmptyOrInvalidTap: handlePremoveCancelStable,
      });
  
-@@ -244,25 +334,29 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
+     const containerStyle = useMemo(
+@@ -244,25 +384,29 @@ export const GestureBoard = forwardRef<ChessboardRef, GestureBoardProps>(
  
      return (
        <GestureHandlerRootView style={containerStyle}>
@@ -2871,7 +3449,7 @@ index 4cc6f383a6d248943def00bc914cbe572f991f36..95b14879b7ed4f3375aacde96b06a472
      });
  
 diff --git a/src/hooks/use-board-gesture.ts b/src/hooks/use-board-gesture.ts
-index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d26a8f10ef 100644
+index 92df972f7ec3c671308e8cc0e6cd275469a7144d..a02f2668f9ed974388e19e49a23b895d57cd8276 100644
 --- a/src/hooks/use-board-gesture.ts
 +++ b/src/hooks/use-board-gesture.ts
 @@ -1,5 +1,7 @@
@@ -2882,27 +3460,30 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
  import { useSharedValue, withSpring } from 'react-native-reanimated';
  import { scheduleOnRN } from 'react-native-worklets';
  import type { Square } from 'chess.js';
-@@ -12,6 +14,7 @@ interface UseBoardGestureProps {
+@@ -12,7 +14,9 @@ interface UseBoardGestureProps {
    config: BoardConfig;
    moveExecutor: MoveExecutor;
    gestureEnabled: boolean;
 +  blocksExternalGesture?: RefObject<GestureType | undefined>;
    onIllegalMove?: (from: Square, to: Square) => void;
++  onEmptyOrInvalidTap?: () => void;
  }
  
-@@ -20,9 +23,10 @@ export const useBoardGesture = ({
+ export const useBoardGesture = ({
+@@ -20,9 +24,11 @@ export const useBoardGesture = ({
    config,
    moveExecutor,
    gestureEnabled,
 +  blocksExternalGesture,
    onIllegalMove,
++  onEmptyOrInvalidTap,
  }: UseBoardGestureProps) => {
 -  const { pieceSize, animations, flipped } = config;
 +  const { pieceSize, animations, flipped, draggableColor } = config;
  
    // Track the currently dragged piece
    const draggedSquare = useSharedValue<Square | null>(null);
-@@ -31,13 +35,27 @@ export const useBoardGesture = ({
+@@ -31,13 +37,27 @@ export const useBoardGesture = ({
    // Offset between touch point and piece position (to follow finger exactly)
    const touchOffsetX = useSharedValue(0);
    const touchOffsetY = useSharedValue(0);
@@ -2933,7 +3514,19 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
    );
  
    // Stable callback for selectPiece
-@@ -65,19 +83,34 @@ export const useBoardGesture = ({
+@@ -56,6 +76,11 @@ export const useBoardGesture = ({
+     [onIllegalMove]
+   );
+ 
++  // Stable callback for empty/invalid taps (e.g. cancelling queued premoves)
++  const handleEmptyOrInvalidTap = useCallback(() => {
++    onEmptyOrInvalidTap?.();
++  }, [onEmptyOrInvalidTap]);
++
+   const gesture = useMemo(() => {
+     const panGesture = Gesture.Pan()
+       .enabled(gestureEnabled)
+@@ -65,19 +90,34 @@ export const useBoardGesture = ({
          // Just prepare for potential drag - store touch info
          const { x, y } = event;
          const square = positionToSquare(x, y, pieceSize, flipped);
@@ -2957,16 +3550,16 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
 +        draggedSquare.set(square);
 +        dragStartX.set(squareState.translateX.get());
 +        dragStartY.set(squareState.translateY.get());
-+
-+        const pieceCenterX = squareState.translateX.get() + pieceSize / 2;
-+        const pieceCenterY = squareState.translateY.get() + pieceSize / 2;
-+        touchOffsetX.set(x - pieceCenterX);
-+        touchOffsetY.set(y - pieceCenterY);
  
 -          const pieceCenterX = squareState.translateX.get() + pieceSize / 2;
 -          const pieceCenterY = squareState.translateY.get() + pieceSize / 2;
 -          touchOffsetX.set(x - pieceCenterX);
 -          touchOffsetY.set(y - pieceCenterY);
++        const pieceCenterX = squareState.translateX.get() + pieceSize / 2;
++        const pieceCenterY = squareState.translateY.get() + pieceSize / 2;
++        touchOffsetX.set(x - pieceCenterX);
++        touchOffsetY.set(y - pieceCenterY);
++
 +        // Start the valid-target calculation before the drag crosses the
 +        // min-distance threshold. Otherwise very fast drags can reach onEnd
 +        // before the RN-thread select callback has populated validMoves.
@@ -2977,7 +3570,7 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
          }
        })
        .onStart(() => {
-@@ -89,16 +122,23 @@ export const useBoardGesture = ({
+@@ -89,16 +129,23 @@ export const useBoardGesture = ({
          const squareState = boardState.squares[square];
          const piece = squareState.piece.get();
          const turn = boardState.turn.get();
@@ -3005,7 +3598,7 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
        })
        .onUpdate((event) => {
          'worklet';
-@@ -116,15 +156,19 @@ export const useBoardGesture = ({
+@@ -116,15 +163,19 @@ export const useBoardGesture = ({
            event.y - touchOffsetY.get() - pieceSize / 2
          );
        })
@@ -3028,7 +3621,7 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
          if (!wasDragged) {
            draggedSquare.set(null);
            return;
-@@ -132,10 +176,30 @@ export const useBoardGesture = ({
+@@ -132,10 +183,30 @@ export const useBoardGesture = ({
  
          squareState.scale.set(withSpring(1, animations.scale));
  
@@ -3060,7 +3653,7 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
  
          // If not own piece, just snap back (can't make moves with opponent's pieces)
          if (!isOwnPiece) {
-@@ -180,6 +244,18 @@ export const useBoardGesture = ({
+@@ -180,6 +251,18 @@ export const useBoardGesture = ({
            return;
          }
  
@@ -3079,7 +3672,15 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
          // Invalid move - snap back to original position and clear selection
          const originalPos = squareToPosition(square, pieceSize, flipped);
          squareState.translateX.set(
-@@ -208,6 +284,7 @@ export const useBoardGesture = ({
+@@ -194,6 +277,7 @@ export const useBoardGesture = ({
+         // Notify about illegal move (only if actually moved to different square)
+         if (targetSquare !== square) {
+           scheduleOnRN(handleIllegalMove, square, targetSquare);
++          scheduleOnRN(handleEmptyOrInvalidTap);
+         }
+         draggedSquare.set(null);
+       })
+@@ -208,6 +292,7 @@ export const useBoardGesture = ({
              squareState.zIndex.set(0);
            }
          }
@@ -3087,7 +3688,7 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
          draggedSquare.set(null);
        });
  
-@@ -221,20 +298,30 @@ export const useBoardGesture = ({
+@@ -221,20 +306,32 @@ export const useBoardGesture = ({
          const selectedSquare = boardState.selectedSquare.get();
          const piece = boardState.squares[square].piece.get();
          const turn = boardState.turn.get();
@@ -3101,6 +3702,8 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
 +            boardState.selectedSquare.set(square);
 +            boardState.validMoves.set([]);
              scheduleOnRN(handleSelectPiece, square);
++          } else {
++            scheduleOnRN(handleEmptyOrInvalidTap);
            }
            return;
          }
@@ -3122,7 +3725,7 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
            return;
          }
  
-@@ -247,17 +334,37 @@ export const useBoardGesture = ({
+@@ -247,17 +344,38 @@ export const useBoardGesture = ({
  
          // Case 4: Tapped on another own piece - switch selection
          if (isOwnPiece) {
@@ -3146,6 +3749,7 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
 +        // Case 6: Invalid target - deselect
          boardState.selectedSquare.set(null);
          boardState.validMoves.set([]);
++        scheduleOnRN(handleEmptyOrInvalidTap);
        });
  
 -    // Combine gestures - pan takes precedence
@@ -3163,7 +3767,7 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
    }, [
      boardState,
      pieceSize,
-@@ -267,8 +374,12 @@ export const useBoardGesture = ({
+@@ -267,11 +385,16 @@ export const useBoardGesture = ({
      dragStartY,
      touchOffsetX,
      touchOffsetY,
@@ -3176,6 +3780,10 @@ index 92df972f7ec3c671308e8cc0e6cd275469a7144d..8863c68e2567a43612554da49ec7f2d2
      handleTryMove,
      handleSelectPiece,
      handleIllegalMove,
++    handleEmptyOrInvalidTap,
+   ]);
+ 
+   return gesture;
 diff --git a/src/hooks/use-chessboard-ref.ts b/src/hooks/use-chessboard-ref.ts
 index e1a1653b60bc39a2ac617a9d8b0e0c5c1399dd35..d9040314b24f129923a913a07ca7387114b2432a 100644
 --- a/src/hooks/use-chessboard-ref.ts
@@ -3231,16 +3839,18 @@ index e1a1653b60bc39a2ac617a9d8b0e0c5c1399dd35..d9040314b24f129923a913a07ca73871
  
    const getState = useCallback((): ChessboardState => {
 diff --git a/src/index.tsx b/src/index.tsx
-index a50f36cba22769b8a484a1c4429a3135e661dcf3..f0a026094a1740f172bb8b2445625878b144eff4 100644
+index a50f36cba22769b8a484a1c4429a3135e661dcf3..1201cc6f11a694130eb6e267858a1ea6fa4d2fc4 100644
 --- a/src/index.tsx
 +++ b/src/index.tsx
-@@ -1,5 +1,6 @@
+@@ -1,6 +1,7 @@
  import React, { forwardRef } from 'react';
  import type { ImageSourcePropType } from 'react-native';
+-import type { Move, Square } from 'chess.js';
 +import type { GestureType } from 'react-native-gesture-handler';
- import type { Move, Square } from 'chess.js';
++import type { Move, PieceSymbol, Square } from 'chess.js';
  import { BoardStateProvider } from './state';
  import type { BoardStateProviderProps } from './state';
+ import { GestureBoard } from './components/skia';
 @@ -14,6 +15,13 @@ export interface ChessboardProps
    onMove?: (result: MoveResult) => void;
    onIllegalMove?: (from: Square, to: Square) => void;
@@ -3255,7 +3865,7 @@ index a50f36cba22769b8a484a1c4429a3135e661dcf3..f0a026094a1740f172bb8b2445625878
    /**
     * Optional custom piece sprite sheet. Must match the standard
     * 6×2 / 128px-cell layout (row 0 = white p,n,b,r,q,k; row 1 =
-@@ -26,6 +34,11 @@ export interface ChessboardProps
+@@ -26,6 +34,19 @@ export interface ChessboardProps
     * system font when omitted.
     */
    fontSource?: ImageSourcePropType;
@@ -3264,18 +3874,27 @@ index a50f36cba22769b8a484a1c4429a3135e661dcf3..f0a026094a1740f172bb8b2445625878
 +   * pieces, unlike sibling overlays, which would wash out the piece artwork.
 +   */
 +  squareHighlights?: ReadonlyArray<{ square: Square; color: string }>;
++  /**
++   * Chessticize: when set (player color during opponent's turn), gestures select
++   * premove targets via `getPremoveTargets` and submit via `onPremove`.
++   */
++  premoveColor?: 'w' | 'b' | null;
++  getPremoveTargets?: (from: Square) => Square[];
++  onPremove?: (move: { from: Square; to: Square; promotion?: PieceSymbol }) => void;
++  onPremoveCancel?: () => void;
  }
  
  const Chessboard = forwardRef<ChessboardRef, ChessboardProps>(
-@@ -34,6 +47,7 @@ const Chessboard = forwardRef<ChessboardRef, ChessboardProps>(
+@@ -34,6 +55,8 @@ const Chessboard = forwardRef<ChessboardRef, ChessboardProps>(
        fen,
        boardSize,
        gestureEnabled,
 +      draggableColor,
++      pieceOverrides,
        flipped,
        withLetters,
        withNumbers,
-@@ -42,8 +56,11 @@ const Chessboard = forwardRef<ChessboardRef, ChessboardProps>(
+@@ -42,8 +65,15 @@ const Chessboard = forwardRef<ChessboardRef, ChessboardProps>(
        onMove,
        onIllegalMove,
        renderEffect,
@@ -3284,18 +3903,23 @@ index a50f36cba22769b8a484a1c4429a3135e661dcf3..f0a026094a1740f172bb8b2445625878
        spriteSource,
        fontSource,
 +      squareHighlights,
++      premoveColor,
++      getPremoveTargets,
++      onPremove,
++      onPremoveCancel,
      },
      ref
    ) => {
-@@ -52,6 +69,7 @@ const Chessboard = forwardRef<ChessboardRef, ChessboardProps>(
+@@ -52,6 +82,8 @@ const Chessboard = forwardRef<ChessboardRef, ChessboardProps>(
          fen={fen}
          boardSize={boardSize}
          gestureEnabled={gestureEnabled}
 +        draggableColor={draggableColor}
++        pieceOverrides={pieceOverrides}
          flipped={flipped}
          withLetters={withLetters}
          withNumbers={withNumbers}
-@@ -64,7 +82,11 @@ const Chessboard = forwardRef<ChessboardRef, ChessboardProps>(
+@@ -64,7 +96,15 @@ const Chessboard = forwardRef<ChessboardRef, ChessboardProps>(
            onMove={onMove}
            onIllegalMove={onIllegalMove}
            renderEffect={renderEffect}
@@ -3304,30 +3928,39 @@ index a50f36cba22769b8a484a1c4429a3135e661dcf3..f0a026094a1740f172bb8b2445625878
 +          positionKey={fen}
            spriteSource={spriteSource}
 +          squareHighlights={squareHighlights}
++          premoveColor={premoveColor}
++          getPremoveTargets={getPremoveTargets}
++          onPremove={onPremove}
++          onPremoveCancel={onPremoveCancel}
          />
        </BoardStateProvider>
      );
 diff --git a/src/state/board-state-context.tsx b/src/state/board-state-context.tsx
-index 2f2990b96a62e49047a101e225317ab1a01b20ae..49b3ca47ff47230e756b5c6baede95d1d4bd528a 100644
+index 2f2990b96a62e49047a101e225317ab1a01b20ae..3806ce99efdf4b7616c09fddcc6fd6b83ca8e778 100644
 --- a/src/state/board-state-context.tsx
 +++ b/src/state/board-state-context.tsx
-@@ -4,6 +4,7 @@ import type { BoardState, BoardConfig } from './types';
+@@ -1,9 +1,10 @@
+ import React, { createContext, useContext, useMemo } from 'react';
+ import { Chess } from 'chess.js';
+-import type { BoardState, BoardConfig } from './types';
++import type { BoardState, BoardConfig, PieceCode } from './types';
  import { useBoardState } from './use-board-state';
  import { Dimensions } from 'react-native';
  import type { ImageSourcePropType } from 'react-native';
-+import type { Color } from 'chess.js';
++import type { Color, Square } from 'chess.js';
  import {
    MOVE_SPRING,
    SCALE_SPRING,
-@@ -26,6 +27,7 @@ export type BoardStateProviderProps = {
+@@ -26,6 +27,8 @@ export type BoardStateProviderProps = {
    fen?: string;
    boardSize?: number;
    gestureEnabled?: boolean;
 +  draggableColor?: Color | null;
++  pieceOverrides?: Readonly<Partial<Record<Square, PieceCode>>> | null;
    flipped?: boolean;
    withLetters?: boolean;
    withNumbers?: boolean;
-@@ -40,6 +42,13 @@ const defaultColors: BoardConfig['colors'] = {
+@@ -40,6 +43,13 @@ const defaultColors: BoardConfig['colors'] = {
    lastMoveHighlight: 'rgba(255,255,0, 0.5)',
    checkmateHighlight: '#E84855',
    promotionPieceButton: '#FF9B71',
@@ -3341,15 +3974,16 @@ index 2f2990b96a62e49047a101e225317ab1a01b20ae..49b3ca47ff47230e756b5c6baede95d1
  };
  
  const defaultDurations: BoardConfig['durations'] = {
-@@ -57,6 +66,7 @@ export const BoardStateProvider: React.FC<BoardStateProviderProps> = ({
+@@ -57,6 +67,8 @@ export const BoardStateProvider: React.FC<BoardStateProviderProps> = ({
    fen,
    boardSize = DEFAULT_BOARD_SIZE,
    gestureEnabled = true,
 +  draggableColor = null,
++  pieceOverrides = null,
    flipped = false,
    withLetters = true,
    withNumbers = true,
-@@ -71,6 +81,7 @@ export const BoardStateProvider: React.FC<BoardStateProviderProps> = ({
+@@ -71,6 +83,7 @@ export const BoardStateProvider: React.FC<BoardStateProviderProps> = ({
        boardSize,
        pieceSize,
        gestureEnabled,
@@ -3357,7 +3991,7 @@ index 2f2990b96a62e49047a101e225317ab1a01b20ae..49b3ca47ff47230e756b5c6baede95d1
        flipped,
        withLetters,
        withNumbers,
-@@ -83,6 +94,7 @@ export const BoardStateProvider: React.FC<BoardStateProviderProps> = ({
+@@ -83,6 +96,7 @@ export const BoardStateProvider: React.FC<BoardStateProviderProps> = ({
        boardSize,
        pieceSize,
        gestureEnabled,
@@ -3365,8 +3999,22 @@ index 2f2990b96a62e49047a101e225317ab1a01b20ae..49b3ca47ff47230e756b5c6baede95d1
        flipped,
        withLetters,
        withNumbers,
+@@ -92,7 +106,12 @@ export const BoardStateProvider: React.FC<BoardStateProviderProps> = ({
+     ]
+   );
+ 
+-  const { boardState, chess } = useBoardState(fen, pieceSize, flipped);
++  const { boardState, chess } = useBoardState(
++    fen,
++    pieceSize,
++    flipped,
++    pieceOverrides
++  );
+ 
+   const value = useMemo(
+     () => ({
 diff --git a/src/state/move-executor.ts b/src/state/move-executor.ts
-index 5957db9d36a2d7ab8800c7b171b0c8ef79052d8d..16ee21ed3efa4b8bac663e633a288964f7be2d17 100644
+index 5957db9d36a2d7ab8800c7b171b0c8ef79052d8d..f0ab268c549d307a2ebf58f06d9a9e7e12c92347 100644
 --- a/src/state/move-executor.ts
 +++ b/src/state/move-executor.ts
 @@ -1,5 +1,5 @@
@@ -3377,7 +4025,18 @@ index 5957db9d36a2d7ab8800c7b171b0c8ef79052d8d..16ee21ed3efa4b8bac663e633a288964
  import type { SharedValue } from 'react-native-reanimated';
  import type { Chess, Move, Square, PieceSymbol } from 'chess.js';
  import type { BoardState, PieceCode } from './types';
-@@ -104,59 +104,65 @@ export const createMoveExecutor = (
+@@ -36,6 +36,10 @@ type MoveCallbacks = {
+     cancel: () => void;
+   }) => void;
+   effectSharedValues?: EffectSharedValues;
++  getPremoveColor?: () => 'w' | 'b' | null;
++  getPremoveTargets?: (from: Square) => Square[];
++  onPremove?: (move: { from: Square; to: Square; promotion?: PieceSymbol }) => void;
++  onPremoveCancel?: () => void;
+ };
+ 
+ export const createMoveExecutor = (
+@@ -104,59 +108,65 @@ export const createMoveExecutor = (
  
      const fromState = boardState.squares[from];
      const toState = boardState.squares[to];
@@ -3473,7 +4132,7 @@ index 5957db9d36a2d7ab8800c7b171b0c8ef79052d8d..16ee21ed3efa4b8bac663e633a288964
        withSpring(
          toPos.y,
          animations.move,
-@@ -174,25 +180,23 @@ export const createMoveExecutor = (
+@@ -174,25 +184,23 @@ export const createMoveExecutor = (
  
        const rookFromState = boardState.squares[rookFrom];
        const rookToState = boardState.squares[rookTo];
@@ -3512,7 +4171,102 @@ index 5957db9d36a2d7ab8800c7b171b0c8ef79052d8d..16ee21ed3efa4b8bac663e633a288964
      }
  
      // Handle en passant - remove the captured pawn
-@@ -311,19 +315,22 @@ export const createMoveExecutor = (
+@@ -242,6 +250,74 @@ export const createMoveExecutor = (
+     promotionPiece?: PieceSymbol
+   ): Promise<Move | undefined> => {
+     return new Promise((resolve) => {
++      const premoveColor = callbacks.getPremoveColor?.() ?? null;
++      if (premoveColor && chess.turn() !== premoveColor) {
++        const targets = callbacks.getPremoveTargets?.(from) ?? [];
++        const fromState = boardState.squares[from];
++        const originPos = squareToPosition(from, pieceSize, flipped);
++        if (!targets.includes(to)) {
++          fromState.translateX.set(originPos.x);
++          fromState.translateY.set(originPos.y);
++          fromState.scale.set(1);
++          fromState.zIndex.set(0);
++          boardState.selectedSquare.set(null);
++          boardState.validMoves.set([]);
++          callbacks.onPremoveCancel?.();
++          resolve(undefined);
++          return;
++        }
++
++        const pieceCode = fromState.piece.get();
++        const isPremovePromo =
++          pieceCode === `${premoveColor}p` &&
++          ((premoveColor === 'w' && to[1] === '8') ||
++            (premoveColor === 'b' && to[1] === '1'));
++
++        const commitPremove = (chosenPromotion?: PieceSymbol) => {
++          fromState.translateX.set(originPos.x);
++          fromState.translateY.set(originPos.y);
++          fromState.scale.set(1);
++          fromState.zIndex.set(0);
++          boardState.selectedSquare.set(null);
++          boardState.validMoves.set([]);
++          callbacks.onPremove?.({
++            from,
++            to,
++            ...(chosenPromotion ? { promotion: chosenPromotion } : {}),
++          });
++          resolve({
++            from,
++            to,
++            color: premoveColor,
++            piece: (pieceCode ? pieceCode[1] : 'p') as PieceSymbol,
++            ...(chosenPromotion ? { promotion: chosenPromotion } : {}),
++          } as Move);
++        };
++
++        if (isPremovePromo) {
++          if (promotionPiece) {
++            commitPremove(promotionPiece);
++          } else if (callbacks.onPromotionRequired) {
++            callbacks.onPromotionRequired({
++              from,
++              to,
++              color: premoveColor,
++              complete: (piece: PieceSymbol) => {
++                commitPremove(piece);
++              },
++              cancel: () => {
++                resolve(undefined);
++              },
++            });
++          } else {
++            commitPremove('q');
++          }
++        } else {
++          commitPremove();
++        }
++        return;
++      }
++
+       // Resolve only once the move animation has settled (executeMove's
+       // completion fires on the JS thread). Invalid moves resolve right away.
+       const attempt = (piece?: PieceSymbol) => {
+@@ -289,6 +365,19 @@ export const createMoveExecutor = (
+   };
+ 
+   const selectPiece = (square: Square) => {
++    const premoveColor = callbacks.getPremoveColor?.() ?? null;
++    if (premoveColor && chess.turn() !== premoveColor) {
++      const pieceCode = boardState.squares[square].piece.get();
++      if (!pieceCode || pieceCode[0] !== premoveColor) {
++        boardState.selectedSquare.set(null);
++        boardState.validMoves.set([]);
++        return;
++      }
++      boardState.selectedSquare.set(square);
++      boardState.validMoves.set(callbacks.getPremoveTargets?.(square) ?? []);
++      return;
++    }
++
+     const piece = chess.get(square);
+ 
+     // Can only select own pieces
+@@ -311,19 +400,22 @@ export const createMoveExecutor = (
        // Animate the piece that ends on `to` sliding in from `from` (e.g. when
        // stepping through a game's history). Caller supplies the move; only a
        // single piece is animated.
@@ -3538,7 +4292,7 @@ index 5957db9d36a2d7ab8800c7b171b0c8ef79052d8d..16ee21ed3efa4b8bac663e633a288964
        }
      } else {
        chess.reset();
-@@ -331,95 +338,150 @@ export const createMoveExecutor = (
+@@ -331,95 +423,150 @@ export const createMoveExecutor = (
  
      const slide = opts?.slide;
      const lastMove = opts?.lastMove ?? null;
@@ -3790,10 +4544,26 @@ index 2b02a76df0c9b736fe0c9f1089787dac919ae336..6608d09743021f7975c100475ff3233f
    durations: {
      move: number;
 diff --git a/src/state/use-board-state.ts b/src/state/use-board-state.ts
-index d5b8613d6bba6d895247254b9497733d4838ba13..db2c18e65c92b6ea3d0af61bbf55250549b440ae 100644
+index d5b8613d6bba6d895247254b9497733d4838ba13..09960b78e0013bca04a5d15b435393620e6d42d1 100644
 --- a/src/state/use-board-state.ts
 +++ b/src/state/use-board-state.ts
-@@ -147,8 +147,11 @@ export const useBoardState = (
+@@ -102,7 +102,8 @@ const createHighlightStates = (): Record<Square, HighlightState> => {
+ export const useBoardState = (
+   initialFen: string | undefined,
+   pieceSize: number,
+-  flipped: boolean = false
++  flipped: boolean = false,
++  pieceOverrides: Readonly<Partial<Record<Square, PieceCode>>> | null = null
+ ): { boardState: BoardState; chess: Chess } => {
+   const chessRef = useRef<Chess | null>(null);
+ 
+@@ -143,12 +144,17 @@ export const useBoardState = (
+   // and `flipped` out of the fen effect's dependencies.
+   const layoutRef = useRef({ pieceSize, flipped });
+   layoutRef.current = { pieceSize, flipped };
++  const pieceOverridesRef = useRef(pieceOverrides);
++  pieceOverridesRef.current = pieceOverrides;
+ 
    // squareStates were created once with the *initial* flipped value, so toggling
    // `flipped` at runtime would otherwise leave un-moved pieces stuck at their
    // original positions. A flip/resize is an orientation/scale change, not a
@@ -3807,7 +4577,7 @@ index d5b8613d6bba6d895247254b9497733d4838ba13..db2c18e65c92b6ea3d0af61bbf552505
    const isFirstLayoutRef = useRef(true);
    useEffect(() => {
      if (isFirstLayoutRef.current) {
-@@ -157,7 +160,6 @@ export const useBoardState = (
+@@ -157,7 +163,6 @@ export const useBoardState = (
      }
      for (const square of SQUARES) {
        const state = squareStates[square];
@@ -3815,7 +4585,7 @@ index d5b8613d6bba6d895247254b9497733d4838ba13..db2c18e65c92b6ea3d0af61bbf552505
        const pos = squareToPosition(square, pieceSize, flipped);
        state.translateX.set(pos.x);
        state.translateY.set(pos.y);
-@@ -177,6 +179,14 @@ export const useBoardState = (
+@@ -177,6 +182,14 @@ export const useBoardState = (
        isFirstFenRef.current = false;
        return;
      }
@@ -3830,3 +4600,47 @@ index d5b8613d6bba6d895247254b9497733d4838ba13..db2c18e65c92b6ea3d0af61bbf552505
      if (!initialFen) {
        chess.reset();
      } else {
+@@ -189,9 +202,12 @@ export const useBoardState = (
+       }
+     }
+     const { pieceSize: ps, flipped: fl } = layoutRef.current;
++    const overrides = pieceOverridesRef.current;
+     for (const square of SQUARES) {
+       const state = squareStates[square];
+-      const piece = getPieceCodeFromBoard(chess, square);
++      const piece = overrides
++        ? (overrides[square] ?? null)
++        : getPieceCodeFromBoard(chess, square);
+       const pos = squareToPosition(square, ps, fl);
+       state.piece.set(piece);
+       state.translateX.set(pos.x);
+@@ -223,6 +239,29 @@ export const useBoardState = (
+     kingInCheckSquare,
+   ]);
+ 
++  const hadPieceOverridesRef = useRef(Boolean(pieceOverrides));
++  useEffect(() => {
++    if (!pieceOverrides && !hadPieceOverridesRef.current) {
++      return;
++    }
++    hadPieceOverridesRef.current = Boolean(pieceOverrides);
++    const { pieceSize: ps, flipped: fl } = layoutRef.current;
++    for (const square of SQUARES) {
++      const state = squareStates[square];
++      const piece = pieceOverrides
++        ? (pieceOverrides[square] ?? null)
++        : getPieceCodeFromBoard(chess, square);
++      const pos = squareToPosition(square, ps, fl);
++      state.piece.set(piece);
++      state.translateX.set(pos.x);
++      state.translateY.set(pos.y);
++      state.scale.set(1);
++      state.zIndex.set(0);
++    }
++    selectedSquare.set(null);
++    validMoves.set([]);
++  }, [pieceOverrides, chess, squareStates, selectedSquare, validMoves]);
++
+   const boardState = useMemo(
+     (): BoardState => ({
+       squares: squareStates,

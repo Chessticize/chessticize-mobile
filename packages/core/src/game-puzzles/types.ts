@@ -83,6 +83,7 @@ export interface PuzzleExtractionEngineRequest {
   nodes?: number;
   movetimeMs?: number;
   multiPv?: number;
+  threads?: number;
   searchMoves?: string[];
   newGame?: boolean;
   priority?: "interactive" | "batch";

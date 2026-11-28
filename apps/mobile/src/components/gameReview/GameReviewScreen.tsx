@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Chessboard, { type MoveResult } from "react-native-chessboard";
-import type {
-  GameHighlightMoment,
-  GamePlyEvaluation
+import {
+  defaultOnboardingGuideProgress,
+  type GameHighlightMoment,
+  type GamePlyEvaluation
 } from "../../../../../packages/core/src/index.ts";
 import type {
   GameReviewStore,
@@ -12,6 +14,7 @@ import type {
 import type { PracticeService } from "../../../../../packages/storage/src/practice-service.ts";
 import { makeStyles, useBoardAppearance, useTheme } from "../../theme/index.ts";
 import { useTranslation, type TranslateFn } from "../../i18n/index.ts";
+import { arePracticeTestControlsEnabled } from "../../releaseConfig.ts";
 import {
   emitCommittedMoveFeedback,
   moveFeedbackCueForMove,
@@ -28,6 +31,7 @@ import { arrowFromTo, formatUci } from "../practice/shared/boardMove.ts";
 import { chessboardColorsFor } from "../practice/shared/chessboardColors.ts";
 import { chessPieceSpriteFor } from "../practice/shared/chessPieceSprite.ts";
 import { AppText, Badge, Button, Icon } from "../ui/index.tsx";
+import { ContextualGuideCard } from "../ContextualGuideCard.tsx";
 import { EvalBar } from "./EvalBar.tsx";
 import { EvalGraph } from "./EvalGraph.tsx";
 import {
@@ -63,6 +67,7 @@ export interface GameReviewScreenProps {
   freeAnalysisDepth?: number;
   checkpointIntervalPlies?: number;
   animateKeyMomentJump?: boolean;
+  devToolsEnabled?: boolean;
   moveFeedbackClient?: MoveFeedbackClient | null;
   BoardComponent?: GameReviewBoardComponent;
   onBack?: () => void;
@@ -78,7 +83,13 @@ const BOARD_FRAME_BORDER = 2;
 const REVIEW_CONTENT_HORIZONTAL_PADDING = 12;
 const BOARD_MIN_SIZE = 220;
 const BOARD_MAX_PORTRAIT_SIZE = 500;
-const BOARD_MAX_LANDSCAPE_SIZE = 540;
+const BOARD_MAX_REGULAR_PORTRAIT_SIZE = 680;
+const REGULAR_PORTRAIT_MAX_WIDTH = 760;
+const REGULAR_PORTRAIT_CHROME_RESERVE = 440;
+const BOARD_MAX_REGULAR_LANDSCAPE_SIZE = 860;
+const BOARD_MAX_COMPACT_LANDSCAPE_SIZE = 440;
+const REGULAR_RAIL_GAP = 24;
+const COMPACT_RAIL_GAP = 14;
 
 export function GameReviewScreen({
   game,
@@ -94,6 +105,7 @@ export function GameReviewScreen({
   freeAnalysisDepth,
   checkpointIntervalPlies,
   animateKeyMomentJump,
+  devToolsEnabled = arePracticeTestControlsEnabled(),
   moveFeedbackClient = null,
   BoardComponent = Chessboard as unknown as GameReviewBoardComponent,
   onBack,
@@ -105,18 +117,22 @@ export function GameReviewScreen({
   const { t } = useTranslation();
   const { pieceSet } = useBoardAppearance();
   const viewport = usePracticeViewport();
+  const insets = useSafeAreaInsets();
   const [measuredStageWidth, setMeasuredStageWidth] = useState<number | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [guideSeen, setGuideSeen] = useState<boolean>(
+    () => practiceService.getSettings().onboarding?.gameReviewGuideSeen === true
+  );
 
   const layout = useMemo(
     () =>
       buildPracticeAdaptiveLayout({
         fontScale: viewport.fontScale ?? 1,
         height: viewport.height,
-        insets: { top: 0, bottom: 0, left: 0, right: 0 },
+        insets,
         width: viewport.width
       }),
-    [viewport.fontScale, viewport.height, viewport.width]
+    [insets, viewport.fontScale, viewport.height, viewport.width]
   );
 
   const controller = useGameReviewController({
@@ -136,25 +152,54 @@ export function GameReviewScreen({
   });
 
   const useHorizontalEvalBar = layout.isLargeText || viewport.width < 360;
+  const railGap = layout.isRegularWidth ? REGULAR_RAIL_GAP : COMPACT_RAIL_GAP;
+  const railWidth = useMemo(() => {
+    if (!layout.usesSessionRail) {
+      return layout.sessionRailWidth;
+    }
+    if (layout.isRegularWidth) {
+      return Math.min(400, Math.max(340, Math.floor(layout.contentWidth * 0.32)));
+    }
+    return layout.sessionRailWidth;
+  }, [layout.contentWidth, layout.isRegularWidth, layout.sessionRailWidth, layout.usesSessionRail]);
+
   const boardSize = useMemo(() => {
     const evalReserve = useHorizontalEvalBar ? 0 : EVAL_BAR_SIDE_WIDTH;
     if (layout.usesSessionRail) {
-      const fallbackWidth =
+      // In landscape, header chrome lives inside the right rail (matching the Puzzle session
+      // layout), so the EvalBar + Board use the full available height without an artificial cap.
+      const availableWidth =
         layout.contentWidth -
         PRACTICE_UI_PADDING * 2 -
-        layout.sessionRailWidth -
-        layout.sessionRailGap;
-      const stageWidth = measuredStageWidth ?? fallbackWidth;
-      const availableWidth = stageWidth - evalReserve - BOARD_FRAME_BORDER;
-      const availableHeight = layout.contentHeight - 120;
-      const raw = Math.min(availableWidth, availableHeight, BOARD_MAX_LANDSCAPE_SIZE);
+        railWidth -
+        railGap -
+        evalReserve -
+        BOARD_FRAME_BORDER;
+      const availableHeight =
+        layout.contentHeight - PRACTICE_UI_PADDING * 2 - BOARD_FRAME_BORDER;
+      const maxLandscape = layout.isRegularWidth
+        ? BOARD_MAX_REGULAR_LANDSCAPE_SIZE
+        : BOARD_MAX_COMPACT_LANDSCAPE_SIZE;
+      const raw = Math.min(availableWidth, availableHeight, maxLandscape);
       return Math.max(BOARD_MIN_SIZE, Math.floor(raw));
     }
-    const stageWidth = measuredStageWidth ?? layout.contentWidth - REVIEW_CONTENT_HORIZONTAL_PADDING * 2;
+    const stageWidth = measuredStageWidth ?? (
+      layout.isRegularWidth
+        ? Math.min(layout.contentWidth, REGULAR_PORTRAIT_MAX_WIDTH) - REVIEW_CONTENT_HORIZONTAL_PADDING * 2
+        : layout.contentWidth - REVIEW_CONTENT_HORIZONTAL_PADDING * 2
+    );
     const availableWidth = stageWidth - evalReserve - BOARD_FRAME_BORDER;
+    if (layout.isRegularWidth) {
+      const availableHeight = Math.max(
+        BOARD_MIN_SIZE,
+        layout.contentHeight - REGULAR_PORTRAIT_CHROME_RESERVE
+      );
+      const raw = Math.min(availableWidth, availableHeight, BOARD_MAX_REGULAR_PORTRAIT_SIZE);
+      return Math.max(BOARD_MIN_SIZE, Math.floor(raw));
+    }
     const raw = Math.min(availableWidth, BOARD_MAX_PORTRAIT_SIZE);
     return Math.max(BOARD_MIN_SIZE, Math.floor(raw));
-  }, [layout, measuredStageWidth, useHorizontalEvalBar]);
+  }, [layout, measuredStageWidth, railGap, railWidth, useHorizontalEvalBar]);
 
   const boardColors = useMemo(() => chessboardColorsFor(theme), [theme]);
   const pieceSprite = useMemo(() => chessPieceSpriteFor(pieceSet), [pieceSet]);
@@ -261,6 +306,8 @@ export function GameReviewScreen({
             gestureEnabled={true}
             onMove={handleBoardMove}
             spriteSource={pieceSprite}
+            withLetters={false}
+            withNumbers={false}
             {...(lastMoveSquareTints === undefined
               ? {}
               : { squareHighlights: lastMoveSquareTints })}
@@ -336,6 +383,29 @@ export function GameReviewScreen({
         suppressAutoScroll={controller.isFastForwarding}
       />
 
+      {!guideSeen ? (
+        <ContextualGuideCard
+          body={t("onboarding.gameReviewTip.body")}
+          dismissLabel={t("onboarding.gotIt")}
+          dismissTestID="game-review-guide-dismiss"
+          icon="whatsNew"
+          testID="game-review-first-use-guide"
+          title={t("onboarding.gameReviewTip.title")}
+          tone="accent"
+          onDismiss={() => {
+            const settings = practiceService.getSettings();
+            practiceService.saveSettings({
+              ...settings,
+              onboarding: {
+                ...(settings.onboarding ?? defaultOnboardingGuideProgress()),
+                gameReviewGuideSeen: true
+              }
+            });
+            setGuideSeen(true);
+          }}
+        />
+      ) : null}
+
       {controller.freeAnalysisOpen ? (
         <LiveEngineLinesPanel
           disabled={false}
@@ -356,11 +426,15 @@ export function GameReviewScreen({
         <GameReviewSummaryCard
           blackPlayerName={game.black.username}
           enrolledPuzzleIds={controller.enrolledPuzzleIds}
-          userRating={game.userColor === "w" ? game.white.rating : game.black.rating}
+          removedPuzzleIds={controller.removedPuzzleIds}
+          userRating={controller.effectiveUserRating}
           onEnrollRecommendedPuzzles={controller.enrollRecommendedPuzzlesInReview}
           onEnrollAllPuzzles={controller.enrollAllPuzzlesInReview}
           onPracticeGamePuzzles={
             onPracticeGamePuzzles ? () => onPracticeGamePuzzles(game.id) : undefined
+          }
+          onReanalyzeGame={
+            devToolsEnabled && !isScanning ? controller.reanalyzeGame : undefined
           }
           onSelectPuzzle={(puzzle) => {
             if (onPracticeGamePuzzles) {
@@ -438,54 +512,67 @@ export function GameReviewScreen({
     black: resolvedBlackName
   });
 
+  const headerBar = (
+    <View style={layout.usesSessionRail ? styles.railHeader : styles.header}>
+      <View
+        style={[
+          styles.headerTopRow,
+          !layout.usesSessionRail && layout.isRegularWidth ? styles.portraitColumnWide : null
+        ]}
+      >
+        {onBack ? (
+          <Button
+            icon="chevronLeft"
+            label={t("gameReview.header.back")}
+            onPress={onBack}
+            size="compact"
+            testID="game-review-back"
+            variant="plain"
+          />
+        ) : null}
+        <AppText numberOfLines={1} style={styles.headerTitle} variant="headline">
+          {headerTitle}
+        </AppText>
+        <Pressable
+          accessibilityLabel={
+            controller.freeAnalysisOpen
+              ? t("gameReview.header.engineActive")
+              : t("gameReview.header.engineToggle")
+          }
+          accessibilityRole="button"
+          accessibilityState={{ selected: controller.freeAnalysisOpen }}
+          onPress={controller.toggleFreeAnalysis}
+          style={({ pressed }) => [
+            styles.analysisIconButton,
+            controller.freeAnalysisOpen ? styles.analysisIconButtonActive : null,
+            pressed ? styles.pressed : null
+          ]}
+          testID="game-review-engine-toggle"
+        >
+          <Icon
+            color={
+              controller.freeAnalysisOpen
+                ? theme.colors.text.onAccent
+                : theme.colors.text.primary
+            }
+            name="search"
+            size={18}
+            weight="semibold"
+          />
+        </Pressable>
+      </View>
+    </View>
+  );
+
+  const railHeight = Math.min(
+    Math.max(0, layout.contentHeight - PRACTICE_UI_PADDING * 2),
+    Math.max(boardSize, layout.isRegularWidth ? 460 : 320)
+  );
+
   return (
     <View style={styles.screen} testID="game-review-screen">
-      <View style={styles.header}>
-        <View style={styles.headerTopRow}>
-          {onBack ? (
-            <Button
-              icon="chevronLeft"
-              label={t("gameReview.header.back")}
-              onPress={onBack}
-              size="compact"
-              testID="game-review-back"
-              variant="plain"
-            />
-          ) : null}
-          <AppText numberOfLines={1} style={styles.headerTitle} variant="headline">
-            {headerTitle}
-          </AppText>
-          <Pressable
-            accessibilityLabel={
-              controller.freeAnalysisOpen
-                ? t("gameReview.header.engineActive")
-                : t("gameReview.header.engineToggle")
-            }
-            accessibilityRole="button"
-            accessibilityState={{ selected: controller.freeAnalysisOpen }}
-            onPress={controller.toggleFreeAnalysis}
-            style={({ pressed }) => [
-              styles.analysisIconButton,
-              controller.freeAnalysisOpen ? styles.analysisIconButtonActive : null,
-              pressed ? styles.pressed : null
-            ]}
-            testID="game-review-engine-toggle"
-          >
-            <Icon
-              color={
-                controller.freeAnalysisOpen
-                  ? theme.colors.text.onAccent
-                  : theme.colors.text.primary
-              }
-              name="search"
-              size={18}
-              weight="semibold"
-            />
-          </Pressable>
-        </View>
-      </View>
-
-      {scanBanner}
+      {!layout.usesSessionRail ? headerBar : null}
+      {!layout.usesSessionRail ? scanBanner : null}
 
       {controller.parseError ? (
         <View style={styles.errorBox} testID="game-review-parse-error">
@@ -494,18 +581,26 @@ export function GameReviewScreen({
           </AppText>
         </View>
       ) : layout.usesSessionRail ? (
-        <View style={styles.railLayout} testID="game-review-rail-layout">
+        <View style={[styles.railLayout, { gap: railGap }]} testID="game-review-rail-layout">
           <View style={styles.railBoardColumn}>{boardStage}</View>
-          <ScrollView
-            contentContainerStyle={styles.railPanelsContent}
-            style={[styles.railPanelsColumn, { width: layout.sessionRailWidth }]}
-          >
-            {panelsContent}
-          </ScrollView>
+          <View style={[styles.railSideColumn, { width: railWidth, height: railHeight }]}>
+            {headerBar}
+            {scanBanner}
+            <ScrollView
+              contentContainerStyle={styles.railPanelsContent}
+              showsVerticalScrollIndicator={false}
+              style={styles.railPanelsScroll}
+            >
+              {panelsContent}
+            </ScrollView>
+          </View>
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={styles.portraitContent}
+          contentContainerStyle={[
+            styles.portraitContent,
+            layout.isRegularWidth ? styles.portraitColumnWide : null
+          ]}
           style={styles.portraitScroll}
           testID="game-review-portrait-scroll"
         >
@@ -1125,28 +1220,41 @@ const useStyles = makeStyles((theme) => ({
     paddingHorizontal: REVIEW_CONTENT_HORIZONTAL_PADDING,
     paddingTop: 10
   },
+  portraitColumnWide: {
+    alignSelf: "center",
+    maxWidth: REGULAR_PORTRAIT_MAX_WIDTH,
+    width: "100%"
+  },
+  railHeader: {
+    borderBottomColor: theme.colors.border.default,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingBottom: 10
+  },
   railLayout: {
+    alignItems: "center",
     flex: 1,
     flexDirection: "row",
-    gap: 14,
+    justifyContent: "center",
     padding: PRACTICE_UI_PADDING
   },
   railBoardColumn: {
     alignItems: "center",
-    flex: 1,
-    justifyContent: "flex-start"
+    justifyContent: "center"
   },
-  railPanelsColumn: {
-    flexGrow: 0
+  railSideColumn: {
+    flexShrink: 0,
+    gap: 10
+  },
+  railPanelsScroll: {
+    flex: 1
   },
   railPanelsContent: {
     gap: 10,
-    paddingBottom: 16
+    paddingBottom: 24
   },
   boardSection: {
     alignItems: "center",
-    gap: 6,
-    width: "100%"
+    gap: 6
   },
   boardRow: {
     alignItems: "center",

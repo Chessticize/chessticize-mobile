@@ -293,7 +293,7 @@ export function buildKeyMoments(
 
   for (const puzzle of userPuzzles) {
     coveredPlies.add(puzzle.gamePly);
-    if (puzzle.momentKind.startsWith("opponent_")) {
+    if (puzzle.puzzleKind === "line" && puzzle.momentKind.startsWith("opponent_")) {
       coveredPlies.add(puzzle.gamePly + 1);
     }
     const plyEval = evalByPly.get(puzzle.gamePly);
@@ -330,6 +330,8 @@ export function buildKeyMoments(
       formatWhiteCpLabel(puzzle.stockfishEvalAfterFirstMove) ??
       (plyEval ? formatEvalLabel(plyEval.scoreAfter) : undefined);
 
+    const hasSubsequentPly =
+      parsedPlyByNumber.has(puzzle.gamePly + 1) || evalByPly.has(puzzle.gamePly + 1);
     const moment: KeyMomentPuzzleItem = {
       id: puzzle.id,
       kind: "puzzle",
@@ -342,7 +344,7 @@ export function buildKeyMoments(
       ...(bestMoveSan !== undefined ? { bestMoveSan } : {}),
       ...(bestEvalLabel !== undefined ? { bestEvalLabel } : {}),
       ...(playedEvalLabel !== undefined ? { playedEvalLabel } : {}),
-      escapedPunishment: isEscapedMomentKind(puzzle.momentKind),
+      escapedPunishment: isEscapedMomentKind(puzzle.momentKind) && hasSubsequentPly,
       decisionFen
     };
     items.push(moment);

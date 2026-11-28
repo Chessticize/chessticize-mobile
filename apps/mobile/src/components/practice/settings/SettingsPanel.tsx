@@ -16,6 +16,10 @@ import {
   type ReviewReminderPermissionStatus,
   type ReviewReminderScheduleResult
 } from "../../../platform/reviewReminderScheduler.ts";
+import {
+  GAME_REVIEW_AUTO_SYNC_COOLDOWN_OPTIONS,
+  type GameReviewAutoSyncCooldownMinutes
+} from "../../../../../../packages/storage/src/practice-store.ts";
 import type { ProgressV2SyncResult } from "../../../../../../packages/storage/src/progress-sync-v2.ts";
 import type { ICloudAccountStatus } from "../../../platform/iCloudProgressSync.ts";
 import type { AdaptiveLayout } from "../../adaptivePracticeLayout.ts";
@@ -30,6 +34,7 @@ import {
   formatWhitePerspectiveScore,
   LANGUAGE_NATIVE_LABELS,
   type LanguagePreference,
+  type PremoveMode,
   RATING_FLOOR,
   type RatingRecord,
   stepManualRating,
@@ -166,6 +171,7 @@ export function SettingsPanel({
   applicationMetadata,
   arrowDuelOpponentReplyGlobalSetting,
   gameReviewAutoAddRecommendedSetting,
+  gameReviewAutoSyncCooldownSetting,
   captureBottomInset,
   darkBoardTheme,
   feedbackIssuesOpener,
@@ -173,6 +179,7 @@ export function SettingsPanel({
   progressProtection,
   onOpenDiagnostics,
   onOpenNotificationSettings,
+  onOpenWelcomeOnboarding,
   onOpenWhatsNew,
   onAdjustRating,
   onAdvancedRatingsOpenChange,
@@ -197,6 +204,7 @@ export function SettingsPanel({
   onLanguageChange,
   onMoveFeedbackPreferencesChange,
   pieceSet,
+  premoveSetting,
   reminderPlatform,
   ratings,
   reviewReminderScheduleStatus,
@@ -216,11 +224,16 @@ export function SettingsPanel({
     enabled: boolean;
     onChange: (enabled: boolean) => void;
   };
+  gameReviewAutoSyncCooldownSetting?: {
+    minutes: GameReviewAutoSyncCooldownMinutes;
+    onChange: (minutes: GameReviewAutoSyncCooldownMinutes) => void;
+  };
   captureBottomInset?: number;
   feedbackIssuesOpener: (url: string) => Promise<void>;
   progressProtection: MobilePlatformCapabilities["progressProtection"];
   onOpenDiagnostics?: () => void;
   onOpenNotificationSettings: () => Promise<void>;
+  onOpenWelcomeOnboarding?: () => void;
   onOpenWhatsNew: () => void;
   onAdjustRating: (ratingKey: string, nextRating: number) => RatingRecord;
   onAdvancedRatingsOpenChange: (open: boolean) => void;
@@ -248,6 +261,10 @@ export function SettingsPanel({
   onMoveFeedbackPreferencesChange: (preferences: MoveFeedbackPreferences) => void;
   onPieceSetChange: (pieceSet: ChessPieceSetId) => void;
   pieceSet: ChessPieceSetId;
+  premoveSetting?: {
+    mode: PremoveMode;
+    onChange: (mode: PremoveMode) => void;
+  };
   reminderPlatform: MobilePlatformCapabilities["reminders"]["platform"];
   ratings: Array<{ label: string; record: RatingRecord }>;
   reviewReminderScheduleStatus: string;
@@ -288,224 +305,265 @@ export function SettingsPanel({
     setStatusMessage(translate(nextLocale, "settings.language.statusChanged", { language: nextLabel }));
   }
 
-  return (
-    <View
-      style={[
-        styles.settingsPanel,
-        adaptiveLayout.usesWideContent ? styles.settingsPanelWide : null,
-        captureBottomInset === undefined
-          ? null
-          : {
-              paddingBottom: captureBottomInset +
-                (adaptiveLayout.usesWideContent ? 130 : 0)
-            }
-      ]}
-      testID="settings-panel"
+  const languageSection = (
+    <SettingsSection
+      title={t("settings.language.sectionTitle")}
+      testID="settings-language-section"
+      wide={false}
     >
-      <SettingsSection
-        title={t("settings.language.sectionTitle")}
-        testID="settings-language-section"
-        wide={adaptiveLayout.usesWideContent}
-      >
-        <SettingsRow
-          detail={activeLanguagePreference === "system"
-            ? t("settings.language.systemDetail", { resolved: LANGUAGE_NATIVE_LABELS[systemLocale] })
-            : undefined}
-          expanded={languagePickerOpen}
-          label={t("settings.language.label")}
-          testID="settings-language-row"
-          value={activeLanguageValue}
-          valueAlign="center"
-          onPress={() => setLanguagePickerOpen((open) => !open)}
-        />
-        {languagePickerOpen ? (
-          <View testID="settings-language-options">
-            <ListRow
-              accessibilityLabel={t("settings.language.optionSystemA11y", {
-                resolved: LANGUAGE_NATIVE_LABELS[systemLocale]
-              })}
-              accessory={activeLanguagePreference === "system" ? "check" : "none"}
-              selected={activeLanguagePreference === "system"}
-              subtitle={LANGUAGE_NATIVE_LABELS[systemLocale]}
-              testID="settings-language-option-system"
-              title={t("settings.language.system")}
-              onPress={() => selectLanguagePreference("system")}
-            />
-            {SUPPORTED_LOCALES.map((candidate) => (
-              <React.Fragment key={candidate}>
-                <View style={styles.settingsLanguageOptionDivider} />
-                <ListRow
-                  accessibilityLabel={t("settings.language.optionA11y", {
-                    language: LANGUAGE_NATIVE_LABELS[candidate]
-                  })}
-                  accessory={activeLanguagePreference === candidate ? "check" : "none"}
-                  selected={activeLanguagePreference === candidate}
-                  testID={`settings-language-option-${candidate}`}
-                  title={LANGUAGE_NATIVE_LABELS[candidate]}
-                  onPress={() => selectLanguagePreference(candidate)}
-                />
-              </React.Fragment>
-            ))}
-          </View>
-        ) : null}
-      </SettingsSection>
+      <SettingsRow
+        detail={activeLanguagePreference === "system"
+          ? t("settings.language.systemDetail", { resolved: LANGUAGE_NATIVE_LABELS[systemLocale] })
+          : undefined}
+        expanded={languagePickerOpen}
+        label={t("settings.language.label")}
+        testID="settings-language-row"
+        value={activeLanguageValue}
+        valueAlign="center"
+        onPress={() => setLanguagePickerOpen((open) => !open)}
+      />
+      {languagePickerOpen ? (
+        <View testID="settings-language-options">
+          <ListRow
+            accessibilityLabel={t("settings.language.optionSystemA11y", {
+              resolved: LANGUAGE_NATIVE_LABELS[systemLocale]
+            })}
+            accessory={activeLanguagePreference === "system" ? "check" : "none"}
+            selected={activeLanguagePreference === "system"}
+            subtitle={LANGUAGE_NATIVE_LABELS[systemLocale]}
+            testID="settings-language-option-system"
+            title={t("settings.language.system")}
+            onPress={() => selectLanguagePreference("system")}
+          />
+          {SUPPORTED_LOCALES.map((candidate) => (
+            <React.Fragment key={candidate}>
+              <View style={styles.settingsLanguageOptionDivider} />
+              <ListRow
+                accessibilityLabel={t("settings.language.optionA11y", {
+                  language: LANGUAGE_NATIVE_LABELS[candidate]
+                })}
+                accessory={activeLanguagePreference === candidate ? "check" : "none"}
+                selected={activeLanguagePreference === candidate}
+                testID={`settings-language-option-${candidate}`}
+                title={LANGUAGE_NATIVE_LABELS[candidate]}
+                onPress={() => selectLanguagePreference(candidate)}
+              />
+            </React.Fragment>
+          ))}
+        </View>
+      ) : null}
+    </SettingsSection>
+  );
 
-      <SettingsSection
-        title={t("settings.appearance.section")}
-        testID="settings-appearance-section"
-        wide={adaptiveLayout.usesWideContent}
-      >
-        <SettingsSegmentedRow
-          accessibilityLabel={t("settings.appearance.section")}
-          options={[
-            { value: "system", label: t("common.system"), testID: "settings-appearance-system" },
-            { value: "light", label: t("common.light"), testID: "settings-appearance-light" },
-            { value: "dark", label: t("common.dark"), testID: "settings-appearance-dark" }
-          ]}
-          testID="settings-appearance-options"
-          value={appearance}
-          onChange={onAppearanceChange}
-        />
-        <BoardAppearanceSettings
-          appearance={appearance}
-          darkBoardTheme={darkBoardTheme}
-          lightBoardTheme={lightBoardTheme}
-          pieceSet={pieceSet}
-          onDarkBoardThemeChange={onDarkBoardThemeChange}
-          onLightBoardThemeChange={onLightBoardThemeChange}
-          onPieceSetChange={onPieceSetChange}
-        />
-      </SettingsSection>
+  const appearanceSection = (
+    <SettingsSection
+      title={t("settings.appearance.section")}
+      testID="settings-appearance-section"
+      wide={false}
+    >
+      <SettingsSegmentedRow
+        accessibilityLabel={t("settings.appearance.section")}
+        options={[
+          { value: "system", label: t("common.system"), testID: "settings-appearance-system" },
+          { value: "light", label: t("common.light"), testID: "settings-appearance-light" },
+          { value: "dark", label: t("common.dark"), testID: "settings-appearance-dark" }
+        ]}
+        testID="settings-appearance-options"
+        value={appearance}
+        onChange={onAppearanceChange}
+      />
+      <BoardAppearanceSettings
+        appearance={appearance}
+        darkBoardTheme={darkBoardTheme}
+        lightBoardTheme={lightBoardTheme}
+        pieceSet={pieceSet}
+        onDarkBoardThemeChange={onDarkBoardThemeChange}
+        onLightBoardThemeChange={onLightBoardThemeChange}
+        onPieceSetChange={onPieceSetChange}
+      />
+    </SettingsSection>
+  );
 
-      <SettingsSection
-        title={t("settings.feedback.section")}
-        testID="settings-move-feedback-section"
-        wide={adaptiveLayout.usesWideContent}
-      >
-        <MoveFeedbackSettingsSection
-          preferences={moveFeedbackPreferences}
-          onPreferencesChange={onMoveFeedbackPreferencesChange}
-          onPreview={moveFeedbackPreviewer}
-        />
-      </SettingsSection>
+  const moveFeedbackSection = (
+    <SettingsSection
+      title={t("settings.feedback.section")}
+      testID="settings-move-feedback-section"
+      wide={false}
+    >
+      <MoveFeedbackSettingsSection
+        preferences={moveFeedbackPreferences}
+        onPreferencesChange={onMoveFeedbackPreferencesChange}
+        onPreview={moveFeedbackPreviewer}
+      />
+    </SettingsSection>
+  );
 
-      <SettingsSection title={t("settings.reminders.section")} testID="settings-notifications-section" wide={adaptiveLayout.usesWideContent}>
-        <SettingsRow
-          label={t("settings.reminders.rowLabel")}
-          value={reviewReminderPreferenceLabel(reviewReminderPreference, t)}
-          detail={reviewReminderSettingsDetail({
-            notificationPermissionStatus,
-            preference: reviewReminderPreference,
-            reminderPlatform,
-            scheduleStatus: reviewReminderScheduleStatus,
-            t
-          })}
-          testID="settings-review-reminders"
-        />
-        <SettingsSegmentedRow
-          accessibilityLabel={t("settings.reminders.rowLabel")}
-          options={[
-            { value: "smart", label: t("settings.reminders.smartOption"), testID: "settings-review-reminder-smart" },
-            { value: "fixed-1900", label: t("settings.reminders.fixedOption"), testID: "settings-review-reminder-fixed-1900" },
-            { value: "off", label: t("settings.reminders.offOption"), testID: "settings-review-reminder-off" }
-          ]}
-          testID="settings-review-reminder-preferences"
-          value={reviewReminderPreference.mode === "smart"
-            ? "smart"
-            : reviewReminderPreference.mode === "off"
-              ? "off"
-              : reviewReminderPreference.fixedLocalTime === "19:00" ? "fixed-1900" : "other"}
-          onChange={(next) => {
-            if (next === "smart") {
-              onSaveReviewReminderPreference({ mode: "smart" });
-            } else if (next === "fixed-1900") {
-              onSaveReviewReminderPreference({ mode: "fixed", fixedLocalTime: "19:00" });
-            } else if (next === "off") {
-              onSaveReviewReminderPreference({ mode: "off" });
-            }
+  const premoveSection = premoveSetting ? (
+    <SettingsSection
+      title={t("settings.premove.section")}
+      testID="settings-premove-section"
+      wide={false}
+    >
+      <SettingsRow
+        label={t("settings.premove.title")}
+        value={premoveSetting.mode === "off"
+          ? t("common.off")
+          : premoveSetting.mode === "multiple"
+            ? t("settings.premove.multiple")
+            : t("settings.premove.single")}
+        detail={premoveSetting.mode === "off"
+          ? t("settings.premove.detailOff")
+          : premoveSetting.mode === "multiple"
+            ? t("settings.premove.detailMultiple")
+            : t("settings.premove.detailSingle")}
+        testID="settings-premove-row"
+      />
+      <SettingsSegmentedRow
+        accessibilityLabel={t("settings.premove.title")}
+        options={[
+          { value: "off", label: t("common.off"), testID: "settings-premove-off" },
+          { value: "single", label: t("settings.premove.single"), testID: "settings-premove-single" },
+          { value: "multiple", label: t("settings.premove.multiple"), testID: "settings-premove-multiple" }
+        ]}
+        testID="settings-premove-controls"
+        value={premoveSetting.mode}
+        onChange={(next) => {
+          const nextMode = next as PremoveMode;
+          premoveSetting.onChange(nextMode);
+          setStatusMessage(
+            nextMode === "off"
+              ? t("settings.premove.statusOff")
+              : nextMode === "multiple"
+                ? t("settings.premove.statusMultiple")
+                : t("settings.premove.statusSingle")
+          );
+        }}
+      />
+    </SettingsSection>
+  ) : null;
+
+  const notificationsSection = (
+    <SettingsSection title={t("settings.reminders.section")} testID="settings-notifications-section" wide={false}>
+      <SettingsRow
+        label={t("settings.reminders.rowLabel")}
+        value={reviewReminderPreferenceLabel(reviewReminderPreference, t)}
+        detail={reviewReminderSettingsDetail({
+          notificationPermissionStatus,
+          preference: reviewReminderPreference,
+          reminderPlatform,
+          scheduleStatus: reviewReminderScheduleStatus,
+          t
+        })}
+        testID="settings-review-reminders"
+      />
+      <SettingsSegmentedRow
+        accessibilityLabel={t("settings.reminders.rowLabel")}
+        options={[
+          { value: "smart", label: t("settings.reminders.smartOption"), testID: "settings-review-reminder-smart" },
+          { value: "fixed-1900", label: t("settings.reminders.fixedOption"), testID: "settings-review-reminder-fixed-1900" },
+          { value: "off", label: t("settings.reminders.offOption"), testID: "settings-review-reminder-off" }
+        ]}
+        testID="settings-review-reminder-preferences"
+        value={reviewReminderPreference.mode === "smart"
+          ? "smart"
+          : reviewReminderPreference.mode === "off"
+            ? "off"
+            : reviewReminderPreference.fixedLocalTime === "19:00" ? "fixed-1900" : "other"}
+        onChange={(next) => {
+          if (next === "smart") {
+            onSaveReviewReminderPreference({ mode: "smart" });
+          } else if (next === "fixed-1900") {
+            onSaveReviewReminderPreference({ mode: "fixed", fixedLocalTime: "19:00" });
+          } else if (next === "off") {
+            onSaveReviewReminderPreference({ mode: "off" });
+          }
+        }}
+      />
+      {notificationPermissionStatus === "not_determined" && reviewReminderPreference.mode !== "off" ? (
+        <SettingsActionRow
+          label={t("settings.reminders.enableLabel")}
+          detail={reminderPlatform === "android"
+            ? t("settings.reminders.enableDetailAndroid")
+            : t("settings.reminders.enableDetailIos")}
+          testID="settings-review-reminder-enable"
+          onPress={() => {
+            void onRequestReviewReminderPermission().then((status) => {
+              setStatusMessage(reviewReminderPermissionStatusMessage(status, reminderPlatform, t));
+            });
           }}
         />
-        {notificationPermissionStatus === "not_determined" && reviewReminderPreference.mode !== "off" ? (
-          <SettingsActionRow
-            label={t("settings.reminders.enableLabel")}
-            detail={reminderPlatform === "android"
-              ? t("settings.reminders.enableDetailAndroid")
-              : t("settings.reminders.enableDetailIos")}
-            testID="settings-review-reminder-enable"
-            onPress={() => {
-              void onRequestReviewReminderPermission().then((status) => {
-                setStatusMessage(reviewReminderPermissionStatusMessage(status, reminderPlatform, t));
-              });
-            }}
-          />
-        ) : null}
-        {notificationPermissionStatus === "denied" || notificationPermissionStatus === "channel_disabled" ? (
-          <SettingsActionRow
-            label={reminderPlatform === "android"
-              ? t("settings.reminders.openSettingsAndroid")
-              : t("settings.reminders.openSettingsIos")}
-            detail={reminderPlatform === "android"
-              ? t("settings.reminders.openSettingsDetailAndroid")
-              : t("settings.reminders.openSettingsDetailIos")}
-            testID="settings-review-reminder-open-settings"
-            onPress={() => {
-              void onOpenNotificationSettings().then(() => {
-                setStatusMessage(reminderPlatform === "android"
-                  ? t("settings.reminders.openedAndroid")
-                  : t("settings.reminders.openedIos"));
-              }).catch(() => {
-                setStatusMessage(reminderPlatform === "android"
-                  ? t("settings.reminders.unavailableAndroid")
-                  : t("settings.reminders.unavailableIos"));
-              });
-            }}
-          />
-        ) : null}
-        {arePracticeTestControlsEnabled() ? (
-          <Text testID="settings-review-reminder-schedule-status" style={styles.reviewDueHiddenMetric}>
-            {reviewReminderScheduleStatus}
-          </Text>
-        ) : null}
-      </SettingsSection>
-
-      {arrowDuelOpponentReplyGlobalSetting ? (
-        <SettingsSection
-          title={t("settings.arrowDuel.section")}
-          testID="settings-arrow-duel-section"
-          wide={adaptiveLayout.usesWideContent}
-        >
-          <SettingsRow
-            label={t("settings.arrowDuel.opponentReplyTitle")}
-            value={arrowDuelOpponentReplyGlobalSetting.enabled ? t("common.on") : t("common.off")}
-            detail={arrowDuelOpponentReplyGlobalSetting.enabled
-              ? t("settings.arrowDuel.opponentReplyDetailOn")
-              : t("settings.arrowDuel.opponentReplyDetailOff")}
-            testID="settings-arrow-duel-opponent-reply"
-          />
-          <SettingsSegmentedRow
-            accessibilityLabel={t("settings.arrowDuel.opponentReplyTitle")}
-            options={[
-              { value: "on", label: t("common.on"), testID: "settings-arrow-duel-opponent-reply-on" },
-              { value: "off", label: t("common.off"), testID: "settings-arrow-duel-opponent-reply-off" }
-            ]}
-            testID="settings-arrow-duel-opponent-reply-controls"
-            value={arrowDuelOpponentReplyGlobalSetting.enabled ? "on" : "off"}
-            onChange={(next) => {
-              arrowDuelOpponentReplyGlobalSetting.onChange(next === "on");
-              setStatusMessage(next === "on"
-                ? t("settings.arrowDuel.statusOn")
-                : t("settings.arrowDuel.statusOff"));
-            }}
-          />
-        </SettingsSection>
       ) : null}
+      {notificationPermissionStatus === "denied" || notificationPermissionStatus === "channel_disabled" ? (
+        <SettingsActionRow
+          label={reminderPlatform === "android"
+            ? t("settings.reminders.openSettingsAndroid")
+            : t("settings.reminders.openSettingsIos")}
+          detail={reminderPlatform === "android"
+            ? t("settings.reminders.openSettingsDetailAndroid")
+            : t("settings.reminders.openSettingsDetailIos")}
+          testID="settings-review-reminder-open-settings"
+          onPress={() => {
+            void onOpenNotificationSettings().then((status) => {
+              setStatusMessage(reminderPlatform === "android"
+                ? t("settings.reminders.openedAndroid")
+                : t("settings.reminders.openedIos"));
+              void status;
+            }).catch(() => {
+              setStatusMessage(reminderPlatform === "android"
+                ? t("settings.reminders.unavailableAndroid")
+                : t("settings.reminders.unavailableIos"));
+            });
+          }}
+        />
+      ) : null}
+      {arePracticeTestControlsEnabled() ? (
+        <Text testID="settings-review-reminder-schedule-status" style={styles.reviewDueHiddenMetric}>
+          {reviewReminderScheduleStatus}
+        </Text>
+      ) : null}
+    </SettingsSection>
+  );
 
+  const arrowDuelSection = arrowDuelOpponentReplyGlobalSetting ? (
+    <SettingsSection
+      title={t("settings.arrowDuel.section")}
+      testID="settings-arrow-duel-section"
+      wide={false}
+    >
+      <SettingsRow
+        label={t("settings.arrowDuel.opponentReplyTitle")}
+        value={arrowDuelOpponentReplyGlobalSetting.enabled ? t("common.on") : t("common.off")}
+        detail={arrowDuelOpponentReplyGlobalSetting.enabled
+          ? t("settings.arrowDuel.opponentReplyDetailOn")
+          : t("settings.arrowDuel.opponentReplyDetailOff")}
+        testID="settings-arrow-duel-opponent-reply"
+      />
+      <SettingsSegmentedRow
+        accessibilityLabel={t("settings.arrowDuel.opponentReplyTitle")}
+        options={[
+          { value: "on", label: t("common.on"), testID: "settings-arrow-duel-opponent-reply-on" },
+          { value: "off", label: t("common.off"), testID: "settings-arrow-duel-opponent-reply-off" }
+        ]}
+        testID="settings-arrow-duel-opponent-reply-controls"
+        value={arrowDuelOpponentReplyGlobalSetting.enabled ? "on" : "off"}
+        onChange={(next) => {
+          arrowDuelOpponentReplyGlobalSetting.onChange(next === "on");
+          setStatusMessage(next === "on"
+            ? t("settings.arrowDuel.statusOn")
+            : t("settings.arrowDuel.statusOff"));
+        }}
+      />
+    </SettingsSection>
+  ) : null;
+
+  const gameReviewSection = gameReviewAutoAddRecommendedSetting || gameReviewAutoSyncCooldownSetting ? (
+    <SettingsSection
+      title={t("settings.gameReview.section")}
+      testID="settings-game-review-section"
+      wide={false}
+    >
       {gameReviewAutoAddRecommendedSetting ? (
-        <SettingsSection
-          title={t("settings.gameReview.section")}
-          testID="settings-game-review-section"
-          wide={adaptiveLayout.usesWideContent}
-        >
+        <>
           <SettingsRow
             label={t("settings.gameReview.autoAddRecommendedTitle")}
             value={gameReviewAutoAddRecommendedSetting.enabled ? t("common.on") : t("common.off")}
@@ -529,226 +587,321 @@ export function SettingsPanel({
                 : t("settings.gameReview.statusOff"));
             }}
           />
-        </SettingsSection>
+        </>
       ) : null}
-
-      {progressProtection.kind === "icloud_sync" ? (
-        <SettingsSection title={t("settings.sync.section")} testID="settings-sync-section" wide={adaptiveLayout.usesWideContent}>
+      {gameReviewAutoSyncCooldownSetting ? (
+        <>
           <SettingsRow
-            label={t("settings.sync.progressSync")}
-            value={iCloudSyncEnabled ? t("common.on") : t("common.off")}
-            detail={iCloudSyncStatus}
-            testID="settings-sync-status"
+            label={t("settings.gameReview.autoSyncCooldownTitle")}
+            value={gameReviewAutoSyncCooldownSetting.minutes === 0
+              ? t("common.off")
+              : t("settings.gameReview.autoSyncCooldownMinutes", {
+                  minutes: gameReviewAutoSyncCooldownSetting.minutes
+                })}
+            testID="settings-game-review-auto-sync-cooldown"
           />
           <SettingsSegmentedRow
-            accessibilityLabel={t("settings.sync.progressSync")}
-            options={[
-              { value: "on", label: t("common.on"), testID: "settings-icloud-sync-on" },
-              { value: "off", label: t("common.off"), testID: "settings-icloud-sync-off" }
-            ]}
-            testID="settings-icloud-sync-controls"
-            value={iCloudSyncEnabled ? "on" : "off"}
+            accessibilityLabel={t("settings.gameReview.autoSyncCooldownTitle")}
+            options={GAME_REVIEW_AUTO_SYNC_COOLDOWN_OPTIONS.map((minutes) => ({
+              value: String(minutes),
+              label: minutes === 0
+                ? t("common.off")
+                : t("settings.gameReview.autoSyncCooldownOptionMinutes", { minutes }),
+              testID: `settings-game-review-auto-sync-${minutes}`
+            }))}
+            testID="settings-game-review-auto-sync-controls"
+            value={String(gameReviewAutoSyncCooldownSetting.minutes)}
             onChange={(next) => {
-              onSaveICloudSyncEnabled(next === "on");
-              setStatusMessage(next === "on"
-                ? t("settings.sync.enabledStatus")
-                : t("settings.sync.disabledStatus"));
+              const parsed = Number(next) as GameReviewAutoSyncCooldownMinutes;
+              gameReviewAutoSyncCooldownSetting.onChange(parsed);
+              setStatusMessage(parsed === 0
+                ? t("settings.gameReview.autoSyncCooldownStatusOff")
+                : t("settings.gameReview.autoSyncCooldownStatus", { minutes: parsed }));
             }}
           />
-          {iCloudSyncEnabled ? (
-            <>
-              <SettingsActionButton
-                label={t("settings.sync.syncNow")}
-                detail={t("settings.sync.syncNowDetail")}
-                loading={iCloudSyncInProgress}
-                testID="settings-sync-now"
-                onPress={() => {
-                  void onSyncICloudNow().then((message) => {
-                    setStatusMessage(message);
-                  });
-                }}
-              />
-              {iCloudSyncErrorDetails ? (
-                <ICloudSyncErrorDetails presentation={iCloudSyncErrorDetails} />
-              ) : null}
-            </>
-          ) : null}
-        </SettingsSection>
-      ) : (
-        <SettingsSection
-          title={t("settings.androidBackup.section")}
-          testID="settings-android-backup-section"
-          wide={adaptiveLayout.usesWideContent}
-        >
-          <SettingsRow
-            label={t("settings.androidBackup.label")}
-            value={t("settings.androidBackup.value")}
-            detail={t("settings.androidBackup.detail")}
-            testID="settings-android-backup-status"
-          />
-        </SettingsSection>
-      )}
-
-      {showRatingControls ? (
-        <SettingsSection title={t("settings.ratings.section")} testID="settings-profile-section" wide={adaptiveLayout.usesWideContent}>
-          <SettingsRow
-            label={t("settings.ratings.editRowLabel")}
-            value={t("common.ratingValue", { rating: standardRating })}
-            detail={t("settings.ratings.editRowDetail")}
-            testID="settings-standard-elo-row"
-            onPress={() => onAdvancedRatingsOpenChange(!advancedRatingsOpen)}
-          />
-          {advancedRatingsOpen ? (
-            <AdvancedRatingsPanel
-              ratings={ratings}
-              onAdjust={(ratingKey, nextRating) => {
-                const next = onAdjustRating(ratingKey, nextRating);
-                setStatusMessage(t("settings.ratings.setStatus", {
-                  label: ratingLabelFromKey(ratingKey, locale),
-                  rating: next.rating
-                }));
-              }}
-            />
-          ) : null}
-        </SettingsSection>
+        </>
       ) : null}
+    </SettingsSection>
+  ) : null;
 
-      {showSprintGuideReset ? (
-        <SettingsSection title={t("settings.guides.section")} testID="settings-guidance-section" wide={adaptiveLayout.usesWideContent}>
-          <View style={styles.settingsBlock} testID="settings-guidance-reset-card">
-            <View style={styles.settingsRowCopy}>
-              <AppText variant="body">{t("settings.guides.replayTitle")}</AppText>
-              <AppText tone="secondary" variant="footnote">
-                {t("settings.guides.replayDetail")}
-              </AppText>
-            </View>
-            <Button
-              accessibilityLabel={sprintGuideReady
-                ? t("settings.guides.resetDoneA11y")
-                : t("settings.guides.resetA11y")}
-              disabled={sprintGuideReady}
-              icon={sprintGuideReady ? "check" : "restore"}
-              label={sprintGuideReady
-                ? t("settings.guides.resetDoneButton")
-                : t("settings.guides.resetButton")}
-              size="compact"
-              testID="settings-show-sprint-guide"
-              variant="secondary"
-              onPress={() => {
-                onResetSprintGuides();
-                setSprintGuideReady(true);
-              }}
-            />
-          </View>
-          {sprintGuideReady ? (
-            <View
-              accessibilityLiveRegion="polite"
-              style={styles.settingsBlock}
-              testID="settings-sprint-guide-ready"
-            >
-              <AppText tone="positive" variant="footnote">
-                {t("settings.guides.resetBanner")}
-              </AppText>
-            </View>
-          ) : null}
-        </SettingsSection>
-      ) : null}
-
-      <FeedbackSupportCard
-        feedbackIssuesUrl={applicationMetadata.feedbackIssuesUrl}
-        openFeedbackIssues={feedbackIssuesOpener}
-        supportBundle={iCloudSyncSupportBundle}
-        supportEmail={applicationMetadata.supportEmail}
-        supportEmailUrl={applicationMetadata.supportEmailUrl}
-        wide={adaptiveLayout.usesWideContent}
+  const syncSection = progressProtection.kind === "icloud_sync" ? (
+    <SettingsSection title={t("settings.sync.section")} testID="settings-sync-section" wide={false}>
+      <SettingsRow
+        label={t("settings.sync.progressSync")}
+        value={iCloudSyncEnabled ? t("common.on") : t("common.off")}
+        detail={iCloudSyncStatus}
+        testID="settings-sync-status"
       />
-
-      <SettingsSection title={t("settings.about.section")} testID="settings-about-section" wide={adaptiveLayout.usesWideContent}>
-        <SettingsRow
-          label={whatsNewSettingsLabel(locale)}
-          testID="settings-whats-new"
-          onPress={onOpenWhatsNew}
-        />
-        <SettingsRow
-          label={t("settings.about.appVersion")}
-          value={applicationMetadata.buildNumber
-            ? `${applicationMetadata.versionName} (${applicationMetadata.buildNumber})`
-            : applicationMetadata.versionName}
-          testID="settings-app-version"
-        />
-        {releasePageUrl ? (
-          <SettingsExternalLinkRow
-            label={t("settings.about.androidReleases")}
-            value="GitHub"
-            detail={t("settings.about.androidReleasesDetail")}
-            linkLabel={t("settings.about.androidReleasesLink")}
-            testID="settings-android-releases"
+      <SettingsSegmentedRow
+        accessibilityLabel={t("settings.sync.progressSync")}
+        options={[
+          { value: "on", label: t("common.on"), testID: "settings-icloud-sync-on" },
+          { value: "off", label: t("common.off"), testID: "settings-icloud-sync-off" }
+        ]}
+        testID="settings-icloud-sync-controls"
+        value={iCloudSyncEnabled ? "on" : "off"}
+        onChange={(next) => {
+          onSaveICloudSyncEnabled(next === "on");
+          setStatusMessage(next === "on"
+            ? t("settings.sync.enabledStatus")
+            : t("settings.sync.disabledStatus"));
+        }}
+      />
+      {iCloudSyncEnabled ? (
+        <>
+          <SettingsActionButton
+            label={t("settings.sync.syncNow")}
+            detail={t("settings.sync.syncNowDetail")}
+            loading={iCloudSyncInProgress}
+            testID="settings-sync-now"
             onPress={() => {
-              void Linking.openURL(releasePageUrl);
+              void onSyncICloudNow().then((message) => {
+                setStatusMessage(message);
+              });
             }}
           />
-        ) : null}
-        <SettingsExternalLinkRow
-          label={t("settings.about.license")}
-          value="GPL-3.0-or-later"
-          detail={t("settings.about.licenseDetail")}
-          linkLabel={t("settings.about.licenseLink")}
-          testID="settings-license"
-          onPress={() => {
-            void Linking.openURL(applicationMetadata.sourceLicenseUrl);
+          {iCloudSyncErrorDetails ? (
+            <ICloudSyncErrorDetails presentation={iCloudSyncErrorDetails} />
+          ) : null}
+        </>
+      ) : null}
+    </SettingsSection>
+  ) : (
+    <SettingsSection
+      title={t("settings.androidBackup.section")}
+      testID="settings-android-backup-section"
+      wide={false}
+    >
+      <SettingsRow
+        label={t("settings.androidBackup.label")}
+        value={t("settings.androidBackup.value")}
+        detail={t("settings.androidBackup.detail")}
+        testID="settings-android-backup-status"
+      />
+    </SettingsSection>
+  );
+
+  const profileSection = showRatingControls ? (
+    <SettingsSection title={t("settings.ratings.section")} testID="settings-profile-section" wide={false}>
+      <SettingsRow
+        label={t("settings.ratings.editRowLabel")}
+        value={t("common.ratingValue", { rating: standardRating })}
+        detail={t("settings.ratings.editRowDetail")}
+        testID="settings-standard-elo-row"
+        onPress={() => onAdvancedRatingsOpenChange(!advancedRatingsOpen)}
+      />
+      {advancedRatingsOpen ? (
+        <AdvancedRatingsPanel
+          ratings={ratings}
+          onAdjust={(ratingKey, nextRating) => {
+            const next = onAdjustRating(ratingKey, nextRating);
+            setStatusMessage(t("settings.ratings.setStatus", {
+              label: ratingLabelFromKey(ratingKey, locale),
+              rating: next.rating
+            }));
           }}
         />
+      ) : null}
+    </SettingsSection>
+  ) : null;
+
+  const guidanceSection = showSprintGuideReset ? (
+    <SettingsSection title={t("settings.guides.section")} testID="settings-guidance-section" wide={false}>
+      {onOpenWelcomeOnboarding ? (
+        <SettingsRow
+          label={t("settings.guides.welcomeGuide")}
+          testID="settings-welcome-guide"
+          onPress={onOpenWelcomeOnboarding}
+        />
+      ) : null}
+      <View style={styles.settingsBlock} testID="settings-guidance-reset-card">
+        <View style={styles.settingsRowCopy}>
+          <AppText variant="body">{t("settings.guides.replayTitle")}</AppText>
+          <AppText tone="secondary" variant="footnote">
+            {t("settings.guides.replayDetail")}
+          </AppText>
+        </View>
+        <Button
+          accessibilityLabel={sprintGuideReady
+            ? t("settings.guides.resetDoneA11y")
+            : t("settings.guides.resetA11y")}
+          disabled={sprintGuideReady}
+          icon={sprintGuideReady ? "check" : "restore"}
+          label={sprintGuideReady
+            ? t("settings.guides.resetDoneButton")
+            : t("settings.guides.resetButton")}
+          size="compact"
+          testID="settings-show-sprint-guide"
+          variant="secondary"
+          onPress={() => {
+            onResetSprintGuides();
+            setSprintGuideReady(true);
+          }}
+        />
+      </View>
+      {sprintGuideReady ? (
+        <View
+          accessibilityLiveRegion="polite"
+          style={styles.settingsBlock}
+          testID="settings-sprint-guide-ready"
+        >
+          <AppText tone="positive" variant="footnote">
+            {t("settings.guides.resetBanner")}
+          </AppText>
+        </View>
+      ) : null}
+    </SettingsSection>
+  ) : null;
+
+  const feedbackSection = (
+    <FeedbackSupportCard
+      feedbackIssuesUrl={applicationMetadata.feedbackIssuesUrl}
+      openFeedbackIssues={feedbackIssuesOpener}
+      supportBundle={iCloudSyncSupportBundle}
+      supportEmail={applicationMetadata.supportEmail}
+      supportEmailUrl={applicationMetadata.supportEmailUrl}
+      wide={false}
+    />
+  );
+
+  const aboutSection = (
+    <SettingsSection title={t("settings.about.section")} testID="settings-about-section" wide={false}>
+      <SettingsRow
+        label={whatsNewSettingsLabel(locale)}
+        testID="settings-whats-new"
+        onPress={onOpenWhatsNew}
+      />
+      <SettingsRow
+        label={t("settings.about.appVersion")}
+        value={applicationMetadata.buildNumber
+          ? `${applicationMetadata.versionName} (${applicationMetadata.buildNumber})`
+          : applicationMetadata.versionName}
+        testID="settings-app-version"
+      />
+      {releasePageUrl ? (
         <SettingsExternalLinkRow
-          label={t("settings.about.source")}
+          label={t("settings.about.androidReleases")}
           value="GitHub"
-          detail={t("settings.about.sourceDetail")}
-          linkLabel="github.com/Chessticize/chessticize-mobile"
-          testID="settings-source"
+          detail={t("settings.about.androidReleasesDetail")}
+          linkLabel={t("settings.about.androidReleasesLink")}
+          testID="settings-android-releases"
           onPress={() => {
-            void Linking.openURL(applicationMetadata.sourceRepositoryUrl);
+            void Linking.openURL(releasePageUrl);
           }}
         />
-        <SettingsExternalLinkRow
-          label={t("settings.about.stockfish")}
-          value={t("settings.about.stockfishValue")}
-          detail={t("settings.about.stockfishDetail")}
-          linkLabel={t("settings.about.stockfishLink")}
-          testID="settings-stockfish-source"
-          onPress={() => {
-            void Linking.openURL(applicationMetadata.stockfishSourceUrl);
-          }}
-        />
-        <SettingsExternalLinkRow
-          label={t("settings.about.maia")}
-          value={t("settings.about.maiaValue")}
-          detail={t("settings.about.maiaDetail")}
-          linkLabel="github.com/CSSLab/maia2"
-          testID="settings-maia-source"
-          onPress={() => {
-            void Linking.openURL(MAIA2_SOURCE_URL);
-          }}
-        />
-        <SettingsExternalLinkRow
-          label={t("settings.about.puzzleData")}
-          value={bundledCoreManifest.source}
-          detail={`${bundledCoreManifest.sourceLicense}. ${bundledCoreManifest.licenseNote} ${bundledCoreManifest.presolve}.`}
-          linkLabel="database.lichess.org/#puzzles"
-          testID="settings-puzzle-data-license"
-          onPress={() => {
-            void Linking.openURL(LICHESS_PUZZLE_DATABASE_URL);
-          }}
-        />
-        <SettingsExternalLinkRow
-          label={t("settings.about.thirdPartyNotices")}
-          value={t("settings.about.thirdPartyNoticesValue")}
-          detail={t("settings.about.thirdPartyNoticesDetail")}
-          linkLabel="THIRD_PARTY_NOTICES.md"
-          testID="settings-third-party-notices"
-          onPress={() => {
-            void Linking.openURL(applicationMetadata.thirdPartyNoticesUrl);
-          }}
-        />
-      </SettingsSection>
+      ) : null}
+      <SettingsExternalLinkRow
+        label={t("settings.about.license")}
+        value="GPL-3.0-or-later"
+        detail={t("settings.about.licenseDetail")}
+        linkLabel={t("settings.about.licenseLink")}
+        testID="settings-license"
+        onPress={() => {
+          void Linking.openURL(applicationMetadata.sourceLicenseUrl);
+        }}
+      />
+      <SettingsExternalLinkRow
+        label={t("settings.about.source")}
+        value="GitHub"
+        detail={t("settings.about.sourceDetail")}
+        linkLabel="github.com/Chessticize/chessticize-mobile"
+        testID="settings-source"
+        onPress={() => {
+          void Linking.openURL(applicationMetadata.sourceRepositoryUrl);
+        }}
+      />
+      <SettingsExternalLinkRow
+        label={t("settings.about.stockfish")}
+        value={t("settings.about.stockfishValue")}
+        detail={t("settings.about.stockfishDetail")}
+        linkLabel={t("settings.about.stockfishLink")}
+        testID="settings-stockfish-source"
+        onPress={() => {
+          void Linking.openURL(applicationMetadata.stockfishSourceUrl);
+        }}
+      />
+      <SettingsExternalLinkRow
+        label={t("settings.about.maia")}
+        value={t("settings.about.maiaValue")}
+        detail={t("settings.about.maiaDetail")}
+        linkLabel="github.com/CSSLab/maia2"
+        testID="settings-maia-source"
+        onPress={() => {
+          void Linking.openURL(MAIA2_SOURCE_URL);
+        }}
+      />
+      <SettingsExternalLinkRow
+        label={t("settings.about.puzzleData")}
+        value={bundledCoreManifest.source}
+        detail={`${bundledCoreManifest.sourceLicense}. ${bundledCoreManifest.licenseNote} ${bundledCoreManifest.presolve}.`}
+        linkLabel="database.lichess.org/#puzzles"
+        testID="settings-puzzle-data-license"
+        onPress={() => {
+          void Linking.openURL(LICHESS_PUZZLE_DATABASE_URL);
+        }}
+      />
+      <SettingsExternalLinkRow
+        label={t("settings.about.thirdPartyNotices")}
+        value={t("settings.about.thirdPartyNoticesValue")}
+        detail={t("settings.about.thirdPartyNoticesDetail")}
+        linkLabel="THIRD_PARTY_NOTICES.md"
+        testID="settings-third-party-notices"
+        onPress={() => {
+          void Linking.openURL(applicationMetadata.thirdPartyNoticesUrl);
+        }}
+      />
+    </SettingsSection>
+  );
+
+  return (
+    <View
+      style={[
+        styles.settingsPanel,
+        adaptiveLayout.usesWideContent ? styles.settingsPanelWide : null,
+        captureBottomInset === undefined
+          ? null
+          : {
+              paddingBottom: captureBottomInset +
+                (adaptiveLayout.usesWideContent ? 130 : 0)
+            }
+      ]}
+      testID="settings-panel"
+    >
+      {adaptiveLayout.usesWideContent ? (
+        <View style={styles.settingsPanelColumns} testID="settings-columns">
+          <View style={styles.settingsColumn} testID="settings-column-left">
+            {languageSection}
+            {appearanceSection}
+            {feedbackSection}
+          </View>
+          <View style={styles.settingsColumn} testID="settings-column-right">
+            {moveFeedbackSection}
+            {premoveSection}
+            {notificationsSection}
+            {arrowDuelSection}
+            {gameReviewSection}
+            {syncSection}
+            {profileSection}
+            {guidanceSection}
+            {aboutSection}
+          </View>
+        </View>
+      ) : (
+        <>
+          {languageSection}
+          {appearanceSection}
+          {moveFeedbackSection}
+          {premoveSection}
+          {notificationsSection}
+          {arrowDuelSection}
+          {gameReviewSection}
+          {syncSection}
+          {profileSection}
+          {guidanceSection}
+          {feedbackSection}
+          {aboutSection}
+        </>
+      )}
 
       {statusMessage ? (
         <AppText style={styles.settingsStatusText} testID="settings-status-message" tone="secondary" variant="footnote">
@@ -2083,11 +2236,21 @@ const useStyles = makeStyles((theme) => ({
   },
   settingsPanelWide: {
     alignSelf: "center",
-    columnGap: theme.spacing.screen,
-    flexDirection: "row",
-    flexWrap: "wrap",
     maxWidth: 980,
     width: "100%"
+  },
+  settingsPanelColumns: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: theme.spacing.section,
+    width: "100%"
+  },
+  settingsColumn: {
+    flexBasis: 0,
+    flexGrow: 1,
+    flexShrink: 1,
+    gap: theme.spacing.section,
+    minWidth: 0
   },
   settingsSectionWide: {
     flexBasis: "48%",

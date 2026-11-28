@@ -18,11 +18,13 @@ export interface GameReviewSummaryCardProps {
   blackPlayerName: string;
   userRating?: number;
   enrolledPuzzleIds: ReadonlySet<string>;
+  removedPuzzleIds?: ReadonlySet<string>;
   onSelectPuzzle?: (puzzle: StoredUserPuzzle) => void;
   onToggleReviewEnrollment: (puzzle: StoredUserPuzzle) => void;
   onEnrollRecommendedPuzzles?: () => void;
   onEnrollAllPuzzles?: () => void;
   onPracticeGamePuzzles?: () => void;
+  onReanalyzeGame?: () => void;
   testID?: string;
 }
 
@@ -32,11 +34,13 @@ export function GameReviewSummaryCard({
   blackPlayerName,
   userRating,
   enrolledPuzzleIds,
+  removedPuzzleIds,
   onSelectPuzzle,
   onToggleReviewEnrollment,
   onEnrollRecommendedPuzzles,
   onEnrollAllPuzzles,
   onPracticeGamePuzzles,
+  onReanalyzeGame,
   testID = "game-review-summary-card"
 }: GameReviewSummaryCardProps): React.JSX.Element {
   const styles = useStyles();
@@ -46,9 +50,10 @@ export function GameReviewSummaryCard({
   const recommendedPuzzleIds = useMemo(
     () =>
       selectRecommendedGamePuzzleIds(puzzles, {
-        getUserRating: () => userRating
+        getUserRating: () => userRating,
+        ...(removedPuzzleIds ? { excludedPuzzleIds: removedPuzzleIds } : {})
       }),
-    [puzzles, userRating]
+    [puzzles, removedPuzzleIds, userRating]
   );
   const recommendedPuzzles = useMemo(
     () => puzzles.filter((puzzle) => recommendedPuzzleIds.has(puzzle.id)),
@@ -68,7 +73,20 @@ export function GameReviewSummaryCard({
 
   return (
     <View style={styles.container} testID={testID}>
-      <AppText variant="headline">{t("gameReview.summary.title")}</AppText>
+      <View style={styles.headerRow}>
+        <AppText style={styles.headerTitle} variant="headline">
+          {t("gameReview.summary.title")}
+        </AppText>
+        {onReanalyzeGame ? (
+          <Button
+            label={t("gameReview.dev.reanalyze")}
+            onPress={onReanalyzeGame}
+            size="compact"
+            testID="game-review-dev-reanalyze"
+            variant="secondary"
+          />
+        ) : null}
+      </View>
 
       <View style={styles.accuracyRow} testID="game-review-accuracy-strip">
         <AccuracyColumn
@@ -209,7 +227,8 @@ export function GameReviewSummaryCard({
               const hasEstimatedRating =
                 puzzle.ratingSource !== undefined && puzzle.ratingSource !== "game_anchor";
               const overReviewBand =
-                hasEstimatedRating && !isWithinReviewDifficultyBand(puzzle.rating, userRating);
+                hasEstimatedRating &&
+                !isWithinReviewDifficultyBand(puzzle.rating, userRating, undefined, puzzle.ratingSource);
               const isRecommended = recommendedPuzzleIds.has(puzzle.id);
 
               return (
@@ -366,6 +385,16 @@ const useStyles = makeStyles((theme) => ({
     gap: 12,
     padding: 12
   },
+  headerRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    justifyContent: "space-between"
+  },
+  headerTitle: {
+    flexShrink: 1
+  },
   accuracyRow: {
     flexDirection: "row",
     gap: 8
@@ -420,7 +449,8 @@ const useStyles = makeStyles((theme) => ({
     alignItems: "center",
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 6
+    gap: 6,
+    maxWidth: "100%"
   },
   recommendedActionGroup: {
     alignItems: "center",

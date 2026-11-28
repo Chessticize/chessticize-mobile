@@ -363,7 +363,8 @@ test("PracticeService persists settings through the store boundary", () => {
       opponentReplyEnabled: true
     },
     gameReview: {
-      autoAddRecommendedToReview: false
+      autoAddRecommendedToReview: false,
+      autoSyncCooldownMinutes: 10
     },
     sync: {
       iCloudEnabled: true
@@ -377,12 +378,18 @@ test("PracticeService persists settings through the store boundary", () => {
       soundEnabled: false,
       hapticsEnabled: true
     },
+    premoveMode: "single",
     sprintGuides: {
       rulesSeen: false,
       activeSessionSeen: false,
       arrowDuelSeen: false,
       focusedRunSeen: false,
       arrowDuelReplyCueStage: 0
+    },
+    onboarding: {
+      welcomeSeen: false,
+      gamesGuideSeen: false,
+      gameReviewGuideSeen: false
     }
   });
 
@@ -407,6 +414,7 @@ test("PracticeService persists settings through the store boundary", () => {
       soundEnabled: false,
       hapticsEnabled: true
     },
+    premoveMode: "single",
     sprintGuides: {
       rulesSeen: true,
       activeSessionSeen: true,
@@ -431,7 +439,8 @@ test("PracticeService persists settings through the store boundary", () => {
       opponentReplyEnabled: true
     },
     gameReview: {
-      autoAddRecommendedToReview: false
+      autoAddRecommendedToReview: false,
+      autoSyncCooldownMinutes: 10
     },
     sync: {
       iCloudEnabled: true
@@ -446,12 +455,18 @@ test("PracticeService persists settings through the store boundary", () => {
       soundEnabled: false,
       hapticsEnabled: true
     },
+    premoveMode: "single",
     sprintGuides: {
       rulesSeen: true,
       activeSessionSeen: true,
       arrowDuelSeen: false,
       focusedRunSeen: true,
       arrowDuelReplyCueStage: 2
+    },
+    onboarding: {
+      welcomeSeen: false,
+      gamesGuideSeen: false,
+      gameReviewGuideSeen: false
     }
   });
 });

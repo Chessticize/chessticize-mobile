@@ -9,14 +9,21 @@
 import { Chess, type Color } from "chess.js";
 import type { EngineAnalysisLine } from "../engine-analysis.ts";
 import {
+  classifyClockBucket,
+  normalizeTimeClass,
+  type GameTimeClass
+} from "../game-review/pgn-parser.ts";
+import {
   DEFAULT_MAX_REVIEW_ABOVE_USER_RATING,
   estimateGamePuzzleDifficulty
 } from "./difficulty.ts";
 import {
   ARROW_DUEL_MATE_SCORE,
+  ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES,
   ARROW_DUEL_MIN_BEST_CP,
   ARROW_DUEL_MIN_CP_SWING,
   ARROW_DUEL_MIN_WIN_CHANCE_SWING,
+  trimPunishmentLineToTacticalPayoff,
   verifyArrowDuelPair
 } from "./arrow-duel.ts";
 import {
@@ -75,7 +82,7 @@ export const CHECK_FOUND_LINE_DEPTH = 12;
 export const CHECK_FOUND_LINE_MAX_WIN_CHANCE_DROP = 0.12;
 export const CHECK_FOUND_LINE_THRESHOLD_CP = 100;
 export const DEFAULT_MAX_PUZZLES_PER_GAME = 3;
-export const SEVERE_TIME_TROUBLE_SEC = 10;
+export const SEVERE_TIME_TROUBLE_SEC = 15;
 
 export const DEFAULT_DEEP_LIMIT: SearchLimitConfig = {
   depth: 18,
@@ -89,6 +96,9 @@ export const DEFAULT_MATE_DEFENSE_LIMIT: SearchLimitConfig = {
 
 const MAX_COOK_ADVANTAGE_PLIES = 12;
 const AUTO_REVIEW_REGULAR_MAX_PLIES = 6;
+const MIN_PLY_SPACING_BETWEEN_PUZZLES = 4;
+const THROWN_WIN_OPPONENT_MIN_CP = -150;
+const MIN_FALLBACK_LINE_WIN_CHANCE_SWING = 0.25;
 
 const OWN_MOMENT_KINDS = new Set<GamePuzzleMomentKind>([
   "own_mistake_punished",
@@ -225,18 +235,34 @@ export async function checkIfUserFoundLine(params: {
     return false;
   }
 
+  const isShortForcedMate =
+    puzzleFinalScore.kind === "mate" &&
+    puzzleFinalScore.mate >= 0 &&
+    solutionMoves.length <= 3;
+
+  const preservesExpectedOutcome = (score: RelativeScore): boolean => {
+    if (isShortForcedMate) {
+      return score.kind === "mate" && score.mate >= 0;
+    }
+    return maintainsAdvantage(score, puzzleFinalScore, thresholdCp, maxWinChanceDrop);
+  };
+
   let exactMatch = true;
   let lastReachedPly: GamePlyEvalInput | undefined;
 
   for (let index = 0; index < solutionMoves.length; index += 1) {
     const actualPly = plies[startPlyIndex + 1 + index];
     if (!actualPly) {
-      // If the winner never played move 0, we have no observed winning move.
-      // If the game ended on a later turn for the winner (index >= 2, even):
-      // when the winner won the game (e.g. opponent resigned/flagged mid-combination),
-      // evaluate the reached board instead of falsely marking it missed.
+      // If the game ended immediately after the blunder (index === 0):
+      // when the punisher won the game (e.g. user resigned immediately after blundering),
+      // do not mislabel as `escaped` — treat as punished/decided.
       if (index === 0) {
-        return false;
+        return didWinnerWinByGameResult(winner, gameResult);
+      }
+      // If the user matched every move played up to game end and won (opponent flagged/resigned),
+      // count the line as found rather than falsely marking it missed.
+      if (exactMatch && didWinnerWinByGameResult(winner, gameResult)) {
+        return true;
       }
       if (index % 2 === 0 && !didWinnerWinByGameResult(winner, gameResult)) {
         return false;
@@ -262,7 +288,7 @@ export async function checkIfUserFoundLine(params: {
         signal,
         actualPly.evalAfter
       );
-      if (!altScore || !maintainsAdvantage(altScore, puzzleFinalScore, thresholdCp, maxWinChanceDrop)) {
+      if (!altScore || !preservesExpectedOutcome(altScore)) {
         return false;
       }
     }
@@ -280,15 +306,20 @@ export async function checkIfUserFoundLine(params: {
     return true;
   }
 
-  const finalScore = lastReachedPly?.evalAfter
-    ? scoreForPov(lastReachedPly.evalAfter, winner)
-    : await evaluatePositionForPov(engine, finalBoard, winner, depth, signal);
+  const finalScore = await evaluatePositionForPov(
+    engine,
+    finalBoard,
+    winner,
+    depth,
+    signal,
+    lastReachedPly?.evalAfter
+  );
 
   if (!finalScore) {
     return false;
   }
 
-  return maintainsAdvantage(finalScore, puzzleFinalScore, thresholdCp, maxWinChanceDrop);
+  return preservesExpectedOutcome(finalScore);
 }
 
 /**
@@ -352,7 +383,10 @@ export function isAutoReviewCaliberEligible(puzzle: ExtractedGamePuzzle): boolea
  * Computes an instructional caliber ranking score favoring outcome-changing Win% swings,
  * clean tactical motifs, and non-time-trouble decisions.
  */
-export function computeCaliberScore(puzzle: Omit<ExtractedGamePuzzle, "caliberScore">): number {
+export function computeCaliberScore(
+  puzzle: Omit<ExtractedGamePuzzle, "caliberScore">,
+  timeClass: GameTimeClass = "unknown"
+): number {
   let score = Math.max(0, puzzle.winChanceSwing) * 100;
 
   const curatedCount = puzzle.themes.filter(isCuratedTheme).length;
@@ -378,12 +412,17 @@ export function computeCaliberScore(puzzle: Omit<ExtractedGamePuzzle, "caliberSc
     score += 5;
   }
 
-  if (puzzle.clockRemainingSec !== undefined) {
-    if (puzzle.clockRemainingSec <= SEVERE_TIME_TROUBLE_SEC) {
-      score -= 50;
-    } else if (puzzle.clockRemainingSec > 30) {
-      score += 5;
-    }
+  const clockBucket = classifyClockBucket({
+    ...(puzzle.clockRemainingSec !== undefined ? { clockRemainingSec: puzzle.clockRemainingSec } : {}),
+    ...(puzzle.timeSpentSec !== undefined ? { timeSpentSec: puzzle.timeSpentSec } : {}),
+    timeClass
+  });
+  if (clockBucket === "time_trouble") {
+    score -= 50;
+  } else if (clockBucket === "impulsive") {
+    score -= 40;
+  } else if (puzzle.clockRemainingSec !== undefined && puzzle.clockRemainingSec > 30) {
+    score += 5;
   }
 
   if (isAutoReviewCaliberEligible({ ...puzzle, caliberScore: 0 })) {
@@ -413,6 +452,7 @@ export async function extractGamePuzzles(
     ? scoreForPov(input.initialEval, firstWinner)
     : cpScore(firstWinner === "w" ? 20 : -20);
   const seenPositions = new Set<string>();
+  const claimedUserDecisionPlyIndices = new Set<number>();
   const allCandidatePuzzles: ExtractedGamePuzzle[] = [];
   const highlights: GameHighlightMoment[] = [];
 
@@ -441,6 +481,11 @@ export async function extractGamePuzzles(
     }
     seenPositions.add(afterKey);
 
+    if (claimedUserDecisionPlyIndices.has(i)) {
+      prevScore = negateRelativeScore(currentScore);
+      continue;
+    }
+
     const outcome = await analyzePosition({
       input,
       plyIndex: i,
@@ -457,6 +502,12 @@ export async function extractGamePuzzles(
 
     if (outcome?.kind === "puzzle") {
       allCandidatePuzzles.push(outcome.puzzle);
+      if (
+        outcome.puzzle.momentKind === "opponent_mistake_missed" ||
+        outcome.puzzle.momentKind === "opponent_blunder_missed"
+      ) {
+        claimedUserDecisionPlyIndices.add(i + 1);
+      }
     } else if (outcome?.kind === "highlight") {
       highlights.push(outcome.highlight);
     }
@@ -464,16 +515,13 @@ export async function extractGamePuzzles(
     prevScore = negateRelativeScore(currentScore);
   }
 
-  // Deduplicate by (positionKey, puzzleKind), keeping highest caliberScore.
+  // Deduplicate by playable decision `(solverColor, decisionPositionKey)` so the same
+  // decision never produces both a Standard (`line`) puzzle and an Arrow Duel.
   const dedupedByKey = new Map<string, ExtractedGamePuzzle>();
   for (const puzzle of allCandidatePuzzles) {
-    const key = `${fenPositionKey(puzzle.initialFen)}|${puzzle.puzzleKind}`;
+    const key = decisionKeyForExtractedPuzzle(puzzle);
     const existing = dedupedByKey.get(key);
-    if (
-      !existing ||
-      puzzle.caliberScore > existing.caliberScore ||
-      (puzzle.caliberScore === existing.caliberScore && puzzle.winChanceSwing > existing.winChanceSwing)
-    ) {
+    if (!existing || prefersCandidatePuzzle(puzzle, existing)) {
       dedupedByKey.set(key, puzzle);
     }
   }
@@ -522,7 +570,31 @@ export async function extractGamePuzzles(
     return a.ply - b.ply;
   });
 
-  const puzzles = maxPuzzlesPerGame > 0 ? ranked.slice(0, maxPuzzlesPerGame) : [];
+  const decisionPlyForSpacing = (puzzle: Pick<ExtractedGamePuzzle, "ply" | "puzzleKind">): number =>
+    puzzle.puzzleKind === "line" ? puzzle.ply + 1 : puzzle.ply;
+
+  // Avoid spending multiple per-game slots on the same chaotic 4-ply sequence
+  // (e.g. moves 50, 52, 53 of one endgame); keep the highest-caliber puzzle per cluster.
+  const selected: ExtractedGamePuzzle[] = [];
+  if (maxPuzzlesPerGame > 0) {
+    for (const candidate of ranked) {
+      if (selected.length >= maxPuzzlesPerGame) {
+        break;
+      }
+      const candidateDecisionPly = decisionPlyForSpacing(candidate);
+      if (
+        selected.some(
+          (existing) =>
+            Math.abs(decisionPlyForSpacing(existing) - candidateDecisionPly) <
+            MIN_PLY_SPACING_BETWEEN_PUZZLES
+        )
+      ) {
+        continue;
+      }
+      selected.push(candidate);
+    }
+  }
+  const puzzles = selected;
 
   return {
     puzzles,
@@ -581,33 +653,111 @@ async function analyzePosition(params: {
     return null;
   }
 
-  if (nodeBoard.moves().length < 2) {
+  const winner = nodeBoard.turn();
+  const legalRepliesCount = nodeBoard.moves().length;
+
+  // If the opponent blundered on the final move of the game and the user never played a reply
+  // (resignation, flag, or agreement), we have no observed user decision to classify as a miss.
+  if (winner === input.userColor && input.plies[plyIndex + 1] === undefined) {
     return null;
   }
 
-  const winner = nodeBoard.turn();
+  // For solver-to-move (`opponent_*`) puzzles, require at least 2 legal choices on the decision board.
+  if (winner === input.userColor && legalRepliesCount < 2) {
+    return null;
+  }
 
-  // If the opponent blundered on the final move of the game and immediately resigned/flagged
-  // (so the user won without ever getting a turn to reply), we have no evidence that the user
-  // missed the punishment — skip emitting a false `opponent_*_missed` puzzle or blindspot.
-  if (
-    winner === input.userColor &&
-    input.plies[plyIndex + 1] === undefined &&
-    didWinnerWinByGameResult(winner, input.gameResult)
-  ) {
+  // Own blunder into immediate stalemate from a clearly winning position (0 legal moves for opponent):
+  // emit an Arrow Duel comparing the winning move against the stalemate blunder directly.
+  if (winner !== input.userColor && nodeBoard.isStalemate()) {
+    const userWasWinning = compareRelativeScores(prevScore, cpScore(-ALREADY_WINNING_CP)) <= 0;
+    if (!userWasWinning) {
+      return null;
+    }
+    const setupMove = normalizeUci(plyInput.uci);
+    const arrowDuel = await verifyArrowDuelPair({
+      engine,
+      decisionFen: plyInput.fenBefore,
+      blunderMove: setupMove,
+      expectedUserColor: input.userColor,
+      limit: deepLimit,
+      ...(signal !== undefined ? { signal } : {})
+    });
+    if (!arrowDuel) {
+      return null;
+    }
+    const finalArrowDuel: ExtractedArrowDuelMeta = {
+      ...arrowDuel,
+      punishmentLine: []
+    };
+    const clockMetrics = extractClockMetrics(
+      input.plies,
+      plyIndex,
+      "own_blunder_punished",
+      input.timeControl
+    );
+    const prevCp = relativeScoreToCp(prevScore, ARROW_DUEL_MATE_SCORE);
+    const swing = Math.max(0, winChances(cpScore(0)) - winChances(prevScore));
+    const tagResult = tagPuzzle({
+      initialFen: plyInput.fenBefore,
+      solutionMoves: [setupMove],
+      cp: 0,
+      ply: plyInput.ply
+    });
+    const themes = [...tagResult.themes];
+    return {
+      kind: "puzzle",
+      puzzle: buildExtractedPuzzle({
+        gameId: input.gameId,
+        ply: plyInput.ply,
+        moveNumber: fenFullmoveNumber(plyInput.fenBefore),
+        puzzleKind: "arrow_duel",
+        momentKind: "own_blunder_punished",
+        userColor: input.userColor,
+        puzzleColor: input.userColor,
+        initialFen: finalArrowDuel.decisionFen,
+        solutionMoves: [finalArrowDuel.blunderMove],
+        prevCp,
+        cp: 0,
+        winChanceSwing: swing,
+        arrowDuel: finalArrowDuel,
+        themes,
+        lengthTag: "oneMove",
+        phaseTag: tagResult.phaseTag,
+        clockMetrics
+      })
+    };
+  }
+
+  // Any other game-over position (e.g. checkmate delivered by the user) has no refutation to learn.
+  if (legalRepliesCount === 0) {
     return null;
   }
 
   const prevCp = relativeScoreToCp(prevScore, ARROW_DUEL_MATE_SCORE);
-  const isMateOpportunity = isForcedMateWithin(currentScore, MAX_MATE_SOON);
+  const isMateOpportunity =
+    isForcedMateWithin(currentScore, MAX_MATE_SOON) &&
+    !isForcedMateWithin(prevScore, MAX_MATE_SOON);
 
-  // Already-winning guard: skip if prevScore > +300 cp unless a forced Mate in 1..5 appears.
+  // Already-winning guard: skip if prevScore > +300 cp unless a NEW forced Mate in 1..5 appears.
   if (compareRelativeScores(prevScore, cpScore(ALREADY_WINNING_CP)) > 0 && !isMateOpportunity) {
     return null;
   }
 
   let candidate: RawCandidate | null = null;
+  const isThrownWinFromWinningPosition =
+    winner !== input.userColor &&
+    compareRelativeScores(prevScore, cpScore(-ALREADY_WINNING_CP)) <= 0;
+  const matchesStandardAdvantage =
+    compareRelativeScores(currentScore, cpScore(MIN_OPPORTUNITY_SCORE_CP)) >= 0 &&
+    winChances(currentScore) > winChances(prevScore) + WIN_CHANCE_SWING_THRESHOLD;
+  const isThrownWinOwnBlunder =
+    !matchesStandardAdvantage &&
+    isThrownWinFromWinningPosition &&
+    compareRelativeScores(currentScore, cpScore(THROWN_WIN_OPPONENT_MIN_CP)) >= 0 &&
+    winChances(currentScore) > winChances(prevScore) + WIN_CHANCE_SWING_THRESHOLD;
 
+  let mateFallbackOwnBlunder = false;
   if (isMateOpportunity) {
     const mateSolution = await cookMate({
       engine,
@@ -619,60 +769,82 @@ async function analyzePosition(params: {
       ...(signal !== undefined ? { signal } : {})
     });
     if (!mateSolution || mateSolution.length === 0) {
-      return null;
+      // When a user's own move allowed a forced mate with multiple winning attacker lines,
+      // `cookMate` returns null — fall through to the own-blunder Arrow Duel branch instead
+      // of silently dropping the blunder (subject to the normal -150 best-move floor).
+      if (winner !== input.userColor && !signal?.aborted) {
+        mateFallbackOwnBlunder = true;
+      } else {
+        return null;
+      }
+    } else {
+      const foundWinningLine = await checkIfUserFoundLine({
+        engine,
+        plies: input.plies,
+        startPlyIndex: plyIndex,
+        solutionMoves: mateSolution,
+        winner,
+        ...(input.gameResult !== undefined ? { gameResult: input.gameResult } : {}),
+        depth: foundLineDepth,
+        ...(signal !== undefined ? { signal } : {})
+      });
+
+      const hasNextPly = input.plies[plyIndex + 1] !== undefined;
+      const momentKind: GamePuzzleMomentKind =
+        winner === input.userColor
+          ? foundWinningLine
+            ? "opponent_mistake_caught"
+            : "opponent_mistake_missed"
+          : foundWinningLine || !hasNextPly
+            ? "own_mistake_punished"
+            : "own_mistake_escaped";
+
+      const mateCount = Math.max(1, Math.ceil(mateSolution.length / 2));
+      candidate = {
+        momentKind,
+        winningMoves: mateSolution,
+        prevCp,
+        cp: relativeScoreToCp(mateScore(mateCount), ARROW_DUEL_MATE_SCORE),
+        winChanceSwing: Math.max(0, 1 - winChances(prevScore)),
+        isMultiSolutionBlunder: false
+      };
+    }
+  }
+  if (!candidate && (matchesStandardAdvantage || isThrownWinOwnBlunder || mateFallbackOwnBlunder)) {
+    const cooked = isThrownWinOwnBlunder || mateFallbackOwnBlunder
+      ? null
+      : await cookAdvantage({
+          engine,
+          fen: plyInput.fenAfter,
+          winner,
+          deepLimit,
+          seenPositions: new Set(seenPositions),
+          depth: 0,
+          ...(signal !== undefined ? { signal } : {})
+        });
+
+    const pruned = cooked ? [...cooked] : [];
+    while (pruned.length > 0 && (pruned.length % 2 === 0 || !pruned[pruned.length - 1]?.second)) {
+      pruned.pop();
     }
 
-    const foundWinningLine = await checkIfUserFoundLine({
-      engine,
-      plies: input.plies,
-      startPlyIndex: plyIndex,
-      solutionMoves: mateSolution,
-      winner,
-      ...(input.gameResult !== undefined ? { gameResult: input.gameResult } : {}),
-      depth: foundLineDepth,
-      ...(signal !== undefined ? { signal } : {})
-    });
-
-    const momentKind: GamePuzzleMomentKind =
-      winner === input.userColor
-        ? foundWinningLine
-          ? "opponent_mistake_caught"
-          : "opponent_mistake_missed"
-        : foundWinningLine
-          ? "own_mistake_punished"
-          : "own_mistake_escaped";
-
-    const mateCount = Math.max(1, Math.ceil(mateSolution.length / 2));
-    candidate = {
-      momentKind,
-      winningMoves: mateSolution,
-      prevCp,
-      cp: relativeScoreToCp(mateScore(mateCount), ARROW_DUEL_MATE_SCORE),
-      winChanceSwing: Math.max(0, 1 - winChances(prevScore)),
-      isMultiSolutionBlunder: false
-    };
-  } else if (
-    compareRelativeScores(currentScore, cpScore(MIN_OPPORTUNITY_SCORE_CP)) >= 0 &&
-    winChances(currentScore) > winChances(prevScore) + WIN_CHANCE_SWING_THRESHOLD
-  ) {
-    const cooked = await cookAdvantage({
-      engine,
-      fen: plyInput.fenAfter,
-      winner,
-      deepLimit,
-      seenPositions: new Set(seenPositions),
-      depth: 0,
-      ...(signal !== undefined ? { signal } : {})
-    });
-
-    if (!cooked || cooked.length === 0) {
-      // Multi-solution blunder branch: re-verify at deep limit (depth-10 hallucination guard).
+    if (pruned.length === 0) {
+      // If `cookAdvantage` returned only forced single-legal-move replies for an opponent_* puzzle,
+      // skip (the learner had no real choice). For own_* blunders (e.g. Qxh5+ -> gxh5 or Qg5+ -> f6),
+      // fall through to the blunder branch so Arrow Duel can still compare bestMove vs blunderMove.
+      if (cooked && cooked.length > 0 && winner === input.userColor) {
+        return null;
+      }
+      // Multi-solution / forced-reply blunder branch: re-verify at deep limit (depth-10 hallucination guard).
       const moves = await getNextMoves(engine, plyInput.fenAfter, winner, deepLimit, signal);
       if (!moves) {
         return null;
       }
+      const minDeepScoreCp = isThrownWinFromWinningPosition
+        ? THROWN_WIN_OPPONENT_MIN_CP
+        : MIN_OPPORTUNITY_SCORE_CP;
       if (
-        compareRelativeScores(moves.best.score, cpScore(MIN_OPPORTUNITY_SCORE_CP)) < 0 ||
+        compareRelativeScores(moves.best.score, cpScore(minDeepScoreCp)) < 0 ||
         winChances(moves.best.score) <= winChances(prevScore) + WIN_CHANCE_SWING_THRESHOLD
       ) {
         return null;
@@ -689,12 +861,13 @@ async function analyzePosition(params: {
         ...(signal !== undefined ? { signal } : {})
       });
 
+      const hasNextPly = input.plies[plyIndex + 1] !== undefined;
       const momentKind: GamePuzzleMomentKind =
         winner === input.userColor
           ? foundWinningLine
             ? "opponent_blunder_caught"
             : "opponent_blunder_missed"
-          : foundWinningLine
+          : foundWinningLine || !hasNextPly
             ? "own_blunder_punished"
             : "own_blunder_escaped";
 
@@ -711,15 +884,6 @@ async function analyzePosition(params: {
         ...(taggingMoves !== undefined ? { taggingMoves } : {})
       };
     } else {
-      // Prune trailing even-length tails and trailing only-moves.
-      const pruned = [...cooked];
-      while (pruned.length > 0 && (pruned.length % 2 === 0 || !pruned[pruned.length - 1]?.second)) {
-        pruned.pop();
-      }
-      if (pruned.length === 0) {
-        return null;
-      }
-
       const firstScore = pruned[0]!.best.score;
       const lastScore = pruned[pruned.length - 1]!.best.score;
       // Depth-10 hallucination guard on advantage branch.
@@ -743,12 +907,13 @@ async function analyzePosition(params: {
         ...(signal !== undefined ? { signal } : {})
       });
 
+      const hasNextPly = input.plies[plyIndex + 1] !== undefined;
       const momentKind: GamePuzzleMomentKind =
         winner === input.userColor
           ? foundWinningLine
             ? "opponent_mistake_caught"
             : "opponent_mistake_missed"
-          : foundWinningLine
+          : foundWinningLine || !hasNextPly
             ? "own_mistake_punished"
             : "own_mistake_escaped";
 
@@ -761,7 +926,8 @@ async function analyzePosition(params: {
         isMultiSolutionBlunder: false
       };
     }
-  } else {
+  }
+  if (!candidate) {
     return null;
   }
 
@@ -824,6 +990,7 @@ async function analyzePosition(params: {
   }
 
   const clockMetrics = extractClockMetrics(input.plies, plyIndex, candidate.momentKind, input.timeControl);
+  const gameTimeClass = normalizeTimeClass(input.timeControl);
 
   // 2) own_* (punished AND escaped) -> ALWAYS generate puzzle!
   // Prioritize Arrow Duel on parentFen (`fenBefore`), falling back to `line` only when a clean unique tactical line exists.
@@ -838,6 +1005,52 @@ async function analyzePosition(params: {
     });
 
     if (arrowDuel) {
+      const cookedPunishment = !candidate.isMultiSolutionBlunder
+        ? extractLegalMoveSequence(plyInput.fenAfter, candidate.winningMoves)
+        : [];
+      const rawTrimmedCooked =
+        cookedPunishment.length > 0
+          ? trimPunishmentLineToTacticalPayoff(
+              plyInput.fenAfter,
+              cookedPunishment,
+              ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES
+            )
+          : [];
+      // If `cookAdvantage` already proved a multi-ply unique forcing sequence whose point is
+      // positional or follows an even trade (e.g. Bxe7 Qxe7 Ne5), preserve that unique cooked line
+      // up to the tactical cap rather than clipping it back to a bare 1-ply trade.
+      const cookedOddCap = Math.min(
+        ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES,
+        cookedPunishment.length % 2 === 1
+          ? cookedPunishment.length
+          : Math.max(1, cookedPunishment.length - 1)
+      );
+      const trimmedCooked =
+        cookedPunishment.length > 1 && rawTrimmedCooked.length === 1
+          ? cookedPunishment.slice(0, cookedOddCap)
+          : rawTrimmedCooked;
+      const trimmedPv = trimPunishmentLineToTacticalPayoff(
+        plyInput.fenAfter,
+        arrowDuel.punishmentLine,
+        ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES
+      );
+      const pvMatchesCookedStart =
+        trimmedCooked.length === 0 ||
+        (trimmedPv.length > 0 && trimmedPv[0] === trimmedCooked[0]);
+      const pvExceedsCapOverCooked =
+        trimmedCooked.length >= 3 && trimmedPv.length > ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES;
+      const punishmentLine =
+        trimmedCooked.length > 0 &&
+        (trimmedCooked.length >= trimmedPv.length || !pvMatchesCookedStart || pvExceedsCapOverCooked)
+          ? trimmedCooked
+          : trimmedPv.length > 0
+            ? trimmedPv
+            : trimmedCooked;
+      const finalArrowDuel: ExtractedArrowDuelMeta = {
+        ...arrowDuel,
+        punishmentLine
+      };
+
       return {
         kind: "puzzle",
         puzzle: buildExtractedPuzzle({
@@ -848,22 +1061,37 @@ async function analyzePosition(params: {
           momentKind: candidate.momentKind,
           userColor: input.userColor,
           puzzleColor: input.userColor,
-          initialFen: arrowDuel.decisionFen,
-          solutionMoves: [arrowDuel.blunderMove, ...arrowDuel.punishmentLine],
+          initialFen: finalArrowDuel.decisionFen,
+          solutionMoves: [finalArrowDuel.blunderMove, ...finalArrowDuel.punishmentLine],
           prevCp: candidate.prevCp,
           cp: candidate.cp,
           winChanceSwing: candidate.winChanceSwing,
-          arrowDuel,
+          arrowDuel: finalArrowDuel,
           themes,
-          lengthTag: tagResult.lengthTag,
+          lengthTag: "oneMove",
           phaseTag: tagResult.phaseTag,
-          clockMetrics
+          clockMetrics,
+          timeClass: gameTimeClass
         })
       };
     }
 
-    // Fallback to `line` only if a clean unique tactical line exists (not a multi-solution blunder).
-    if (!candidate.isMultiSolutionBlunder) {
+    // Fallback to `line` only if a clean unique tactical line exists with a real swing
+    // (never emit zero-swing garbage-time mates or bare 1-move motif-less same-square recaptures when Arrow Duel failed).
+    const hasSpecificFallbackMotif = themes.some(
+      (tag) => !NON_SPECIFIC_AUTO_REVIEW_TAGS.has(tag.trim().toLowerCase())
+    );
+    const isBareSameSquareRecapture =
+      rawTacticalMoves.length === 2 &&
+      !hasSpecificFallbackMotif &&
+      rawTacticalMoves[0]!.length >= 4 &&
+      rawTacticalMoves[1]!.length >= 4 &&
+      rawTacticalMoves[0]!.slice(2, 4) === rawTacticalMoves[1]!.slice(2, 4);
+    if (
+      !candidate.isMultiSolutionBlunder &&
+      candidate.winChanceSwing >= MIN_FALLBACK_LINE_WIN_CHANCE_SWING &&
+      !isBareSameSquareRecapture
+    ) {
       return {
         kind: "puzzle",
         puzzle: buildExtractedPuzzle({
@@ -882,7 +1110,8 @@ async function analyzePosition(params: {
           themes,
           lengthTag: tagResult.lengthTag,
           phaseTag: tagResult.phaseTag,
-          clockMetrics
+          clockMetrics,
+          timeClass: gameTimeClass
         })
       };
     }
@@ -909,6 +1138,15 @@ async function analyzePosition(params: {
       return null;
     }
 
+    const finalArrowDuel: ExtractedArrowDuelMeta = {
+      ...arrowDuel,
+      punishmentLine: trimPunishmentLineToTacticalPayoff(
+        actualUserPly.fenAfter,
+        arrowDuel.punishmentLine,
+        ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES
+      )
+    };
+
     return {
       kind: "puzzle",
       puzzle: buildExtractedPuzzle({
@@ -919,16 +1157,17 @@ async function analyzePosition(params: {
         momentKind: candidate.momentKind,
         userColor: input.userColor,
         puzzleColor: input.userColor,
-        initialFen: arrowDuel.decisionFen,
-        solutionMoves: [arrowDuel.blunderMove, ...arrowDuel.punishmentLine],
+        initialFen: finalArrowDuel.decisionFen,
+        solutionMoves: [finalArrowDuel.blunderMove, ...finalArrowDuel.punishmentLine],
         prevCp: candidate.prevCp,
         cp: candidate.cp,
         winChanceSwing: candidate.winChanceSwing,
-        arrowDuel,
+        arrowDuel: finalArrowDuel,
         themes,
-        lengthTag: tagResult.lengthTag,
+        lengthTag: "oneMove",
         phaseTag: tagResult.phaseTag,
-        clockMetrics
+        clockMetrics,
+        timeClass: gameTimeClass
       })
     };
   }
@@ -952,9 +1191,61 @@ async function analyzePosition(params: {
       themes,
       lengthTag: tagResult.lengthTag,
       phaseTag: tagResult.phaseTag,
-      clockMetrics
+      clockMetrics,
+      timeClass: gameTimeClass
     })
   };
+}
+
+function decisionFenForPuzzle(
+  puzzle: Pick<ExtractedGamePuzzle, "puzzleKind" | "initialFen" | "solutionMoves" | "arrowDuel">
+): string {
+  if (puzzle.puzzleKind === "arrow_duel") {
+    return puzzle.arrowDuel?.decisionFen ?? puzzle.initialFen;
+  }
+  const setupMove = puzzle.solutionMoves[0];
+  if (setupMove) {
+    return fenAfterUci(puzzle.initialFen, setupMove) ?? puzzle.initialFen;
+  }
+  return puzzle.initialFen;
+}
+
+function decisionKeyForExtractedPuzzle(
+  puzzle: Pick<
+    ExtractedGamePuzzle,
+    "puzzleKind" | "puzzleColor" | "initialFen" | "solutionMoves" | "arrowDuel"
+  >
+): string {
+  const decisionFen = decisionFenForPuzzle(puzzle);
+  return `${puzzle.puzzleColor}|${fenPositionKey(decisionFen)}`;
+}
+
+function candidateDecisionPriority(puzzle: Pick<ExtractedGamePuzzle, "puzzleKind" | "momentKind">): number {
+  if (puzzle.momentKind === "opponent_mistake_missed" && puzzle.puzzleKind === "line") {
+    return 3;
+  }
+  if (puzzle.momentKind === "opponent_blunder_missed" && puzzle.puzzleKind === "arrow_duel") {
+    return 2;
+  }
+  if (puzzle.puzzleKind === "arrow_duel") {
+    return 1;
+  }
+  return 0;
+}
+
+function prefersCandidatePuzzle(
+  candidate: ExtractedGamePuzzle,
+  existing: ExtractedGamePuzzle
+): boolean {
+  const candidatePriority = candidateDecisionPriority(candidate);
+  const existingPriority = candidateDecisionPriority(existing);
+  if (candidatePriority !== existingPriority) {
+    return candidatePriority > existingPriority;
+  }
+  if (candidate.caliberScore !== existing.caliberScore) {
+    return candidate.caliberScore > existing.caliberScore;
+  }
+  return candidate.winChanceSwing > existing.winChanceSwing;
 }
 
 function buildExtractedPuzzle(params: {
@@ -975,14 +1266,23 @@ function buildExtractedPuzzle(params: {
   lengthTag: ExtractedGamePuzzle["lengthTag"];
   phaseTag: ExtractedGamePuzzle["phaseTag"];
   clockMetrics: { clockRemainingSec?: number; timeSpentSec?: number };
+  timeClass?: GameTimeClass;
 }): ExtractedGamePuzzle {
+  const decisionFen = decisionFenForPuzzle(params);
+  const gradedMovesKey =
+    params.puzzleKind === "arrow_duel"
+      ? `${params.arrowDuel?.bestMove?.trim().toLowerCase() ?? ""}:${
+          (params.arrowDuel?.blunderMove ?? params.solutionMoves[0])?.trim().toLowerCase() ?? ""
+        }`
+      : `${params.solutionMoves[0]?.trim().toLowerCase() ?? ""}:${
+          params.solutionMoves[1]?.trim().toLowerCase() ?? ""
+        }`;
   const idSeed = [
     params.gameId ?? "game",
-    String(params.ply),
     params.puzzleKind,
-    params.momentKind,
-    fenPositionKey(params.initialFen),
-    params.solutionMoves.join(",")
+    params.puzzleColor,
+    fenPositionKey(decisionFen),
+    gradedMovesKey
   ].join(":");
 
   const base: Omit<ExtractedGamePuzzle, "caliberScore"> = {
@@ -1012,7 +1312,7 @@ function buildExtractedPuzzle(params: {
 
   return {
     ...base,
-    caliberScore: computeCaliberScore(base)
+    caliberScore: computeCaliberScore(base, params.timeClass ?? "unknown")
   };
 }
 
@@ -1261,6 +1561,27 @@ function toCandidate(line: EngineAnalysisLine, winner: Color): EngineMoveCandida
     score: scoreForPov(line.score, winner),
     pv
   };
+}
+
+function extractLegalMoveSequence(startFen: string, moves: readonly string[]): string[] {
+  if (moves.length === 0) {
+    return [];
+  }
+  let board: Chess;
+  try {
+    board = new Chess(startFen);
+  } catch {
+    return [];
+  }
+  const legal: string[] = [];
+  for (const rawMove of moves) {
+    const move = normalizeUci(rawMove);
+    if (move.length < 4 || !tryPlayUci(board, move)) {
+      break;
+    }
+    legal.push(move);
+  }
+  return legal;
 }
 
 function sortAnalysisLines(lines: readonly EngineAnalysisLine[]): EngineAnalysisLine[] {

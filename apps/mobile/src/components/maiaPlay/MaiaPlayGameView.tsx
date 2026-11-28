@@ -1,27 +1,39 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { PieceSymbol, Square } from "chess.js";
 import Chessboard, { type ChessboardRef, type MoveResult } from "react-native-chessboard";
 import {
   abortMaiaGame,
   applyMaiaGameMove,
+  applyPremovesToBoard,
   canAbortMaiaGame,
   computeLiveMaiaClocksMs,
   computeMaiaThinkTimeMs,
+  DEFAULT_PREMOVE_MODE,
+  enqueuePremove,
   getMaiaGameTurn,
+  getPremoveTargets,
   isMaiaUserTurn,
+  isPremoveEnabled,
   maiaGameOutcomeForUser,
   maiaOppositeColor,
   offerDrawToMaia,
   pauseMaiaGameClock,
+  premoveSquareHighlights,
   resignMaiaGame,
   resolveMaiaTimeout,
+  resolvePremoveOnTurn,
   resumeMaiaGameClock,
   selectMaiaMove,
   setMaiaGameThinkingPace,
   type HumanPolicyModel,
   type MaiaGameClocksMs,
   type MaiaGameState,
-  type MaiaThinkingPace
+  type MaiaThinkingPace,
+  type PremoveMode,
+  type PremovePromotionPiece,
+  type QueuedPremove
 } from "../../../../../packages/core/src/index.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import {
@@ -41,6 +53,7 @@ import {
 import { arrowFromTo, formatUci } from "../practice/shared/boardMove.ts";
 import { chessboardColorsFor } from "../practice/shared/chessboardColors.ts";
 import { chessPieceSpriteFor } from "../practice/shared/chessPieceSprite.ts";
+import { BOARD_MOVE_ANIMATION_MS } from "../practice/shared/sessionTiming.ts";
 import { AppText, Badge, Button, Icon, Section, SegmentedControl } from "../ui/index.tsx";
 import {
   colorBadgeSymbol,
@@ -54,21 +67,40 @@ import {
 export interface MaiaPlayBoardProps {
   boardSize: number;
   colors: Record<string, string | undefined>;
+  draggableColor?: "w" | "b" | null;
+  durations?: { move: number };
   fen: string;
   flipped: boolean;
   gestureEnabled: boolean;
+  getPremoveTargets?: (from: Square) => Square[];
   onMove: (result: MoveResult) => void;
+  onPremove?: (move: { from: Square; to: Square; promotion?: PieceSymbol }) => void;
+  onPremoveCancel?: () => void;
+  pieceOverrides?: Readonly<Partial<Record<Square, string | null>>> | null;
+  premoveColor?: "w" | "b" | null;
   spriteSource?: ReturnType<typeof chessPieceSpriteFor>;
-  squareTints?: ReturnType<typeof useBoardMoveSquareTints>;
+  squareHighlights?: ReadonlyArray<{ square: Square; color: string }>;
+  withLetters?: boolean;
+  withNumbers?: boolean;
 }
 
 export type MaiaPlayBoardComponent = React.ComponentType<MaiaPlayBoardProps>;
+
+const MAIA_BOARD_DURATIONS = { move: BOARD_MOVE_ANIMATION_MS } as const;
+
+function supportsBoardRef(component: MaiaPlayBoardComponent): boolean {
+  if (component === (Chessboard as unknown as MaiaPlayBoardComponent)) {
+    return true;
+  }
+  return Boolean(component && typeof component === "object" && "$$typeof" in component);
+}
 
 export interface MaiaPlayGameViewProps {
   initialState: MaiaGameState;
   policyModel?: HumanPolicyModel | null;
   moveFeedbackClient?: MoveFeedbackClient | null;
   moveFeedbackSettings?: { soundEnabled: boolean; hapticsEnabled: boolean };
+  premoveMode?: PremoveMode;
   BoardComponent?: MaiaPlayBoardComponent;
   onPersistState: (state: MaiaGameState) => void;
   onFinishGame: (state: MaiaGameState) => MaiaGameState;
@@ -81,7 +113,12 @@ export interface MaiaPlayGameViewProps {
 
 const BOARD_MIN_SIZE = 220;
 const BOARD_MAX_PORTRAIT_SIZE = 480;
-const BOARD_MAX_LANDSCAPE_SIZE = 520;
+const BOARD_MAX_REGULAR_PORTRAIT_SIZE = 720;
+const BOARD_MAX_REGULAR_LANDSCAPE_SIZE = 780;
+const BOARD_MAX_COMPACT_LANDSCAPE_SIZE = 380;
+const MAIA_PORTRAIT_REGULAR_CHROME_RESERVE = 280;
+const MAIA_PLAYER_STRIPS_VERTICAL_RESERVE_REGULAR = 96;
+const MAIA_PLAYER_STRIPS_VERTICAL_RESERVE_COMPACT = 80;
 const LOW_TIME_MS = 20_000;
 
 export function MaiaPlayGameView({
@@ -89,6 +126,7 @@ export function MaiaPlayGameView({
   policyModel = null,
   moveFeedbackClient = null,
   moveFeedbackSettings = { soundEnabled: true, hapticsEnabled: true },
+  premoveMode = DEFAULT_PREMOVE_MODE,
   BoardComponent = Chessboard as unknown as MaiaPlayBoardComponent,
   onPersistState,
   onFinishGame,
@@ -103,6 +141,7 @@ export function MaiaPlayGameView({
   const { t } = useTranslation();
   const { pieceSet } = useBoardAppearance();
   const viewport = usePracticeViewport();
+  const insets = useSafeAreaInsets();
 
   const [gameState, setGameState] = useState<MaiaGameState>(() =>
     resumeMaiaGameClock(initialState, Date.now())
@@ -117,6 +156,24 @@ export function MaiaPlayGameView({
   const [resignConfirmOpen, setResignConfirmOpen] = useState(false);
   const [drawNotice, setDrawNotice] = useState<string | null>(null);
   const [measuredStageWidth, setMeasuredStageWidth] = useState<number | null>(null);
+  const [premoveQueue, setPremoveQueue] = useState<QueuedPremove[]>([]);
+  const premoveQueueRef = useRef<QueuedPremove[]>(premoveQueue);
+  premoveQueueRef.current = premoveQueue;
+  const premoveModeRef = useRef<PremoveMode>(premoveMode);
+  premoveModeRef.current = premoveMode;
+
+  const setPremoveQueueSync = useCallback((next: QueuedPremove[]) => {
+    premoveQueueRef.current = next;
+    setPremoveQueue(next);
+  }, []);
+
+  useEffect(() => {
+    if (!isPremoveEnabled(premoveMode) && premoveQueueRef.current.length > 0) {
+      setPremoveQueueSync([]);
+    } else if (premoveMode === "single" && premoveQueueRef.current.length > 1) {
+      setPremoveQueueSync(premoveQueueRef.current.slice(0, 1));
+    }
+  }, [premoveMode, setPremoveQueueSync]);
 
   const boardRef = useRef<ChessboardRef | null>(null);
   const moveStripRef = useRef<ScrollView | null>(null);
@@ -128,7 +185,17 @@ export function MaiaPlayGameView({
     startedAtMs: number;
   } | null>(null);
   const maiaRequestSeqRef = useRef(0);
+  const maiaAnimatingRef = useRef(false);
+  const suppressedBoardMovesRef = useRef<string[]>([]);
+  const mountedRef = useRef(true);
   const finishedHandledRef = useRef(initialState.status !== "playing");
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const clearMaiaTimer = useCallback(() => {
     if (maiaTimerRef.current !== null) {
@@ -145,6 +212,9 @@ export function MaiaPlayGameView({
         clearMaiaTimer();
         maiaPendingRef.current = null;
         setMaiaThinking(false);
+        if (premoveQueueRef.current.length > 0) {
+          setPremoveQueueSync([]);
+        }
         resolved = onFinishGame(next);
       } else if (next.status === "playing") {
         onPersistState(next);
@@ -153,7 +223,7 @@ export function MaiaPlayGameView({
       setGameState(resolved);
       setDisplayClocks(computeLiveMaiaClocksMs(resolved, Date.now()));
     },
-    [clearMaiaTimer, onFinishGame, onPersistState]
+    [clearMaiaTimer, onFinishGame, onPersistState, setPremoveQueueSync]
   );
 
   const emitMoveCue = useCallback(
@@ -169,6 +239,59 @@ export function MaiaPlayGameView({
       );
     },
     [moveFeedbackClient, moveFeedbackSettings]
+  );
+
+  const commitMaiaReplyAndQueuedPremove = useCallback(
+    (
+      stateAfterMaia: MaiaGameState,
+      fenBeforeMaia: string,
+      maiaUci: string,
+      nowMs: number
+    ): boolean => {
+      const queued = premoveQueueRef.current;
+      if (stateAfterMaia.status !== "playing" || queued.length === 0) {
+        if (queued.length > 0) {
+          setPremoveQueueSync([]);
+        }
+        emitMoveCue(fenBeforeMaia, maiaUci, "opponent");
+        commitState(stateAfterMaia);
+        return false;
+      }
+
+      const resolved = resolvePremoveOnTurn({
+        fenAfterOpponent: stateAfterMaia.currentFen,
+        color: stateAfterMaia.userColor,
+        queue: queued
+      });
+
+      if (!resolved.executeUci) {
+        // Queued premove is illegal against Maia's reply — cancel entire queue.
+        setPremoveQueueSync([]);
+        emitMoveCue(fenBeforeMaia, maiaUci, "opponent");
+        commitState(stateAfterMaia);
+        return false;
+      }
+
+      try {
+        const premoveApplied = applyMaiaGameMove(stateAfterMaia, resolved.executeUci, {
+          nowMs,
+          deductClockMs: 0,
+          recordedThinkTimeMs: 0
+        });
+        setPremoveQueueSync(
+          premoveApplied.state.status === "playing" ? resolved.remainingQueue : []
+        );
+        emitMoveCue(stateAfterMaia.currentFen, resolved.executeUci, "user");
+        commitState(premoveApplied.state);
+        return true;
+      } catch {
+        setPremoveQueueSync([]);
+        emitMoveCue(fenBeforeMaia, maiaUci, "opponent");
+        commitState(stateAfterMaia);
+        return false;
+      }
+    },
+    [commitState, emitMoveCue, setPremoveQueueSync]
   );
 
   const commitPendingMaiaMove = useCallback(
@@ -198,13 +321,68 @@ export function MaiaPlayGameView({
           deductClockMs: isInstant ? 0 : elapsed,
           recordedThinkTimeMs: isInstant ? 0 : elapsed
         });
-        emitMoveCue(fenBefore, pending.uci, "opponent");
-        commitState(applied.state);
+
+        // If the user already has a premove queued, execute immediately without
+        // waiting on a glide animation (matching Chess.com / Lichess responsiveness).
+        if (premoveQueueRef.current.length > 0) {
+          commitMaiaReplyAndQueuedPremove(applied.state, fenBefore, pending.uci, nowMs);
+          return;
+        }
+
+        const parsedMove = arrowFromTo(pending.uci);
+        const board = boardRef.current;
+
+        if (board?.move && parsedMove) {
+          maiaAnimatingRef.current = true;
+          suppressedBoardMovesRef.current.push(pending.uci);
+          void (async () => {
+            try {
+              const played = await board.move({
+                from: parsedMove.from as Square,
+                to: parsedMove.to as Square,
+                ...(parsedMove.promotion ? { promotion: parsedMove.promotion as PieceSymbol } : {})
+              });
+              if (!played) {
+                const idx = suppressedBoardMovesRef.current.indexOf(pending.uci);
+                if (idx >= 0) {
+                  suppressedBoardMovesRef.current.splice(idx, 1);
+                }
+              }
+            } catch {
+              const idx = suppressedBoardMovesRef.current.indexOf(pending.uci);
+              if (idx >= 0) {
+                suppressedBoardMovesRef.current.splice(idx, 1);
+              }
+            } finally {
+              maiaAnimatingRef.current = false;
+            }
+            if (
+              !mountedRef.current ||
+              stateRef.current.status !== "playing" ||
+              stateRef.current.id !== pending.gameId ||
+              stateRef.current.moves.length !== pending.ply
+            ) {
+              return;
+            }
+            const executedPremove = commitMaiaReplyAndQueuedPremove(
+              applied.state,
+              fenBefore,
+              pending.uci,
+              Date.now()
+            );
+            if (!executedPremove) {
+              board.resetBoard?.(applied.state.currentFen);
+            }
+          })();
+          return;
+        }
+
+        commitMaiaReplyAndQueuedPremove(applied.state, fenBefore, pending.uci, nowMs);
       } catch {
         // Position changed underneath; ignore stale pending move.
       }
     },
-    [clearMaiaTimer, commitState, emitMoveCue]
+    [clearMaiaTimer, commitMaiaReplyAndQueuedPremove]
   );
 
   const gameId = gameState.id;
@@ -239,9 +417,16 @@ export function MaiaPlayGameView({
     setMaiaThinking(true);
     let cancelled = false;
 
+    const recentPositionKeys = [
+      current.initialFen.split(/\s+/).slice(0, 4).join(" "),
+      ...current.moves.slice(-16).map((m) => m.fenAfter.split(/\s+/).slice(0, 4).join(" "))
+    ];
+
     void selectMaiaMove({
       fen: snapshotFen,
       maiaRating: snapshotRating,
+      ply: snapshotPly,
+      recentPositionKeys,
       policyModel
     }).then((choice) => {
       if (
@@ -307,6 +492,9 @@ export function MaiaPlayGameView({
       return;
     }
     const interval = setInterval(() => {
+      if (maiaAnimatingRef.current) {
+        return;
+      }
       const current = stateRef.current;
       if (current.status !== "playing" || !current.clocksMs || current.turnStartedAtMs === null) {
         return;
@@ -370,13 +558,24 @@ export function MaiaPlayGameView({
 
   const handleUserBoardMove = useCallback(
     (result: MoveResult) => {
+      const uci = formatUci(result.move);
+      const suppressedIdx = suppressedBoardMovesRef.current.indexOf(uci);
+      if (suppressedIdx >= 0) {
+        suppressedBoardMovesRef.current.splice(suppressedIdx, 1);
+        return;
+      }
+      if (maiaAnimatingRef.current) {
+        return;
+      }
       const current = stateRef.current;
       if (current.status !== "playing" || !isMaiaUserTurn(current)) {
         return;
       }
-      const uci = formatUci(result.move);
       const fenBefore = current.currentFen;
       setDrawNotice(null);
+      if (premoveQueueRef.current.length > 0) {
+        setPremoveQueueSync([]);
+      }
       try {
         const applied = applyMaiaGameMove(current, uci, { nowMs: Date.now() });
         emitMoveCue(fenBefore, uci, "user");
@@ -385,8 +584,50 @@ export function MaiaPlayGameView({
         // Ignore illegal move echo if board raced.
       }
     },
-    [commitState, emitMoveCue]
+    [commitState, emitMoveCue, setPremoveQueueSync]
   );
+
+  const getPremoveTargetsForBoard = useCallback((from: Square): Square[] => {
+    const current = stateRef.current;
+    const mode = premoveModeRef.current;
+    if (current.status !== "playing" || !isPremoveEnabled(mode)) {
+      return [];
+    }
+    const queue = mode === "multiple" ? premoveQueueRef.current : [];
+    return getPremoveTargets(current.currentFen, current.userColor, from, queue) as Square[];
+  }, []);
+
+  const handlePremove = useCallback(
+    (move: { from: Square; to: Square; promotion?: PieceSymbol }) => {
+      const current = stateRef.current;
+      const mode = premoveModeRef.current;
+      if (current.status !== "playing" || isMaiaUserTurn(current) || !isPremoveEnabled(mode)) {
+        return;
+      }
+      const promotion = move.promotion && ["q", "r", "b", "n"].includes(move.promotion)
+        ? (move.promotion as PremovePromotionPiece)
+        : undefined;
+      const next = enqueuePremove({
+        mode,
+        fen: current.currentFen,
+        color: current.userColor,
+        queue: premoveQueueRef.current,
+        move: {
+          from: move.from,
+          to: move.to,
+          ...(promotion ? { promotion } : {})
+        }
+      });
+      setPremoveQueueSync(next.queue);
+    },
+    [setPremoveQueueSync]
+  );
+
+  const handlePremoveCancel = useCallback(() => {
+    if (premoveQueueRef.current.length > 0) {
+      setPremoveQueueSync([]);
+    }
+  }, [setPremoveQueueSync]);
 
   const handleOfferDraw = useCallback(() => {
     const current = stateRef.current;
@@ -443,29 +684,57 @@ export function MaiaPlayGameView({
       buildPracticeAdaptiveLayout({
         fontScale: viewport.fontScale ?? 1,
         height: viewport.height,
-        insets: { top: 0, bottom: 0, left: 0, right: 0 },
+        insets,
         width: viewport.width
       }),
-    [viewport.fontScale, viewport.height, viewport.width]
+    [insets, viewport.fontScale, viewport.height, viewport.width]
   );
+
+  const railGap = layout.isRegularWidth ? 24 : 14;
+  const railWidth = useMemo(() => {
+    if (!layout.usesSessionRail) {
+      return layout.sessionRailWidth;
+    }
+    if (layout.isRegularWidth) {
+      return Math.min(380, Math.max(320, Math.floor(layout.contentWidth * 0.3)));
+    }
+    return layout.sessionRailWidth;
+  }, [layout.contentWidth, layout.isRegularWidth, layout.sessionRailWidth, layout.usesSessionRail]);
 
   const boardSize = useMemo(() => {
     if (layout.usesSessionRail) {
-      const fallbackWidth =
-        layout.contentWidth -
-        PRACTICE_UI_PADDING * 2 -
-        layout.sessionRailWidth -
-        layout.sessionRailGap;
-      const stageWidth = measuredStageWidth ?? fallbackWidth;
-      const availableHeight = layout.contentHeight - 170;
+      // Header controls move into the right rail on landscape (matching the Puzzle session layout),
+      // leaving the full viewport height for the board + top/bottom player strips.
+      const outerPadV = layout.isRegularWidth ? PRACTICE_UI_PADDING : 8;
+      const outerPadH = layout.isRegularWidth ? PRACTICE_UI_PADDING : 12;
+      const stripsReserve = layout.isRegularWidth
+        ? MAIA_PLAYER_STRIPS_VERTICAL_RESERVE_REGULAR
+        : MAIA_PLAYER_STRIPS_VERTICAL_RESERVE_COMPACT;
+      const availableWidth =
+        layout.contentWidth - outerPadH * 2 - railWidth - railGap - 4;
+      const availableHeight =
+        layout.contentHeight - outerPadV * 2 - stripsReserve - 4;
+      const maxLandscape = layout.isRegularWidth
+        ? BOARD_MAX_REGULAR_LANDSCAPE_SIZE
+        : BOARD_MAX_COMPACT_LANDSCAPE_SIZE;
       return Math.max(
         BOARD_MIN_SIZE,
-        Math.floor(Math.min(stageWidth - 4, availableHeight, BOARD_MAX_LANDSCAPE_SIZE))
+        Math.floor(Math.min(availableWidth, availableHeight, maxLandscape))
       );
     }
     const stageWidth = measuredStageWidth ?? layout.contentWidth - 24;
+    if (layout.isRegularWidth) {
+      const availableHeight = Math.max(
+        BOARD_MIN_SIZE,
+        layout.contentHeight - MAIA_PORTRAIT_REGULAR_CHROME_RESERVE
+      );
+      return Math.max(
+        BOARD_MIN_SIZE,
+        Math.floor(Math.min(stageWidth - 4, availableHeight, BOARD_MAX_REGULAR_PORTRAIT_SIZE))
+      );
+    }
     return Math.max(BOARD_MIN_SIZE, Math.floor(Math.min(stageWidth - 4, BOARD_MAX_PORTRAIT_SIZE)));
-  }, [layout, measuredStageWidth]);
+  }, [layout, measuredStageWidth, railGap, railWidth]);
 
   const boardColors = useMemo(() => chessboardColorsFor(theme), [theme]);
   const pieceSprite = useMemo(() => chessPieceSpriteFor(pieceSet), [pieceSet]);
@@ -477,6 +746,35 @@ export function MaiaPlayGameView({
   const maiaColor = maiaOppositeColor(gameState.userColor);
   const activeTurn = getMaiaGameTurn(gameState);
   const userTurn = isMaiaUserTurn(gameState);
+  const premoveEnabled = gameState.status === "playing" && isPremoveEnabled(premoveMode);
+  const activePremoveColor = premoveEnabled && !userTurn ? gameState.userColor : null;
+  const boardInteractive = gameState.status === "playing" && (userTurn || premoveEnabled);
+  const premovePieceOverrides = useMemo(() => {
+    if (
+      premoveMode !== "multiple" ||
+      !activePremoveColor ||
+      premoveQueue.length === 0
+    ) {
+      return null;
+    }
+    return applyPremovesToBoard(gameState.currentFen, premoveQueue) as Readonly<
+      Partial<Record<Square, string | null>>
+    >;
+  }, [activePremoveColor, gameState.currentFen, premoveMode, premoveQueue]);
+  const boardSquareHighlights = useMemo(() => {
+    const premoveTints = premoveSquareHighlights(
+      premoveQueue,
+      theme.colors.board.premoveSquare
+    ) as Array<{ square: Square; color: string }>;
+    if (premoveTints.length === 0) {
+      return squareTints;
+    }
+    const premoveSquares = new Set(premoveTints.map((item) => item.square));
+    const filteredLastMove = (squareTints ?? []).filter(
+      (item) => !premoveSquares.has(item.square)
+    );
+    return [...filteredLastMove, ...premoveTints];
+  }, [premoveQueue, squareTints, theme.colors.board.premoveSquare]);
   const material = useMemo(() => materialAdvantageFromFen(gameState.currentFen), [gameState.currentFen]);
   const drawAlreadyDeclined = gameState.drawDeclinedAtPly === gameState.moves.length;
 
@@ -522,7 +820,12 @@ export function MaiaPlayGameView({
 
   const boardColumn = (
     <View
-      style={styles.boardColumn}
+      style={[
+        styles.boardColumn,
+        layout.usesSessionRail
+          ? { width: boardSize }
+          : [styles.boardColumnPortrait, layout.isRegularWidth ? { maxWidth: BOARD_MAX_REGULAR_PORTRAIT_SIZE } : null]
+      ]}
       onLayout={(event) => {
         const width = Math.floor(event.nativeEvent.layout.width);
         if (width > 0) {
@@ -530,7 +833,7 @@ export function MaiaPlayGameView({
         }
       }}
     >
-      <View style={styles.playerStrip} testID="maia-opponent-strip">
+      <View style={[styles.playerStrip, { width: boardSize }]} testID="maia-opponent-strip">
         <View style={styles.playerIdentity}>
           <AppText variant="headline">{`${colorBadgeSymbol(maiaColor)} Maia ${gameState.maiaRating}`}</AppText>
           {material[maiaColor] > 0 ? (
@@ -548,21 +851,30 @@ export function MaiaPlayGameView({
         testID="maia-game-board-frame"
       >
         <BoardComponent
-          // @ts-expect-error ref forwarding for default Chessboard component
-          ref={BoardComponent === (Chessboard as unknown as MaiaPlayBoardComponent) ? boardRef : undefined}
+          // @ts-expect-error ref forwarding for Chessboard and forwardRef test boards
+          ref={supportsBoardRef(BoardComponent) ? boardRef : undefined}
           boardSize={boardSize}
           colors={boardColors as Record<string, string | undefined>}
+          draggableColor={boardInteractive ? gameState.userColor : null}
+          durations={MAIA_BOARD_DURATIONS}
           fen={gameState.currentFen}
           flipped={flipped}
-          gestureEnabled={userTurn}
+          gestureEnabled={boardInteractive}
+          getPremoveTargets={getPremoveTargetsForBoard}
+          pieceOverrides={premovePieceOverrides}
+          premoveColor={activePremoveColor}
           spriteSource={pieceSprite}
-          squareTints={squareTints}
+          squareHighlights={boardSquareHighlights}
+          withLetters={false}
+          withNumbers={false}
           onMove={handleUserBoardMove}
+          onPremove={handlePremove}
+          onPremoveCancel={handlePremoveCancel}
         />
         <BoardCoordinateOverlay boardSize={boardSize} flipped={flipped} />
       </View>
 
-      <View style={styles.playerStrip} testID="maia-user-strip">
+      <View style={[styles.playerStrip, { width: boardSize }]} testID="maia-user-strip">
         <View style={styles.playerIdentity}>
           <AppText variant="headline">
             {`${colorBadgeSymbol(gameState.userColor)} ${t("maiaPlay.you")} (${gameState.userRatingAfter ?? gameState.userRatingBefore})`}
@@ -576,8 +888,52 @@ export function MaiaPlayGameView({
     </View>
   );
 
+  const topBarContent = (
+    <View style={layout.usesSessionRail ? styles.railTopBar : styles.topBar}>
+      <Pressable
+        accessibilityLabel={t("common.back")}
+        accessibilityRole="button"
+        hitSlop={10}
+        style={styles.backButton}
+        testID="maia-game-back"
+        onPress={handleBackOrPause}
+      >
+        <Icon color={theme.colors.text.primary} name="chevronLeft" size={20} />
+        <AppText variant="subheadline">{t("common.back")}</AppText>
+      </Pressable>
+
+      {gameState.status === "playing" ? (
+        <View style={layout.usesSessionRail ? styles.railPaceToggleWrap : styles.paceToggleWrap}>
+          <SegmentedControl<MaiaThinkingPace>
+            accessibilityLabel={t("maiaPlay.setup.thinkingPace")}
+            options={[
+              { value: "human", label: t("maiaPlay.pace.humanShort"), testID: "maia-live-pace-human" },
+              { value: "instant", label: t("maiaPlay.pace.instant"), testID: "maia-live-pace-instant" }
+            ]}
+            semantics="radio"
+            testID="maia-live-pace-toggle"
+            value={gameState.thinkingPace}
+            onChange={handleToggleThinkingPace}
+          />
+        </View>
+      ) : (
+        <AppText variant="headline">{t("maiaPlay.title")}</AppText>
+      )}
+    </View>
+  );
+
   const controlsColumn = (
-    <View style={[styles.controlsColumn, layout.usesSessionRail ? { width: layout.sessionRailWidth } : null]}>
+    <View
+      style={[
+        styles.controlsColumn,
+        layout.usesSessionRail
+          ? { width: railWidth }
+          : layout.isRegularWidth
+            ? { maxWidth: boardSize }
+            : null
+      ]}
+    >
+      {layout.usesSessionRail ? topBarContent : null}
       <View style={styles.moveStripCard}>
         <ScrollView
           ref={moveStripRef}
@@ -648,6 +1004,7 @@ export function MaiaPlayGameView({
               <View style={styles.flexButton}>
                 <Button
                   label={t("maiaPlay.action.rematch")}
+                  size={layout.isRegularWidth ? "regular" : "compact"}
                   stretch
                   testID="maia-result-rematch"
                   variant="secondary"
@@ -657,6 +1014,7 @@ export function MaiaPlayGameView({
               <View style={styles.flexButton}>
                 <Button
                   label={t("maiaPlay.action.newSetup")}
+                  size={layout.isRegularWidth ? "regular" : "compact"}
                   stretch
                   testID="maia-result-new-setup"
                   variant="secondary"
@@ -669,13 +1027,15 @@ export function MaiaPlayGameView({
       ) : (
         <View style={styles.actionRow} testID="maia-game-actions">
           {canAbortMaiaGame(gameState) ? (
-            <Button
-              label={t("maiaPlay.action.abort")}
-              stretch
-              testID="maia-action-abort"
-              variant="secondary"
-              onPress={handleAbort}
-            />
+            <View style={styles.flexButton}>
+              <Button
+                label={t("maiaPlay.action.abort")}
+                stretch
+                testID="maia-action-abort"
+                variant="secondary"
+                onPress={handleAbort}
+              />
+            </View>
           ) : (
             <>
               <View style={styles.flexButton}>
@@ -706,48 +1066,28 @@ export function MaiaPlayGameView({
 
   return (
     <View style={styles.root} testID="maia-play-game">
-      <View style={styles.topBar}>
-        <Pressable
-          accessibilityLabel={t("common.back")}
-          accessibilityRole="button"
-          hitSlop={10}
-          style={styles.backButton}
-          testID="maia-game-back"
-          onPress={handleBackOrPause}
+      {!layout.usesSessionRail ? topBarContent : null}
+
+      {layout.usesSessionRail ? (
+        <View style={[styles.stageContainerRail, { gap: railGap }]}>
+          {boardColumn}
+          <ScrollView
+            contentContainerStyle={styles.railControlsContent}
+            showsVerticalScrollIndicator={false}
+            style={[styles.railControlsScroll, { width: railWidth }]}
+          >
+            {controlsColumn}
+          </ScrollView>
+        </View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.stageContainer}
+          showsVerticalScrollIndicator={false}
         >
-          <Icon color={theme.colors.text.primary} name="chevronLeft" size={20} />
-          <AppText variant="subheadline">{t("common.back")}</AppText>
-        </Pressable>
-
-        {gameState.status === "playing" ? (
-          <View style={styles.paceToggleWrap}>
-            <SegmentedControl<MaiaThinkingPace>
-              accessibilityLabel={t("maiaPlay.setup.thinkingPace")}
-              options={[
-                { value: "human", label: t("maiaPlay.pace.humanShort"), testID: "maia-live-pace-human" },
-                { value: "instant", label: t("maiaPlay.pace.instant"), testID: "maia-live-pace-instant" }
-              ]}
-              semantics="radio"
-              testID="maia-live-pace-toggle"
-              value={gameState.thinkingPace}
-              onChange={handleToggleThinkingPace}
-            />
-          </View>
-        ) : (
-          <AppText variant="headline">{t("maiaPlay.title")}</AppText>
-        )}
-      </View>
-
-      <ScrollView
-        contentContainerStyle={[
-          styles.stageContainer,
-          layout.usesSessionRail ? styles.stageContainerRail : null
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        {boardColumn}
-        {controlsColumn}
-      </ScrollView>
+          {boardColumn}
+          {controlsColumn}
+        </ScrollView>
+      )}
 
       <AppModal
         animationType="fade"
@@ -794,7 +1134,7 @@ export function MaiaPlayGameView({
 const useStyles = makeStyles((theme) => ({
   root: {
     flex: 1,
-    backgroundColor: theme.colors.surface
+    backgroundColor: theme.colors.surfaceRaised
   },
   topBar: {
     flexDirection: "row",
@@ -803,6 +1143,15 @@ const useStyles = makeStyles((theme) => ({
     paddingHorizontal: theme.spacing.screen,
     paddingVertical: theme.spacing.inline,
     gap: theme.spacing.row
+  },
+  railTopBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.colors.border.default,
+    gap: theme.spacing.inline
   },
   backButton: {
     flexDirection: "row",
@@ -813,6 +1162,11 @@ const useStyles = makeStyles((theme) => ({
   paceToggleWrap: {
     width: 196
   },
+  railPaceToggleWrap: {
+    flex: 1,
+    maxWidth: 184,
+    minWidth: 132
+  },
   stageContainer: {
     paddingHorizontal: theme.spacing.row,
     paddingBottom: 32,
@@ -820,17 +1174,29 @@ const useStyles = makeStyles((theme) => ({
     alignItems: "center"
   },
   stageContainerRail: {
+    flex: 1,
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: theme.spacing.screen,
-    gap: theme.spacing.section
+    paddingHorizontal: 12,
+    paddingVertical: 8
+  },
+  railControlsScroll: {
+    flexGrow: 0,
+    maxHeight: "100%"
+  },
+  railControlsContent: {
+    flexGrow: 1,
+    justifyContent: "center",
+    paddingVertical: 8
   },
   boardColumn: {
-    width: "100%",
-    maxWidth: 500,
     alignItems: "center",
     gap: theme.spacing.inline
+  },
+  boardColumnPortrait: {
+    width: "100%",
+    maxWidth: 500
   },
   playerStrip: {
     width: "100%",
@@ -851,7 +1217,7 @@ const useStyles = makeStyles((theme) => ({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: theme.shape.control,
-    backgroundColor: theme.colors.surfaceRaised,
+    backgroundColor: theme.colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.colors.border.default,
     alignItems: "center"
@@ -886,7 +1252,7 @@ const useStyles = makeStyles((theme) => ({
   },
   moveStripCard: {
     borderRadius: theme.shape.card,
-    backgroundColor: theme.colors.surfaceRaised,
+    backgroundColor: theme.colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.colors.border.default,
     paddingHorizontal: theme.spacing.row,

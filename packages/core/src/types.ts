@@ -79,6 +79,8 @@ export function isUserGamePuzzleId(id: string): boolean {
 }
 
 export type UserGamePuzzleRatingSource =
+  | "maia2_sf_v2"
+  | "sf_heuristic_v2"
   | "maia2_sf_v1"
   | "sf_heuristic_v1"
   | "game_anchor";

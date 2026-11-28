@@ -45,6 +45,8 @@ export type GameReviewBoardProps = {
   onMove?: (result: MoveResult) => void;
   spriteSource?: unknown;
   squareHighlights?: ReadonlyArray<{ square: string; color: string }>;
+  withLetters?: boolean;
+  withNumbers?: boolean;
 };
 
 export type GameReviewBoardComponent = React.ComponentType<GameReviewBoardProps>;
@@ -192,6 +194,8 @@ export interface GameReviewController {
   isPromptHidingAnswer: boolean;
   userPuzzles: StoredUserPuzzle[];
   enrolledPuzzleIds: ReadonlySet<string>;
+  removedPuzzleIds: ReadonlySet<string>;
+  effectiveUserRating: number | undefined;
   summary: GameReviewSummaryData;
   freeAnalysisOpen: boolean;
   freeAnalysisLoading: boolean;
@@ -241,4 +245,5 @@ export interface GameReviewController {
   playEngineLineMove: (uci: string) => void;
   returnToGameLine: () => void;
   resumeAnalysis: () => void;
+  reanalyzeGame: () => void;
 }

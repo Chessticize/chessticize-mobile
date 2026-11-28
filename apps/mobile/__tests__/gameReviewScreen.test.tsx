@@ -1177,4 +1177,157 @@ describe("GameReviewScreen (#767)", () => {
     expect(service.listReviewQueue().length).toBeGreaterThan(0);
     act(() => renderer.unmount());
   });
+
+  it("uses Puzzle-style centered full-height landscape rail with header inside the rail on iPad landscape", () => {
+    const { store, service, game } = setupAnalyzedStore();
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 1366, height: 960, fontScale: 1 }}>
+            <GameReviewScreen
+              BoardComponent={MockReviewBoard}
+              game={game}
+              onBack={jest.fn()}
+              practiceService={service}
+              store={store}
+            />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+
+    const rail = findByTestId(renderer, "game-review-rail-layout");
+    expect(rail).toBeTruthy();
+    // Back button and engine toggle live inside the right rail in landscape (no full-width top bar).
+    const backInRail = rail.findAll((node) => node.props.testID === "game-review-back");
+    expect(backInRail.length).toBeGreaterThan(0);
+    // Board utilizes full iPad landscape height (well above the old 540px cap).
+    const boardFrame = findByTestId(renderer, "game-review-board-frame");
+    const frameStyles = Array.isArray(boardFrame.props.style)
+      ? Object.assign({}, ...boardFrame.props.style.filter(Boolean))
+      : boardFrame.props.style;
+    expect(frameStyles.width).toBeGreaterThanOrEqual(760);
+    expect(frameStyles.height).toBe(frameStyles.width);
+
+    act(() => renderer.unmount());
+  });
+
+  it("gates dev Re-analyze in GameReviewSummaryCard behind devToolsEnabled and reruns analysis from ply 0", async () => {
+    const { store, service, game } = setupAnalyzedStore();
+    expect(store.listGamePlyEvaluations(game.id).length).toBeGreaterThan(0);
+
+    // Release mode (devToolsEnabled=false): Re-analyze button must not render.
+    let releaseRenderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      releaseRenderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+            <GameReviewScreen
+              BoardComponent={MockReviewBoard}
+              devToolsEnabled={false}
+              game={game}
+              practiceService={service}
+              store={store}
+            />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+    expect(queryByTestId(releaseRenderer, "game-review-dev-reanalyze")).toBeNull();
+    act(() => releaseRenderer.unmount());
+
+    // Dev mode (devToolsEnabled=true): tapping Re-analyze clears cached ply evals and triggers fresh Pass-1 -> Pass-2 scan.
+    let analyzeCalls = 0;
+    const engine: GameReviewLiveEngine = {
+      analyze: jest.fn(async (_request: EngineSearchRequest): Promise<EngineAnalysisLine[]> => {
+        analyzeCalls += 1;
+        return [
+          {
+            multipv: 1,
+            depth: 10,
+            move: "e2e4",
+            pv: ["e2e4", "e7e5"],
+            score: { kind: "cp", whiteCentipawns: 25, sideToMoveCentipawns: 25 }
+          }
+        ];
+      })
+    };
+
+    let devRenderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      devRenderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+            <GameReviewScreen
+              BoardComponent={MockReviewBoard}
+              devToolsEnabled={true}
+              engine={engine}
+              game={game}
+              practiceService={service}
+              store={store}
+            />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+
+    // Already analyzed game should not call engine on mount.
+    await flushAsync(4);
+    expect(analyzeCalls).toBe(0);
+
+    const reanalyzeButton = findByTestId(devRenderer, "game-review-dev-reanalyze");
+    expect(reanalyzeButton).toBeTruthy();
+
+    act(() => {
+      reanalyzeButton.props.onPress();
+    });
+
+    // Wait for fresh Pass-1 -> Pass-2 pipeline to complete across all plies.
+    await flushAsync(30);
+    expect(analyzeCalls).toBeGreaterThanOrEqual(PARSED_SAMPLE.plies.length);
+    expect(store.getImportedGame(game.id)?.analysisStatus).toBe("complete");
+    expect(store.listGamePlyEvaluations(game.id).length).toBe(PARSED_SAMPLE.plies.length);
+
+    act(() => devRenderer.unmount());
+  });
+
+  it("disables built-in Chessboard coordinates so BoardCoordinateOverlay does not draw doubled labels", async () => {
+    const { store, service, game } = setupAnalyzedStore();
+
+    let capturedProps: GameReviewBoardProps | null = null;
+    function CapturingBoard(props: GameReviewBoardProps): React.JSX.Element {
+      capturedProps = props;
+      return <MockReviewBoard {...props} />;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+            <GameReviewScreen
+              BoardComponent={CapturingBoard}
+              game={game}
+              practiceService={service}
+              store={store}
+            />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+    await flushAsync(4);
+
+    expect(capturedProps).not.toBeNull();
+    expect(capturedProps!.withLetters).toBe(false);
+    expect(capturedProps!.withNumbers).toBe(false);
+    // BoardCoordinateOverlay renders each rank and file label once inside the board frame.
+    const boardFrame = findByTestId(renderer, "game-review-board-frame");
+    const boardTexts = boardFrame.findAllByType(Text).map((node) => node.props.children);
+    expect(boardTexts.filter((label) => label === "a")).toHaveLength(1);
+    expect(boardTexts.filter((label) => label === "8")).toHaveLength(1);
+
+    act(() => renderer.unmount());
+  });
 });

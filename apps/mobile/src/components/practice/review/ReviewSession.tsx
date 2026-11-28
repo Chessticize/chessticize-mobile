@@ -31,7 +31,8 @@ import {
   submitArrowDuelChoice,
   submitArrowDuelFollowUpMove,
   submitArrowDuelReply,
-  submitLineMove
+  submitLineMove,
+  supportsArrowDuelOpponentReply
 } from "../../../../../../packages/core/src/index.ts";
 import {
   formatReviewDueLabelForLocale,
@@ -357,7 +358,9 @@ export function ReviewSession({
   const reviewOpponentReply = currentEntry.mode === "arrow_duel"
     ? currentEntry.opponentReply
     : undefined;
-  const reviewReplyChallengeEnabled = reviewOpponentReply?.enabled === true;
+  const reviewReplyChallengeEnabled =
+    reviewOpponentReply?.enabled === true &&
+    supportsArrowDuelOpponentReply(currentEntry.puzzle);
   const hasNextScheduledReview = entryIndex + 1 < entries.length;
   const currentPuzzle = currentReviewPuzzleState(reviewState);
   const currentFen = currentPuzzle.currentFen;
@@ -451,8 +454,16 @@ export function ReviewSession({
       ? currentExpectedMove(reviewState.line)
       : undefined;
   const isArrowDuelFollowUpReview = isArrowDuelPunishmentLine;
+  const hasArrowDuelPunishmentFollowUp = isArrowDuelFollowUpReview && (
+    reviewState.kind === "line"
+      ? !reviewState.line.solved
+      : currentEntry.puzzle.solutionMoves.length > 2
+  );
   const reviewBoardLocked = boardLocked || reviewEntryPreview.locked;
-  const boardGestureEnabled = !reviewBoardLocked;
+  const reviewPuzzleFinished = reviewState.kind === "line"
+    ? reviewState.line.solved
+    : reviewState.duel.solved;
+  const boardGestureEnabled = !reviewBoardLocked && (analysisEnabled || !reviewPuzzleFinished);
   const boardDraggableColor = boardGestureEnabled ? sideToMove(displayFen) : null;
   const reviewSideToMove = sideToMove(displayFen);
   const canNavigateReview = (currentEntry.source === "session" || currentEntry.source === "history") && !boardLocked;
@@ -884,11 +895,25 @@ export function ReviewSession({
         await animateReviewBoardMoves(replyMoves, finalFen);
         await sleep(FEEDBACK_SNAPSHOT_MS);
       }
+      const nextLine = lineStateAfterMoves(currentEntry.puzzle, result.feedback.autoPlayedMoves);
       setReviewState({
         kind: "line",
-        line: lineStateAfterMoves(currentEntry.puzzle, result.feedback.autoPlayedMoves),
+        line: nextLine,
         arrowDuelLineKind: "punishment"
       });
+      if (nextLine.solved) {
+        setFeedback({
+          ...result.feedback,
+          autoPlayedMoves: [],
+          currentFen: nextLine.currentFen,
+          puzzleSolved: true
+        });
+        advanceReview("wrong", {
+          submittedMove: result.feedback.submittedMove,
+          expectedMove: result.feedback.expectedMove
+        });
+        return;
+      }
       setFeedback(null);
       setBoardLocked(false);
     } catch {
@@ -965,7 +990,11 @@ export function ReviewSession({
         return;
       }
 
-      if (currentEntry.source === "due") {
+      if (currentEntry.source === "due" || currentEntry.puzzle.source === "user_game") {
+        setReviewState({
+          kind: "arrow_duel",
+          duel: result.state
+        });
         setFeedback(result.feedback);
         recordCurrentReviewResult("correct", {
           submittedMove: result.feedback.submittedMove,
@@ -1259,7 +1288,7 @@ export function ReviewSession({
               : undefined
           }
           promptHint={
-            isArrowDuelFollowUpReview
+            hasArrowDuelPunishmentFollowUp
               ? t("review.session.followBlueLine")
               : undefined
           }

@@ -20,14 +20,19 @@ import {
   offerDrawToMaia,
   parsePgnGame,
   pauseMaiaGameClock,
+  preferredMaiaRatingAnchor,
+  recomputeMaiaRatingFromGames,
   resignMaiaGame,
+  resolveMaiaOpponentRating,
   resolveMaiaTimeout,
   resumeMaiaGameClock,
   selectMaiaMove,
   setMaiaGameThinkingPace,
+  stepMaiaOpponentRating,
   suggestInitialMaiaRating,
   type HumanPolicyModel,
-  type MaiaGameState
+  type MaiaGameState,
+  type MaiaRatedGameRecord
 } from "../src/index.ts";
 
 test("time control presets cover Blitz (including 5+3), Rapid, and Classical (including Unlimited) without Bullet", () => {
@@ -73,14 +78,14 @@ test("Glicko-2 rating updates start with large RD swings, support draws, and con
   assert.ok(lateWin.nextRecord.ratingDeviation < 120);
 });
 
-test("Rated locks Maia to player rating; Unrated uses custom opponent rating", () => {
+test("both Rated and Unrated honor custom opponent rating and scale Glicko-2 delta by rating gap", () => {
   const rated = createMaiaGameState({
     id: "g1",
     preferences: { ...DEFAULT_MAIA_SETUP_PREFERENCES, rated: true, opponentRating: 1900, colorPreference: "w" },
     userRating: 1350,
     nowMs: 1_000
   });
-  assert.equal(rated.maiaRating, 1350);
+  assert.equal(rated.maiaRating, 1900);
   assert.equal(rated.userColor, "w");
 
   const unrated = createMaiaGameState({
@@ -91,6 +96,33 @@ test("Rated locks Maia to player rating; Unrated uses custom opponent rating", (
   });
   assert.equal(unrated.maiaRating, 1800);
   assert.equal(unrated.userColor, "b");
+
+  const base = createDefaultMaiaRatingRecord("rapid", 1400, "2026-11-27T00:00:00.000Z");
+  const winVsStronger = applyMaiaGameRatingResult(base, "win", "2026-11-27T00:10:00.000Z", 1800);
+  const winVsWeaker = applyMaiaGameRatingResult(base, "win", "2026-11-27T00:10:00.000Z", 1000);
+  assert.ok(
+    winVsStronger.change.ratingChange > winVsWeaker.change.ratingChange,
+    `Expected larger gain vs stronger Maia (${winVsStronger.change.ratingChange}) than weaker Maia (${winVsWeaker.change.ratingChange})`
+  );
+
+  // Default matchUserRating keeps Maia matched to the user's exact rating (clamped to Maia bounds)
+  const matched = createMaiaGameState({
+    id: "g3",
+    preferences: { ...DEFAULT_MAIA_SETUP_PREFERENCES, rated: true, opponentRating: 1200, colorPreference: "w" },
+    userRating: 1392,
+    matchUserRating: true,
+    nowMs: 1_000
+  });
+  assert.equal(matched.maiaRating, 1392);
+  assert.equal(resolveMaiaOpponentRating(1392, null), 1392);
+  assert.equal(resolveMaiaOpponentRating(1392, 1600), 1600);
+  assert.equal(resolveMaiaOpponentRating(1392, 1450), 1450);
+  assert.equal(stepMaiaOpponentRating(1392, 1), 1400);
+  assert.equal(stepMaiaOpponentRating(1392, -1), 1300);
+  assert.equal(stepMaiaOpponentRating(1450, 1), 1500);
+  assert.equal(stepMaiaOpponentRating(1450, -1), 1400);
+  assert.equal(stepMaiaOpponentRating(1400, 1), 1500);
+  assert.equal(stepMaiaOpponentRating(1400, -1), 1300);
 });
 
 test("handles pawn promotion (queen and knight underpromotion) and checkmate", () => {
@@ -272,6 +304,7 @@ test("abort, resign, draw offer anti-farming, pause/resume clocks, and PGN round
     preferences: {
       ...DEFAULT_MAIA_SETUP_PREFERENCES,
       timeControl: { initialMinutes: 5, incrementSeconds: 3, unlimited: false },
+      opponentRating: 1500,
       colorPreference: "w"
     },
     userRating: 1450,
@@ -311,8 +344,9 @@ test("abort, resign, draw offer anti-farming, pause/resume clocks, and PGN round
   assert.equal(draft.platform, "maia");
   assert.equal(draft.timeClass, "blitz");
   assert.equal(draft.timeControl, "300+3");
+  assert.equal(draft.white.rating, 1450);
   assert.equal(draft.black.isAi, true);
-  assert.equal(draft.black.rating, 1450);
+  assert.equal(draft.black.rating, 1500);
 
   const parsed = parsePgnGame(draft.pgn);
   assert.equal(parsed.plies.length, 2);
@@ -355,15 +389,51 @@ test("selectMaiaMove uses HumanPolicyModel when present, falls back cleanly, and
     fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     maiaRating: 1500,
     policyModel: fakePolicy,
+    disableOpeningBook: true,
     rng: () => 0.1
   });
   assert.equal(picked.uci, "e2e4");
   assert.equal(picked.usedFallbackPolicy, false);
 
+  // Opening book serves realistic human openings on move 1 (preventing Maia-2's ply < 10 OOD knight shuffling)
+  const bookPick = await selectMaiaMove({
+    fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    maiaRating: 1500,
+    policyModel: fakePolicy,
+    rng: () => 0.1
+  });
+  assert.equal(bookPick.usedOpeningBook, true);
+  assert.ok(["e2e4", "d2d4", "g1f3", "c2c4"].includes(bookPick.uci));
+
+  // Out-of-book opening guard suppresses Maia-2's ply < 10 Nb1 retreat artifact (1. Nc3 Nf6)
+  const trapPolicy: HumanPolicyModel = {
+    async scoreMoves(requests) {
+      return requests.map((req) => {
+        const probs: Record<string, number> = {};
+        for (const move of req.moves) {
+          probs[move] = move === "c3b1" ? 0.79 : move === "g1f3" ? 0.08 : move === "d2d4" ? 0.07 : 0.06 / Math.max(1, req.moves.length - 3);
+        }
+        return {
+          byElo: Object.fromEntries(req.elos.map((elo) => [elo, { probs, top1Prob: 0.79, entropy: 0.9 }]))
+        };
+      });
+    }
+  };
+  const guardedPick = await selectMaiaMove({
+    fen: "rnbqkb1r/pppppppp/5n2/8/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 2 2",
+    maiaRating: 1450,
+    ply: 2,
+    recentPositionKeys: ["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"],
+    policyModel: trapPolicy,
+    rng: () => 0.2
+  });
+  assert.notEqual(guardedPick.uci, "c3b1");
+
   const fallbackPicked = await selectMaiaMove({
     fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     maiaRating: 1200,
     policyModel: null,
+    disableOpeningBook: true,
     rng: () => 0.2
   });
   assert.equal(fallbackPicked.usedFallbackPolicy, true);
@@ -426,4 +496,92 @@ test("selectMaiaMove uses HumanPolicyModel when present, falls back cleanly, and
     }),
     1500
   );
+});
+
+test("recomputeMaiaRatingFromGames converges identically across all out-of-order permutations and duplicates", () => {
+  const anchor = preferredMaiaRatingAnchor(
+    { timeClass: "rapid", initialRating: 1500, setAt: "2026-11-27T09:05:00.000Z" },
+    { timeClass: "rapid", initialRating: 1400, setAt: "2026-11-27T09:00:00.000Z" }
+  );
+  assert.equal(anchor.initialRating, 1400);
+  assert.equal(anchor.setAt, "2026-11-27T09:00:00.000Z");
+
+  // Same timestamp tie-breaks deterministically toward lower initialRating
+  const tied = preferredMaiaRatingAnchor(
+    { timeClass: "rapid", initialRating: 1600, setAt: "2026-11-27T09:00:00.000Z" },
+    { timeClass: "rapid", initialRating: 1300, setAt: "2026-11-27T09:00:00.000Z" }
+  );
+  assert.equal(tied.initialRating, 1300);
+
+  const games: MaiaRatedGameRecord[] = [
+    {
+      gameId: "maia-g1",
+      timeClass: "rapid",
+      outcome: "win",
+      opponentRating: 1400,
+      playedAt: "2026-11-27T10:00:00.000Z",
+      initialRatingAnchor: 1400
+    },
+    {
+      gameId: "maia-g2",
+      timeClass: "rapid",
+      outcome: "loss",
+      opponentRating: 1400,
+      playedAt: "2026-11-27T10:10:00.000Z",
+      initialRatingAnchor: 1400
+    },
+    {
+      gameId: "maia-g3",
+      timeClass: "rapid",
+      outcome: "draw",
+      opponentRating: 1400,
+      playedAt: "2026-11-27T10:10:00.000Z",
+      initialRatingAnchor: 1400
+    },
+    {
+      gameId: "maia-g4",
+      timeClass: "rapid",
+      outcome: "win",
+      opponentRating: 1400,
+      playedAt: "2026-11-27T10:30:00.000Z",
+      initialRatingAnchor: 1400
+    }
+  ];
+
+  // Expected sequential replay in canonical (playedAt, gameId) order
+  let expected = createDefaultMaiaRatingRecord("rapid", 1400, anchor.setAt);
+  for (const g of games) {
+    expected = applyMaiaGameRatingResult(expected, g.outcome, g.playedAt, g.opponentRating).nextRecord;
+  }
+
+  // Test all 24 permutations + injected duplicates + unrelated timeClass noise
+  function permute<T>(items: T[]): T[][] {
+    if (items.length <= 1) return [items];
+    const out: T[][] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const rest = [...items.slice(0, i), ...items.slice(i + 1)];
+      for (const tail of permute(rest)) {
+        out.push([items[i]!, ...tail]);
+      }
+    }
+    return out;
+  }
+
+  const blitzNoise: MaiaRatedGameRecord = {
+    gameId: "maia-blitz-1",
+    timeClass: "blitz",
+    outcome: "loss",
+    opponentRating: 1200,
+    playedAt: "2026-11-27T10:05:00.000Z",
+    initialRatingAnchor: 1200
+  };
+
+  for (const perm of permute(games)) {
+    const recomputed = recomputeMaiaRatingFromGames({
+      timeClass: "rapid",
+      anchor,
+      ratedGames: [...perm, games[1]!, blitzNoise]
+    });
+    assert.deepEqual(recomputed, expected);
+  }
 });

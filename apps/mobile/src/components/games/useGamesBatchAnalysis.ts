@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import {
   EngineSearchAbortedError,
+  normalizeGameRatingToPuzzleScale,
   runFullGameReviewPipeline,
   type EvaluateGamePass1Options,
   type ExtractGamePuzzlesOptions,
@@ -11,6 +12,13 @@ import {
   type PuzzleExtractionEngine
 } from "../../../../../packages/core/src/index.ts";
 import { createNativeHumanPolicyModel } from "../../platform/nativeHumanPolicy.ts";
+import {
+  createNativeBackgroundBatchAnalysisBridge,
+  INACTIVE_BACKGROUND_BATCH_RESULT,
+  type BackgroundBatchAnalysisBridge,
+  type BackgroundBatchAnalysisMode
+} from "../../platform/backgroundBatchAnalysis.ts";
+import { getActiveLocale, translate } from "../../i18n/index.ts";
 import type { PracticeService } from "../../../../../packages/storage/src/practice-service.ts";
 import { autoEnrollRecommendedPuzzlesForGame } from "./autoEnrollRecommended.ts";
 import {
@@ -64,6 +72,8 @@ export interface UseGamesBatchAnalysisOptions {
   suspended?: boolean;
   /** When true, disables internal listeners (used when an external batch controller is injected). */
   disabled?: boolean;
+  /** Optional platform bridge for Android Foreground Service / iOS BGContinuedProcessingTask & beginBackgroundTask. */
+  backgroundBridge?: BackgroundBatchAnalysisBridge | null;
 }
 
 export interface GamesBatchAnalysisController {
@@ -85,7 +95,7 @@ const DEFAULT_MOBILE_BATCH_PASS2_DEEP_LIMIT = {
   nodes: 250_000
 } as const;
 
-type PauseReason = "none" | "user" | "background" | "interactive" | "cancel";
+type PauseReason = "none" | "user" | "background" | "lock" | "interactive" | "cancel";
 
 export function useGamesBatchAnalysis({
   store,
@@ -97,7 +107,8 @@ export function useGamesBatchAnalysis({
   extractionOptions,
   initialState = INITIAL_GAMES_BATCH_STATE,
   suspended = false,
-  disabled = false
+  disabled = false,
+  backgroundBridge
 }: UseGamesBatchAnalysisOptions): GamesBatchAnalysisController {
   const [state, setState] = useState<GamesBatchAnalysisState>(initialState);
 
@@ -109,6 +120,7 @@ export function useGamesBatchAnalysis({
   const abortControllerRef = useRef<AbortController | null>(null);
   const pauseReasonRef = useRef<PauseReason>("none");
   const pausedByBackgroundRef = useRef(Boolean(initialState.pausedByBackground));
+  const pausedByLockRef = useRef(false);
   const pausedByInteractiveRef = useRef(Boolean(initialState.pausedByInteractiveEngine));
   const suspendedRef = useRef(suspended);
   suspendedRef.current = suspended;
@@ -117,6 +129,164 @@ export function useGamesBatchAnalysis({
   const defaultHumanPolicyRef = useRef<ManagedHumanPolicyModel | null | undefined>(undefined);
   const humanPolicyPropRef = useRef(humanPolicy);
   humanPolicyPropRef.current = humanPolicy;
+  const defaultBackgroundBridgeRef = useRef<BackgroundBatchAnalysisBridge | null | undefined>(
+    undefined
+  );
+  const backgroundBridgePropRef = useRef(backgroundBridge);
+  backgroundBridgePropRef.current = backgroundBridge;
+  const backgroundSessionActiveRef = useRef(false);
+  const supportsContinuedBackgroundRef = useRef(false);
+  const backgroundModeRef = useRef<BackgroundBatchAnalysisMode>("none");
+  const lastProgressPushUnitsRef = useRef(-1);
+  const lastProgressPushAtMsRef = useRef(0);
+
+  const resolveBackgroundBridge = useCallback((): BackgroundBatchAnalysisBridge | null => {
+    if (backgroundBridgePropRef.current !== undefined) {
+      return backgroundBridgePropRef.current;
+    }
+    if (defaultBackgroundBridgeRef.current === undefined) {
+      defaultBackgroundBridgeRef.current = createNativeBackgroundBatchAnalysisBridge();
+    }
+    return defaultBackgroundBridgeRef.current;
+  }, []);
+
+  const resetBackgroundSessionFlags = useCallback((): void => {
+    backgroundSessionActiveRef.current = false;
+    supportsContinuedBackgroundRef.current = false;
+    backgroundModeRef.current = "none";
+    lastProgressPushUnitsRef.current = -1;
+    lastProgressPushAtMsRef.current = 0;
+  }, []);
+
+  const formatAnalyzingSubtitle = useCallback(
+    (current: number, total: number, currentPly = 0, totalPlies = 0): string => {
+      const locale = getActiveLocale();
+      if (totalPlies > 0) {
+        return translate(locale, "games.batch.analyzingWithMove", {
+          current,
+          total,
+          ply: currentPly,
+          totalPlies
+        });
+      }
+      return translate(locale, "games.batch.analyzing", {
+        current,
+        total
+      });
+    },
+    []
+  );
+
+  const startBackgroundSession = useCallback(
+    (totalGames: number, currentIndex: number, generation: number): void => {
+      const bridge = resolveBackgroundBridge();
+      if (!bridge) {
+        resetBackgroundSessionFlags();
+        return;
+      }
+      const locale = getActiveLocale();
+      lastProgressPushUnitsRef.current = -1;
+      lastProgressPushAtMsRef.current = 0;
+      void bridge
+        .start({
+          title: "Chessticize",
+          subtitle: formatAnalyzingSubtitle(Math.max(1, currentIndex), Math.max(1, totalGames)),
+          pausedSubtitle: translate(locale, "games.batch.pausedWhileLocked"),
+          totalUnits: Math.max(1, totalGames) * 100,
+          pauseLabel: translate(locale, "common.pause"),
+          cancelLabel: translate(locale, "common.cancel")
+        })
+        .then((result) => {
+          const normalized = result ?? INACTIVE_BACKGROUND_BATCH_RESULT;
+          if (
+            !mountedRef.current ||
+            generation !== runGenerationRef.current ||
+            (!runningRef.current && !pausedByLockRef.current)
+          ) {
+            if (normalized.active) {
+              void bridge.stop();
+            }
+            return;
+          }
+          backgroundSessionActiveRef.current = normalized.active;
+          supportsContinuedBackgroundRef.current = normalized.supportsContinuedBackground;
+          backgroundModeRef.current = normalized.mode;
+        })
+        .catch(() => {
+          resetBackgroundSessionFlags();
+        });
+    },
+    [formatAnalyzingSubtitle, resetBackgroundSessionFlags, resolveBackgroundBridge]
+  );
+
+  const pushBackgroundProgress = useCallback(
+    (
+      currentIndex: number,
+      totalGames: number,
+      completedGames: number,
+      currentPly: number,
+      totalPlies: number,
+      force = false
+    ): void => {
+      const bridge = resolveBackgroundBridge();
+      if (!bridge || !backgroundSessionActiveRef.current) {
+        return;
+      }
+      const safeTotalGames = Math.max(1, totalGames);
+      const totalUnits = safeTotalGames * 100;
+      const inGameUnits =
+        totalPlies > 0 ? Math.min(99, Math.floor((currentPly / totalPlies) * 100)) : 0;
+      const completedUnits = Math.min(totalUnits, completedGames * 100 + inGameUnits);
+      const nowMs = Date.now();
+      if (
+        !force &&
+        Math.abs(completedUnits - lastProgressPushUnitsRef.current) < 2 &&
+        nowMs - lastProgressPushAtMsRef.current < 500
+      ) {
+        return;
+      }
+      lastProgressPushUnitsRef.current = completedUnits;
+      lastProgressPushAtMsRef.current = nowMs;
+      void bridge.updateProgress({
+        title: "Chessticize",
+        subtitle: formatAnalyzingSubtitle(currentIndex, safeTotalGames, currentPly, totalPlies),
+        completedUnits,
+        totalUnits
+      });
+    },
+    [formatAnalyzingSubtitle, resolveBackgroundBridge]
+  );
+
+  const stopBackgroundSession = useCallback((): void => {
+    const bridge = resolveBackgroundBridge();
+    const wasActive = backgroundSessionActiveRef.current;
+    resetBackgroundSessionFlags();
+    if (bridge && wasActive) {
+      void bridge.stop();
+    }
+  }, [resetBackgroundSessionFlags, resolveBackgroundBridge]);
+
+  const finishBackgroundSession = useCallback(
+    (completedGames: number, generatedPuzzles: number): void => {
+      const bridge = resolveBackgroundBridge();
+      const wasActive = backgroundSessionActiveRef.current;
+      resetBackgroundSessionFlags();
+      if (!bridge || !wasActive) {
+        return;
+      }
+      const locale = getActiveLocale();
+      const body = translate(locale, "games.batch.completed", {
+        games: translate(locale, "games.batch.gamesCount", { count: completedGames }),
+        puzzles: translate(locale, "common.puzzlesCount", { count: generatedPuzzles })
+      });
+      void bridge.finish({
+        title: "Chessticize",
+        body,
+        notifyIfBackgrounded: true
+      });
+    },
+    [resetBackgroundSessionFlags, resolveBackgroundBridge]
+  );
 
   const resolveHumanPolicy = useCallback((): ManagedHumanPolicyModel | null => {
     if (humanPolicyPropRef.current !== undefined) {
@@ -161,6 +331,7 @@ export function useGamesBatchAnalysis({
     const engine = getEngineRef.current();
     if (!engine) {
       runningRef.current = false;
+      stopBackgroundSession();
       if (mountedRef.current) {
         setState((current) => ({
           ...current,
@@ -169,6 +340,10 @@ export function useGamesBatchAnalysis({
         }));
       }
       return;
+    }
+
+    if (!backgroundSessionActiveRef.current) {
+      startBackgroundSession(queueRef.current.length, nextIndexRef.current + 1, generation);
     }
 
     while (nextIndexRef.current < queueRef.current.length) {
@@ -210,10 +385,26 @@ export function useGamesBatchAnalysis({
           pausedByBackground: false
         });
       }
+      pushBackgroundProgress(
+        index + 1,
+        queueRef.current.length,
+        completedGamesRef.current,
+        initialEvaluations.length,
+        0,
+        true
+      );
 
       try {
-        const userRating =
+        const rawUserRating =
           latestGame.userColor === "w" ? latestGame.white.rating : latestGame.black.rating;
+        const userRating =
+          rawUserRating !== undefined && Number.isFinite(rawUserRating)
+            ? normalizeGameRatingToPuzzleScale(
+                rawUserRating,
+                latestGame.platform,
+                latestGame.timeClass
+              )
+            : undefined;
         const result = await runFullGameReviewPipeline({
           gameId: latestGame.id,
           pgn: latestGame.pgn,
@@ -236,6 +427,14 @@ export function useGamesBatchAnalysis({
                   currentPly: progress.completedPlies,
                   totalPlies: progress.totalPlies
                 }));
+                pushBackgroundProgress(
+                  index + 1,
+                  queueRef.current.length,
+                  completedGamesRef.current,
+                  progress.completedPlies,
+                  progress.totalPlies,
+                  false
+                );
               }
             }
           },
@@ -307,6 +506,14 @@ export function useGamesBatchAnalysis({
         completedGamesRef.current += 1;
         generatedPuzzlesRef.current += storedPuzzles.length;
         nextIndexRef.current = index + 1;
+        pushBackgroundProgress(
+          index + 1,
+          queueRef.current.length,
+          completedGamesRef.current,
+          1,
+          1,
+          true
+        );
         onGameUpdatedRef.current?.();
       } catch (error) {
         abortControllerRef.current = null;
@@ -326,6 +533,7 @@ export function useGamesBatchAnalysis({
         }
 
         runningRef.current = false;
+        stopBackgroundSession();
         void resolveHumanPolicy()?.unload();
         setState({
           status: "error",
@@ -352,6 +560,7 @@ export function useGamesBatchAnalysis({
     void resolveHumanPolicy()?.unload();
 
     if (pauseReasonRef.current === "cancel") {
+      stopBackgroundSession();
       queueRef.current = [];
       nextIndexRef.current = 0;
       pauseReasonRef.current = "none";
@@ -361,13 +570,33 @@ export function useGamesBatchAnalysis({
       return;
     }
 
+    if (pauseReasonRef.current === "lock") {
+      // Keep the native BGContinuedProcessingTask alive (paused, NOT marked Done/failed)
+      // so unlocking the device resumes analysis immediately even while staying in background.
+      pausedByLockRef.current = true;
+      pausedByBackgroundRef.current = true;
+      pausedByInteractiveRef.current = false;
+      pauseReasonRef.current = "none";
+      setState((current) => ({
+        ...current,
+        status: "paused",
+        completedGames: completedGamesRef.current,
+        generatedPuzzles: generatedPuzzlesRef.current,
+        pausedByBackground: true,
+        pausedByInteractiveEngine: false
+      }));
+      return;
+    }
+
     if (
       pauseReasonRef.current === "user" ||
       pauseReasonRef.current === "background" ||
       pauseReasonRef.current === "interactive"
     ) {
+      stopBackgroundSession();
       const pausedByBackground = pauseReasonRef.current === "background";
       const pausedByInteractiveEngine = pauseReasonRef.current === "interactive";
+      pausedByLockRef.current = false;
       pausedByBackgroundRef.current = pausedByBackground;
       pausedByInteractiveRef.current = pausedByInteractiveEngine;
       pauseReasonRef.current = "none";
@@ -382,8 +611,10 @@ export function useGamesBatchAnalysis({
       return;
     }
 
+    pausedByLockRef.current = false;
     pausedByBackgroundRef.current = false;
     pausedByInteractiveRef.current = false;
+    finishBackgroundSession(completedGamesRef.current, generatedPuzzlesRef.current);
     setState({
       status: "completed",
       currentIndex: queueRef.current.length,
@@ -397,15 +628,27 @@ export function useGamesBatchAnalysis({
       pausedByBackground: false,
       pausedByInteractiveEngine: false
     });
-  }, [persistPartialCheckpoint, practiceService, resolveHumanPolicy, store]);
+  }, [
+    finishBackgroundSession,
+    persistPartialCheckpoint,
+    practiceService,
+    pushBackgroundProgress,
+    resolveHumanPolicy,
+    startBackgroundSession,
+    stopBackgroundSession,
+    store
+  ]);
 
-  const requestPause = useCallback((reason: "user" | "background" | "interactive"): void => {
-    if (!runningRef.current) {
-      return;
-    }
-    pauseReasonRef.current = reason;
-    abortControllerRef.current?.abort();
-  }, []);
+  const requestPause = useCallback(
+    (reason: "user" | "background" | "lock" | "interactive"): void => {
+      if (!runningRef.current) {
+        return;
+      }
+      pauseReasonRef.current = reason;
+      abortControllerRef.current?.abort();
+    },
+    []
+  );
 
   const startBatch = useCallback(
     (games: readonly StoredImportedGame[]): void => {
@@ -414,25 +657,32 @@ export function useGamesBatchAnalysis({
         return;
       }
       abortControllerRef.current?.abort();
+      stopBackgroundSession();
       runGenerationRef.current += 1;
       queueRef.current = [...targets];
       nextIndexRef.current = 0;
       completedGamesRef.current = 0;
       generatedPuzzlesRef.current = 0;
       pauseReasonRef.current = "none";
+      pausedByLockRef.current = false;
       pausedByBackgroundRef.current = false;
       pausedByInteractiveRef.current = false;
       runningRef.current = true;
       void runQueue(runGenerationRef.current);
     },
-    [runQueue]
+    [runQueue, stopBackgroundSession]
   );
 
   const pause = useCallback((): void => {
+    pausedByLockRef.current = false;
     pausedByBackgroundRef.current = false;
     pausedByInteractiveRef.current = false;
-    requestPause("user");
-  }, [requestPause]);
+    if (runningRef.current) {
+      requestPause("user");
+      return;
+    }
+    stopBackgroundSession();
+  }, [requestPause, stopBackgroundSession]);
 
   const resume = useCallback((): void => {
     if (runningRef.current || nextIndexRef.current >= queueRef.current.length) {
@@ -440,6 +690,7 @@ export function useGamesBatchAnalysis({
     }
     runGenerationRef.current += 1;
     pauseReasonRef.current = "none";
+    pausedByLockRef.current = false;
     pausedByBackgroundRef.current = false;
     pausedByInteractiveRef.current = false;
     runningRef.current = true;
@@ -447,6 +698,7 @@ export function useGamesBatchAnalysis({
   }, [runQueue]);
 
   const cancel = useCallback((): void => {
+    pausedByLockRef.current = false;
     pausedByBackgroundRef.current = false;
     pausedByInteractiveRef.current = false;
     if (runningRef.current) {
@@ -454,22 +706,57 @@ export function useGamesBatchAnalysis({
       abortControllerRef.current?.abort();
       return;
     }
+    stopBackgroundSession();
     queueRef.current = [];
     nextIndexRef.current = 0;
     pauseReasonRef.current = "none";
     setState(INITIAL_GAMES_BATCH_STATE);
-  }, []);
+  }, [stopBackgroundSession]);
 
   const dismiss = useCallback((): void => {
     if (runningRef.current) {
       return;
     }
+    stopBackgroundSession();
     queueRef.current = [];
     nextIndexRef.current = 0;
+    pausedByLockRef.current = false;
     pausedByBackgroundRef.current = false;
     pausedByInteractiveRef.current = false;
     setState(INITIAL_GAMES_BATCH_STATE);
-  }, []);
+  }, [stopBackgroundSession]);
+
+  useEffect(() => {
+    if (disabled) {
+      return;
+    }
+    const bridge = resolveBackgroundBridge();
+    if (!bridge) {
+      return;
+    }
+    return bridge.subscribe((event) => {
+      if (event.type === "pause_requested") {
+        pause();
+      } else if (event.type === "cancel_requested") {
+        cancel();
+      } else if (event.type === "lock_paused") {
+        pausedByLockRef.current = true;
+        requestPause("lock");
+      } else if (event.type === "unlock_resumed") {
+        pausedByLockRef.current = false;
+        if (pausedByBackgroundRef.current && !runningRef.current && !suspendedRef.current) {
+          resume();
+        }
+      } else if (event.type === "expiration_warning") {
+        pausedByLockRef.current = false;
+        if (runningRef.current) {
+          requestPause("background");
+        } else {
+          stopBackgroundSession();
+        }
+      }
+    });
+  }, [cancel, disabled, pause, requestPause, resolveBackgroundBridge, resume, stopBackgroundSession]);
 
   useEffect(() => {
     if (disabled) {
@@ -492,7 +779,13 @@ export function useGamesBatchAnalysis({
     }
     const handleAppStateChange = (nextAppState: AppStateStatus): void => {
       if (nextAppState === "background" && runningRef.current) {
-        requestPause("background");
+        // Keep running when switching apps if Android Foreground Service, iOS 26+
+        // BGContinuedProcessingTask, or iOS Tier-1 beginBackgroundTask is active.
+        // Screen lock (iOS protectedDataWillBecomeUnavailable) or OS expiration emits
+        // expiration_warning so the batch pauses cleanly and auto-resumes on return.
+        if (!backgroundSessionActiveRef.current) {
+          requestPause("background");
+        }
       } else if (
         nextAppState === "active" &&
         pausedByBackgroundRef.current &&
@@ -514,9 +807,10 @@ export function useGamesBatchAnalysis({
       pauseReasonRef.current = "cancel";
       abortControllerRef.current?.abort();
       runningRef.current = false;
+      stopBackgroundSession();
       void defaultHumanPolicyRef.current?.unload();
     };
-  }, []);
+  }, [stopBackgroundSession]);
 
   return {
     state,

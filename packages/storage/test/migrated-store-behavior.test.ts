@@ -88,12 +88,18 @@ for (const label of STORE_LABELS) {
         sync: { iCloudEnabled: true },
         notifications: { reviewReminder: { mode: "fixed", fixedLocalTime: "09:45" } },
         moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+        premoveMode: "single",
         sprintGuides: {
           rulesSeen: true,
           activeSessionSeen: true,
           arrowDuelSeen: false,
           focusedRunSeen: true,
           arrowDuelReplyCueStage: 2
+        },
+        onboarding: {
+          welcomeSeen: false,
+          gamesGuideSeen: false,
+          gameReviewGuideSeen: false
         }
       });
 
@@ -105,16 +111,22 @@ for (const label of STORE_LABELS) {
         pieceSet: "cburnett",
         language: "system",
         arrowDuel: { opponentReplyEnabled: false },
-        gameReview: { autoAddRecommendedToReview: false },
+        gameReview: { autoAddRecommendedToReview: false, autoSyncCooldownMinutes: 10 },
         sync: { iCloudEnabled: true },
         notifications: { reviewReminder: { mode: "fixed", fixedLocalTime: "09:45" } },
         moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+        premoveMode: "single",
         sprintGuides: {
           rulesSeen: true,
           activeSessionSeen: true,
           arrowDuelSeen: false,
           focusedRunSeen: true,
           arrowDuelReplyCueStage: 2
+        },
+        onboarding: {
+          welcomeSeen: false,
+          gamesGuideSeen: false,
+          gameReviewGuideSeen: false
         }
       });
     } finally {

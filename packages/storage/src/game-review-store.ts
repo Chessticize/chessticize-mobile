@@ -1,5 +1,8 @@
 import {
   USER_GAME_PUZZLE_ID_PREFIX,
+  fenAfterUci,
+  fenPositionKey,
+  fenSideToMove,
   isUserGamePuzzleId,
   namedThemesForSelection,
   puzzleMatchesAnyTheme,
@@ -12,6 +15,7 @@ import {
   type ImportedGameDraft,
   type MoveClassification,
   type Puzzle,
+  type ReviewContext,
   type UserGamePuzzleMeta,
   type UserGamePuzzleRatingSource
 } from "../../core/src/index.ts";
@@ -19,6 +23,7 @@ import type { ExportedSprintSession, LocalDataExport } from "./practice-store.ts
 import type { ProgressV2RecordIdentity } from "./progress-v2-persistence.ts";
 
 export const DEFAULT_USER_GAME_PUZZLE_RATING = 1500;
+export const USER_PUZZLE_CONTENT_REVISION = 2;
 export const USER_GAME_RATING_KEY_PREFIX = USER_GAME_PUZZLE_ID_PREFIX;
 export const USER_GAME_REVIEW_SESSION_PREFIX = `review-session:${USER_GAME_PUZZLE_ID_PREFIX}`;
 export const USER_GAME_REVIEW_ATTEMPT_PREFIX = `review-attempt:${USER_GAME_PUZZLE_ID_PREFIX}`;
@@ -70,6 +75,8 @@ export interface StoredGamePlyEval {
   deepVerified: boolean;
 }
 
+export type UserPuzzleArchiveReason = "user" | "retired";
+
 export interface StoredUserPuzzle {
   id: string;
   gameId: string;
@@ -93,7 +100,9 @@ export interface StoredUserPuzzle {
   timeSpentSec?: number;
   caliberScore?: number;
   archived: boolean;
+  archiveReason?: UserPuzzleArchiveReason;
   createdAt: string;
+  contentRevision?: number;
 }
 
 export interface GameListFilter {
@@ -156,6 +165,7 @@ export interface GameReviewStore {
     evals: readonly StoredGamePlyEval[],
     statusUpdate: SaveGamePlyEvaluationsStatusUpdate
   ): void;
+  resetGameAnalysis(gameId: string, nowIso?: string): void;
   listGamePlyEvaluations(gameId: string): StoredGamePlyEval[];
   replaceGameUserPuzzles(
     gameId: string,
@@ -183,7 +193,141 @@ export function userGamePuzzleIdFor(
   return `${USER_GAME_PUZZLE_ID_PREFIX}${high}${low.slice(0, 8)}`;
 }
 
+export function userPuzzleDecisionKey(
+  puzzle: Pick<StoredUserPuzzle, "gameId" | "puzzleKind" | "initialFen" | "solutionMoves">
+): string {
+  const decisionFen =
+    puzzle.puzzleKind === "line" && puzzle.solutionMoves[0]
+      ? (fenAfterUci(puzzle.initialFen, puzzle.solutionMoves[0]) ?? puzzle.initialFen)
+      : puzzle.initialFen;
+  const solverColor = fenSideToMove(decisionFen);
+  return `${puzzle.gameId}|${solverColor}|${fenPositionKey(decisionFen)}`;
+}
+
+/**
+ * Checks whether two puzzles for the same decision represent the exact same graded exercise
+ * (same kind, same starting position, and same graded move pair / opening moves).
+ * Reusing an existing puzzle ID is only safe when this returns true so historical attempts
+ * and Arrow Duel candidate-order Replay records never mismatch the stored puzzle.
+ */
+export function hasMatchingUserPuzzleGradedIdentity(
+  prior: Pick<StoredUserPuzzle, "puzzleKind" | "initialFen" | "solutionMoves" | "stockfishBestMove">,
+  candidate: Pick<StoredUserPuzzle, "puzzleKind" | "initialFen" | "solutionMoves" | "stockfishBestMove">
+): boolean {
+  if (prior.puzzleKind !== candidate.puzzleKind) {
+    return false;
+  }
+  if (fenPositionKey(prior.initialFen) !== fenPositionKey(candidate.initialFen)) {
+    return false;
+  }
+  const priorFirst = prior.solutionMoves[0]?.trim().toLowerCase() ?? "";
+  const candidateFirst = candidate.solutionMoves[0]?.trim().toLowerCase() ?? "";
+  if (priorFirst !== candidateFirst) {
+    return false;
+  }
+  if (prior.puzzleKind === "arrow_duel") {
+    const priorBest = prior.stockfishBestMove?.trim().toLowerCase() ?? "";
+    const candidateBest = candidate.stockfishBestMove?.trim().toLowerCase() ?? "";
+    return priorBest === candidateBest;
+  }
+  const priorSecond = prior.solutionMoves[1]?.trim().toLowerCase() ?? "";
+  const candidateSecond = candidate.solutionMoves[1]?.trim().toLowerCase() ?? "";
+  return priorSecond === candidateSecond;
+}
+
+export function nextIsoMillisecond(iso: string): string {
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) {
+    return new Date().toISOString();
+  }
+  return new Date(parsed + 1).toISOString();
+}
+
+export function maxIsoTimestamp(left: string, right: string): string {
+  return left >= right ? left : right;
+}
+
+export function hasSameStoredUserPuzzleContent(
+  left: Pick<
+    StoredUserPuzzle,
+    | "puzzleKind"
+    | "momentKind"
+    | "initialFen"
+    | "solutionMoves"
+    | "stockfishBestMove"
+    | "punishmentLine"
+    | "themes"
+    | "caliberScore"
+  >,
+  right: Pick<
+    StoredUserPuzzle,
+    | "puzzleKind"
+    | "momentKind"
+    | "initialFen"
+    | "solutionMoves"
+    | "stockfishBestMove"
+    | "punishmentLine"
+    | "themes"
+    | "caliberScore"
+  >
+): boolean {
+  return (
+    left.puzzleKind === right.puzzleKind &&
+    left.momentKind === right.momentKind &&
+    left.initialFen === right.initialFen &&
+    (left.stockfishBestMove ?? "") === (right.stockfishBestMove ?? "") &&
+    left.solutionMoves.join(",") === right.solutionMoves.join(",") &&
+    (left.punishmentLine?.join(",") ?? "") === (right.punishmentLine?.join(",") ?? "") &&
+    left.themes.join(",") === right.themes.join(",") &&
+    (left.caliberScore ?? null) === (right.caliberScore ?? null)
+  );
+}
+
+/**
+ * Deterministic, symmetric ordering for choosing a single active canonical puzzle when two
+ * different IDs represent the same `(gameId, solverColor, decisionPosition)` across devices.
+ * Returns positive if `left` should win over `right`, negative if `right` should win.
+ */
+export function compareCanonicalUserPuzzleDecisionWinner(
+  left: Pick<StoredUserPuzzle, "id" | "puzzleKind" | "contentRevision" | "createdAt">,
+  right: Pick<StoredUserPuzzle, "id" | "puzzleKind" | "contentRevision" | "createdAt">
+): number {
+  // Prefer Standard `line` over `arrow_duel` for the same decision (matches extractor precedence).
+  const leftKindRank = left.puzzleKind === "line" ? 1 : 0;
+  const rightKindRank = right.puzzleKind === "line" ? 1 : 0;
+  if (leftKindRank !== rightKindRank) {
+    return leftKindRank - rightKindRank;
+  }
+  const leftRev = left.contentRevision ?? 1;
+  const rightRev = right.contentRevision ?? 1;
+  if (leftRev !== rightRev) {
+    return leftRev - rightRev;
+  }
+  if (left.createdAt !== right.createdAt) {
+    return left.createdAt < right.createdAt ? 1 : -1;
+  }
+  if (left.id !== right.id) {
+    return left.id < right.id ? 1 : -1;
+  }
+  return 0;
+}
+
+export function userPuzzleReviewContextFor(
+  puzzle: Pick<StoredUserPuzzle, "id" | "puzzleKind">
+): ReviewContext {
+  const mode = puzzle.puzzleKind === "arrow_duel" ? "arrow_duel" : "standard";
+  return {
+    puzzleId: puzzle.id,
+    mode,
+    ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:${mode}`
+  };
+}
+
 export function storedUserPuzzleToPuzzle(stored: StoredUserPuzzle): Puzzle {
+  const normalizedSolutionMoves = [...stored.solutionMoves];
+  const normalizedPunishmentLine =
+    stored.punishmentLine === undefined ? undefined : [...stored.punishmentLine];
+
   const userGameMeta: UserGamePuzzleMeta = {
     gameId: stored.gameId,
     gamePly: stored.gamePly,
@@ -197,9 +341,9 @@ export function storedUserPuzzleToPuzzle(stored: StoredUserPuzzle): Puzzle {
       ? {}
       : { clockRemainingSec: stored.clockRemainingSec }),
     ...(stored.timeSpentSec === undefined ? {} : { timeSpentSec: stored.timeSpentSec }),
-    ...(stored.punishmentLine === undefined
+    ...(normalizedPunishmentLine === undefined
       ? {}
-      : { punishmentLine: [...stored.punishmentLine] }),
+      : { punishmentLine: normalizedPunishmentLine }),
     ...(stored.caliberScore === undefined ? {} : { caliberScore: stored.caliberScore }),
     ...(stored.ratingSource === undefined ? {} : { ratingSource: stored.ratingSource })
   };
@@ -207,7 +351,7 @@ export function storedUserPuzzleToPuzzle(stored: StoredUserPuzzle): Puzzle {
   return {
     id: stored.id,
     initialFen: stored.initialFen,
-    solutionMoves: [...stored.solutionMoves],
+    solutionMoves: normalizedSolutionMoves,
     rating: stored.rating,
     ...(stored.puzzleKind === "arrow_duel" ? { arrowDuelRating: stored.rating } : {}),
     themes: [...stored.themes],
@@ -223,18 +367,30 @@ export function storedUserPuzzleToPuzzle(stored: StoredUserPuzzle): Puzzle {
   };
 }
 
+export function isExplicitlyUserArchivedPuzzle(
+  puzzle: Pick<StoredUserPuzzle, "archived" | "archiveReason">
+): boolean {
+  return Boolean(puzzle.archived && puzzle.archiveReason !== "retired");
+}
+
 export function extractedGamePuzzleToStoredUserPuzzle(
   gameId: string,
   extracted: ExtractedGamePuzzle,
   gameMeta: ReplaceGameUserPuzzlesMeta,
-  existing?: Pick<StoredUserPuzzle, "createdAt" | "archived">
+  existing?: Pick<StoredUserPuzzle, "createdAt" | "archived" | "archiveReason"> & {
+    id?: string;
+    contentRevision?: number;
+  }
 ): StoredUserPuzzle {
   const nowIso = gameMeta.nowIso ?? new Date().toISOString();
-  const id = userGamePuzzleIdFor(gameId, extracted);
+  const id = existing?.id ?? userGamePuzzleIdFor(gameId, extracted);
+  const contentRevision = existing?.contentRevision ?? USER_PUZZLE_CONTENT_REVISION;
+  const archived = existing?.archived ?? false;
+  const archiveReason = archived ? existing?.archiveReason : undefined;
   const rating = normalizeUserPuzzleRating(extracted.estimatedRating ?? gameMeta.ratingAnchor);
   const ratingSource: UserGamePuzzleRatingSource =
     extracted.estimatedRating !== undefined
-      ? (extracted.ratingSource ?? "sf_heuristic_v1")
+      ? (extracted.ratingSource ?? "sf_heuristic_v2")
       : "game_anchor";
 
   if (extracted.puzzleKind === "arrow_duel") {
@@ -280,8 +436,10 @@ export function extractedGamePuzzleToStoredUserPuzzle(
         : { clockRemainingSec: extracted.clockRemainingSec }),
       ...(extracted.timeSpentSec === undefined ? {} : { timeSpentSec: extracted.timeSpentSec }),
       caliberScore: extracted.caliberScore,
-      archived: existing?.archived ?? false,
-      createdAt: existing?.createdAt ?? nowIso
+      archived,
+      ...(archiveReason === undefined ? {} : { archiveReason }),
+      createdAt: existing?.createdAt ?? nowIso,
+      contentRevision
     };
   }
 
@@ -305,8 +463,10 @@ export function extractedGamePuzzleToStoredUserPuzzle(
       : { clockRemainingSec: extracted.clockRemainingSec }),
     ...(extracted.timeSpentSec === undefined ? {} : { timeSpentSec: extracted.timeSpentSec }),
     caliberScore: extracted.caliberScore,
-    archived: existing?.archived ?? false,
-    createdAt: existing?.createdAt ?? nowIso
+    archived,
+    ...(archiveReason === undefined ? {} : { archiveReason }),
+    createdAt: existing?.createdAt ?? nowIso,
+    contentRevision
   };
 }
 

@@ -14,6 +14,7 @@ import { PracticeService } from "../../../packages/storage/src/practice-service.
 import { MemoryTacticalProfileRepository } from "../../../packages/storage/src/tactical-profile-repository.ts";
 import { GamesHubScreen } from "../src/components/games/GamesHubScreen.tsx";
 import { useGamesBatchAnalysis } from "../src/components/games/useGamesBatchAnalysis.ts";
+import { needsDifficultyBackfill } from "../src/components/games/useUserPuzzleDifficultyBackfill.ts";
 import { PracticePocScreen } from "../src/components/PracticePocScreen.tsx";
 import {
   composePackBackedMobilePracticeService,
@@ -1103,7 +1104,8 @@ describe("GamesHubScreen", () => {
           lengthTag: "short",
           phaseTag: "middlegame",
           caliberScore: 60,
-          estimatedRating: 1950,
+          // Chess.com Rapid 1400 calibrates to ~1670 Lichess (+300 cap = ~1970), so 2100 is stretch.
+          estimatedRating: 2100,
           ratingSource: "maia2_sf_v1"
         }
       ],
@@ -1120,7 +1122,7 @@ describe("GamesHubScreen", () => {
     );
 
     press(renderer, "games-hub-view-puzzles");
-    // Add Recommended enrolls the ~1380 puzzle and skips the ~1950 (> 1400 + 300) puzzle.
+    // Add Recommended enrolls the ~1380 puzzle and skips the ~2100 (> calibrated ~1670 + 300) puzzle.
     press(renderer, "games-puzzles-add-recommended-review");
     const enrolled = service.listReviewQueue();
     expect(enrolled.length).toBe(1);
@@ -1214,9 +1216,19 @@ describe("GamesHubScreen", () => {
     });
 
     const updated = store.getUserPuzzle(stored[0]!.id);
-    expect(updated?.ratingSource).toBe("sf_heuristic_v1");
-    expect(updated?.rating).toBeGreaterThanOrEqual(600);
-    expect(updated?.rating).toBeLessThanOrEqual(2200);
+    expect(updated?.ratingSource).toBe("sf_heuristic_v2");
+    expect(updated?.rating).toBeGreaterThanOrEqual(400);
+    expect(updated?.rating).toBeLessThanOrEqual(3200);
+  });
+
+  it("upgrades existing v1 ratings (sf_heuristic_v1 and maia2_sf_v1) once to v2 during backfill", () => {
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "game_anchor" }, false)).toBe(true);
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "sf_heuristic_v1" }, false)).toBe(true);
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "maia2_sf_v1" }, false)).toBe(true);
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "sf_heuristic_v2" }, false)).toBe(false);
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "sf_heuristic_v2" }, true)).toBe(true);
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "maia2_sf_v2" }, true)).toBe(false);
+    expect(needsDifficultyBackfill({ archived: true, ratingSource: "maia2_sf_v1" }, true)).toBe(false);
   });
 
   it("does not submit on keyboard Done and supports Unlink-only vs Unlink-and-delete-data confirmations", () => {
@@ -1397,7 +1409,8 @@ describe("GamesHubScreen", () => {
           caliberScore: 90,
           clockRemainingSec: 100,
           timeSpentSec: 15,
-          estimatedRating: 1900,
+          // Chess.com Blitz 1400 calibrates to ~1720 Lichess (+300 cap = ~2020), so 2150 is stretch.
+          estimatedRating: 2150,
           ratingSource: "maia2_sf_v1"
         }
       ],
@@ -1503,8 +1516,8 @@ describe("GamesHubScreen", () => {
     expect(hasTestID(renderer, "games-analyze-prompt-card")).toBe(true);
     expect(hasTestID(renderer, "games-analyze-recent")).toBe(true);
 
-    // Advance time by 6 minutes and simulate app returning from background -> triggers stale auto-sync!
-    currentNow = NOW_MS + 6 * 60 * 1000;
+    // Advance time by 11 minutes (> 10 min default cooldown) and simulate app returning from background -> triggers stale auto-sync!
+    currentNow = NOW_MS + 11 * 60 * 1000;
     await act(async () => {
       appStateMock.__emit("background");
       appStateMock.__emit("active");
@@ -1514,7 +1527,22 @@ describe("GamesHubScreen", () => {
     });
     expect(requests.length).toBe(1);
 
-    // Manual sync button still forces immediate sync even right after a fresh sync.
+    // Turning auto-sync cooldown to 0 (Off) suppresses automatic foreground sync even when stale.
+    service.saveSettings({
+      ...service.getSettings(),
+      gameReview: { autoAddRecommendedToReview: false, autoSyncCooldownMinutes: 0 }
+    });
+    currentNow = NOW_MS + 60 * 60 * 1000;
+    await act(async () => {
+      appStateMock.__emit("background");
+      appStateMock.__emit("active");
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(requests.length).toBe(1);
+
+    // Manual sync button still forces immediate sync even when auto-sync is Off.
     await act(async () => {
       press(renderer, "games-sync-button");
       await Promise.resolve();
@@ -1602,5 +1630,239 @@ describe("GamesHubScreen", () => {
     expect(service.getImportedGame("g-suspend-1")?.analysisStatus).toBe("complete");
 
     act(() => renderer.unmount());
+  });
+
+  it("calibrates Chess.com Blitz/Rapid ratings to the Lichess puzzle scale via max(...) and excludes retired Review puzzles from Recommended", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    // Player has Chess.com Blitz 1180 (~1530 Lichess) and Chess.com Rapid 1450 (~1705 Lichess),
+    // plus a low early Chessticize puzzle rating (~900) that must NOT drag down the benchmark.
+    service.upsertImportedGames([
+      makeDraft({
+        id: "g-chesscom-blitz",
+        platform: "chess_com",
+        timeClass: "blitz",
+        white: { username: "alice", rating: 1180, isAi: false },
+        black: { username: "opp1", rating: 1190, isAi: false }
+      }),
+      makeDraft({
+        id: "g-chesscom-rapid",
+        platform: "chess_com",
+        timeClass: "rapid",
+        white: { username: "alice", rating: 1450, isAi: false },
+        black: { username: "opp2", rating: 1440, isAi: false }
+      })
+    ]);
+    store.saveRating({
+      key: "standard:overall",
+      generation: 1,
+      rating: 900,
+      ratingDeviation: 120,
+      volatility: 0.06,
+      games: 10
+    });
+
+    const puzzles = service.replaceGameUserPuzzles(
+      "g-chesscom-blitz",
+      [
+        {
+          idSeed: "ply-26-1529",
+          ply: 26,
+          moveNumber: 13,
+          puzzleKind: "arrow_duel",
+          momentKind: "opponent_blunder_missed",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3",
+          solutionMoves: ["c6d4", "f3d4", "e5d4"],
+          prevCp: 20,
+          cp: 340,
+          winChanceSwing: 28,
+          themes: ["fork"],
+          lengthTag: "short",
+          phaseTag: "middlegame",
+          caliberScore: 92,
+          clockRemainingSec: 120,
+          timeSpentSec: 10,
+          estimatedRating: 1529,
+          ratingSource: "maia2_sf_v1"
+        },
+        {
+          idSeed: "ply-32-stretch",
+          ply: 32,
+          moveNumber: 16,
+          puzzleKind: "line",
+          momentKind: "opponent_mistake_missed",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R b KQkq - 0 4",
+          solutionMoves: ["d7d6", "c2c3", "e8g8"],
+          prevCp: 10,
+          cp: 280,
+          winChanceSwing: 25,
+          themes: ["pin"],
+          lengthTag: "short",
+          phaseTag: "middlegame",
+          caliberScore: 88,
+          clockRemainingSec: 110,
+          timeSpentSec: 12,
+          estimatedRating: 2150,
+          ratingSource: "maia2_sf_v1"
+        }
+      ],
+      { opponentName: "opp1", timeClass: "blitz" }
+    );
+
+    const puzzle1529 = puzzles[0]!;
+    const puzzleStretch = puzzles[1]!;
+
+    const renderer = render(
+      <GamesHubScreen
+        nowMs={NOW_MS}
+        service={service}
+        onOpenGameReview={jest.fn()}
+      />
+    );
+
+    // 1. ~1529 is within calibrated max(1530, 1705) + 300 = 2005 -> Recommended!
+    //    ~2150 is > 2005 -> Stretch (not Recommended).
+    press(renderer, "games-hub-view-puzzles");
+    expect(hasTestID(renderer, `games-puzzle-recommended-${puzzle1529.id}`)).toBe(true);
+    expect(hasTestID(renderer, `games-puzzle-recommended-${puzzleStretch.id}`)).toBe(false);
+
+    // 2. Enroll via Add Recommended -> enrolls only ~1529.
+    press(renderer, "games-puzzles-add-recommended-review");
+    const enrolled = service.listReviewQueue();
+    expect(enrolled.map((e) => e.puzzleId)).toEqual([puzzle1529.id]);
+
+    // 3. Retire/remove ~1529 from Review -> must NOT be recommended or re-added by Add Recommended.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    service.removeReview({
+      puzzleId: enrolled[0]!.puzzleId,
+      mode: enrolled[0]!.mode,
+      ratingKey: enrolled[0]!.ratingKey
+    });
+    expect(service.listReviewQueue()).toHaveLength(0);
+
+    // Re-mount to reflect external Review removal (as when returning from Review tab).
+    const remounted = render(
+      <GamesHubScreen
+        nowMs={NOW_MS + 1000}
+        service={service}
+        onOpenGameReview={jest.fn()}
+      />
+    );
+    press(remounted, "games-hub-view-puzzles");
+    expect(hasTestID(remounted, `games-puzzle-recommended-${puzzle1529.id}`)).toBe(false);
+    // Add Recommended button is hidden (0 remaining recommended), and manual toggle still allows re-adding.
+    expect(hasTestID(remounted, "games-puzzles-add-recommended-review")).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    press(remounted, `games-puzzle-review-toggle-${puzzle1529.id}`);
+    expect(service.listReviewQueue().map((e) => e.puzzleId)).toEqual([puzzle1529.id]);
+  });
+
+  it("gates dev Re-analyze in Games selection bar behind devToolsEnabled and resets selected games before starting batch analysis", () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    service.upsertImportedGames([
+      makeDraft({ id: "g-reanalyze-1", pgn: SAMPLE_PGN_1 }),
+      makeDraft({ id: "g-reanalyze-2", pgn: SAMPLE_PGN_2 })
+    ]);
+    store.saveGamePlyEvaluations(
+      "g-reanalyze-1",
+      [
+        {
+          gameId: "g-reanalyze-1",
+          ply: 1,
+          moveNumber: 1,
+          color: "w",
+          san: "e4",
+          uci: "e2e4",
+          fenBefore: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+          fenAfter: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+          evalKind: "cp",
+          whiteScore: 20,
+          sideToMoveScore: -20,
+          whiteWinPercent: 52,
+          moverWinPercentBefore: 50,
+          moverWinPercentAfter: 52,
+          winPercentLoss: 0,
+          bestMove: "e2e4",
+          classification: "best",
+          clockBucket: "unknown",
+          isKeyMomentCandidate: false,
+          fromPreExistingEval: false,
+          deepVerified: false
+        }
+      ],
+      {
+        analysisStatus: "complete",
+        analysisCheckpointPly: 1,
+        whiteAccuracy: 91,
+        blackAccuracy: 87
+      }
+    );
+
+    const startBatch = jest.fn();
+    const batchController = {
+      state: {
+        status: "idle" as const,
+        currentIndex: 0,
+        totalGames: 0,
+        currentGameId: null,
+        currentPly: 0,
+        totalPlies: 0,
+        completedGames: 0,
+        generatedPuzzles: 0,
+        errorMessage: null,
+        pausedByBackground: false
+      },
+      startBatch,
+      pause: jest.fn(),
+      resume: jest.fn(),
+      cancel: jest.fn(),
+      dismiss: jest.fn()
+    };
+
+    // Release mode (devToolsEnabled=false): Re-analyze button must be hidden in Select mode.
+    const releaseRenderer = render(
+      <GamesHubScreen
+        batchController={batchController}
+        devToolsEnabled={false}
+        nowMs={NOW_MS}
+        service={service}
+        onOpenGameReview={jest.fn()}
+      />
+    );
+    press(releaseRenderer, "games-select-toggle");
+    expect(hasTestID(releaseRenderer, "games-selection-bar")).toBe(true);
+    expect(hasTestID(releaseRenderer, "games-dev-reanalyze-selected")).toBe(false);
+
+    // Dev mode (devToolsEnabled=true): Re-analyze button resets analysis and starts batch for selected games.
+    const devRenderer = render(
+      <GamesHubScreen
+        batchController={batchController}
+        devToolsEnabled={true}
+        nowMs={NOW_MS}
+        service={service}
+        onOpenGameReview={jest.fn()}
+      />
+    );
+    press(devRenderer, "games-select-toggle");
+    expect(hasTestID(devRenderer, "games-dev-reanalyze-selected")).toBe(true);
+    press(devRenderer, "game-row-g-reanalyze-1");
+    press(devRenderer, "games-dev-reanalyze-selected");
+
+    expect(store.listGamePlyEvaluations("g-reanalyze-1")).toHaveLength(0);
+    const resetGame = service.getImportedGame("g-reanalyze-1");
+    expect(resetGame?.analysisStatus).toBe("none");
+    expect(resetGame?.analysisCheckpointPly).toBe(0);
+    expect(resetGame?.whiteAccuracy).toBeUndefined();
+    expect(resetGame?.blackAccuracy).toBeUndefined();
+    expect(startBatch).toHaveBeenCalledTimes(1);
+    expect(startBatch.mock.calls[0]![0].map((g: { id: string }) => g.id)).toEqual([
+      "g-reanalyze-1"
+    ]);
+    expect(hasTestID(devRenderer, "games-selection-bar")).toBe(false);
   });
 });

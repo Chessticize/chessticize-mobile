@@ -10,11 +10,13 @@ import {
 } from "react-native";
 import {
   curatedPuzzleThemes,
+  defaultOnboardingGuideProgress,
   diagnoseInGameWeaknesses,
   importChessComGames,
   importLichessGames,
   importPgnBatch,
   isWithinReviewDifficultyBand,
+  normalizeGameRatingToPuzzleScale,
   selectRecommendedGamePuzzleIds,
   UciEngineArbiter,
   type GameColor,
@@ -22,6 +24,9 @@ import {
   type GameReviewEngine,
   type PuzzleExtractionEngine
 } from "../../../../../packages/core/src/index.ts";
+import {
+  DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES
+} from "../../../../../packages/storage/src/practice-store.ts";
 import type { PracticeService } from "../../../../../packages/storage/src/practice-service.ts";
 import {
   USER_GAME_RATING_KEY_PREFIX,
@@ -35,6 +40,7 @@ import type { MobileStockfishCapabilities } from "../../platform/mobilePlatformC
 import { createPublicGameImportClient } from "../../platform/publicGameImportClient.ts";
 import { makeStyles, useTheme } from "../../theme/index.ts";
 import { useTranslation } from "../../i18n/index.ts";
+import { arePracticeTestControlsEnabled } from "../../releaseConfig.ts";
 import {
   AppText,
   Badge,
@@ -45,6 +51,8 @@ import {
   SegmentedControl
 } from "../ui/index.tsx";
 import { AppModal } from "../AppModal.tsx";
+import { ContextualGuideCard } from "../ContextualGuideCard.tsx";
+import { usePracticeViewport } from "../PracticeViewport.tsx";
 import { SafeAreaModalBackdrop } from "../SafeAreaModalBackdrop.tsx";
 import { CollapsibleRegion } from "../practice/shared/CollapsibleRegion.tsx";
 import { FilterButton } from "../practice/shared/FilterButton.tsx";
@@ -88,8 +96,8 @@ export interface MyGamePuzzlesLaunchOptions {
 }
 
 const GAMES_PAGE_SIZE = 50;
-const PUZZLES_PAGE_SIZE = 50;
-export const AUTO_SYNC_STALE_MS = 5 * 60 * 1000;
+const PUZZLES_PAGE_SIZE = 20;
+export const AUTO_SYNC_STALE_MS = DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES * 60 * 1000;
 
 export function linkedAccountsNeedingAutoSync(
   accounts: readonly LinkedGameAccount[],
@@ -121,6 +129,7 @@ export interface GamesHubScreenProps {
   onPracticeMyGamePuzzles?: (options?: MyGamePuzzlesLaunchOptions) => void;
   onPlayWithMaia?: () => void;
   hubView?: "games" | "puzzles";
+  initialHubView?: "games" | "puzzles";
   onHubViewChange?: (view: "games" | "puzzles") => void;
   importModalVisible?: boolean;
   onImportModalVisibleChange?: (visible: boolean) => void;
@@ -130,6 +139,7 @@ export interface GamesHubScreenProps {
   batchController?: GamesBatchAnalysisController;
   autoSyncOnMount?: boolean;
   autoSyncStaleMs?: number;
+  devToolsEnabled?: boolean;
   onStoreMutated?: () => void;
 }
 
@@ -145,6 +155,7 @@ export function GamesHubScreen({
   onPracticeMyGamePuzzles,
   onPlayWithMaia,
   hubView: controlledHubView,
+  initialHubView = "games",
   onHubViewChange,
   importModalVisible,
   onImportModalVisibleChange,
@@ -153,7 +164,8 @@ export function GamesHubScreen({
   initialBatchState,
   batchController,
   autoSyncOnMount = false,
-  autoSyncStaleMs = AUTO_SYNC_STALE_MS,
+  autoSyncStaleMs,
+  devToolsEnabled = arePracticeTestControlsEnabled(),
   onStoreMutated
 }: GamesHubScreenProps): React.JSX.Element {
   const nowMs = nowMsProp ?? Date.now();
@@ -169,19 +181,22 @@ export function GamesHubScreen({
   const styles = useStyles();
   const theme = useTheme();
   const { locale, t } = useTranslation();
+  const viewport = usePracticeViewport();
+  const usesWideContent =
+    adaptiveLayout?.usesWideContent ??
+    (viewport.width >= 860 && (viewport.fontScale ?? 1) < 1.5);
 
   const [revision, setRevision] = useState(0);
-  const [internalHubView, setInternalHubView] = useState<"games" | "puzzles">("games");
+  const [internalHubView, setInternalHubView] = useState<"games" | "puzzles">(initialHubView);
   const hubView = controlledHubView ?? internalHubView;
   const setHubView = useCallback(
     (next: "games" | "puzzles"): void => {
-      if (onHubViewChange) {
-        onHubViewChange(next);
-      } else {
+      if (controlledHubView === undefined) {
         setInternalHubView(next);
       }
+      onHubViewChange?.(next);
     },
-    [onHubViewChange]
+    [controlledHubView, onHubViewChange]
   );
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [accountFilter, setAccountFilter] = useState<string>("all");
@@ -289,30 +304,29 @@ export function GamesHubScreen({
       }
       return left.gamePly - right.gamePly || left.id.localeCompare(right.id);
     });
+    const enrolledKeySet = new Set<string>();
+    for (const review of service.listReviewQueue()) {
+      enrolledKeySet.add(`${review.puzzleId}|${review.mode}|${review.ratingKey}`);
+    }
     const enrolledPuzzleIds = new Set<string>();
     for (const puzzle of orderedUserPuzzles) {
       const mode = puzzle.puzzleKind === "arrow_duel" ? "arrow_duel" : "standard";
-      const ctx = {
-        puzzleId: puzzle.id,
-        mode,
-        ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:${mode}`
-      } as const;
-      if (service.getReviewQueueState(ctx)) {
+      const key = `${puzzle.id}|${mode}|${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:${mode}`;
+      if (enrolledKeySet.has(key)) {
         enrolledPuzzleIds.add(puzzle.id);
       }
     }
-    const diagnosis = diagnoseInGameWeaknesses({
-      games: allGames,
-      puzzles: userPuzzles
-    });
+    const removedPuzzleIds = service.listRemovedReviewPuzzleIds();
+    const effectiveBenchmarkRating = service.getEffectiveReviewBenchmarkRating();
     return {
       allGames,
       gameById,
       linkedAccounts,
       orderedUserPuzzles,
       enrolledPuzzleIds,
-      userPuzzleCount,
-      diagnosis
+      removedPuzzleIds,
+      effectiveBenchmarkRating,
+      userPuzzleCount
     };
   }, [batch.state.completedGames, batch.state.status, revision, service]);
 
@@ -459,20 +473,42 @@ export function GamesHubScreen({
       ? puzzleThemeFilter
       : "all";
 
+  const resolvePuzzleBenchmarkRating = useCallback(
+    (gameId: string): number | undefined => {
+      const sourceGame = snapshot.gameById.get(gameId);
+      const rawGameRating = sourceGame
+        ? sourceGame.userColor === "w"
+          ? sourceGame.white.rating
+          : sourceGame.black.rating
+        : undefined;
+      const calibratedGameRating =
+        sourceGame && typeof rawGameRating === "number" && Number.isFinite(rawGameRating)
+          ? normalizeGameRatingToPuzzleScale(rawGameRating, sourceGame.platform, sourceGame.timeClass)
+          : undefined;
+      if (calibratedGameRating === undefined) {
+        return snapshot.effectiveBenchmarkRating;
+      }
+      if (snapshot.effectiveBenchmarkRating === undefined) {
+        return calibratedGameRating;
+      }
+      return Math.max(snapshot.effectiveBenchmarkRating, calibratedGameRating);
+    },
+    [snapshot.effectiveBenchmarkRating, snapshot.gameById]
+  );
+
   const isPuzzleWithinReviewBand = useCallback(
     (puzzle: StoredUserPuzzle): boolean => {
       if (!puzzle.ratingSource || puzzle.ratingSource === "game_anchor") {
         return true;
       }
-      const sourceGame = snapshot.gameById.get(puzzle.gameId);
-      const userRating = sourceGame
-        ? sourceGame.userColor === "w"
-          ? sourceGame.white.rating
-          : sourceGame.black.rating
-        : undefined;
-      return isWithinReviewDifficultyBand(puzzle.rating, userRating);
+      return isWithinReviewDifficultyBand(
+        puzzle.rating,
+        resolvePuzzleBenchmarkRating(puzzle.gameId),
+        undefined,
+        puzzle.ratingSource
+      );
     },
-    [snapshot.gameById]
+    [resolvePuzzleBenchmarkRating]
   );
 
   const hasDifficultySplitInScope = useMemo(() => {
@@ -706,10 +742,22 @@ export function GamesHubScreen({
   }, [snapshot.linkedAccounts, syncLinkedAccountsList]);
 
   const handleAutoSyncStaleLinked = useCallback(async (): Promise<void> => {
+    const effectiveStaleMs =
+      autoSyncStaleMs !== undefined
+        ? autoSyncStaleMs
+        : (() => {
+            const configuredMinutes =
+              service.getSettings().gameReview?.autoSyncCooldownMinutes ??
+              DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES;
+            return configuredMinutes <= 0 ? null : configuredMinutes * 60 * 1000;
+          })();
+    if (effectiveStaleMs === null) {
+      return;
+    }
     const staleAccounts = linkedAccountsNeedingAutoSync(
       service.listLinkedAccounts(),
       resolveNowMs(),
-      autoSyncStaleMs
+      effectiveStaleMs
     );
     if (staleAccounts.length === 0) {
       return;
@@ -956,17 +1004,10 @@ export function GamesHubScreen({
   const recommendedPuzzleIds = useMemo(
     () =>
       selectRecommendedGamePuzzleIds(snapshot.orderedUserPuzzles, {
-        getUserRating: (gameId) => {
-          const sourceGame = snapshot.gameById.get(gameId);
-          if (!sourceGame) {
-            return undefined;
-          }
-          return sourceGame.userColor === "w"
-            ? sourceGame.white.rating
-            : sourceGame.black.rating;
-        }
+        getUserRating: resolvePuzzleBenchmarkRating,
+        excludedPuzzleIds: snapshot.removedPuzzleIds
       }),
-    [snapshot.gameById, snapshot.orderedUserPuzzles]
+    [resolvePuzzleBenchmarkRating, snapshot.orderedUserPuzzles, snapshot.removedPuzzleIds]
   );
   const visibleRecommendedPuzzles = useMemo(
     () => filteredOrderedUserPuzzles.filter((puzzle) => recommendedPuzzleIds.has(puzzle.id)),
@@ -1033,6 +1074,47 @@ export function GamesHubScreen({
     refreshHub();
   }, [activeSelectedGameIds, exitSelectMode, refreshHub, service]);
 
+  const handleReanalyzeSelected = useCallback((): void => {
+    if (activeSelectedGameIds.length === 0) {
+      return;
+    }
+    const nowIso = new Date(resolveNowMs()).toISOString();
+    const selectedSet = new Set(activeSelectedGameIds);
+    for (const gameId of activeSelectedGameIds) {
+      service.resetGameAnalysis(gameId, nowIso);
+    }
+    const gamesToReanalyze = filteredGames
+      .filter((game) => selectedSet.has(game.id))
+      .map((game) => {
+        const refreshed = service.getImportedGame(game.id);
+        if (refreshed) {
+          return refreshed;
+        }
+        const fallback: StoredImportedGame = {
+          ...game,
+          analysisStatus: "none",
+          analysisCheckpointPly: 0,
+          updatedAt: nowIso
+        };
+        delete fallback.whiteAccuracy;
+        delete fallback.blackAccuracy;
+        return fallback;
+      });
+    exitSelectMode();
+    refreshHub();
+    if (gamesToReanalyze.length > 0) {
+      batch.startBatch(gamesToReanalyze);
+    }
+  }, [
+    activeSelectedGameIds,
+    batch,
+    exitSelectMode,
+    filteredGames,
+    refreshHub,
+    resolveNowMs,
+    service
+  ]);
+
   useEffect(() => {
     if (effectiveHubView !== "games" || filteredGames.length === 0) {
       exitSelectMode();
@@ -1043,7 +1125,7 @@ export function GamesHubScreen({
     <View
       style={[
         styles.container,
-        adaptiveLayout?.usesWideContent ? styles.containerWide : null
+        usesWideContent ? styles.containerWide : null
       ]}
       testID="games-hub-screen"
     >
@@ -1139,6 +1221,9 @@ export function GamesHubScreen({
             <IconTile name="tabGames" tone="accent" />
             <AppText style={styles.emptyTitle} variant="title">
               {t("games.empty.title")}
+            </AppText>
+            <AppText style={styles.emptySubtitle} tone="secondary" variant="subheadline">
+              {t("games.empty.subtitle")}
             </AppText>
             {snapshot.linkedAccounts.length > 0 ? (
               <View style={styles.linkedPillsRow}>
@@ -1353,6 +1438,29 @@ export function GamesHubScreen({
               </View>
             ) : null}
           </CollapsibleRegion>
+
+          {service.getSettings().onboarding?.gamesGuideSeen !== true ? (
+            <ContextualGuideCard
+              body={t("onboarding.gamesTip.body")}
+              dismissLabel={t("onboarding.gotIt")}
+              dismissTestID="games-guide-dismiss"
+              icon="whatsNew"
+              testID="games-first-use-guide"
+              title={t("onboarding.gamesTip.title")}
+              tone="accent"
+              onDismiss={() => {
+                const settings = service.getSettings();
+                service.saveSettings({
+                  ...settings,
+                  onboarding: {
+                    ...(settings.onboarding ?? defaultOnboardingGuideProgress()),
+                    gamesGuideSeen: true
+                  }
+                });
+                setRevision((current) => current + 1);
+              }}
+            />
+          ) : null}
 
           {snapshot.userPuzzleCount > 0 ? (
             <SegmentedControl
@@ -1592,6 +1700,10 @@ export function GamesHubScreen({
                                 : t("games.puzzles.addToReview")
                             }
                             size="compact"
+                            style={[
+                              styles.puzzleListTrailingButton,
+                              inReview ? styles.puzzleListPlainButton : null
+                            ]}
                             testID={`games-puzzle-review-toggle-${puzzle.id}`}
                             variant={inReview ? "plain" : "secondary"}
                             onPress={() => handleToggleUserPuzzleReview(puzzle)}
@@ -1599,6 +1711,10 @@ export function GamesHubScreen({
                           <Button
                             label={t("games.puzzles.openGame")}
                             size="compact"
+                            style={[
+                              styles.puzzleListTrailingButton,
+                              styles.puzzleListPlainButton
+                            ]}
                             testID={`games-puzzle-open-game-${puzzle.id}`}
                             variant="plain"
                             onPress={() => onOpenGameReview(puzzle.gameId)}
@@ -1698,6 +1814,18 @@ export function GamesHubScreen({
                         variant="secondary"
                         onPress={handleToggleSelectAllFiltered}
                       />
+                      {devToolsEnabled ? (
+                        <Button
+                          disabled={activeSelectedGameIds.length === 0}
+                          label={t("games.dev.reanalyzeSelected", {
+                            count: activeSelectedGameIds.length
+                          })}
+                          size="compact"
+                          testID="games-dev-reanalyze-selected"
+                          variant="secondary"
+                          onPress={handleReanalyzeSelected}
+                        />
+                      ) : null}
                       <Button
                         disabled={activeSelectedGameIds.length === 0}
                         label={t("games.selection.deleteSelected", {
@@ -1790,6 +1918,16 @@ export function GamesHubScreen({
                 </Section>
               ) : (
                 <Section rows testID="games-list">
+                  {visibleGames.some((game) => game.analysisStatus === "complete") ? (
+                    <View style={styles.gamesListHeader} testID="games-list-column-header">
+                      <AppText tone="secondary" variant="caption">
+                        {t("games.list.headerGame")}
+                      </AppText>
+                      <AppText tone="secondary" variant="caption">
+                        {t("games.list.headerAccuracyPuzzles")}
+                      </AppText>
+                    </View>
+                  ) : null}
                   {visibleGames.map((game) => (
                     <GameRow
                       key={game.id}
@@ -2140,6 +2278,9 @@ const useStyles = makeStyles((theme) => ({
   emptyTitle: {
     textAlign: "center"
   },
+  emptySubtitle: {
+    textAlign: "center"
+  },
   emptyActions: {
     alignSelf: "stretch",
     gap: 10
@@ -2364,6 +2505,12 @@ const useStyles = makeStyles((theme) => ({
     flexShrink: 0,
     gap: 4
   },
+  puzzleListTrailingButton: {
+    alignSelf: "flex-end"
+  },
+  puzzleListPlainButton: {
+    paddingRight: 0
+  },
   errorBanner: {
     backgroundColor: theme.colors.danger.s100,
     borderRadius: theme.shape.card,
@@ -2384,6 +2531,15 @@ const useStyles = makeStyles((theme) => ({
     alignItems: "center",
     gap: 12,
     paddingVertical: 12
+  },
+  gamesListHeader: {
+    alignItems: "center",
+    backgroundColor: theme.colors.surface,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingLeft: 12,
+    paddingRight: 33,
+    paddingVertical: 7
   },
   gameRow: {
     alignItems: "center",

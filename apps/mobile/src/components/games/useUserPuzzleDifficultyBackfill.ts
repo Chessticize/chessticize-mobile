@@ -25,7 +25,7 @@ export interface UseUserPuzzleDifficultyBackfillOptions {
 
 /**
  * Determine whether an already-stored personal game puzzle needs its difficulty
- * rating computed (or upgraded from fallback `sf_heuristic_v1` to `maia2_sf_v1`).
+ * rating computed (or upgraded from v1 / fallback `sf_heuristic_v2` to `maia2_sf_v2`).
  */
 export function needsDifficultyBackfill(
   puzzle: Pick<StoredUserPuzzle, "ratingSource" | "archived">,
@@ -34,10 +34,15 @@ export function needsDifficultyBackfill(
   if (puzzle.archived) {
     return false;
   }
-  if (!puzzle.ratingSource || puzzle.ratingSource === "game_anchor") {
+  if (
+    !puzzle.ratingSource ||
+    puzzle.ratingSource === "game_anchor" ||
+    puzzle.ratingSource === "sf_heuristic_v1" ||
+    puzzle.ratingSource === "maia2_sf_v1"
+  ) {
     return true;
   }
-  return hasHumanPolicy && puzzle.ratingSource === "sf_heuristic_v1";
+  return hasHumanPolicy && puzzle.ratingSource === "sf_heuristic_v2";
 }
 
 /**
@@ -66,7 +71,15 @@ export function useUserPuzzleDifficultyBackfill({
   humanPolicyPropRef.current = humanPolicy;
 
   const candidateKey = puzzles
-    .filter((p) => !p.archived && (!p.ratingSource || p.ratingSource === "game_anchor" || p.ratingSource === "sf_heuristic_v1"))
+    .filter(
+      (p) =>
+        !p.archived &&
+        (!p.ratingSource ||
+          p.ratingSource === "game_anchor" ||
+          p.ratingSource === "sf_heuristic_v1" ||
+          p.ratingSource === "maia2_sf_v1" ||
+          p.ratingSource === "sf_heuristic_v2")
+    )
     .map((p) => `${p.id}:${p.ratingSource ?? "none"}`)
     .join("|");
 

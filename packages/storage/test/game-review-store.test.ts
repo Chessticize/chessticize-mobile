@@ -477,9 +477,11 @@ function runStoreContractSuite(
         sideToMoveMate: 1
       });
 
-      // Extract BOTH a line puzzle and an arrow_duel puzzle.
+      // Extract BOTH a line puzzle and an arrow_duel puzzle (unique mate-in-1 -> own_mistake_punished).
       const lineExtracted = makeExtractedLinePuzzle(g1.id);
-      const arrowExtracted = makeExtractedArrowDuelPuzzle(g1.id);
+      const arrowExtracted = makeExtractedArrowDuelPuzzle(g1.id, {
+        momentKind: "own_mistake_punished"
+      });
       const saved = store.replaceGameUserPuzzles(
         g1.id,
         [lineExtracted, arrowExtracted],
@@ -581,9 +583,10 @@ function runStoreContractSuite(
       const keptArrow = reanalyzed.find((p) => p.id === arrowStored.id)!;
       assert.equal(keptArrow.createdAt, "2026-10-02T00:00:00.000Z");
       assert.equal(keptArrow.archived, true);
-      assert.equal(store.getImportedGame(g1.id)?.puzzleCount, 2);
-      // Old lineStored removed from user_puzzles, yet attempt history & getPuzzle still work without FK errors!
-      assert.equal(store.getUserPuzzle(lineStored.id), undefined);
+      assert.equal(store.getImportedGame(g1.id)?.puzzleCount, 1);
+      // Old lineStored has historical attempts so it is archived (hidden from active lists) so GamesV1
+      // fresh restores preserve historical Replay attempts without FK errors!
+      assert.equal(store.getUserPuzzle(lineStored.id)?.archived, true);
       assert.ok(store.getPuzzle(lineStored.id));
       assert.equal(store.countAttempts({ puzzleId: lineStored.id }), 1);
 
@@ -591,16 +594,272 @@ function runStoreContractSuite(
       if (ctx.reopen) {
         store = await ctx.reopen();
         assert.equal(store.listGamePlyEvaluations(g1.id).length, 3);
-        assert.equal(store.countUserPuzzles({ gameId: g1.id, includeArchived: true }), 2);
+        assert.equal(store.countUserPuzzles({ gameId: g1.id, includeArchived: true }), 3);
         assert.equal(store.countUserPuzzles({ gameId: g1.id, includeArchived: false }), 1);
       }
 
-      // Deleting the game cascades game_ply_evals & user_puzzles cleanly:
+      // resetGameAnalysis clears cached ply evals and resets analysis metadata while preserving the game and puzzles:
+      store.resetGameAnalysis(g1.id, "2026-10-05T00:00:00.000Z");
+      assert.deepEqual(store.listGamePlyEvaluations(g1.id), []);
+      const resetGame = store.getImportedGame(g1.id);
+      assert.equal(resetGame?.analysisStatus, "none");
+      assert.equal(resetGame?.analysisCheckpointPly, 0);
+      assert.equal(resetGame?.whiteAccuracy, undefined);
+      assert.equal(resetGame?.blackAccuracy, undefined);
+      assert.equal(resetGame?.updatedAt, "2026-10-05T00:00:00.000Z");
+      assert.equal(store.countUserPuzzles({ gameId: g1.id, includeArchived: true }), 3);
+      if (ctx.reopen) {
+        store = await ctx.reopen();
+        assert.deepEqual(store.listGamePlyEvaluations(g1.id), []);
+        const reopenedResetGame = store.getImportedGame(g1.id);
+        assert.equal(reopenedResetGame?.analysisStatus, "none");
+        assert.equal(reopenedResetGame?.analysisCheckpointPly, 0);
+        assert.equal(reopenedResetGame?.whiteAccuracy, undefined);
+        assert.equal(reopenedResetGame?.blackAccuracy, undefined);
+        assert.equal(store.countUserPuzzles({ gameId: g1.id, includeArchived: true }), 3);
+      }
+
+      // Deleting the game cascades game_ply_evals, user_puzzles (including archived historical puzzles), and their attempts cleanly:
       store.deleteImportedGame(g1.id);
       assert.equal(store.getImportedGame(g1.id), undefined);
       assert.deepEqual(store.listGamePlyEvaluations(g1.id), []);
       assert.deepEqual(store.listUserPuzzles({ gameId: g1.id, includeArchived: true }), []);
-      assert.equal(store.countAttempts({ puzzleId: lineStored.id }), 1);
+      assert.equal(store.countAttempts({ puzzleId: lineStored.id }), 0);
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  test(`${label}: lossless multi-ply Arrow Duel conversion, stable ID on line extension, and Option-A Review migration on format change`, async () => {
+    const ctx = await createStore();
+    try {
+      let store = ctx.store;
+      const g1 = makeImportedGame({ id: "chess_com:live:reanalyze-migration", userColor: "b" });
+      store.upsertImportedGames([g1], "2026-10-10T00:00:00.000Z");
+
+      // 1. Multi-solution Arrow Duel preserves full 3-ply punishment line through storage & storedUserPuzzleToPuzzle.
+      const move13DecisionFen = "rn1q1rk1/pp3ppp/3bp1b1/8/3Np3/P3P1B1/1PPQBPPP/R3K2R b KQ - 0 13";
+      const legacy1PlyDuel = makeExtractedArrowDuelPuzzle(g1.id, {
+        idSeed: `${g1.id}:25:arrow_duel:own_blunder_punished:legacy-1ply`,
+        ply: 25,
+        moveNumber: 13,
+        momentKind: "own_blunder_punished",
+        userColor: "b",
+        puzzleColor: "b",
+        initialFen: move13DecisionFen,
+        solutionMoves: ["b8c6", "d4c6"],
+        arrowDuel: {
+          bestMove: "d6g3",
+          blunderMove: "b8c6",
+          bestEvalWhite: 10,
+          blunderEvalWhite: 500,
+          punishmentLine: ["d4c6"],
+          decisionFen: move13DecisionFen
+        }
+      });
+
+      // Legacy Move 23 Arrow Duel enrolled in Review with an existing historical attempt.
+      const move23BeforeWhiteFen = "3rb1k1/p5p1/2p1p3/5p1p/4p3/P3P1B1/1PPrBPPP/2R1R1K1 w - - 0 23";
+      const move23DecisionFen = "3rb1k1/p5p1/2p1p3/5p1p/4p3/P3P1B1/1PPrBPPP/3RR1K1 b - - 1 23";
+      const legacyMove23Duel = makeExtractedArrowDuelPuzzle(g1.id, {
+        idSeed: `${g1.id}:46:arrow_duel:own_blunder_punished:legacy-move23`,
+        ply: 46,
+        moveNumber: 23,
+        momentKind: "own_blunder_punished",
+        userColor: "b",
+        puzzleColor: "b",
+        initialFen: move23DecisionFen,
+        solutionMoves: ["d2d1", "e1d1"],
+        arrowDuel: {
+          bestMove: "d2e2",
+          blunderMove: "d2d1",
+          bestEvalWhite: 74,
+          blunderEvalWhite: 674,
+          punishmentLine: ["e1d1"],
+          decisionFen: move23DecisionFen
+        }
+      });
+
+      const initialSaved = store.replaceGameUserPuzzles(
+        g1.id,
+        [legacy1PlyDuel, legacyMove23Duel],
+        { nowIso: "2026-10-10T01:00:00.000Z" }
+      );
+      const oldMove13 = initialSaved[0]!;
+      const oldMove23Duel = initialSaved[1]!;
+
+      const service = new PracticeService(store);
+      service.enrollReview(
+        {
+          puzzleId: oldMove13.id,
+          mode: "arrow_duel",
+          ratingKey: "ug_my_game_puzzles:arrow_duel"
+        },
+        "2026-10-10T02:00:00.000Z"
+      );
+      service.enrollReview(
+        {
+          puzzleId: oldMove23Duel.id,
+          mode: "arrow_duel",
+          ratingKey: "ug_my_game_puzzles:arrow_duel"
+        },
+        "2026-10-10T02:00:00.000Z"
+      );
+      service.recordReviewAttempt(
+        {
+          puzzleId: oldMove23Duel.id,
+          mode: "arrow_duel",
+          ratingKey: "ug_my_game_puzzles:arrow_duel",
+          result: "wrong",
+          submittedMove: "d2d1",
+          expectedMove: "d2e2"
+        },
+        "2026-10-10T03:00:00.000Z"
+      );
+
+      // Re-analyze: Move 13 now has a 3-ply punishment line (and new idSeed); Move 23 is now a Standard `line` puzzle!
+      const upgradedMove13 = makeExtractedArrowDuelPuzzle(g1.id, {
+        idSeed: `${g1.id}:arrow_duel:b:new-seed`,
+        ply: 25,
+        moveNumber: 13,
+        momentKind: "own_blunder_punished",
+        userColor: "b",
+        puzzleColor: "b",
+        initialFen: move13DecisionFen,
+        solutionMoves: ["b8c6", "d4c6", "b7c6", "g3d6"],
+        arrowDuel: {
+          bestMove: "d6g3",
+          blunderMove: "b8c6",
+          bestEvalWhite: 10,
+          blunderEvalWhite: 500,
+          punishmentLine: ["d4c6", "b7c6", "g3d6"],
+          decisionFen: move13DecisionFen
+        }
+      });
+      const move23Line = makeExtractedLinePuzzle(g1.id, {
+        idSeed: `${g1.id}:line:b:move23-new`,
+        ply: 45,
+        moveNumber: 23,
+        momentKind: "opponent_mistake_missed",
+        userColor: "b",
+        puzzleColor: "b",
+        initialFen: move23BeforeWhiteFen,
+        solutionMoves: ["c1d1", "d2e2"]
+      });
+
+      const migrated = store.replaceGameUserPuzzles(
+        g1.id,
+        [upgradedMove13, move23Line],
+        { nowIso: "2026-10-11T00:00:00.000Z" }
+      );
+      assert.equal(migrated.length, 2);
+
+      // Move 13 reused the exact existing ID in place, preserved createdAt & Review enrollment,
+      // and exposes ALL 4 solutionMoves through storedUserPuzzleToPuzzle & getPuzzle!
+      const keptMove13 = migrated.find((p) => p.puzzleKind === "arrow_duel")!;
+      assert.equal(keptMove13.id, oldMove13.id);
+      assert.equal(keptMove13.createdAt, "2026-10-10T01:00:00.000Z");
+      assert.deepEqual(keptMove13.solutionMoves, ["b8c6", "d4c6", "b7c6", "g3d6"]);
+      assert.deepEqual(keptMove13.punishmentLine, ["d4c6", "b7c6", "g3d6"]);
+      const convertedMove13 = storedUserPuzzleToPuzzle(keptMove13);
+      assert.deepEqual(convertedMove13.solutionMoves, ["b8c6", "d4c6", "b7c6", "g3d6"]);
+      assert.deepEqual(convertedMove13.userGameMeta?.punishmentLine, ["d4c6", "b7c6", "g3d6"]);
+      assert.deepEqual(store.getPuzzle(oldMove13.id)?.solutionMoves, ["b8c6", "d4c6", "b7c6", "g3d6"]);
+
+      // Move 23 migrated Review queue from old arrow_duel to new Standard line puzzle,
+      // while preserving old arrow_duel cached puzzle & historical attempt intact!
+      const newMove23Line = migrated.find((p) => p.puzzleKind === "line")!;
+      assert.notEqual(newMove23Line.id, oldMove23Duel.id);
+      const queueAfter = store.listReviewQueue();
+      assert.equal(queueAfter.length, 2);
+      assert.ok(
+        queueAfter.some((r) => r.puzzleId === oldMove13.id && r.mode === "arrow_duel"),
+        "Move 13 stays enrolled in arrow_duel Review"
+      );
+      assert.ok(
+        queueAfter.some((r) => r.puzzleId === newMove23Line.id && r.mode === "standard"),
+        "Move 23 migrated to standard Review"
+      );
+      assert.ok(
+        !queueAfter.some((r) => r.puzzleId === oldMove23Duel.id),
+        "Old Move 23 arrow_duel removed from active Review queue"
+      );
+      assert.equal(store.getPuzzle(oldMove23Duel.id)?.stockfishBestMove, "d2e2");
+      assert.equal(store.countAttempts({ puzzleId: oldMove23Duel.id }), 1);
+
+      // Re-analyzing a second time is idempotent and persists across reopen:
+      const secondRun = store.replaceGameUserPuzzles(
+        g1.id,
+        [upgradedMove13, move23Line],
+        { nowIso: "2026-10-12T00:00:00.000Z" }
+      );
+      assert.deepEqual(
+        secondRun.map((p) => p.id),
+        migrated.map((p) => p.id)
+      );
+      if (ctx.reopen) {
+        store = await ctx.reopen();
+        assert.deepEqual(store.getPuzzle(oldMove13.id)?.solutionMoves, ["b8c6", "d4c6", "b7c6", "g3d6"]);
+        assert.equal(store.listReviewQueue().length, 2);
+      }
+
+      // 2. If reanalysis changes the graded Arrow Duel pair (different stockfishBestMove),
+      // it MUST allocate a new ID so historical attempts with the old candidate pair never break Replay!
+      const changedBestMove13 = makeExtractedArrowDuelPuzzle(g1.id, {
+        idSeed: `${g1.id}:arrow_duel:b:changed-best:d8e7:b8c6`,
+        ply: 25,
+        moveNumber: 13,
+        momentKind: "own_blunder_punished",
+        userColor: "b",
+        puzzleColor: "b",
+        initialFen: move13DecisionFen,
+        solutionMoves: ["b8c6", "d4c6", "b7c6", "g3d6"],
+        arrowDuel: {
+          bestMove: "d8e7",
+          blunderMove: "b8c6",
+          bestEvalWhite: 5,
+          blunderEvalWhite: 500,
+          punishmentLine: ["d4c6", "b7c6", "g3d6"],
+          decisionFen: move13DecisionFen
+        }
+      });
+      // Enroll oldMove13 in a custom Review context AND mark move23Line as explicitly removed to verify both edge cases!
+      const activeService = new PracticeService(store);
+      activeService.enrollReview(
+        {
+          puzzleId: oldMove13.id,
+          mode: "custom",
+          ratingKey: "ug_my_game_puzzles:custom"
+        },
+        "2026-10-12T01:00:00.000Z"
+      );
+      activeService.removeReview(
+        {
+          puzzleId: newMove23Line.id,
+          mode: "standard",
+          ratingKey: "ug_my_game_puzzles:standard"
+        },
+        "2026-10-12T02:00:00.000Z"
+      );
+      const afterChangedBest = store.replaceGameUserPuzzles(
+        g1.id,
+        [changedBestMove13, move23Line],
+        { nowIso: "2026-10-13T00:00:00.000Z" }
+      );
+      const newBestMove13 = afterChangedBest.find((p) => p.puzzleKind === "arrow_duel")!;
+      assert.notEqual(newBestMove13.id, oldMove13.id);
+      assert.equal(newBestMove13.stockfishBestMove, "d8e7");
+      // Active Review migrated from oldMove13 (including custom context) to newBestMove13,
+      // and oldMove13 received synced removal tombstones so peer devices retire it cleanly!
+      assert.ok(store.listReviewQueue().some((r) => r.puzzleId === newBestMove13.id));
+      assert.ok(!store.listReviewQueue().some((r) => r.puzzleId === oldMove13.id));
+      assert.ok(
+        store.listReviewRemovals().some(
+          (r) => r.puzzleId === oldMove13.id && r.ratingKey === "ug_my_game_puzzles:custom"
+        )
+      );
+      // Explicit removal on move23Line was preserved (not resurrected)!
+      assert.ok(!store.listReviewQueue().some((r) => r.puzzleId === newMove23Line.id));
     } finally {
       await ctx.cleanup();
     }
@@ -611,14 +870,16 @@ function runStoreContractSuite(
     try {
       let store = ctx.store;
       assert.equal(store.getSettings().gameReview?.autoAddRecommendedToReview, false);
+      assert.equal(store.getSettings().gameReview?.autoSyncCooldownMinutes, 10);
       store.saveSettings({
         ...store.getSettings(),
-        gameReview: { autoAddRecommendedToReview: true }
+        gameReview: { autoAddRecommendedToReview: true, autoSyncCooldownMinutes: 30 }
       });
       if (ctx.reopen) {
         store = await ctx.reopen();
       }
       assert.equal(store.getSettings().gameReview?.autoAddRecommendedToReview, true);
+      assert.equal(store.getSettings().gameReview?.autoSyncCooldownMinutes, 30);
 
       const g1 = makeImportedGame({ id: "chess_com:live:cascade1" });
       const g2 = makeImportedGame({ id: "chess_com:live:cascade2" });
@@ -1212,6 +1473,68 @@ test("Upgrading an existing pre-2.0 SQLite database to v27 preserves data and pe
       assert.deepEqual(reopened.db.prepare("PRAGMA foreign_key_check").all(), []);
     } finally {
       reopened.close();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("SQLite v34 indexes eliminate temp B-tree sorts on hot Games/Puzzles queries and countUserPuzzles uses SQL COUNT(*)", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "chessticize-v33-indexes-"));
+  const dbPath = join(directory, "practice.sqlite");
+  try {
+    const store = new SQLiteStore(dbPath);
+    store.migrate();
+    try {
+      const g1 = makeImportedGame({ id: "chess_com:idx1", platform: "chess_com", playedAt: "2026-10-01T10:00:00.000Z" });
+      const g2 = makeImportedGame({ id: "lichess:idx2", platform: "lichess", playedAt: "2026-10-02T10:00:00.000Z" });
+      store.upsertImportedGames([g1, g2], "2026-10-02T12:00:00.000Z");
+      store.replaceGameUserPuzzles(
+        g1.id,
+        [
+          makeExtractedLinePuzzle(g1.id, { idSeed: "idx-p1", themes: ["fork", "middlegame"], ply: 3 }),
+          makeExtractedArrowDuelPuzzle(g1.id, { idSeed: "idx-p2", themes: ["pin", "endgame"], ply: 5 })
+        ],
+        { nowIso: "2026-10-02T12:00:00.000Z" }
+      );
+      store.replaceGameUserPuzzles(
+        g2.id,
+        [makeExtractedLinePuzzle(g2.id, { idSeed: "idx-p3", themes: ["fork", "opening"], ply: 7 })],
+        { nowIso: "2026-10-02T12:05:00.000Z" }
+      );
+
+      assert.equal(store.countUserPuzzles(), 3);
+      assert.equal(store.countUserPuzzles({ puzzleKind: "arrow_duel" }), 1);
+      assert.equal(store.countUserPuzzles({ themes: ["fork"] }), 2);
+      assert.equal(store.listUserPuzzles({ limit: 2 }).length, 2);
+
+      const explain = (sql: string): string =>
+        (store.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as Array<{ detail: string }>)
+          .map((row) => row.detail)
+          .join(" | ");
+
+      const countPlan = explain("SELECT COUNT(*) FROM user_puzzles WHERE archived = 0");
+      assert.match(countPlan, /COVERING INDEX/i);
+
+      const listPuzzlesPlan = explain(
+        "SELECT * FROM user_puzzles WHERE archived = 0 ORDER BY played_at DESC, created_at DESC, caliber_score DESC, id ASC"
+      );
+      assert.match(listPuzzlesPlan, /user_puzzles_archived_order_idx/);
+      assert.doesNotMatch(listPuzzlesPlan, /TEMP B-TREE/i);
+
+      const platformPlan = explain(
+        "SELECT * FROM imported_games WHERE platform = 'chess_com' ORDER BY played_at DESC, id DESC"
+      );
+      assert.match(platformPlan, /imported_games_platform_played_at_idx/);
+      assert.doesNotMatch(platformPlan, /TEMP B-TREE/i);
+
+      const statusPlan = explain(
+        "SELECT * FROM imported_games WHERE analysis_status = 'none' ORDER BY played_at DESC, id DESC"
+      );
+      assert.match(statusPlan, /imported_games_analysis_status_played_at_idx/);
+      assert.doesNotMatch(statusPlan, /TEMP B-TREE/i);
+    } finally {
+      store.close();
     }
   } finally {
     await rm(directory, { recursive: true, force: true });

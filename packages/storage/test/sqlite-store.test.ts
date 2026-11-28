@@ -215,16 +215,22 @@ test("SQLite migration preserves legacy settings while adding current safety and
       pieceSet: "default",
       language: "system",
       arrowDuel: { opponentReplyEnabled: true },
-      gameReview: { autoAddRecommendedToReview: false },
+      gameReview: { autoAddRecommendedToReview: false, autoSyncCooldownMinutes: 10 },
       sync: { iCloudEnabled: false },
       notifications: { reviewReminder: { mode: "fixed", fixedLocalTime: "19:00" } },
       moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+      premoveMode: "single",
       sprintGuides: {
         rulesSeen: false,
         activeSessionSeen: false,
         arrowDuelSeen: false,
         focusedRunSeen: false,
         arrowDuelReplyCueStage: 0
+      },
+      onboarding: {
+        welcomeSeen: false,
+        gamesGuideSeen: false,
+        gameReviewGuideSeen: false
       }
     });
 
@@ -237,6 +243,7 @@ test("SQLite migration preserves legacy settings while adding current safety and
       sync: { iCloudEnabled: true },
       notifications: { reviewReminder: { mode: "off" } },
       moveFeedback: { soundEnabled: false, hapticsEnabled: true },
+      premoveMode: "single",
       sprintGuides: {
         rulesSeen: true,
         activeSessionSeen: true,
@@ -284,15 +291,20 @@ test("SQLite migration preserves legacy settings while adding current safety and
       sync_upload_allowed: 0,
       arrow_duel_opponent_reply_enabled: 0,
       game_review_auto_add_recommended: 0,
+      game_review_auto_sync_cooldown_minutes: 10,
       review_reminder_mode: "off",
       review_reminder_fixed_local_time: null,
       move_feedback_sound_enabled: 0,
       move_feedback_haptics_enabled: 1,
+      premove_mode: "single",
       sprint_rules_guide_seen: 1,
       sprint_active_session_guide_seen: 1,
       sprint_arrow_duel_guide_seen: 0,
       sprint_focused_run_guide_seen: 1,
-      sprint_arrow_duel_reply_cue_stage: 2
+      sprint_arrow_duel_reply_cue_stage: 2,
+      onboarding_welcome_seen: 0,
+      onboarding_games_guide_seen: 0,
+      onboarding_game_review_guide_seen: 0
     });
     assert.equal(integrity.integrity_check, "ok");
   } finally {
@@ -895,7 +907,8 @@ test("PracticeService persists SQLite settings across store reopen", async () =>
             opponentReplyEnabled: true
           },
           gameReview: {
-            autoAddRecommendedToReview: false
+            autoAddRecommendedToReview: false,
+            autoSyncCooldownMinutes: 10
           },
           sync: {
             iCloudEnabled: true
@@ -909,12 +922,18 @@ test("PracticeService persists SQLite settings across store reopen", async () =>
             soundEnabled: false,
             hapticsEnabled: true
           },
+          premoveMode: "single",
           sprintGuides: {
             rulesSeen: false,
             activeSessionSeen: false,
             arrowDuelSeen: false,
             focusedRunSeen: false,
             arrowDuelReplyCueStage: 0
+          },
+          onboarding: {
+            welcomeSeen: false,
+            gamesGuideSeen: false,
+            gameReviewGuideSeen: false
           }
         });
 
@@ -939,12 +958,18 @@ test("PracticeService persists SQLite settings across store reopen", async () =>
             soundEnabled: false,
             hapticsEnabled: true
           },
+          premoveMode: "multiple",
           sprintGuides: {
             rulesSeen: true,
             activeSessionSeen: true,
             arrowDuelSeen: false,
             focusedRunSeen: true,
             arrowDuelReplyCueStage: 2
+          },
+          onboarding: {
+            welcomeSeen: false,
+            gamesGuideSeen: false,
+            gameReviewGuideSeen: false
           }
         });
 
@@ -973,7 +998,8 @@ test("PracticeService persists SQLite settings across store reopen", async () =>
             opponentReplyEnabled: false
           },
           gameReview: {
-            autoAddRecommendedToReview: false
+            autoAddRecommendedToReview: false,
+            autoSyncCooldownMinutes: 10
           },
           sync: {
             iCloudEnabled: true
@@ -988,12 +1014,18 @@ test("PracticeService persists SQLite settings across store reopen", async () =>
             soundEnabled: false,
             hapticsEnabled: true
           },
+          premoveMode: "multiple",
           sprintGuides: {
             rulesSeen: true,
             activeSessionSeen: true,
             arrowDuelSeen: false,
             focusedRunSeen: true,
             arrowDuelReplyCueStage: 2
+          },
+          onboarding: {
+            welcomeSeen: false,
+            gamesGuideSeen: false,
+            gameReviewGuideSeen: false
           }
         });
         assert.deepEqual(service.getReviewReminderPreference(), { mode: "fixed", fixedLocalTime: "08:15" });

@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { View } from "react-native";
 import type { Meta, StoryObj } from "@storybook/react-native-web-vite";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   parsePgnGame,
   type EngineAnalysisLine,
@@ -21,6 +22,7 @@ import {
   type GameReviewMode
 } from "../../mobile/src/components/gameReview/index.tsx";
 import { usePracticeViewport } from "../../mobile/src/components/PracticeViewport.tsx";
+import { useTheme } from "../../mobile/src/theme/index.ts";
 import BoardPlaceholder from "./BoardPlaceholder.tsx";
 import { LabTextSize, ACCESSIBILITY_LARGE_FONT_SCALE } from "./LabTextSize.tsx";
 import { clickTestId, waitForTestId, waitForText } from "./storyPlay.ts";
@@ -283,8 +285,20 @@ function GameReviewStoryFrame({
     };
   }, [fixture]);
 
+  const insets = useSafeAreaInsets();
+  const theme = useTheme();
+
   return (
-    <View style={{ height: viewport.height }}>
+    <View
+      style={{
+        backgroundColor: theme.colors.surfaceRaised,
+        height: viewport.height,
+        paddingBottom: insets.bottom,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+        paddingTop: insets.top
+      }}
+    >
       <GameReviewScreen
         BoardComponent={BoardPlaceholder as unknown as GameReviewBoardComponent}
         engine={engine}
@@ -323,10 +337,10 @@ export const KeyMomentArrowDuel: Story = {
   name: "Key Moment · Arrow Duel prompt",
   args: { fixture: "arrow_duel_prompt", initialMode: "moments" },
   play: async ({ canvasElement }) => {
-    await waitForTestId(canvasElement, "game-review-arrow-duel-overlay");
-    await waitForTestId(canvasElement, "key-moment-candidate-f3d1");
-    await waitForTestId(canvasElement, "key-moment-candidate-f3c3");
-    await waitForTestId(canvasElement, "key-moment-escaped-badge");
+    await waitForTestId(canvasElement, "game-review-board-frame");
+    await waitForTestId(canvasElement, "game-review-eval-graph");
+    await waitForTestId(canvasElement, "game-review-verdict-bar");
+    await waitForTestId(canvasElement, "game-review-summary-puzzles");
   }
 };
 

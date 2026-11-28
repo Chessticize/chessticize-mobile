@@ -25,23 +25,27 @@ import {
   buildSprintConfig,
   collectHistoryRatingKeys,
   DEFAULT_OPPONENT_REPLY_SECONDS,
+  defaultOnboardingGuideProgress,
   defaultSprintConfig,
   historyAttemptReplayAvailability,
   selectMistakeReplayItems,
   isUnclearAttemptEligible,
   isReviewOverdue,
   markSprintGuideSeen,
+  isPremoveEnabled,
   markSprintSessionGuidePlanSeen,
   OPPONENT_REPLY_MAX_SECONDS,
   OPPONENT_REPLY_MIN_SECONDS,
   pauseSprint as pauseSprintState,
   RATING_FLOOR,
+  resetContextualOnboardingGuides,
   resetSprintGuideProgress,
   resolvePuzzleTimingPolicy,
   resumeSprint as resumeSprintState,
   SERVER_CURATED_THEME_PRESENTATION,
   sprintHasRunDeadline,
   sprintSessionGuidePlanFor,
+  supportsArrowDuelOpponentReply,
   UciEngineArbiter
 } from "../../../../packages/core/src/index.ts";
 import type {
@@ -71,8 +75,10 @@ import {
   storedUserPuzzleToPuzzle,
   USER_GAME_RATING_KEY_PREFIX
 } from "../../../../packages/storage/src/game-review-store.ts";
-import type {
-  ReviewQueueDuePromotionResult
+import {
+  DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES,
+  type GameReviewAutoSyncCooldownMinutes,
+  type ReviewQueueDuePromotionResult
 } from "../../../../packages/storage/src/practice-store.ts";
 import type { SimulatedHistoryScenarioId } from "../../../../packages/storage/src/simulation/scenarios.ts";
 import {
@@ -150,6 +156,7 @@ import {
 } from "../navigation/topLevelNavigation.ts";
 import { SessionGuideOverlay } from "./SessionGuideOverlay.tsx";
 import { WhatsNewSheet } from "./WhatsNewSheet.tsx";
+import { WelcomeOnboardingSheet } from "./WelcomeOnboardingSheet.tsx";
 import { useWhatsNew } from "../whatsNew/useWhatsNew.ts";
 import {
   sessionGuideContainerTestID,
@@ -803,6 +810,12 @@ export function PracticePocScreen({
     useState(
       () => service.getSettings().gameReview?.autoAddRecommendedToReview ?? false
     );
+  const [gameReviewAutoSyncCooldownMinutes, setGameReviewAutoSyncCooldownMinutes] =
+    useState<GameReviewAutoSyncCooldownMinutes>(
+      () =>
+        service.getSettings().gameReview?.autoSyncCooldownMinutes ??
+        DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES
+    );
   const initialArrowDuelReplySeconds = (() => {
     const configured = sprintRulesDesignPreview?.arrowDuelReplyChallenge?.replySeconds
       ?? DEFAULT_OPPONENT_REPLY_SECONDS;
@@ -942,6 +955,7 @@ export function PracticePocScreen({
     ));
   const [boardInputLocked, setBoardInputLocked] = useState(false);
   const [boardInputLockMode, setBoardInputLockMode] = useState<BoardInputLockMode>("hard");
+  const [queuedPuzzlePremoveMove, setQueuedPuzzlePremoveMove] = useState<BoardMove | null>(null);
   const [readyArrowDuelBoardKey, setReadyArrowDuelBoardKey] = useState<string | null>(null);
   const [chessboardDebugEvents, setChessboardDebugEvents] = useState<string[]>([]);
   const {
@@ -1006,7 +1020,7 @@ export function PracticePocScreen({
   } | null>(null);
   const [reviewFiltersExpanded, setReviewFiltersExpanded] = useState(false);
   const [gamesImportModalOpen, setGamesImportModalOpen] = useState(false);
-  const [gamesHubView, setGamesHubView] = useState<"games" | "puzzles">("games");
+  const gamesHubViewRef = useRef<"games" | "puzzles">("games");
   const [activeGameReviewId, setActiveGameReviewId] = useState<string | null>(
     initialGameReview?.gameId ?? null
   );
@@ -1347,6 +1361,7 @@ export function PracticePocScreen({
     notificationPermissionStatus,
     openReviewReminderSystemSettings,
     pieceSet,
+    premoveMode,
     refreshReviewReminder,
     requestReviewReminderPermission,
     reviewReminderPermissionPromptVisible,
@@ -1360,6 +1375,7 @@ export function PracticePocScreen({
     saveLightBoardTheme,
     saveMoveFeedbackPreferences,
     savePieceSet,
+    savePremoveMode,
     saveReviewReminderPreference,
     scheduleDevReviewReminderNotification,
     setICloudSyncEnabled,
@@ -1380,6 +1396,8 @@ export function PracticePocScreen({
     refreshState,
     setSettingsRevision
   });
+  const premoveModeRef = useRef(premoveMode);
+  premoveModeRef.current = premoveMode;
 
   useEffect(() => {
     let canceled = false;
@@ -1657,7 +1675,18 @@ export function PracticePocScreen({
     setDueReviewItems(service.getDueReviewItems(nowIso()));
     internalRunManagement.refresh();
     setAggregateRevision((current) => current + 1);
+    const refreshedSettings = service.getSettings();
     setReviewReminderPreference(service.getReviewReminderPreference());
+    if (!sprintRulesDesignPreview?.arrowDuelOpponentReplyGlobalSetting) {
+      setArrowDuelOpponentReplyGlobalEnabled(refreshedSettings.arrowDuel.opponentReplyEnabled);
+    }
+    setGameReviewAutoAddRecommendedEnabled(
+      refreshedSettings.gameReview?.autoAddRecommendedToReview ?? false
+    );
+    setGameReviewAutoSyncCooldownMinutes(
+      refreshedSettings.gameReview?.autoSyncCooldownMinutes ??
+        DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES
+    );
     const activeSprint = service.getActiveSprint();
     setResumableSprint(
       activeSprint && (activeSprint.status === "active" || activeSprint.status === "paused") && stateRef.current?.id !== activeSprint.id
@@ -1737,6 +1766,7 @@ export function PracticePocScreen({
       // A hard lock (submit, pause, feedback snapshot) invalidates any premove
       // captured during a reply animation that never got replayed.
       pendingPremoveRef.current = null;
+      setQueuedPuzzlePremoveMove(null);
     }
     boardInputLockedRef.current = nextLocked;
     boardInputLockModeRef.current = nextMode;
@@ -1867,7 +1897,25 @@ export function PracticePocScreen({
     const settings = service.getSettings();
     service.saveSettings({
       ...settings,
-      gameReview: { autoAddRecommendedToReview: enabled }
+      gameReview: {
+        autoAddRecommendedToReview: enabled,
+        autoSyncCooldownMinutes:
+          settings.gameReview?.autoSyncCooldownMinutes ??
+          DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES
+      }
+    });
+    setSettingsRevision((current) => current + 1);
+  }
+
+  function saveGameReviewAutoSyncCooldownMinutes(minutes: GameReviewAutoSyncCooldownMinutes): void {
+    setGameReviewAutoSyncCooldownMinutes(minutes);
+    const settings = service.getSettings();
+    service.saveSettings({
+      ...settings,
+      gameReview: {
+        autoAddRecommendedToReview: settings.gameReview?.autoAddRecommendedToReview ?? false,
+        autoSyncCooldownMinutes: minutes
+      }
     });
     setSettingsRevision((current) => current + 1);
   }
@@ -3376,7 +3424,7 @@ export function PracticePocScreen({
       true,
       "opponent-reply",
       puzzleId,
-      isArrowDuelReplyHandoff ? "hard" : "premove"
+      isArrowDuelReplyHandoff || !isPremoveEnabled(premoveModeRef.current) ? "hard" : "premove"
     );
     try {
       try {
@@ -3455,6 +3503,7 @@ export function PracticePocScreen({
       // Whatever interrupted the window (animation error, hard lock), no
       // stale intent may survive to replay against a later position.
       pendingPremoveRef.current = null;
+      setQueuedPuzzlePremoveMove(null);
     }
   }
 
@@ -3489,6 +3538,7 @@ export function PracticePocScreen({
       return true;
     }
     pendingPremoveRef.current = { puzzleId: activePuzzleId as string, move: decision.move, result, context };
+    setQueuedPuzzlePremoveMove(arrowFromTo(decision.move));
     emitTrace({
       type: "premove-queued",
       reason: result ? "board-applied" : "pending-board",
@@ -3507,6 +3557,7 @@ export function PracticePocScreen({
     for (let pass = 0; pass < 4; pass += 1) {
       const pending = pendingPremoveRef.current;
       pendingPremoveRef.current = null;
+      setQueuedPuzzlePremoveMove(null);
       const activeState = stateRef.current;
       const isActive = activeState?.status === "active";
       const replyFen = isActive ? activeState.currentPuzzle?.currentFen ?? null : null;
@@ -3617,6 +3668,7 @@ export function PracticePocScreen({
         puzzleId
       });
       pendingPremoveRef.current = null;
+      setQueuedPuzzlePremoveMove(null);
     }
   }
 
@@ -3810,7 +3862,8 @@ export function PracticePocScreen({
   const arrowDuelReplyChallengeProductionVisible = Boolean(
     !arrowDuelReplyChallengePreviewVisible &&
       state?.config.opponentReply?.enabled &&
-      currentPuzzle?.kind === "arrow_duel"
+      currentPuzzle?.kind === "arrow_duel" &&
+      supportsArrowDuelOpponentReply(currentPuzzle.puzzle)
   );
   const displayedArrowDuelPuzzle =
     feedbackSnapshot?.currentPuzzle.kind === "arrow_duel"
@@ -4010,10 +4063,12 @@ export function PracticePocScreen({
       : null;
   const displayedLastBoardMove = feedbackSnapshot || boardFeedback ? null : lastBoardMove;
   const sessionBoardSquareTints = useBoardMoveSquareTints(
-    submittedMoveForCurrentPuzzle ?? displayedLastBoardMove,
-    submittedMoveForCurrentPuzzle
-      ? moveFeedbackTint(appTheme, boardFeedback?.result ?? "wrong")
-      : appTheme.colors.board.lastMoveSquare
+    queuedPuzzlePremoveMove ?? submittedMoveForCurrentPuzzle ?? displayedLastBoardMove,
+    queuedPuzzlePremoveMove
+      ? appTheme.colors.board.premoveSquare
+      : submittedMoveForCurrentPuzzle
+        ? moveFeedbackTint(appTheme, boardFeedback?.result ?? "wrong")
+        : appTheme.colors.board.lastMoveSquare
   );
   const arrowDuelBoardRenderKey =
     displayedPuzzle?.kind === "arrow_duel" && state && displayedBoardFen
@@ -4521,6 +4576,10 @@ export function PracticePocScreen({
     void aggregateRevision;
     return service.getPracticeProgressSummary(practiceProgressNowMs, practiceProgressRatingKey);
   }, [aggregateRevision, practiceProgressNowMs, practiceProgressRatingKey, service]);
+  const userPuzzleCount = useMemo(() => {
+    void aggregateRevision;
+    return service.countUserPuzzles();
+  }, [aggregateRevision, service]);
   const dueTodayCount = dueReviewItems.length;
   const overdueCount = dueReviewItems.filter((item) => isReviewOverdue(item.review, nowMs)).length;
   const customEligiblePuzzleCount = useMemo(() => {
@@ -5458,90 +5517,64 @@ export function PracticePocScreen({
                   activeRunManagementPresentation?.screen === "home"
                   || (!activeRunManagementPresentation && mode !== "custom")
                 ) ? (
-                  <>
-                    <PracticeHome
-                      adaptiveLayout={adaptiveLayout}
-                      mode={mode}
-                      modes={practiceModeSummaries}
-                      currentRating={activeRunManagementPresentation
-                        ? selectedManagedRun?.elo ?? RATING_FLOOR
-                        : currentRating}
-                      maiaPlay={(() => {
-                        const maiaPrefs = service.getMaiaSetupPreferences();
-                        const maiaTimeClass = classifyMaiaTimeControl(maiaPrefs.timeControl);
-                        return {
-                          activeGame: service.getActiveMaiaGame() ?? null,
-                          preferences: maiaPrefs,
-                          rating: service.getMaiaRating(maiaTimeClass)
-                        };
-                      })()}
-                      progress={practiceProgress}
-                      personalBestChallenge={personalBestPresentation}
-                      runManagement={activeRunManagementPresentation}
-                      sprintRulesGuide={sprintRulesGuidePresentation}
-                      sprintRulesGuideVisible={sprintRulesGuideVisible}
-                      tacticalProfile={resolvedTacticalProfilePresentation}
-                      onOpenMaiaPlay={() => setMaiaPlayOpen(true)}
-                      resumableSprint={resumableSprint}
-                      onDismissSprintRulesGuide={() => {
-                        setSprintRulesGuideVisible(false);
-                        if (sprintGuidanceEnabled) {
-                          saveSprintGuideSeen("rules");
-                        }
-                      }}
-                      onOpenSprintRulesGuide={() => setSprintRulesGuideVisible(true)}
-                      onOpenPersonalBestHub={(run) => {
-                        if (run) {
-                          selectPersonalBestPausedRun(run);
-                        }
-                        const showFirstEntryGuide = personalBestChallengeDesignPreview
-                          ? personalBestChallengeDesignPreview.homeGuideOnFirstEntry === true
-                            && !personalBestFirstEntryGuideAcknowledged
-                          : !service.getSurvivalPreferences().guideSeen;
-                        if (showFirstEntryGuide) {
-                          setPersonalBestGuideOpponentReplyEnabled(
-                            run?.opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
-                          );
-                          setPersonalBestHubVisible(false);
-                          setPersonalBestGuideIntent("first-entry");
-                          return;
-                        }
-                        setPersonalBestHubVisible(true);
-                      }}
-                      onSelectMode={setMode}
-                      onStartMode={(nextMode) => startSprint(nextMode)}
-                      onResumeSprint={resumeSprint}
-                      nativeRunReorderScrollController={nativeRunReorderScrollController}
-                      runReorderDesignPreview={runReorderDesignPreview}
-                      onRunReorderFeedbackPreview={playRunReorderPickupFeedback}
-                    />
-                    {service.countUserPuzzles() > 0 ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        style={{
-                          alignItems: "center",
-                          backgroundColor: appTheme.colors.surface,
-                          borderColor: appTheme.colors.border.default,
-                          borderRadius: appTheme.shape.control,
-                          borderWidth: 1,
-                          flexDirection: "row",
-                          justifyContent: "space-between",
-                          marginTop: 10,
-                          paddingHorizontal: 14,
-                          paddingVertical: 10
-                        }}
-                        testID="practice-home-my-game-puzzles"
-                        onPress={() => startMyGamePuzzlesSessionForOptions()}
-                      >
-                        <Text style={{ color: appTheme.colors.text.primary, fontSize: 14, fontWeight: "700" }}>
-                          {t("games.action.practicePuzzles", { count: service.countUserPuzzles() })}
-                        </Text>
-                        <Text style={{ color: appTheme.colors.accent.s500, fontSize: 13, fontWeight: "600" }}>
-                          {t("tabs.games")}
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </>
+                  <PracticeHome
+                    adaptiveLayout={adaptiveLayout}
+                    mode={mode}
+                    modes={practiceModeSummaries}
+                    currentRating={activeRunManagementPresentation
+                      ? selectedManagedRun?.elo ?? RATING_FLOOR
+                      : currentRating}
+                    maiaPlay={(() => {
+                      const maiaPrefs = service.getMaiaSetupPreferences();
+                      const maiaTimeClass = classifyMaiaTimeControl(maiaPrefs.timeControl);
+                      return {
+                        activeGame: service.getActiveMaiaGame() ?? null,
+                        preferences: maiaPrefs,
+                        rating: service.getMaiaRating(maiaTimeClass)
+                      };
+                    })()}
+                    myGamePuzzlesCount={userPuzzleCount}
+                    progress={practiceProgress}
+                    personalBestChallenge={personalBestPresentation}
+                    runManagement={activeRunManagementPresentation}
+                    sprintRulesGuide={sprintRulesGuidePresentation}
+                    sprintRulesGuideVisible={sprintRulesGuideVisible}
+                    tacticalProfile={resolvedTacticalProfilePresentation}
+                    onOpenMaiaPlay={() => setMaiaPlayOpen(true)}
+                    onOpenMyGamePuzzles={() => startMyGamePuzzlesSessionForOptions()}
+                    resumableSprint={resumableSprint}
+                    onDismissSprintRulesGuide={() => {
+                      setSprintRulesGuideVisible(false);
+                      if (sprintGuidanceEnabled) {
+                        saveSprintGuideSeen("rules");
+                      }
+                    }}
+                    onOpenSprintRulesGuide={() => setSprintRulesGuideVisible(true)}
+                    onOpenPersonalBestHub={(run) => {
+                      if (run) {
+                        selectPersonalBestPausedRun(run);
+                      }
+                      const showFirstEntryGuide = personalBestChallengeDesignPreview
+                        ? personalBestChallengeDesignPreview.homeGuideOnFirstEntry === true
+                          && !personalBestFirstEntryGuideAcknowledged
+                        : !service.getSurvivalPreferences().guideSeen;
+                      if (showFirstEntryGuide) {
+                        setPersonalBestGuideOpponentReplyEnabled(
+                          run?.opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
+                        );
+                        setPersonalBestHubVisible(false);
+                        setPersonalBestGuideIntent("first-entry");
+                        return;
+                      }
+                      setPersonalBestHubVisible(true);
+                    }}
+                    onSelectMode={setMode}
+                    onStartMode={(nextMode) => startSprint(nextMode)}
+                    onResumeSprint={resumeSprint}
+                    nativeRunReorderScrollController={nativeRunReorderScrollController}
+                    runReorderDesignPreview={runReorderDesignPreview}
+                    onRunReorderFeedbackPreview={playRunReorderPickupFeedback}
+                  />
                 ) : null}
 
                 {practiceRunEditorVisible && activeRunManagementPresentation ? (
@@ -5667,6 +5700,8 @@ export function PracticePocScreen({
                     seededHistoryStatus={seededHistoryStatus}
                     onShowWhatsNew={whatsNew.open}
                     onSimulateWhatsNewUpdate={whatsNew.simulateUpdate}
+                    onShowWelcomeOnboarding={whatsNew.openOnboarding}
+                    onSimulateFreshInstall={whatsNew.simulateFreshInstall}
                     {...(simulationProfile
                       ? {
                           simulationActive: simulationProfile.active,
@@ -5864,12 +5899,14 @@ export function PracticePocScreen({
                   autoSyncOnMount
                   batchController={gamesBatchAnalysis}
                   getNowMs={currentTimeMs}
-                  hubView={gamesHubView}
+                  initialHubView={gamesHubViewRef.current}
                   importModalVisible={gamesImportModalOpen}
                   nowMs={nowMs}
                   service={service}
                   stockfish={stockfish}
-                  onHubViewChange={setGamesHubView}
+                  onHubViewChange={(view) => {
+                    gamesHubViewRef.current = view;
+                  }}
                   onImportModalVisibleChange={setGamesImportModalOpen}
                   onOpenGameReview={(gameId) => {
                     if (onOpenGameReview) {
@@ -5900,6 +5937,12 @@ export function PracticePocScreen({
                   {
                     enabled: gameReviewAutoAddRecommendedEnabled,
                     onChange: saveGameReviewAutoAddRecommendedEnabled
+                  }
+                }
+                gameReviewAutoSyncCooldownSetting={
+                  {
+                    minutes: gameReviewAutoSyncCooldownMinutes,
+                    onChange: saveGameReviewAutoSyncCooldownMinutes
                   }
                 }
                 feedbackIssuesOpener={feedbackIssuesOpener}
@@ -5934,6 +5977,10 @@ export function PracticePocScreen({
                 pieceSet={pieceSet}
                 moveFeedbackPreferences={moveFeedbackPreferences}
                 moveFeedbackPreviewer={moveFeedbackSettings?.preview}
+                premoveSetting={{
+                  mode: premoveMode,
+                  onChange: savePremoveMode
+                }}
                 showSprintGuideReset={
                   sprintGuidanceEnabled
                   || sprintRulesDesignPreview?.showSettingsReset === true
@@ -5947,6 +5994,7 @@ export function PracticePocScreen({
                 onMoveFeedbackPreferencesChange={saveMoveFeedbackPreferences}
                 onPieceSetChange={savePieceSet}
                 onOpenNotificationSettings={openReviewReminderSystemSettings}
+                onOpenWelcomeOnboarding={whatsNew.openOnboarding}
                 onRequestReviewReminderPermission={() => requestReviewReminderPermission()}
                 onSaveReviewReminderPreference={saveReviewReminderPreference}
                 onSaveICloudSyncEnabled={saveICloudSyncEnabled}
@@ -5954,7 +6002,10 @@ export function PracticePocScreen({
                   const settings = service.getSettings();
                   service.saveSettings({
                     ...settings,
-                    sprintGuides: resetSprintGuideProgress()
+                    sprintGuides: resetSprintGuideProgress(),
+                    onboarding: resetContextualOnboardingGuides(
+                      settings.onboarding ?? defaultOnboardingGuideProgress()
+                    )
                   });
                   setSprintRulesGuideVisible(true);
                   setSettingsRevision((current) => current + 1);
@@ -6049,6 +6100,19 @@ export function PracticePocScreen({
         content={whatsNew.content}
         visible={whatsNew.visible}
         onContinue={whatsNew.dismiss}
+        onOpenGames={() => {
+          whatsNew.dismiss();
+          setTab("games");
+        }}
+      />
+      <WelcomeOnboardingSheet
+        content={whatsNew.onboardingContent}
+        visible={whatsNew.onboardingVisible}
+        onComplete={whatsNew.dismissOnboarding}
+        onOpenGames={() => {
+          whatsNew.dismissOnboarding();
+          setTab("games");
+        }}
       />
       </View>
   );

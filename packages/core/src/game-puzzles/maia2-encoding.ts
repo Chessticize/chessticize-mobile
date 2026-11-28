@@ -218,6 +218,7 @@ export function summarizeMaia2EloStats(
     }
   }
   const top1Prob = entries[0]?.[1] ?? 0;
+  const top2Prob = entries[1]?.[1] ?? 0;
 
   const probs: Record<string, number> = {};
   const ranks: Record<string, number> = {};
@@ -228,7 +229,7 @@ export function summarizeMaia2EloStats(
     ranks[key] = rankByMove.get(key) ?? fallbackRank;
   }
 
-  return { probs, ranks, top1Prob, entropy };
+  return { probs, ranks, top1Prob, top2Prob, entropy };
 }
 
 export interface Maia2TensorBatchInput {

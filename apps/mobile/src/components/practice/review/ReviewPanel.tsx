@@ -430,13 +430,14 @@ export function ReviewPanel({
     );
   }
 
+  const usesColumns = adaptiveLayout.usesHomeColumns;
   const reviewFilterOptions = (
     <View style={styles.reviewFilterStack}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        style={styles.reviewFilterScroller}
-        contentContainerStyle={styles.reviewFilterContent}
+        style={usesColumns ? styles.reviewFilterScrollerColumns : styles.reviewFilterScroller}
+        contentContainerStyle={usesColumns ? styles.reviewFilterContentColumns : styles.reviewFilterContent}
         testID="review-queue-filters"
       >
         {REVIEW_TODAY_FILTERS.map((filter) => (
@@ -452,8 +453,8 @@ export function ReviewPanel({
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        style={styles.reviewFilterScroller}
-        contentContainerStyle={styles.reviewFilterContent}
+        style={usesColumns ? styles.reviewFilterScrollerColumns : styles.reviewFilterScroller}
+        contentContainerStyle={usesColumns ? styles.reviewFilterContentColumns : styles.reviewFilterContent}
         testID="review-origin-filters"
       >
         {REVIEW_ORIGIN_FILTERS.map((origin) => (
@@ -506,182 +507,203 @@ export function ReviewPanel({
       </View>
 
       <View
-        accessibilityLabel={dailyReviewTotal === 0
-          ? t("review.dueCardEmptyA11y", {
-              tomorrow: queueSummary.tomorrowCount,
-              next7: queueSummary.nextSevenDaysCount,
-              total: queueSummary.totalCount,
-              filterLabel: reviewDueFilterLabel
-            })
-          : t("review.dueCardActiveA11y", {
-              completed: completedReviews.length,
-              dailyTotal: dailyReviewTotal,
-              remaining: reviewToday.dueItems.length,
-              overdueSuffix: queueSummary.overdueCount > 0
-                ? t("review.overdueSuffix", { count: queueSummary.overdueCount })
-                : "",
-              tomorrow: queueSummary.tomorrowCount,
-              next7: queueSummary.nextSevenDaysCount,
-              total: queueSummary.totalCount,
-              filterLabel: reviewDueFilterLabel
-            })}
-        style={[styles.reviewDueCard, forecastStacked ? styles.reviewDueCardStacked : null]}
-        testID="review-due-card"
+        style={usesColumns ? styles.reviewColumns : styles.reviewStack}
+        testID="review-layout"
       >
-        <View style={styles.editorRowLabel}>
-          <AppText variant="headline">{t("common.today")}</AppText>
-          <AppText testID="review-due-summary" tone="secondary" variant="subheadline">
-            {reviewDueSummaryLabel}
-          </AppText>
-          <AppText
-            accessibilityLabel={queueSummary.oldestDueLabel}
-            testID="review-next-due"
-            tone="secondary"
-            variant="footnote"
+        <View
+          style={[
+            styles.reviewSummaryColumn,
+            usesColumns ? styles.reviewSummaryColumnWide : styles.reviewColumnStacked
+          ]}
+          testID="review-summary-column"
+        >
+          <View
+            accessibilityLabel={dailyReviewTotal === 0
+              ? t("review.dueCardEmptyA11y", {
+                  tomorrow: queueSummary.tomorrowCount,
+                  next7: queueSummary.nextSevenDaysCount,
+                  total: queueSummary.totalCount,
+                  filterLabel: reviewDueFilterLabel
+                })
+              : t("review.dueCardActiveA11y", {
+                  completed: completedReviews.length,
+                  dailyTotal: dailyReviewTotal,
+                  remaining: reviewToday.dueItems.length,
+                  overdueSuffix: queueSummary.overdueCount > 0
+                    ? t("review.overdueSuffix", { count: queueSummary.overdueCount })
+                    : "",
+                  tomorrow: queueSummary.tomorrowCount,
+                  next7: queueSummary.nextSevenDaysCount,
+                  total: queueSummary.totalCount,
+                  filterLabel: reviewDueFilterLabel
+                })}
+            style={[styles.reviewDueCard, forecastStacked ? styles.reviewDueCardStacked : null]}
+            testID="review-due-card"
           >
-            {reviewDueSubline}
-          </AppText>
-        </View>
-        <View style={[styles.reviewDueCountBlock, forecastStacked ? styles.reviewDueCountBlockStacked : null]}>
-          <AppText testID="review-due-count" style={styles.reviewDueBigCount} tone="accent" variant="numeralLarge">{dailyReviewProgressLabel}</AppText>
-        </View>
-      </View>
+            <View style={styles.editorRowLabel}>
+              <AppText variant="headline">{t("common.today")}</AppText>
+              <AppText testID="review-due-summary" tone="secondary" variant="subheadline">
+                {reviewDueSummaryLabel}
+              </AppText>
+              <AppText
+                accessibilityLabel={queueSummary.oldestDueLabel}
+                testID="review-next-due"
+                tone="secondary"
+                variant="footnote"
+              >
+                {reviewDueSubline}
+              </AppText>
+            </View>
+            <View style={[styles.reviewDueCountBlock, forecastStacked ? styles.reviewDueCountBlockStacked : null]}>
+              <AppText testID="review-due-count" style={styles.reviewDueBigCount} tone="accent" variant="numeralLarge">{dailyReviewProgressLabel}</AppText>
+            </View>
+          </View>
 
-      <View
-        accessibilityLabel={t("review.forecastA11y", {
-          tomorrow: reviewCountLabel(queueSummary.tomorrowCount, locale),
-          next7: reviewCountLabel(queueSummary.nextSevenDaysCount, locale),
-          total: reviewCountLabel(queueSummary.totalCount, locale)
-        })}
-        style={[styles.reviewForecastRow, forecastStacked ? styles.reviewForecastRowStacked : null]}
-        testID="review-forecast"
-      >
-        <ReviewForecastMetric label={t("review.forecastTomorrow")} count={queueSummary.tomorrowCount} countTestID="review-tomorrow-count" stacked={forecastStacked} />
-        <View style={forecastStacked ? styles.reviewForecastDividerStacked : styles.reviewForecastDivider} />
-        <ReviewForecastMetric label={t("review.forecastNext7Days")} count={queueSummary.nextSevenDaysCount} countTestID="review-next-seven-days-count" stacked={forecastStacked} />
-        <View style={forecastStacked ? styles.reviewForecastDividerStacked : styles.reviewForecastDivider} />
-        <ReviewForecastMetric label={t("review.forecastTotal")} count={queueSummary.totalCount} countTestID="review-total-count" stacked={forecastStacked} />
-      </View>
+          <View
+            accessibilityLabel={t("review.forecastA11y", {
+              tomorrow: reviewCountLabel(queueSummary.tomorrowCount, locale),
+              next7: reviewCountLabel(queueSummary.nextSevenDaysCount, locale),
+              total: reviewCountLabel(queueSummary.totalCount, locale)
+            })}
+            style={[styles.reviewForecastRow, forecastStacked ? styles.reviewForecastRowStacked : null]}
+            testID="review-forecast"
+          >
+            <ReviewForecastMetric label={t("review.forecastTomorrow")} count={queueSummary.tomorrowCount} countTestID="review-tomorrow-count" stacked={forecastStacked} />
+            <View style={forecastStacked ? styles.reviewForecastDividerStacked : styles.reviewForecastDivider} />
+            <ReviewForecastMetric label={t("review.forecastNext7Days")} count={queueSummary.nextSevenDaysCount} countTestID="review-next-seven-days-count" stacked={forecastStacked} />
+            <View style={forecastStacked ? styles.reviewForecastDividerStacked : styles.reviewForecastDivider} />
+            <ReviewForecastMetric label={t("review.forecastTotal")} count={queueSummary.totalCount} countTestID="review-total-count" stacked={forecastStacked} />
+          </View>
 
-      <View style={styles.reviewFilterControlSlot} testID="review-filter-controls">
-        {reviewFilterOptionsRegion}
-        {reviewFilterSummaryRegion}
-      </View>
+          <View style={styles.reviewFilterControlSlot} testID="review-filter-controls">
+            {reviewFilterOptionsRegion}
+            {reviewFilterSummaryRegion}
+          </View>
 
-      <Button
-        accessibilityLabel={t("review.startDueA11y")}
-        disabled={filteredDueEntries.length === 0}
-        icon="play"
-        label={t("review.startDueLabel", { count: queueSummary.filteredCount })}
-        stretch
-        testID="review-start-due"
-        onPress={() => startReviewEntries(filteredDueEntries)}
-      />
+          <Button
+            accessibilityLabel={t("review.startDueA11y")}
+            disabled={filteredDueEntries.length === 0}
+            icon="play"
+            label={t("review.startDueLabel", { count: queueSummary.filteredCount })}
+            stretch
+            testID="review-start-due"
+            onPress={() => startReviewEntries(filteredDueEntries)}
+          />
 
-      {onPromoteNextFutureReviewsToDue || onScheduleTestReviewReminder ? (
-        <View style={styles.reviewDevControls} testID="review-dev-controls">
-          {onPromoteNextFutureReviewsToDue ? (
-            <Button
-              accessibilityLabel={t("review.dev.promoteA11y")}
-              label={t("review.dev.promoteLabel")}
-              size="compact"
-              stretch
-              testID="review-dev-promote-next-due"
-              variant="secondary"
-              onPress={() => {
-                const result = onPromoteNextFutureReviewsToDue();
-                setDevStatus(reviewDuePromotionStatus(result, locale));
-              }}
-            />
+          {onPromoteNextFutureReviewsToDue || onScheduleTestReviewReminder ? (
+            <View style={styles.reviewDevControls} testID="review-dev-controls">
+              {onPromoteNextFutureReviewsToDue ? (
+                <Button
+                  accessibilityLabel={t("review.dev.promoteA11y")}
+                  label={t("review.dev.promoteLabel")}
+                  size="compact"
+                  stretch
+                  testID="review-dev-promote-next-due"
+                  variant="secondary"
+                  onPress={() => {
+                    const result = onPromoteNextFutureReviewsToDue();
+                    setDevStatus(reviewDuePromotionStatus(result, locale));
+                  }}
+                />
+              ) : null}
+              {onScheduleTestReviewReminder ? (
+                <Button
+                  accessibilityLabel={t("review.dev.testNotifA11y")}
+                  label={t("review.dev.testNotifLabel")}
+                  size="compact"
+                  stretch
+                  testID="review-dev-test-notification"
+                  variant="secondary"
+                  onPress={() => {
+                    void onScheduleTestReviewReminder().then((result) => {
+                      setDevStatus(result.scheduled
+                        ? t("review.dev.testNotifScheduled", {
+                            date: formatLocalDateForLocale(result.scheduledAt ?? "", locale)
+                          })
+                        : t("review.dev.testNotifNone"));
+                    });
+                  }}
+                />
+              ) : null}
+              {devStatus ? <AppText testID="review-dev-status" tone="secondary" variant="footnote">{devStatus}</AppText> : null}
+              {reviewReminderScheduleStatus ? (
+                <Text style={styles.reviewDueHiddenMetric} testID="review-dev-reminder-status">{reviewReminderScheduleStatus}</Text>
+              ) : null}
+            </View>
           ) : null}
-          {onScheduleTestReviewReminder ? (
-            <Button
-              accessibilityLabel={t("review.dev.testNotifA11y")}
-              label={t("review.dev.testNotifLabel")}
-              size="compact"
-              stretch
-              testID="review-dev-test-notification"
-              variant="secondary"
-              onPress={() => {
-                void onScheduleTestReviewReminder().then((result) => {
-                  setDevStatus(result.scheduled
-                    ? t("review.dev.testNotifScheduled", {
-                        date: formatLocalDateForLocale(result.scheduledAt ?? "", locale)
-                      })
-                    : t("review.dev.testNotifNone"));
-                });
-              }}
-            />
-          ) : null}
-          {devStatus ? <AppText testID="review-dev-status" tone="secondary" variant="footnote">{devStatus}</AppText> : null}
-          {reviewReminderScheduleStatus ? (
-            <Text style={styles.reviewDueHiddenMetric} testID="review-dev-reminder-status">{reviewReminderScheduleStatus}</Text>
-          ) : null}
         </View>
-      ) : null}
 
-      <View style={styles.reviewItemList} testID="review-due-items">
-        <ReviewSectionToggle
-          count={filteredReviewToday.dueItems.length}
-          expanded={todayReviewsExpanded}
-          label={t("review.section.todayToReview")}
-          toggleTestID="review-today-to-review-toggle"
-          onPress={() => setTodayReviewsExpanded((expanded) => !expanded)}
-        />
-        <CollapsibleRegion
-          contentTestID="review-today-to-review-items"
-          contentStyle={styles.reviewSectionItems}
-          expanded={todayReviewsExpanded}
+        <View
+          style={[
+            styles.reviewListsColumn,
+            usesColumns ? styles.reviewListsColumnWide : styles.reviewColumnStacked
+          ]}
+          testID="review-lists-column"
         >
-          {filteredReviewToday.dueItems.length > 0 ? filteredReviewToday.dueItems.map((entry, index) => (
-            <React.Fragment key={`${entry.item.review.puzzleId}:${entry.item.review.mode}:${entry.item.review.ratingKey}`}>
-              {index > 0 ? <View style={styles.groupedSeparator} /> : null}
-              <ReviewQueueItemCard
-                presentation={entry}
-                nowMs={nowMs}
-                onPress={() => startReviewEntries([buildServiceReviewEntry(service, {
-                  puzzle: entry.item.puzzle,
-                  mode: entry.item.review.mode,
-                  ratingKey: entry.item.review.ratingKey,
-                  source: "due"
-                })])}
-              />
-            </React.Fragment>
-          )) : (
-            <AppText style={styles.groupedEmpty} testID="review-today-to-review-empty" tone="secondary" variant="subheadline">
-              {t("review.emptyDueFiltered")}
-            </AppText>
-          )}
-        </CollapsibleRegion>
-      </View>
+          <View style={styles.reviewItemList} testID="review-due-items">
+            <ReviewSectionToggle
+              count={filteredReviewToday.dueItems.length}
+              expanded={todayReviewsExpanded}
+              label={t("review.section.todayToReview")}
+              toggleTestID="review-today-to-review-toggle"
+              onPress={() => setTodayReviewsExpanded((expanded) => !expanded)}
+            />
+            <CollapsibleRegion
+              contentTestID="review-today-to-review-items"
+              contentStyle={styles.reviewSectionItems}
+              expanded={todayReviewsExpanded}
+            >
+              {filteredReviewToday.dueItems.length > 0 ? filteredReviewToday.dueItems.map((entry, index) => (
+                <React.Fragment key={`${entry.item.review.puzzleId}:${entry.item.review.mode}:${entry.item.review.ratingKey}`}>
+                  {index > 0 ? <View style={styles.groupedSeparator} /> : null}
+                  <ReviewQueueItemCard
+                    presentation={entry}
+                    nowMs={nowMs}
+                    onPress={() => startReviewEntries([buildServiceReviewEntry(service, {
+                      puzzle: entry.item.puzzle,
+                      mode: entry.item.review.mode,
+                      ratingKey: entry.item.review.ratingKey,
+                      source: "due"
+                    })])}
+                  />
+                </React.Fragment>
+              )) : (
+                <AppText style={styles.groupedEmpty} testID="review-today-to-review-empty" tone="secondary" variant="subheadline">
+                  {t("review.emptyDueFiltered")}
+                </AppText>
+              )}
+            </CollapsibleRegion>
+          </View>
 
-      <View style={styles.reviewItemList} testID="review-today-history">
-        <ReviewSectionToggle
-          count={filteredCompletedReviews.length}
-          expanded={completedReviewsExpanded}
-          label={t("review.section.completedToday")}
-          toggleTestID="review-completed-today-toggle"
-          onPress={() => setCompletedReviewsExpanded((expanded) => !expanded)}
-        />
-        <CollapsibleRegion
-          contentTestID="review-today-history-items"
-          contentStyle={styles.reviewSectionItems}
-          expanded={completedReviewsExpanded}
-        >
-          {filteredCompletedReviews.length > 0 ? filteredCompletedReviews.map((item, index) => (
-            <React.Fragment key={item.attempt.id}>
-              {index > 0 ? <View style={styles.groupedSeparator} /> : null}
-              <TodayReviewAttemptRow
-                item={item}
-                onOpen={() => openCompletedReview(item.attempt.id)}
-              />
-            </React.Fragment>
-          )) : (
-            <AppText style={styles.groupedEmpty} testID="review-today-history-empty" tone="secondary" variant="subheadline">
-              {t("review.emptyCompletedFiltered")}
-            </AppText>
-          )}
-        </CollapsibleRegion>
+          <View style={styles.reviewItemList} testID="review-today-history">
+            <ReviewSectionToggle
+              count={filteredCompletedReviews.length}
+              expanded={completedReviewsExpanded}
+              label={t("review.section.completedToday")}
+              toggleTestID="review-completed-today-toggle"
+              onPress={() => setCompletedReviewsExpanded((expanded) => !expanded)}
+            />
+            <CollapsibleRegion
+              contentTestID="review-today-history-items"
+              contentStyle={styles.reviewSectionItems}
+              expanded={completedReviewsExpanded}
+            >
+              {filteredCompletedReviews.length > 0 ? filteredCompletedReviews.map((item, index) => (
+                <React.Fragment key={item.attempt.id}>
+                  {index > 0 ? <View style={styles.groupedSeparator} /> : null}
+                  <TodayReviewAttemptRow
+                    item={item}
+                    onOpen={() => openCompletedReview(item.attempt.id)}
+                  />
+                </React.Fragment>
+              )) : (
+                <AppText style={styles.groupedEmpty} testID="review-today-history-empty" tone="secondary" variant="subheadline">
+                  {t("review.emptyCompletedFiltered")}
+                </AppText>
+              )}
+            </CollapsibleRegion>
+          </View>
+        </View>
       </View>
 
     </View>
@@ -948,6 +970,41 @@ export function reviewCountLabel(
 
 const useStyles = makeStyles((theme) => ({
   ...pickPracticeStyles(theme, ["editorRowLabel", "historyHeaderRow", "historyPanel", "reviewDueHiddenMetric", "settingsRowCopy", "settingsRowPressed"]),
+  reviewColumns: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: theme.spacing.section
+  },
+  reviewStack: {
+    flexDirection: "column",
+    gap: theme.spacing.row
+  },
+  reviewSummaryColumn: {
+    gap: theme.spacing.row,
+    minWidth: 280
+  },
+  reviewSummaryColumnWide: {
+    flexBasis: 0,
+    flexGrow: 0.9,
+    flexShrink: 1,
+    width: "auto"
+  },
+  reviewListsColumn: {
+    gap: theme.spacing.row,
+    minWidth: 0
+  },
+  reviewListsColumnWide: {
+    flexBasis: 0,
+    flexGrow: 1.1,
+    flexShrink: 1,
+    width: "auto"
+  },
+  reviewColumnStacked: {
+    flexBasis: "auto",
+    flexGrow: 0,
+    flexShrink: 0,
+    width: "100%"
+  },
   reviewFilterControlSlot: {
     overflow: "hidden"
   },
@@ -979,10 +1036,18 @@ const useStyles = makeStyles((theme) => ({
   reviewFilterScroller: {
     marginHorizontal: -UI_PADDING
   },
+  reviewFilterScrollerColumns: {
+    marginHorizontal: 0
+  },
   // Matches the summary chip row so the slot keeps one height when toggled.
   reviewFilterContent: {
     gap: 8,
     paddingHorizontal: UI_PADDING,
+    paddingVertical: 4
+  },
+  reviewFilterContentColumns: {
+    gap: 8,
+    paddingHorizontal: 0,
     paddingVertical: 4
   },
   reviewForecastRow: {
