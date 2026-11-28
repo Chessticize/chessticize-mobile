@@ -6884,6 +6884,61 @@ describe("PracticePocScreen", () => {
     });
   });
 
+  it("splits Review summary and lists into two columns on wide viewports and stacks on compact or large-text viewports", () => {
+    const windowDimensions = ReactNative as unknown as {
+      __setWindowDimensions?: (dimensions: {
+        fontScale: number;
+        height: number;
+        scale: number;
+        width: number;
+      }) => void;
+    };
+    windowDimensions.__setWindowDimensions?.({ width: 1180, height: 820, scale: 2, fontScale: 1 });
+    const renderer = renderScreen({ practiceService: createMobilePracticeService("random1000") });
+
+    act(() => {
+      findByTestId(renderer, "review-tab").props.onPress();
+    });
+
+    expect(flattenTestStyle(findByTestId(renderer, "review-layout").props.style).flexDirection)
+      .toBe("row");
+    const summaryColumn = findByTestId(renderer, "review-summary-column");
+    const listsColumn = findByTestId(renderer, "review-lists-column");
+    expect(flattenTestStyle(summaryColumn.props.style)).toMatchObject({
+      flexBasis: 0,
+      flexGrow: 0.9,
+      flexShrink: 1,
+      width: "auto"
+    });
+    expect(flattenTestStyle(listsColumn.props.style)).toMatchObject({
+      flexBasis: 0,
+      flexGrow: 1.1,
+      flexShrink: 1,
+      width: "auto"
+    });
+    expect(summaryColumn.findByProps({ testID: "review-due-card" })).toBeTruthy();
+    expect(summaryColumn.findByProps({ testID: "review-forecast" })).toBeTruthy();
+    expect(summaryColumn.findByProps({ testID: "review-start-due" })).toBeTruthy();
+    expect(listsColumn.findByProps({ testID: "review-due-items" })).toBeTruthy();
+    expect(listsColumn.findByProps({ testID: "review-today-history" })).toBeTruthy();
+
+    act(() => {
+      windowDimensions.__setWindowDimensions?.({ width: 402, height: 874, scale: 3, fontScale: 1 });
+    });
+    expect(flattenTestStyle(findByTestId(renderer, "review-layout").props.style).flexDirection)
+      .toBe("column");
+    expect(flattenTestStyle(findByTestId(renderer, "review-summary-column").props.style).width)
+      .toBe("100%");
+    expect(flattenTestStyle(findByTestId(renderer, "review-lists-column").props.style).width)
+      .toBe("100%");
+
+    act(() => {
+      windowDimensions.__setWindowDimensions?.({ width: 1180, height: 820, scale: 2, fontScale: 1.8 });
+    });
+    expect(flattenTestStyle(findByTestId(renderer, "review-layout").props.style).flexDirection)
+      .toBe("column");
+  });
+
 
   it("reserves vertical session chrome inside a foldable landscape viewport", () => {
     const densityScale = 420 / 160;

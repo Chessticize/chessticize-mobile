@@ -236,8 +236,10 @@ describe("Wave 4 My Game Puzzles closed-loop experience (#768)", () => {
     const capabilities = createTestMobilePlatformCapabilities({ practiceService: service });
     const renderer = renderWithTheme(<PracticePocScreen platformCapabilities={capabilities} />);
 
-    // Quick entry appears on Practice Home when user puzzles > 0
-    const quickEntry = findByTestID(renderer.root, "practice-home-my-game-puzzles");
+    // Quick entry appears inside Practice Home's primary column when user puzzles > 0
+    const primaryColumn = findByTestID(renderer.root, "practice-home-primary-column");
+    expect(primaryColumn).not.toBeNull();
+    const quickEntry = findByTestID(primaryColumn!, "practice-home-my-game-puzzles");
     expect(quickEntry).not.toBeNull();
 
     // Launch My Game Puzzles session directly from Practice Home
