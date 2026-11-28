@@ -1292,4 +1292,42 @@ describe("GameReviewScreen (#767)", () => {
 
     act(() => devRenderer.unmount());
   });
+
+  it("disables built-in Chessboard coordinates so BoardCoordinateOverlay does not draw doubled labels", async () => {
+    const { store, service, game } = setupAnalyzedStore();
+
+    let capturedProps: GameReviewBoardProps | null = null;
+    function CapturingBoard(props: GameReviewBoardProps): React.JSX.Element {
+      capturedProps = props;
+      return <MockReviewBoard {...props} />;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+            <GameReviewScreen
+              BoardComponent={CapturingBoard}
+              game={game}
+              practiceService={service}
+              store={store}
+            />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+    await flushAsync(4);
+
+    expect(capturedProps).not.toBeNull();
+    expect(capturedProps!.withLetters).toBe(false);
+    expect(capturedProps!.withNumbers).toBe(false);
+    // BoardCoordinateOverlay renders each rank and file label once inside the board frame.
+    const boardFrame = findByTestId(renderer, "game-review-board-frame");
+    const boardTexts = boardFrame.findAllByType(Text).map((node) => node.props.children);
+    expect(boardTexts.filter((label) => label === "a")).toHaveLength(1);
+    expect(boardTexts.filter((label) => label === "8")).toHaveLength(1);
+
+    act(() => renderer.unmount());
+  });
 });
