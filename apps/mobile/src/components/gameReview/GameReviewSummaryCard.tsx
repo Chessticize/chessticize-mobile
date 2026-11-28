@@ -24,6 +24,7 @@ export interface GameReviewSummaryCardProps {
   onEnrollRecommendedPuzzles?: () => void;
   onEnrollAllPuzzles?: () => void;
   onPracticeGamePuzzles?: () => void;
+  onReanalyzeGame?: () => void;
   testID?: string;
 }
 
@@ -39,6 +40,7 @@ export function GameReviewSummaryCard({
   onEnrollRecommendedPuzzles,
   onEnrollAllPuzzles,
   onPracticeGamePuzzles,
+  onReanalyzeGame,
   testID = "game-review-summary-card"
 }: GameReviewSummaryCardProps): React.JSX.Element {
   const styles = useStyles();
@@ -71,7 +73,20 @@ export function GameReviewSummaryCard({
 
   return (
     <View style={styles.container} testID={testID}>
-      <AppText variant="headline">{t("gameReview.summary.title")}</AppText>
+      <View style={styles.headerRow}>
+        <AppText style={styles.headerTitle} variant="headline">
+          {t("gameReview.summary.title")}
+        </AppText>
+        {onReanalyzeGame ? (
+          <Button
+            label={t("gameReview.dev.reanalyze")}
+            onPress={onReanalyzeGame}
+            size="compact"
+            testID="game-review-dev-reanalyze"
+            variant="secondary"
+          />
+        ) : null}
+      </View>
 
       <View style={styles.accuracyRow} testID="game-review-accuracy-strip">
         <AccuracyColumn
@@ -368,6 +383,16 @@ const useStyles = makeStyles((theme) => ({
     borderWidth: 1,
     gap: 12,
     padding: 12
+  },
+  headerRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    justifyContent: "space-between"
+  },
+  headerTitle: {
+    flexShrink: 1
   },
   accuracyRow: {
     flexDirection: "row",

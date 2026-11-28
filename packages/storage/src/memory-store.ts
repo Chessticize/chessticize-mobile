@@ -1307,6 +1307,23 @@ export class MemoryStore implements PracticeStore {
     this.importedGames.set(gameId, nextGame);
   }
 
+  resetGameAnalysis(gameId: string, nowIso = new Date().toISOString()): void {
+    const game = this.importedGames.get(gameId);
+    if (!game) {
+      return;
+    }
+    this.gamePlyEvals.delete(gameId);
+    const nextGame: StoredImportedGame = {
+      ...game,
+      analysisStatus: "none",
+      analysisCheckpointPly: 0,
+      updatedAt: nowIso
+    };
+    delete nextGame.whiteAccuracy;
+    delete nextGame.blackAccuracy;
+    this.importedGames.set(gameId, nextGame);
+  }
+
   listGamePlyEvaluations(gameId: string): StoredGamePlyEval[] {
     const gameEvals = this.gamePlyEvals.get(gameId);
     if (!gameEvals) {

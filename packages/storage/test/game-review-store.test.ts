@@ -597,6 +597,27 @@ function runStoreContractSuite(
         assert.equal(store.countUserPuzzles({ gameId: g1.id, includeArchived: false }), 1);
       }
 
+      // resetGameAnalysis clears cached ply evals and resets analysis metadata while preserving the game and puzzles:
+      store.resetGameAnalysis(g1.id, "2026-10-05T00:00:00.000Z");
+      assert.deepEqual(store.listGamePlyEvaluations(g1.id), []);
+      const resetGame = store.getImportedGame(g1.id);
+      assert.equal(resetGame?.analysisStatus, "none");
+      assert.equal(resetGame?.analysisCheckpointPly, 0);
+      assert.equal(resetGame?.whiteAccuracy, undefined);
+      assert.equal(resetGame?.blackAccuracy, undefined);
+      assert.equal(resetGame?.updatedAt, "2026-10-05T00:00:00.000Z");
+      assert.equal(store.countUserPuzzles({ gameId: g1.id, includeArchived: true }), 2);
+      if (ctx.reopen) {
+        store = await ctx.reopen();
+        assert.deepEqual(store.listGamePlyEvaluations(g1.id), []);
+        const reopenedResetGame = store.getImportedGame(g1.id);
+        assert.equal(reopenedResetGame?.analysisStatus, "none");
+        assert.equal(reopenedResetGame?.analysisCheckpointPly, 0);
+        assert.equal(reopenedResetGame?.whiteAccuracy, undefined);
+        assert.equal(reopenedResetGame?.blackAccuracy, undefined);
+        assert.equal(store.countUserPuzzles({ gameId: g1.id, includeArchived: true }), 2);
+      }
+
       // Deleting the game cascades game_ply_evals & user_puzzles cleanly:
       store.deleteImportedGame(g1.id);
       assert.equal(store.getImportedGame(g1.id), undefined);

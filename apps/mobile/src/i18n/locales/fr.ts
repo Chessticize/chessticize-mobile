@@ -1576,6 +1576,7 @@ export const frMessages = {
   "games.selection.selectAllFiltered": "Tout sélectionner ({{count}})",
   "games.selection.deselectAll": "Tout désélectionner",
   "games.selection.deleteSelected": "Supprimer ({{count}})",
+  "games.dev.reanalyzeSelected": "Réanalyser ({{count}})",
   "games.delete.bulkConfirmBody": "Supprime {{count}} parties sélectionnées avec leurs analyses, problèmes extraits, entrées de révision et historique.",
   "games.delete.bulkConfirmAction": "Supprimer {{count}} parties",
   "settings.gameReview.section": "Problèmes de parties",
@@ -1671,6 +1672,7 @@ export const frMessages = {
   "gameReview.engine.exploringOffset": "+{{count}} explorés",
   "gameReview.engine.playLineA11y": "Jouer le coup moteur {{san}}, évaluation {{eval}}",
   "gameReview.summary.title": "Résumé de la partie",
+  "gameReview.dev.reanalyze": "Réanalyser",
   "gameReview.summary.puzzlesCount": {
     one: "1 problème de cette partie",
     other: "{{count}} problèmes de cette partie"

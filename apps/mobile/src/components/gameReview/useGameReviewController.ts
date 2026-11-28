@@ -1396,6 +1396,26 @@ export function useGameReviewController({
     setScanTrigger((value) => value + 1);
   }, [analysisStatus]);
 
+  const reanalyzeGame = useCallback(() => {
+    pausedByBackgroundRef.current = false;
+    if (scanAbortRef.current && !scanAbortRef.current.signal.aborted) {
+      scanAbortRef.current.abort();
+    }
+    scanAbortRef.current = null;
+    closeWhyRefutation();
+    clearExploration();
+    store.resetGameAnalysis(game.id);
+    latestEvalsRef.current = [];
+    latestStatusRef.current = "none";
+    setPlyEvaluations([]);
+    setHighlights([]);
+    setRetryStatesByMomentId({});
+    setScanError(null);
+    setAnalysisStatus("none");
+    setScanPhase(engine && parsedGame && !parseError ? "scanning_pass1" : "idle");
+    setScanTrigger((value) => value + 1);
+  }, [clearExploration, closeWhyRefutation, engine, game.id, parseError, parsedGame, store]);
+
   const hasNextCritical = useMemo(() => {
     const anchorPly = mode === "moments" && activeMoment ? activeMoment.ply : currentPly;
     return criticalPlies.some((ply) => ply > anchorPly);
@@ -1539,6 +1559,7 @@ export function useGameReviewController({
     stepWhyForward,
     playEngineLineMove,
     returnToGameLine,
-    resumeAnalysis
+    resumeAnalysis,
+    reanalyzeGame
   };
 }

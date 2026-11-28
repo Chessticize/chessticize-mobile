@@ -1576,6 +1576,7 @@ export const esMessages = {
   "games.selection.selectAllFiltered": "Seleccionar todo ({{count}})",
   "games.selection.deselectAll": "Deseleccionar",
   "games.selection.deleteSelected": "Eliminar ({{count}})",
+  "games.dev.reanalyzeSelected": "Volver a analizar ({{count}})",
   "games.delete.bulkConfirmBody": "Elimina {{count}} partidas seleccionadas junto con sus análisis, ejercicios, entradas de repaso e historial de práctica.",
   "games.delete.bulkConfirmAction": "Eliminar {{count}} partidas",
   "settings.gameReview.section": "Ejercicios de partidas",
@@ -1671,6 +1672,7 @@ export const esMessages = {
   "gameReview.engine.exploringOffset": "+{{count}} exploradas",
   "gameReview.engine.playLineA11y": "Jugar recomendación del motor {{san}}, evaluación {{eval}}",
   "gameReview.summary.title": "Resumen de la partida",
+  "gameReview.dev.reanalyze": "Volver a analizar",
   "gameReview.summary.puzzlesCount": {
     one: "1 ejercicio de esta partida",
     other: "{{count}} ejercicios de esta partida"

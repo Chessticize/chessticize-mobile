@@ -243,4 +243,5 @@ export interface GameReviewController {
   playEngineLineMove: (uci: string) => void;
   returnToGameLine: () => void;
   resumeAnalysis: () => void;
+  reanalyzeGame: () => void;
 }
