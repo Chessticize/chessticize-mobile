@@ -950,6 +950,11 @@ function loadMarketing20Fixture(
     darkBoardTheme: "graphite",
     pieceSet: "default",
     whatsNewSeenVersion: "2.0.0",
+    onboarding: {
+      welcomeSeen: true,
+      gamesGuideSeen: true,
+      gameReviewGuideSeen: true
+    },
     arrowDuel: { opponentReplyEnabled: true },
     sync: { iCloudEnabled: false },
     notifications: { reviewReminder: { mode: "off" } },
