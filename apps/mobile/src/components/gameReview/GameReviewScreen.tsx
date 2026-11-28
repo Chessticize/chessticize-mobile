@@ -306,6 +306,8 @@ export function GameReviewScreen({
             gestureEnabled={true}
             onMove={handleBoardMove}
             spriteSource={pieceSprite}
+            withLetters={false}
+            withNumbers={false}
             {...(lastMoveSquareTints === undefined
               ? {}
               : { squareHighlights: lastMoveSquareTints })}

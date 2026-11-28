@@ -45,6 +45,8 @@ export type GameReviewBoardProps = {
   onMove?: (result: MoveResult) => void;
   spriteSource?: unknown;
   squareHighlights?: ReadonlyArray<{ square: string; color: string }>;
+  withLetters?: boolean;
+  withNumbers?: boolean;
 };
 
 export type GameReviewBoardComponent = React.ComponentType<GameReviewBoardProps>;
