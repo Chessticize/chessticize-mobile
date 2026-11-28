@@ -156,7 +156,7 @@ export function classifyClockBucket({
     timeSpentSec !== undefined &&
     Number.isFinite(timeSpentSec) &&
     timeSpentSec <= 2 &&
-    clockRemainingSec >= 30
+    (clockRemainingSec >= 30 || timeClass !== "bullet")
   ) {
     return "impulsive";
   }

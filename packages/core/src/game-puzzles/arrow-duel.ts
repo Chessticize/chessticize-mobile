@@ -25,14 +25,17 @@ import type {
 export const ARROW_DUEL_MIN_BEST_CP = -150;
 export const ARROW_DUEL_MIN_CP_SWING = 200;
 export const ARROW_DUEL_MIN_WIN_CHANCE_SWING = 0.35;
+export const ARROW_DUEL_DECISIVE_WIN_CHANCE_SWING = 0.45;
 export const ARROW_DUEL_MAX_STILL_WINNING_BLUNDER_CP = 200;
 export const ARROW_DUEL_DECISIVE_LOSING_BLUNDER_CP = -200;
 export const ARROW_DUEL_THROWN_WIN_BEST_CP = 300;
 export const ARROW_DUEL_THROWN_WIN_MAX_BLUNDER_CP = 150;
 export const ARROW_DUEL_LARGE_SWING_CP = 350;
+export const ARROW_DUEL_BOUNDARY_RECHECK_MAX_GAP_CP = 450;
 export const ARROW_DUEL_MATE_SCORE = 10000;
-export const ARROW_DUEL_MAX_RAW_PV_PLIES = 8;
+export const ARROW_DUEL_MAX_RAW_PV_PLIES = 10;
 export const ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES = 7;
+const ARROW_DUEL_UNRESOLVED_PAYOFF_EXTENSION_PLIES = 2;
 const MAX_PV_CONTINUATION_SEARCHES = 3;
 
 export const DEFAULT_ARROW_DUEL_LIMIT: SearchLimitConfig = {
@@ -136,34 +139,96 @@ export async function verifyArrowDuelPair(
     return null;
   }
 
-  const bestMoverScore = scoreForPov(bestLine.score, mover);
-  const blunderMoverScore = scoreForPov(blunderLine.score, mover);
-  const bestCpMover = relativeScoreToCp(bestMoverScore, ARROW_DUEL_MATE_SCORE);
-  const blunderCpMover = relativeScoreToCp(blunderMoverScore, ARROW_DUEL_MATE_SCORE);
+  let verifiedBestLine = bestLine;
+  let verifiedBlunderLine = blunderLine;
 
-  if (bestCpMover < ARROW_DUEL_MIN_BEST_CP) {
-    return null;
-  }
-  if (blunderCpMover >= ARROW_DUEL_MAX_STILL_WINNING_BLUNDER_CP) {
-    return null;
-  }
-  if (bestCpMover - blunderCpMover < ARROW_DUEL_MIN_CP_SWING) {
-    return null;
-  }
-  if (winChances(bestMoverScore) - winChances(blunderMoverScore) < ARROW_DUEL_MIN_WIN_CHANCE_SWING) {
-    return null;
-  }
-  const isDecisiveOutcomeChange =
-    blunderCpMover <= ARROW_DUEL_DECISIVE_LOSING_BLUNDER_CP ||
-    (bestCpMover >= ARROW_DUEL_THROWN_WIN_BEST_CP &&
-      blunderCpMover <= ARROW_DUEL_THROWN_WIN_MAX_BLUNDER_CP) ||
-    bestCpMover - blunderCpMover >= ARROW_DUEL_LARGE_SWING_CP;
-  if (!isDecisiveOutcomeChange) {
+  const passesStrictArrowDuelOutcome = (bCp: number, blCp: number): boolean =>
+    blCp <= ARROW_DUEL_DECISIVE_LOSING_BLUNDER_CP ||
+    (bCp >= ARROW_DUEL_THROWN_WIN_BEST_CP && blCp <= ARROW_DUEL_THROWN_WIN_MAX_BLUNDER_CP) ||
+    bCp - blCp >= ARROW_DUEL_LARGE_SWING_CP;
+
+  const passesArrowDuelThresholds = (
+    bLine: EngineAnalysisLine,
+    blLine: EngineAnalysisLine
+  ): boolean => {
+    const bScore = scoreForPov(bLine.score, mover);
+    const blScore = scoreForPov(blLine.score, mover);
+    const bCp = relativeScoreToCp(bScore, ARROW_DUEL_MATE_SCORE);
+    const blCp = relativeScoreToCp(blScore, ARROW_DUEL_MATE_SCORE);
+    const wcGap = winChances(bScore) - winChances(blScore);
+    if (bCp < ARROW_DUEL_MIN_BEST_CP) return false;
+    if (blCp >= ARROW_DUEL_MAX_STILL_WINNING_BLUNDER_CP) return false;
+    if (bCp - blCp < ARROW_DUEL_MIN_CP_SWING) return false;
+    if (wcGap < ARROW_DUEL_MIN_WIN_CHANCE_SWING) return false;
+    return (
+      passesStrictArrowDuelOutcome(bCp, blCp) ||
+      wcGap >= ARROW_DUEL_DECISIVE_WIN_CHANCE_SWING
+    );
+  };
+
+  if (!passesArrowDuelThresholds(verifiedBestLine, verifiedBlunderLine)) {
     return null;
   }
 
-  const bestEvalWhite = relativeScoreToCp(scoreForPov(bestLine.score, "w"), ARROW_DUEL_MATE_SCORE);
-  const blunderEvalWhite = relativeScoreToCp(scoreForPov(blunderLine.score, "w"), ARROW_DUEL_MATE_SCORE);
+  // Matched-budget deeper recheck on two fragile boundary regimes:
+  // 1) Losing-boundary duels (`initialBestCp <= 0` with gap < 450cp) where shallow noise can invert arrows.
+  // 2) Marginal duels admitted solely via the 0.45 win-chance swing branch (not strict outcome thresholds).
+  const initialBestCp = relativeScoreToCp(scoreForPov(verifiedBestLine.score, mover), ARROW_DUEL_MATE_SCORE);
+  const initialBlunderCp = relativeScoreToCp(scoreForPov(verifiedBlunderLine.score, mover), ARROW_DUEL_MATE_SCORE);
+  const needsBoundaryRecheck =
+    (initialBestCp <= 0 &&
+      initialBestCp - initialBlunderCp < ARROW_DUEL_BOUNDARY_RECHECK_MAX_GAP_CP) ||
+    !passesStrictArrowDuelOutcome(initialBestCp, initialBlunderCp);
+  if (needsBoundaryRecheck) {
+    const recheckLimit: SearchLimitConfig = {
+      ...(limit.depth !== undefined ? { depth: Math.max(20, limit.depth + 4) } : {}),
+      ...(limit.nodes !== undefined ? { nodes: Math.max(500_000, limit.nodes * 2) } : {}),
+      ...(limit.movetimeMs !== undefined ? { movetimeMs: limit.movetimeMs * 2 } : {})
+    };
+    const pairLines = await engine.analyze({
+      fen: decisionFen,
+      ...recheckLimit,
+      multiPv: 2,
+      searchMoves: [normalizedBest, normalizedBlunder],
+      priority: "batch",
+      ...(signal !== undefined ? { signal } : {})
+    });
+    let recheckedBest = pairLines.find((l) => normalizeUci(l.move) === normalizedBest);
+    let recheckedBlunder = pairLines.find((l) => normalizeUci(l.move) === normalizedBlunder);
+    if (!recheckedBest) {
+      const soloBest = await engine.analyze({
+        fen: decisionFen,
+        ...recheckLimit,
+        multiPv: 1,
+        searchMoves: [normalizedBest],
+        priority: "batch",
+        ...(signal !== undefined ? { signal } : {})
+      });
+      recheckedBest = soloBest.find((l) => normalizeUci(l.move) === normalizedBest);
+    }
+    if (!recheckedBlunder) {
+      const soloBlunder = await engine.analyze({
+        fen: decisionFen,
+        ...recheckLimit,
+        multiPv: 1,
+        searchMoves: [normalizedBlunder],
+        priority: "batch",
+        ...(signal !== undefined ? { signal } : {})
+      });
+      recheckedBlunder = soloBlunder.find((l) => normalizeUci(l.move) === normalizedBlunder);
+    }
+    if (!recheckedBest || !recheckedBlunder) {
+      return null;
+    }
+    verifiedBestLine = recheckedBest;
+    verifiedBlunderLine = recheckedBlunder;
+    if (!passesArrowDuelThresholds(verifiedBestLine, verifiedBlunderLine)) {
+      return null;
+    }
+  }
+
+  const bestEvalWhite = relativeScoreToCp(scoreForPov(verifiedBestLine.score, "w"), ARROW_DUEL_MATE_SCORE);
+  const blunderEvalWhite = relativeScoreToCp(scoreForPov(verifiedBlunderLine.score, "w"), ARROW_DUEL_MATE_SCORE);
   const maxPunishmentPlies = Math.max(
     1,
     Math.floor(params.maxPunishmentPlies ?? ARROW_DUEL_MAX_RAW_PV_PLIES)
@@ -171,27 +236,40 @@ export async function verifyArrowDuelPair(
   let punishmentLine = extractLegalPunishmentLine(
     blunderCheckBoard.fen(),
     normalizedBlunder,
-    blunderLine.pv,
+    verifiedBlunderLine.pv,
     maxPunishmentPlies
   );
-  if (punishmentLine.length === 0 && !blunderCheckBoard.isGameOver()) {
+  // If `searchMoves` from `decisionFen` returned a TT-truncated short PV (< 5 plies)
+  // while the game continues after the blunder, search directly from `blunderCheckBoard`
+  // with a fresh hash so Stockfish produces the full forcing refutation PV instead of a TT cutoff.
+  if (punishmentLine.length < 5 && !blunderCheckBoard.isGameOver()) {
     const replyLines = await engine.analyze({
       fen: blunderCheckBoard.fen(),
       ...limit,
       multiPv: 1,
+      newGame: true,
       priority: "batch",
       ...(signal !== undefined ? { signal } : {})
     });
     const replyLine = pickTopLine(replyLines);
     if (replyLine) {
-      punishmentLine = extractLegalPunishmentLine(
+      const freshLine = extractLegalPunishmentLine(
         blunderCheckBoard.fen(),
         "",
         replyLine.pv.length > 0 ? replyLine.pv : [replyLine.move],
         maxPunishmentPlies
       );
+      if (freshLine.length > punishmentLine.length) {
+        punishmentLine = freshLine;
+      }
     }
   }
+  const finalBlunderCp = relativeScoreToCp(
+    scoreForPov(verifiedBlunderLine.score, mover),
+    ARROW_DUEL_MATE_SCORE
+  );
+  const punishingSide = blunderCheckBoard.turn();
+  const baselineMat = materialBalanceFor(blunderCheckBoard, punishingSide);
   let extraSearches = 0;
   while (
     punishmentLine.length > 0 &&
@@ -208,11 +286,17 @@ export async function verifyArrowDuelPair(
           .moves({ verbose: true })
           .some((candidate) => candidate.to === tailState.lastMove!.to && Boolean(candidate.captured))
       : false;
+    const matGainSoFar = materialBalanceFor(tailState.board, punishingSide) - baselineMat;
+    // Only extend quiet pushes (e.g. unstoppable passed pawns) when the blunder is genuinely losing,
+    // never on thrown-win duels hovering around 0.00 where continuation drifts into aimless checks.
+    const unresolvedQuietPush =
+      finalBlunderCp <= -150 && punishmentLine.length <= 5 && matGainSoFar < 2;
     const endsInTacticalTension =
       punishmentLine.length === 1 ||
       Boolean(tailState.lastMove?.captured) ||
       tailState.board.inCheck() ||
-      hasImmediateRecapture;
+      hasImmediateRecapture ||
+      unresolvedQuietPush;
     if (!endsOnDefenderMove && !endsInTacticalTension) {
       break;
     }
@@ -381,13 +465,19 @@ export function trimPunishmentLineToTacticalPayoff(
   const played: Array<{
     uci: string;
     isCapture: boolean;
+    isPromotion: boolean;
     isCheckmate: boolean;
     materialGain: number;
   }> = [];
 
+  const extendedOddCap =
+    oddCap >= ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES
+      ? oddCap + ARROW_DUEL_UNRESOLVED_PAYOFF_EXTENSION_PLIES
+      : oddCap;
+
   for (const rawMove of fullLine) {
-    // Allow one lookahead ply beyond `oddCap` so we can detect immediate recaptures at `oddCap`.
-    if (played.length >= oddCap + 1) {
+    // Allow one lookahead ply beyond `extendedOddCap` so we can detect immediate recaptures.
+    if (played.length >= extendedOddCap + 1) {
       break;
     }
     const uci = normalizeUci(rawMove);
@@ -411,6 +501,7 @@ export function trimPunishmentLineToTacticalPayoff(
     played.push({
       uci,
       isCapture: Boolean(moveResult.captured),
+      isPromotion: Boolean(moveResult.promotion),
       isCheckmate: board.isCheckmate(),
       materialGain: materialBalanceFor(board, punishingSide) - baselineMaterial
     });
@@ -450,6 +541,18 @@ export function trimPunishmentLineToTacticalPayoff(
     if (shouldExtend) {
       bestSettledGain = candidateGain;
       bestEndIndex = i + 1;
+    }
+  }
+
+  // If no decisive payoff (>= +2 pawns) occurred within the standard 7-ply cap (e.g. a
+  // passed-pawn race with a tempo move delaying promotion to ply 9), extend up to `extendedOddCap`
+  // ONLY when those extra plies directly deliver checkmate or pawn promotion.
+  if (bestSettledGain < 2 && extendedOddCap > oddCap) {
+    const maxExtendedIndex = Math.min(played.length, extendedOddCap);
+    for (let i = maxOppIndex + (maxOppIndex % 2); i < maxExtendedIndex; i += 2) {
+      if (played[i]!.isCheckmate || played[i]!.isPromotion) {
+        return played.slice(0, i + 1).map((step) => step.uci);
+      }
     }
   }
 
