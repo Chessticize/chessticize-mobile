@@ -227,7 +227,8 @@ export function GameReviewSummaryCard({
               const hasEstimatedRating =
                 puzzle.ratingSource !== undefined && puzzle.ratingSource !== "game_anchor";
               const overReviewBand =
-                hasEstimatedRating && !isWithinReviewDifficultyBand(puzzle.rating, userRating);
+                hasEstimatedRating &&
+                !isWithinReviewDifficultyBand(puzzle.rating, userRating, undefined, puzzle.ratingSource);
               const isRecommended = recommendedPuzzleIds.has(puzzle.id);
 
               return (

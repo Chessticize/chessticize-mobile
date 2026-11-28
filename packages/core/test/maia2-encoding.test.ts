@@ -81,7 +81,7 @@ test("encodeFenToMaia2Tensor and encodeLegalMovesForMaia2 match Python maia2 bit
   }
 });
 
-test("createMaia2HumanPolicyModel batches positions x Elos, computes masked softmax + ranks + entropy, and upgrades difficulty estimate to maia2_sf_v1", async () => {
+test("createMaia2HumanPolicyModel batches positions x Elos, computes masked softmax + ranks + entropy, and upgrades difficulty estimate to maia2_sf_v2", async () => {
   let lastBatchSize = 0;
   let unloadCalls = 0;
 
@@ -120,8 +120,9 @@ test("createMaia2HumanPolicyModel batches positions x Elos, computes masked soft
   assert.ok(elo1700.probs["e2e4"]! > elo1100.probs["e2e4"]!);
   assert.ok((elo1100.entropy ?? 0) > 0);
   assert.equal(elo1100.top1Prob, elo1100.probs["e2e4"]);
+  assert.equal(elo1100.top2Prob, elo1100.probs["d2d4"]);
 
-  // Verify estimateGamePuzzleDifficulty upgrades to maia2_sf_v1 when model is supplied
+  // Verify estimateGamePuzzleDifficulty upgrades to maia2_sf_v2 when model is supplied
   const stubEngine = {
     async analyze() {
       return [
@@ -139,8 +140,8 @@ test("createMaia2HumanPolicyModel batches positions x Elos, computes masked soft
     stubEngine,
     { humanPolicy: model }
   );
-  assert.equal(est.ratingSource, "maia2_sf_v1");
-  assert.ok(est.rating >= 600 && est.rating <= 2200);
+  assert.equal(est.ratingSource, "maia2_sf_v2");
+  assert.ok(est.rating >= 400 && est.rating <= 3200);
 
   await model.unload();
   assert.equal(unloadCalls, 1);

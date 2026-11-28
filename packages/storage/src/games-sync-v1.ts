@@ -241,7 +241,9 @@ const ANALYSIS_STATUS_RANK: Readonly<Record<GameAnalysisStatus, number>> = {
 const RATING_SOURCE_RANK: Readonly<Record<UserGamePuzzleRatingSource, number>> = {
   game_anchor: 1,
   sf_heuristic_v1: 2,
-  maia2_sf_v1: 3
+  maia2_sf_v1: 3,
+  sf_heuristic_v2: 4,
+  maia2_sf_v2: 5
 };
 
 const MODIFY_BATCH_SIZE = 150;
