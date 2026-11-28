@@ -113,6 +113,11 @@ export function MaiaPlayScreen({
     [onStoreMutated, service]
   );
 
+  const handleMatchUserRating = useCallback(() => {
+    customOpponentRatingRef.current = null;
+    setCustomOpponentRating(null);
+  }, []);
+
   const handleChangeInitialRating = useCallback(
     (timeClass: MaiaTimeClass, rating: number) => {
       service.setInitialMaiaRating(timeClass, rating);
@@ -236,6 +241,7 @@ export function MaiaPlayScreen({
       ratingsByClass={ratingsByClass}
       onBack={onBack}
       onChangeInitialRating={handleChangeInitialRating}
+      onMatchUserRating={handleMatchUserRating}
       onPatchPreferences={handlePatchPreferences}
       onResumeGame={handleResumeGame}
       onStartGame={handleStartGame}

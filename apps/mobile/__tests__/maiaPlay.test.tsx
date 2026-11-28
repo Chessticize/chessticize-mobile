@@ -87,11 +87,44 @@ describe("Play with Maia UI", () => {
       unlimited: false
     });
 
-    // Rating cards strip is removed; Maia rating defaults to matching the user's rating and stays editable in both Rated and Unrated modes
+    // Rating cards strip is removed; Maia rating defaults to matching the user's rating,
+    // supports tapping "Matches yours", snapping +/- to 100s, and direct numeric input.
     expect(queryByTestId(renderer.root, "maia-rating-strip")).toBeNull();
     expect(queryByTestId(renderer.root, "maia-opponent-rating-stepper")).not.toBeNull();
     const userBlitzRating = service.getMaiaRating("blitz").rating;
-    expect(findByTestId(renderer.root, "maia-opponent-rating-value").props.children).toBe(userBlitzRating);
+    expect(findByTestId(renderer.root, "maia-opponent-rating-value").props.value).toBe(
+      String(userBlitzRating)
+    );
+    expect(findByTestId(renderer.root, "maia-match-user-rating").props.accessibilityState).toEqual({
+      selected: true
+    });
+
+    // Direct numeric input accepts arbitrary integers (e.g. 1450) and +/- snaps to 100s (1500)
+    await act(async () => {
+      const input = findByTestId(renderer.root, "maia-opponent-rating-value");
+      input.props.onFocus();
+      input.props.onChangeText("1450");
+      input.props.onEndEditing();
+    });
+    expect(service.getMaiaSetupPreferences().opponentRating).toBe(1450);
+    expect(findByTestId(renderer.root, "maia-match-user-rating").props.accessibilityState).toEqual({
+      selected: false
+    });
+    await act(async () => {
+      findByTestId(renderer.root, "maia-opponent-rating-inc").props.onPress();
+    });
+    expect(service.getMaiaSetupPreferences().opponentRating).toBe(1500);
+
+    // Tapping "Matches yours" snaps back to the user's current rating; stepping + from 1200 -> 1300
+    await act(async () => {
+      findByTestId(renderer.root, "maia-match-user-rating").props.onPress();
+    });
+    expect(findByTestId(renderer.root, "maia-opponent-rating-value").props.value).toBe(
+      String(userBlitzRating)
+    );
+    expect(findByTestId(renderer.root, "maia-match-user-rating").props.accessibilityState).toEqual({
+      selected: true
+    });
     await act(async () => {
       findByTestId(renderer.root, "maia-opponent-rating-inc").props.onPress();
     });
@@ -313,7 +346,7 @@ describe("Play with Maia UI", () => {
     });
 
     // Rapid is default -> displays exact 1392 rather than legacy 1200
-    expect(findByTestId(renderer.root, "maia-opponent-rating-value").props.children).toBe(1392);
+    expect(findByTestId(renderer.root, "maia-opponent-rating-value").props.value).toBe("1392");
 
     // Switching time class to Blitz automatically follows Blitz rating (1520)
     await act(async () => {
@@ -322,7 +355,7 @@ describe("Play with Maia UI", () => {
     await act(async () => {
       findByTestId(renderer.root, "maia-tc-5+3").props.onPress();
     });
-    expect(findByTestId(renderer.root, "maia-opponent-rating-value").props.children).toBe(1520);
+    expect(findByTestId(renderer.root, "maia-opponent-rating-value").props.value).toBe("1520");
 
     // Starting without overriding uses exact matched 1520
     await act(async () => {
