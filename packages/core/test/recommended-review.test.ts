@@ -232,3 +232,46 @@ test("enforces minimum caliber floor (60) for recommended puzzles while keeping 
     true
   );
 });
+
+test("excludes 15-30s blitz impulsive moves (<=2s spent) while keeping deliberate 15-30s blitz moves and bullet quick moves", () => {
+  // Blitz with 15 < remaining < 30 and spent <= 2s -> impulsive -> excluded
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(
+      makeCandidate({ clockRemainingSec: 21, timeSpentSec: 1.5, timeClass: "blitz" }),
+      { userRating: 1500 }
+    ),
+    false
+  );
+  // Blitz with 15 < remaining < 30 and spent > 2s (deliberate thought) -> kept
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(
+      makeCandidate({ clockRemainingSec: 21.8, timeSpentSec: 9.1, timeClass: "blitz" }),
+      { userRating: 1500 }
+    ),
+    true
+  );
+  // Blitz with remaining <= 15s -> severe time trouble -> excluded regardless of time spent
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(
+      makeCandidate({ clockRemainingSec: 14.5, timeSpentSec: 8, timeClass: "blitz" }),
+      { userRating: 1500 }
+    ),
+    false
+  );
+  // Bullet with remaining > 10s and < 30s and spent <= 2s -> normal bullet pace -> kept
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(
+      makeCandidate({ clockRemainingSec: 12, timeSpentSec: 1, timeClass: "bullet" }),
+      { userRating: 1500 }
+    ),
+    true
+  );
+  // Bullet with remaining >= 30s and spent <= 2s -> impulsive (preserves existing bullet impulsive rule)
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(
+      makeCandidate({ clockRemainingSec: 35, timeSpentSec: 1, timeClass: "bullet" }),
+      { userRating: 1500 }
+    ),
+    false
+  );
+});

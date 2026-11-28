@@ -1398,3 +1398,302 @@ test("Move 23 missed unique tactic does not emit a duplicate Arrow Duel on the s
   assert.equal(result.puzzles[0]!.momentKind, "opponent_mistake_missed");
   assert.deepEqual(result.puzzles[0]!.solutionMoves.slice(0, 2), ["c1d1", "d2e2"]);
 });
+
+test("verifyArrowDuelPair runs losing-boundary matched-pair recheck and rejects inverted or still-lost duels", async () => {
+  const decisionFen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4";
+  let sawRecheck = false;
+  const engine = createScriptedEngine((req) => {
+    if (req.searchMoves && req.searchMoves.length === 2) {
+      sawRecheck = true;
+      // Deeper matched-pair recheck reveals the "best" move is actually worse than the blunder (-771 vs -539)
+      return [
+        line(req.fen, "a2a3", whiteCp(-539, req.fen), { multipv: 1, pv: ["a2a3", "f6e4"] }),
+        line(req.fen, "e1g1", whiteCp(-771, req.fen), { multipv: 2, pv: ["e1g1", "f6e4"] })
+      ];
+    }
+    if (req.searchMoves?.[0] === "a2a3") {
+      return [line(req.fen, "a2a3", whiteCp(-512, req.fen), { pv: ["a2a3", "f6e4"] })];
+    }
+    // Shallow pass falsely thought e1g1 was only -127
+    return [line(req.fen, "e1g1", whiteCp(-127, req.fen), { pv: ["e1g1"] })];
+  });
+
+  const result = await verifyArrowDuelPair({
+    engine,
+    decisionFen,
+    blunderMove: "a2a3",
+    expectedUserColor: "w",
+    limit: { depth: 16, nodes: 250_000 }
+  });
+  assert.equal(sawRecheck, true);
+  assert.equal(result, null);
+});
+
+test("trimPunishmentLineToTacticalPayoff extends to ply 9 when a passed-pawn race promotes after a tempo move", () => {
+  // Real djjdejd m38 endgame: a6 c5 bxc5 bxc5 a7 c4 Ke2 Kd4 a8=Q (promotion at ply 9)
+  const fenAfter = "8/8/1pp1p3/P3p1p1/1P2kb2/8/8/5K2 w - - 0 39";
+  const fullPv = ["a5a6", "c6c5", "b4c5", "b6c5", "a6a7", "c5c4", "f1e2", "e4d4", "a7a8q", "g5g4"];
+  assert.deepEqual(trimPunishmentLineToTacticalPayoff(fenAfter, fullPv, 7), [
+    "a5a6",
+    "c6c5",
+    "b4c5",
+    "b6c5",
+    "a6a7",
+    "c5c4",
+    "f1e2",
+    "e4d4",
+    "a7a8q"
+  ]);
+});
+
+test("extractGamePuzzles falls back to Arrow Duel when own-move cookMate fails (non-unique forced mate)", async () => {
+  // White misses a non-unique mate / blunders into a non-unique mate against themselves:
+  // after blunder f2f3, Black has two equally forced mates (cookMate returns null -> falls back to Arrow Duel).
+  const decisionFen = "rnbqkbnr/pppp1ppp/8/4p3/6P1/8/PPPPPP1P/RNBQKBNR w KQkq - 0 2";
+  const plies = buildPliesFromStart(decisionFen, [{ uci: "f2f3" }, { uci: "d8h4" }], 3);
+  plies[0]!.evalAfter = whiteMate(-1, plies[0]!.fenAfter);
+  plies[1]!.evalAfter = whiteMate(0, plies[1]!.fenAfter);
+
+  const engine = createScriptedEngine((req) => {
+    const key = fenPositionKey(req.fen);
+    if (key === fenPositionKey(decisionFen)) {
+      if (req.searchMoves?.[0] === "f2f3") {
+        return [line(req.fen, "f2f3", whiteMate(-1, req.fen), { pv: ["f2f3", "d8h4"] })];
+      }
+      return [line(req.fen, "e2e4", whiteCp(0, req.fen), { pv: ["e2e4"] })];
+    }
+    // Non-unique mate in 2/1 response so cookMate rejects (returns null)
+    return [
+      line(req.fen, "d8h4", whiteMate(-2, req.fen), { multipv: 1, pv: ["d8h4"] }),
+      line(req.fen, "f8e7", whiteMate(-2, req.fen), { multipv: 2, pv: ["f8e7"] })
+    ];
+  });
+
+  const result = await extractGamePuzzles(
+    {
+      gameId: "cookmate-fallback-ad",
+      userColor: "w",
+      plies,
+      initialEval: whiteCp(0, decisionFen)
+    },
+    engine
+  );
+  assert.equal(result.puzzles.length, 1);
+  assert.equal(result.puzzles[0]!.puzzleKind, "arrow_duel");
+  assert.equal(result.puzzles[0]!.lengthTag, "oneMove");
+  assert.equal(result.puzzles[0]!.arrowDuel?.bestMove, "e2e4");
+  assert.equal(result.puzzles[0]!.arrowDuel?.blunderMove, "f2f3");
+});
+
+test("checkIfUserFoundLine handles immediate game-end after blunder and game-ending winning moves", async () => {
+  // 1. User plays the winning move at startPlyIndex+1 and opponent resigns immediately -> found!
+  const startFen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 4 4";
+  const plies = buildPliesFromStart(startFen, [{ uci: "f6e4" }, { uci: "c4f7" }], 8);
+  const engine = createScriptedEngine((req) => [line(req.fen, "e8f7", whiteCp(500, req.fen))]);
+
+  const foundOnResignation = await checkIfUserFoundLine({
+    plies,
+    startPlyIndex: 0,
+    solutionMoves: ["c4f7", "e8f7", "f3e5"],
+    winner: "w",
+    gameResult: "1-0",
+    engine
+  });
+  assert.equal(foundOnResignation, true);
+
+  // 2. Game ends immediately after the blunder (no ply at startPlyIndex+1):
+  // when the punisher won the game (e.g. blunderer resigned immediately), treat as punished (true);
+  // otherwise (draw/unknown/opponent loss) treat as not found (false).
+  const onePly = plies.slice(0, 1);
+  assert.equal(
+    await checkIfUserFoundLine({
+      plies: onePly,
+      startPlyIndex: 0,
+      solutionMoves: ["c4f7", "e8f7", "f3e5"],
+      winner: "w",
+      gameResult: "1-0",
+      engine
+    }),
+    true
+  );
+  assert.equal(
+    await checkIfUserFoundLine({
+      plies: onePly,
+      startPlyIndex: 0,
+      solutionMoves: ["c4f7", "e8f7", "f3e5"],
+      winner: "w",
+      gameResult: "0-1",
+      engine
+    }),
+    false
+  );
+});
+
+test("extractGamePuzzles spaces selected puzzles by user decision ply so adjacent line and arrow_duel decisions do not collide", async () => {
+  // Ply 12 (Black blunder -> White line decision at ply 13) vs Ply 15 (White blunder -> White arrow_duel decision at ply 15):
+  // decision plies are 13 and 15 (distance 2 < 6) -> only 1 puzzle should be selected!
+  const startFen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 4 4";
+  const plies = buildPliesFromStart(
+    startFen,
+    [
+      { uci: "f6e4" }, // ply 12: Black blunders -> White unique tactic at ply 13 (decision ply = 13)
+      { uci: "d2d3" }, // ply 13: White misses tactic
+      { uci: "e4f6" }, // ply 14: Black retreats
+      { uci: "c4f7" }, // ply 15: White blunders bishop (decision ply = 15, only 2 plies after decision ply 13!)
+      { uci: "e8f7" }  // ply 16: Black recaptures
+    ],
+    12
+  );
+  plies[0]!.evalAfter = whiteCp(500, plies[0]!.fenAfter);
+  plies[1]!.evalAfter = whiteCp(0, plies[1]!.fenAfter);
+  plies[2]!.evalAfter = whiteCp(0, plies[2]!.fenAfter);
+  plies[3]!.evalAfter = whiteCp(-500, plies[3]!.fenAfter);
+  plies[4]!.evalAfter = whiteCp(-500, plies[4]!.fenAfter);
+
+  const afterBxf7 = new Chess(plies[0]!.fenAfter);
+  afterBxf7.move({ from: "c4", to: "f7" });
+  const afterKxf7 = new Chess(afterBxf7.fen());
+  afterKxf7.move({ from: "e8", to: "f7" });
+  const afterNxe5 = new Chess(afterKxf7.fen());
+  afterNxe5.move({ from: "f3", to: "e5" });
+
+  const engine = createScriptedEngine((req) => {
+    const key = fenPositionKey(req.fen);
+    if (key === fenPositionKey(plies[0]!.fenAfter)) {
+      return [
+        line(req.fen, "c4f7", whiteCp(520, req.fen), { multipv: 1, pv: ["c4f7", "e8f7", "f3e5"] }),
+        line(req.fen, "d2d3", whiteCp(10, req.fen), { multipv: 2, pv: ["d2d3"] })
+      ];
+    }
+    if (key === fenPositionKey(afterBxf7.fen())) {
+      return [line(req.fen, "e8f7", whiteCp(520, req.fen), { multipv: 1, pv: ["e8f7", "f3e5"] })];
+    }
+    if (key === fenPositionKey(afterKxf7.fen())) {
+      return [
+        line(req.fen, "f3e5", whiteCp(520, req.fen), { multipv: 1, pv: ["f3e5"] }),
+        line(req.fen, "d2d3", whiteCp(10, req.fen), { multipv: 2, pv: ["d2d3"] })
+      ];
+    }
+    if (key === fenPositionKey(afterNxe5.fen())) {
+      return [line(req.fen, "f7e8", whiteCp(520, req.fen), { multipv: 1, pv: ["f7e8"] })];
+    }
+    if (key === fenPositionKey(plies[3]!.fenBefore)) {
+      if (req.searchMoves?.[0] === "c4f7") {
+        return [line(req.fen, "c4f7", whiteCp(-500, req.fen), { pv: ["c4f7", "e8f7"] })];
+      }
+      return [line(req.fen, "e1g1", whiteCp(20, req.fen), { pv: ["e1g1"] })];
+    }
+    if (key === fenPositionKey(plies[3]!.fenAfter)) {
+      return [
+        line(req.fen, "e8f7", whiteCp(-500, req.fen), { multipv: 1, pv: ["e8f7"] }),
+        line(req.fen, "e8e7", whiteCp(-490, req.fen), { multipv: 2, pv: ["e8e7"] })
+      ];
+    }
+    return [line(req.fen, "d2d3", whiteCp(0, req.fen), { pv: ["d2d3"] })];
+  });
+
+  const result = await extractGamePuzzles(
+    {
+      gameId: "decision-ply-spacing",
+      userColor: "w",
+      plies,
+      initialEval: whiteCp(0, startFen)
+    },
+    engine
+  );
+  assert.ok(result.allCandidatePuzzles.length >= 2, "Expected both candidates before spacing filter");
+  assert.equal(result.puzzles.length, 1, "Expected decision-ply spacing to keep only one puzzle");
+});
+
+test("verifyArrowDuelPair runs matched-pair deeper recheck for marginal 0.45-only duels and fails closed if recheck drops below threshold", async () => {
+  const decisionFen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4";
+  let sawRecheck = false;
+  const engine = createScriptedEngine((req) => {
+    if (req.searchMoves && req.searchMoves.length === 2) {
+      sawRecheck = true;
+      // Deeper matched-pair search narrows +184/-69 to +171/-22 (193 cp < 200 cp min swing) -> reject!
+      return [
+        line(req.fen, "e1g1", whiteCp(171, req.fen), { multipv: 1, pv: ["e1g1"] }),
+        line(req.fen, "a2a3", whiteCp(-22, req.fen), { multipv: 2, pv: ["a2a3", "f6e4"] })
+      ];
+    }
+    if (req.searchMoves?.[0] === "a2a3") {
+      return [line(req.fen, "a2a3", whiteCp(-69, req.fen), { pv: ["a2a3", "f6e4"] })];
+    }
+    // Shallow pass: +184 vs -69 (gap 253 cp, wcGap ~0.46 -> passes ONLY via 0.45 branch!)
+    return [line(req.fen, "e1g1", whiteCp(184, req.fen), { pv: ["e1g1"] })];
+  });
+
+  const result = await verifyArrowDuelPair({
+    engine,
+    decisionFen,
+    blunderMove: "a2a3",
+    expectedUserColor: "w",
+    limit: { depth: 16, nodes: 250_000 }
+  });
+  assert.equal(sawRecheck, true);
+  assert.equal(result, null);
+});
+
+test("checkIfUserFoundLine does not count a non-mate winning move as finding a mate-in-1", async () => {
+  // White has Qxf7# (mate in 1) after Black's blunder (a7a6), but plays Qf3 (merely +600 cp) instead!
+  const startFen = "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3";
+  const plies = buildPliesFromStart(startFen, [{ uci: "a7a6" }, { uci: "h5f3" }], 6);
+  const mateBoard = new Chess(plies[0]!.fenAfter);
+  mateBoard.move({ from: "h5", to: "f7" });
+  const engine = createScriptedEngine((req) => {
+    if (fenPositionKey(req.fen) === fenPositionKey(plies[1]!.fenAfter)) {
+      return [line(req.fen, "f8g7", whiteCp(600, req.fen))];
+    }
+    return [line(req.fen, "e8e7", whiteMate(0, req.fen))];
+  });
+
+  const found = await checkIfUserFoundLine({
+    plies,
+    startPlyIndex: 0,
+    solutionMoves: ["h5f7"],
+    winner: "w",
+    gameResult: "1-0",
+    engine
+  });
+  assert.equal(found, false);
+});
+
+test("extractGamePuzzles does not label a final-ply own blunder with no opponent reply as escaped", async () => {
+  // Real AntonMel13 pattern: user blunders on the final ply of the game and opponent flags immediately (1-0)
+  // without playing any reply. The puzzle is kept, and must NOT be labeled *_escaped ("Opponent missed punishment").
+  const decisionFen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4";
+  const plies = buildPliesFromStart(decisionFen, [{ uci: "c4f7" }], 11);
+  plies[0]!.evalAfter = whiteCp(-450, plies[0]!.fenAfter);
+
+  const engine = createScriptedEngine((req) => {
+    const key = fenPositionKey(req.fen);
+    if (key === fenPositionKey(decisionFen)) {
+      if (req.searchMoves?.[0] === "c4f7") {
+        return [line(req.fen, "c4f7", whiteCp(-450, req.fen), { pv: ["c4f7", "e8f7"] })];
+      }
+      return [line(req.fen, "e1g1", whiteCp(20, req.fen), { pv: ["e1g1"] })];
+    }
+    if (key === fenPositionKey(plies[0]!.fenAfter)) {
+      return [
+        line(req.fen, "e8f7", whiteCp(-450, req.fen), { multipv: 1, pv: ["e8f7"] }),
+        line(req.fen, "e8e7", whiteCp(-440, req.fen), { multipv: 2, pv: ["e8e7"] })
+      ];
+    }
+    return [line(req.fen, "d2d3", whiteCp(-450, req.fen))];
+  });
+
+  const result = await extractGamePuzzles(
+    {
+      gameId: "final-ply-opponent-flag",
+      userColor: "w",
+      plies,
+      gameResult: "1-0",
+      initialEval: whiteCp(20, decisionFen)
+    },
+    engine
+  );
+  assert.equal(result.puzzles.length, 1);
+  assert.equal(result.puzzles[0]!.puzzleKind, "arrow_duel");
+  assert.equal(result.puzzles[0]!.momentKind, "own_blunder_punished");
+});
