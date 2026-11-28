@@ -164,7 +164,7 @@ export function isEligibleForRecommendedGamePuzzleReview(
   }
   if (
     hasEstimatedRating &&
-    !isWithinReviewDifficultyBand(puzzle.rating, options.userRating)
+    !isWithinReviewDifficultyBand(puzzle.rating, options.userRating, undefined, puzzle.ratingSource)
   ) {
     return false;
   }

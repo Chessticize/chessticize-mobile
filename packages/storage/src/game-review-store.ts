@@ -390,7 +390,7 @@ export function extractedGamePuzzleToStoredUserPuzzle(
   const rating = normalizeUserPuzzleRating(extracted.estimatedRating ?? gameMeta.ratingAnchor);
   const ratingSource: UserGamePuzzleRatingSource =
     extracted.estimatedRating !== undefined
-      ? (extracted.ratingSource ?? "sf_heuristic_v1")
+      ? (extracted.ratingSource ?? "sf_heuristic_v2")
       : "game_anchor";
 
   if (extracted.puzzleKind === "arrow_duel") {

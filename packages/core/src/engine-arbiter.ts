@@ -13,6 +13,7 @@ export interface EngineSearchRequest {
   nodes?: number;
   movetimeMs?: number;
   multiPv?: number;
+  threads?: number;
   searchMoves?: string[];
   newGame?: boolean;
   priority?: EngineSearchPriority;
@@ -36,6 +37,7 @@ export class EngineSearchAbortedError extends Error {
 export interface UciEngineArbiterOptions {
   defaultDepth?: number;
   defaultMultiPv?: number;
+  defaultThreads?: number;
   defaultTimeoutMs?: number;
 }
 
@@ -108,6 +110,7 @@ export class UciEngineArbiter {
   private readonly transport: UciEngineTransport;
   private readonly defaultDepth: number;
   private readonly defaultMultiPv: number;
+  private readonly defaultThreads: number;
   private readonly defaultTimeoutMs: number | undefined;
 
   private lifecycleEpoch = 0;
@@ -118,6 +121,7 @@ export class UciEngineArbiter {
   private unsubscribeLine: (() => void) | null = null;
 
   private appliedMultiPv: number | null = null;
+  private appliedThreads: number | null = null;
   private nextGeneration = 0;
   private activeWork: ActiveWork | null = null;
   private pendingInteractive: PendingWork | null = null;
@@ -130,6 +134,7 @@ export class UciEngineArbiter {
     this.transport = transport;
     this.defaultDepth = positiveInt(options.defaultDepth) ?? DEFAULT_DEPTH;
     this.defaultMultiPv = positiveInt(options.defaultMultiPv) ?? DEFAULT_MULTI_PV;
+    this.defaultThreads = positiveInt(options.defaultThreads) ?? 2;
     this.defaultTimeoutMs = positiveInt(options.defaultTimeoutMs);
   }
 
@@ -250,6 +255,7 @@ export class UciEngineArbiter {
     this.paused = false;
     this.pumpScheduled = false;
     this.appliedMultiPv = null;
+    this.appliedThreads = null;
 
     this.rejectPendingQueues(terminatedError);
 
@@ -598,6 +604,16 @@ export class UciEngineArbiter {
     this.activeWork = work;
 
     try {
+      const requestedThreads = positiveInt(item.request.threads);
+      if (requestedThreads !== undefined) {
+        if (this.appliedThreads !== requestedThreads) {
+          this.transport.send(`setoption name Threads value ${requestedThreads}`);
+          this.appliedThreads = requestedThreads;
+        }
+      } else if (this.appliedThreads !== null && this.appliedThreads !== this.defaultThreads) {
+        this.transport.send(`setoption name Threads value ${this.defaultThreads}`);
+        this.appliedThreads = this.defaultThreads;
+      }
       if (this.appliedMultiPv !== item.multiPv) {
         this.transport.send(`setoption name MultiPV value ${item.multiPv}`);
         this.appliedMultiPv = item.multiPv;
@@ -612,6 +628,7 @@ export class UciEngineArbiter {
         this.clearWorkTimeout(work);
         this.activeWork = null;
         this.appliedMultiPv = null;
+        this.appliedThreads = null;
         this.notifyIdleWaiters();
       }
       this.rejectWork(item, error);

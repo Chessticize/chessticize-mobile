@@ -3,37 +3,49 @@ import test from "node:test";
 import {
   ARROW_DUEL_ELO_GRID,
   DEFAULT_MAX_REVIEW_ABOVE_USER_RATING,
+  DIFFICULTY_MAX_RATING,
+  DIFFICULTY_MIN_RATING,
+  SF_HEURISTIC_V2_MAX_REVIEW_ABOVE_USER_RATING,
   estimateGamePuzzleDifficulty,
   evaluateTreeEnsemble,
   extractDifficultyStructuralFeatures,
   getDefaultDifficultyModels,
   isWithinReviewDifficultyBand,
+  maxReviewDifficultyMarginForSource,
   solvePromptedArrowDuelRating,
   type HumanPolicyModel,
-  type PuzzleExtractionEngine
+  type PuzzleExtractionEngine,
+  type PuzzleExtractionEngineRequest
 } from "../src/index.ts";
 
 test("solvePromptedArrowDuelRating preserves Lichess scale when intuition is neutral (q=0.5)", () => {
-  for (const rating of [800, 1200, 1500, 1850, 2100]) {
-    const ad = solvePromptedArrowDuelRating(rating, ARROW_DUEL_ELO_GRID, [0.5, 0.5, 0.5, 0.5, 0.5]);
+  const qs = ARROW_DUEL_ELO_GRID.map(() => 0.5);
+  for (const rating of [800, 1200, 1500, 1850, 2100, 2600]) {
+    const ad = solvePromptedArrowDuelRating(rating, ARROW_DUEL_ELO_GRID, qs);
     assert.equal(ad, rating);
   }
 });
 
-test("solvePromptedArrowDuelRating drops obvious good moves to 600 and raises deceptive traps", () => {
-  const trivial = solvePromptedArrowDuelRating(2150, ARROW_DUEL_ELO_GRID, [0.9, 0.9, 0.9, 0.9, 0.9]);
-  assert.equal(trivial, 600);
+test("solvePromptedArrowDuelRating drops obvious good moves to minRating and raises deceptive traps", () => {
+  const highQs = ARROW_DUEL_ELO_GRID.map(() => 0.9);
+  const trivial = solvePromptedArrowDuelRating(2150, ARROW_DUEL_ELO_GRID, highQs);
+  assert.equal(trivial, DIFFICULTY_MIN_RATING);
 
-  const trap = solvePromptedArrowDuelRating(1500, ARROW_DUEL_ELO_GRID, [0.0, 0.0, 0.0, 0.0, 0.0]);
+  const zeroQs = ARROW_DUEL_ELO_GRID.map(() => 0.0);
+  const trap = solvePromptedArrowDuelRating(1500, ARROW_DUEL_ELO_GRID, zeroQs);
   assert.ok(Math.abs(trap - 1691) <= 2, `Expected ~1691, got ${trap}`);
 });
 
-test("default pretrained difficulty models are registered and evaluate cleanly", () => {
+test("default pretrained v2 difficulty models are registered and evaluate cleanly across 400-3200", async () => {
   const { sfHeuristicModel, maia2SfModel } = getDefaultDifficultyModels();
-  assert.ok(sfHeuristicModel && sfHeuristicModel.trees.length > 50);
-  assert.ok(maia2SfModel && maia2SfModel.trees.length > 50);
+  assert.ok(sfHeuristicModel && sfHeuristicModel.schemaVersion === 2);
+  assert.ok((sfHeuristicModel.pointModel?.trees.length ?? 0) >= 100);
+  assert.ok((sfHeuristicModel.isotonicCalibration?.length ?? 0) >= 10);
+  assert.ok(maia2SfModel && maia2SfModel.schemaVersion === 2);
+  assert.ok((maia2SfModel.pointModel?.trees.length ?? 0) >= 100);
+  assert.ok((maia2SfModel.isotonicCalibration?.length ?? 0) >= 10);
 
-  // Mate in 1 position should evaluate much easier than a multi-move quiet sacrifice
+  // Mate in 1 position should evaluate much easier than a deep quiet tactic
   const mate1Feats = extractDifficultyStructuralFeatures(
     "rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2",
     ["g2g4", "d8h4"]
@@ -41,28 +53,59 @@ test("default pretrained difficulty models are registered and evaluate cleanly",
   assert.equal(mate1Feats.std_m1_is_mate1, 1);
   assert.equal(mate1Feats.std_m1_is_check, 1);
 
-  const mate1Rating = evaluateTreeEnsemble(sfHeuristicModel, {
-    ...mate1Feats,
-    sf_std_found_depth: 1,
-    sf_std_eval_d1: 1500,
-    sf_std_eval_d2: 1500,
-    sf_std_eval_d4: 1500,
-    sf_std_eval_d8: 1500,
-    sf_std_jump_d8_d1: 0,
-    sf_std_jump_d8_d2: 0,
-    sf_std_jump_d8_d4: 0,
-    sf_std_multipv_gap_d8: 1500
-  });
-  assert.ok(mate1Rating <= 1100, `Expected easy mate-in-1 rating <= 1100, got ${mate1Rating}`);
+  const easyEngine: PuzzleExtractionEngine = {
+    async analyze(req) {
+      return [
+        { multipv: 1, depth: req.depth ?? 20, move: "d8h4", pv: ["d8h4"], score: { kind: "mate", whiteMate: -1, sideToMoveMate: 1 } },
+        { multipv: 2, depth: req.depth ?? 20, move: "b8c6", pv: ["b8c6"], score: { kind: "cp", whiteCentipawns: 0, sideToMoveCentipawns: 0 } }
+      ];
+    }
+  };
+  const easyEst = await estimateGamePuzzleDifficulty(
+    {
+      puzzleKind: "line",
+      initialFen: "rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2",
+      solutionMoves: ["g2g4", "d8h4"]
+    },
+    easyEngine
+  );
+  assert.ok(easyEst.rating <= 1100, `Expected easy mate-in-1 rating <= 1100, got ${easyEst.rating}`);
+
+  // Deep quiet tactic only discovered at 128k nodes should evaluate much harder (2000+)
+  const hardEngine: PuzzleExtractionEngine = {
+    async analyze(req) {
+      const found = (req.nodes ?? 0) >= 128000;
+      const bestMove = found ? "e8g8" : "d8e7";
+      const bestCp = found ? -220 : 10;
+      return [
+        { multipv: 1, depth: req.depth ?? 16, move: bestMove, pv: [bestMove], score: { kind: "cp", whiteCentipawns: bestCp, sideToMoveCentipawns: -bestCp } },
+        { multipv: 2, depth: req.depth ?? 16, move: "a7a6", pv: ["a7a6"], score: { kind: "cp", whiteCentipawns: 30, sideToMoveCentipawns: -30 } }
+      ];
+    }
+  };
+  const hardEst = await estimateGamePuzzleDifficulty(
+    {
+      puzzleKind: "line",
+      initialFen: "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 5 5",
+      solutionMoves: ["d2d3", "e8g8", "c1g5", "h7h6", "g5h4", "d7d6"]
+    },
+    hardEngine
+  );
+  assert.ok(
+    hardEst.rating >= easyEst.rating + 900,
+    `Expected deep quiet tactic (${hardEst.rating}) to rate well above mate-in-1 (${easyEst.rating})`
+  );
 });
 
-test("estimateGamePuzzleDifficulty gracefully falls back without HumanPolicyModel and upgrades with one", async () => {
+test("estimateGamePuzzleDifficulty pins cold-hash newGame + Threads=1 and upgrades from sf_heuristic_v2 to maia2_sf_v2", async () => {
+  const requests: PuzzleExtractionEngineRequest[] = [];
   const stubEngine: PuzzleExtractionEngine = {
     async analyze(req) {
+      requests.push(req);
       if (req.multiPv === 2) {
         return [
-          { multipv: 1, depth: req.depth ?? 8, move: "d8h4", pv: ["d8h4"], score: { kind: "mate", whiteMate: -1, sideToMoveMate: 1 } },
-          { multipv: 2, depth: req.depth ?? 8, move: "b8c6", pv: ["b8c6"], score: { kind: "cp", whiteCentipawns: 0, sideToMoveCentipawns: 0 } }
+          { multipv: 1, depth: req.depth ?? 12, move: "d8h4", pv: ["d8h4"], score: { kind: "mate", whiteMate: -1, sideToMoveMate: 1 } },
+          { multipv: 2, depth: req.depth ?? 12, move: "b8c6", pv: ["b8c6"], score: { kind: "cp", whiteCentipawns: 0, sideToMoveCentipawns: 0 } }
         ];
       }
       return [
@@ -86,19 +129,29 @@ test("estimateGamePuzzleDifficulty gracefully falls back without HumanPolicyMode
   };
 
   const fallback = await estimateGamePuzzleDifficulty(adPuzzle, stubEngine);
-  assert.equal(fallback.ratingSource, "sf_heuristic_v1");
-  assert.ok(fallback.rating >= 600 && fallback.rating <= 2200);
+  assert.equal(fallback.ratingSource, "sf_heuristic_v2");
+  assert.ok(fallback.rating >= DIFFICULTY_MIN_RATING && fallback.rating <= DIFFICULTY_MAX_RATING);
+  assert.equal(fallback.arrowDuelRating, fallback.rating);
+  assert.equal(requests[0]?.newGame, true, "First Stockfish probe must clear hash via newGame: true");
+  assert.ok(
+    requests.every((r) => r.threads === 1),
+    "Every difficulty probe must request Threads=1 for deterministic parity"
+  );
+  assert.ok(
+    requests.slice(1).every((r) => r.newGame !== true),
+    "Subsequent probes for the same puzzle should reuse its cold-started hash"
+  );
 
   const fakePolicy: HumanPolicyModel = {
-    async scoreMoves(requests) {
-      return requests.map((req) => {
-        const byElo: Record<number, { probs: Record<string, number>; top1Prob: number; entropy: number }> = {};
+    async scoreMoves(reqs) {
+      return reqs.map((req) => {
+        const byElo: Record<number, { probs: Record<string, number>; top1Prob: number; top2Prob: number; entropy: number }> = {};
         for (const elo of req.elos) {
           const probs: Record<string, number> = {};
           for (const m of req.moves) {
-            probs[m] = m === "e2e4" ? 0.9 : m === "g2g4" ? 0.02 : 0.85;
+            probs[m] = 0.92;
           }
-          byElo[elo] = { probs, top1Prob: 0.9, entropy: 0.5 };
+          byElo[elo] = { probs, top1Prob: 0.92, top2Prob: 0.04, entropy: 0.3 };
         }
         return { byElo };
       });
@@ -108,16 +161,60 @@ test("estimateGamePuzzleDifficulty gracefully falls back without HumanPolicyMode
   const withPolicy = await estimateGamePuzzleDifficulty(adPuzzle, stubEngine, {
     humanPolicy: fakePolicy
   });
-  assert.equal(withPolicy.ratingSource, "maia2_sf_v1");
-  assert.equal(withPolicy.arrowDuelRating, 600);
-  assert.equal(withPolicy.rating, 600);
+  assert.equal(withPolicy.ratingSource, "maia2_sf_v2");
+  assert.equal(withPolicy.arrowDuelRating, withPolicy.rating);
+  assert.ok(withPolicy.rating <= 1000, `Expected easy mate-in-1 refutation <= 1000, got ${withPolicy.rating}`);
 });
 
-test("isWithinReviewDifficultyBand filters puzzles above userRating + 300 by default", () => {
+test("estimateGamePuzzleDifficulty rates missed-win Arrow Duels on bestMove from decisionFen", async () => {
+  const decisionFen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4";
+  const probedFens: string[] = [];
+  const stubEngine: PuzzleExtractionEngine = {
+    async analyze(req) {
+      probedFens.push(req.fen);
+      return [
+        { multipv: 1, depth: req.depth ?? 10, move: "f3g5", pv: ["f3g5"], score: { kind: "cp", whiteCentipawns: 450, sideToMoveCentipawns: 450 } },
+        { multipv: 2, depth: req.depth ?? 10, move: "d2d3", pv: ["d2d3"], score: { kind: "cp", whiteCentipawns: 20, sideToMoveCentipawns: 20 } }
+      ];
+    }
+  };
+
+  // Missed-win duel: bestMove is +450, blunderMove is still +10 (did NOT lose!)
+  const missedWin = {
+    puzzleKind: "arrow_duel" as const,
+    initialFen: decisionFen,
+    solutionMoves: ["d2d3", "f8c5"],
+    arrowDuel: {
+      bestMove: "f3g5",
+      blunderMove: "d2d3",
+      bestEvalWhite: 450,
+      blunderEvalWhite: 10,
+      punishmentLine: ["f8c5"],
+      decisionFen
+    }
+  };
+
+  await estimateGamePuzzleDifficulty(missedWin, stubEngine);
+  assert.equal(
+    probedFens[0],
+    decisionFen,
+    "Missed-win Arrow Duel must probe decisionFen (rating bestMove) rather than post-blunder FEN"
+  );
+});
+
+test("isWithinReviewDifficultyBand applies +300 for maia2_sf_v2, +400 for provisional sf_heuristic_v2, and keeps equality", () => {
   assert.equal(DEFAULT_MAX_REVIEW_ABOVE_USER_RATING, 300);
+  assert.equal(SF_HEURISTIC_V2_MAX_REVIEW_ABOVE_USER_RATING, 400);
+  assert.equal(maxReviewDifficultyMarginForSource("maia2_sf_v2"), 300);
+  assert.equal(maxReviewDifficultyMarginForSource("sf_heuristic_v2"), 400);
+  assert.equal(maxReviewDifficultyMarginForSource("maia2_sf_v1"), 300);
+
   assert.equal(isWithinReviewDifficultyBand(1450, 1400), true);
   assert.equal(isWithinReviewDifficultyBand(1700, 1400), true);
   assert.equal(isWithinReviewDifficultyBand(1701, 1400), false);
-  assert.equal(isWithinReviewDifficultyBand(2000, 1400), false);
+  assert.equal(isWithinReviewDifficultyBand(1700, 1400, undefined, "maia2_sf_v2"), true);
+  assert.equal(isWithinReviewDifficultyBand(1701, 1400, undefined, "maia2_sf_v2"), false);
+  assert.equal(isWithinReviewDifficultyBand(1800, 1400, undefined, "sf_heuristic_v2"), true);
+  assert.equal(isWithinReviewDifficultyBand(1801, 1400, undefined, "sf_heuristic_v2"), false);
   assert.equal(isWithinReviewDifficultyBand(2000, undefined), true);
 });

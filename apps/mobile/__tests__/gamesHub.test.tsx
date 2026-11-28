@@ -14,6 +14,7 @@ import { PracticeService } from "../../../packages/storage/src/practice-service.
 import { MemoryTacticalProfileRepository } from "../../../packages/storage/src/tactical-profile-repository.ts";
 import { GamesHubScreen } from "../src/components/games/GamesHubScreen.tsx";
 import { useGamesBatchAnalysis } from "../src/components/games/useGamesBatchAnalysis.ts";
+import { needsDifficultyBackfill } from "../src/components/games/useUserPuzzleDifficultyBackfill.ts";
 import { PracticePocScreen } from "../src/components/PracticePocScreen.tsx";
 import {
   composePackBackedMobilePracticeService,
@@ -1215,9 +1216,19 @@ describe("GamesHubScreen", () => {
     });
 
     const updated = store.getUserPuzzle(stored[0]!.id);
-    expect(updated?.ratingSource).toBe("sf_heuristic_v1");
-    expect(updated?.rating).toBeGreaterThanOrEqual(600);
-    expect(updated?.rating).toBeLessThanOrEqual(2200);
+    expect(updated?.ratingSource).toBe("sf_heuristic_v2");
+    expect(updated?.rating).toBeGreaterThanOrEqual(400);
+    expect(updated?.rating).toBeLessThanOrEqual(3200);
+  });
+
+  it("upgrades existing v1 ratings (sf_heuristic_v1 and maia2_sf_v1) once to v2 during backfill", () => {
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "game_anchor" }, false)).toBe(true);
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "sf_heuristic_v1" }, false)).toBe(true);
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "maia2_sf_v1" }, false)).toBe(true);
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "sf_heuristic_v2" }, false)).toBe(false);
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "sf_heuristic_v2" }, true)).toBe(true);
+    expect(needsDifficultyBackfill({ archived: false, ratingSource: "maia2_sf_v2" }, true)).toBe(false);
+    expect(needsDifficultyBackfill({ archived: true, ratingSource: "maia2_sf_v1" }, true)).toBe(false);
   });
 
   it("does not submit on keyboard Done and supports Unlink-only vs Unlink-and-delete-data confirmations", () => {

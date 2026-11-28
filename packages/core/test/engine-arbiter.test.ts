@@ -681,3 +681,48 @@ test("recovers cleanly from transport.start() and transport.send() errors withou
   assert.equal((await recovering)[0]?.move, "c2b1");
   assert.equal(transport.maxListenerCount, 1);
 });
+
+test("pins Threads=1 for requests specifying threads and restores defaultThreads afterward", async () => {
+  const transport = new ControlledUciTransport();
+  const arbiter = new UciEngineArbiter(transport, { defaultThreads: 2 });
+
+  const first = arbiter.analyze({ fen: START_FEN, depth: 1, threads: 1, newGame: true });
+  await completeHandshake(transport);
+  assert.deepEqual(transport.commands, [
+    "uci",
+    "isready",
+    "setoption name Threads value 1",
+    "setoption name MultiPV value 1",
+    "ucinewgame",
+    `position fen ${START_FEN}`,
+    "go depth 1"
+  ]);
+  transport.emit("info depth 1 multipv 1 score cp 20 pv e2e4");
+  transport.emit("bestmove e2e4");
+  await first;
+
+  // Next probe with threads: 1 does not resend setoption name Threads
+  const beforeSecond = transport.commands.length;
+  const second = arbiter.analyze({ fen: START_FEN, depth: 2, threads: 1 });
+  await flushMicrotasks();
+  assert.deepEqual(transport.commands.slice(beforeSecond), [
+    `position fen ${START_FEN}`,
+    "go depth 2"
+  ]);
+  transport.emit("info depth 2 multipv 1 score cp 25 pv e2e4");
+  transport.emit("bestmove e2e4");
+  await second;
+
+  // Subsequent normal analysis (threads omitted) restores defaultThreads (2)
+  const beforeThird = transport.commands.length;
+  const third = arbiter.analyze({ fen: START_FEN, depth: 8 });
+  await flushMicrotasks();
+  assert.deepEqual(transport.commands.slice(beforeThird), [
+    "setoption name Threads value 2",
+    `position fen ${START_FEN}`,
+    "go depth 8"
+  ]);
+  transport.emit("info depth 8 multipv 1 score cp 30 pv e2e4");
+  transport.emit("bestmove e2e4");
+  await third;
+});

@@ -871,6 +871,25 @@ test("mergeStoredUserPuzzles converges commutatively on contentRevision for both
     mergeStoredUserPuzzles(cal59, cal61).caliberScore,
     mergeStoredUserPuzzles(cal61, cal59).caliberScore
   );
+
+  // Rating provenance hierarchy: maia2_sf_v2 > sf_heuristic_v2 > maia2_sf_v1 > sf_heuristic_v1 > game_anchor.
+  // An older device syncing maia2_sf_v1 after a newer device backfilled sf_heuristic_v2 or maia2_sf_v2 must never downgrade it!
+  const v1Maia: StoredUserPuzzle = { ...v2Extended, rating: 1710, ratingSource: "maia2_sf_v1" };
+  const v2Sf: StoredUserPuzzle = { ...v2Extended, rating: 2380, ratingSource: "sf_heuristic_v2" };
+  const v2Maia: StoredUserPuzzle = { ...v2Extended, rating: 2510, ratingSource: "maia2_sf_v2" };
+
+  assert.equal(mergeStoredUserPuzzles(v2Sf, v1Maia).ratingSource, "sf_heuristic_v2");
+  assert.equal(mergeStoredUserPuzzles(v2Sf, v1Maia).rating, 2380);
+  assert.equal(mergeStoredUserPuzzles(v1Maia, v2Sf).ratingSource, "sf_heuristic_v2");
+  assert.equal(mergeStoredUserPuzzles(v1Maia, v2Sf).rating, 2380);
+
+  assert.equal(mergeStoredUserPuzzles(v2Maia, v2Sf).ratingSource, "maia2_sf_v2");
+  assert.equal(mergeStoredUserPuzzles(v2Maia, v2Sf).rating, 2510);
+  assert.equal(mergeStoredUserPuzzles(v2Sf, v2Maia).ratingSource, "maia2_sf_v2");
+  assert.equal(mergeStoredUserPuzzles(v2Sf, v2Maia).rating, 2510);
+
+  assert.equal(mergeStoredUserPuzzles(v2Maia, v1Maia).ratingSource, "maia2_sf_v2");
+  assert.equal(mergeStoredUserPuzzles(v1Maia, v2Maia).ratingSource, "maia2_sf_v2");
 });
 
 test("GamesV1 deduplicates independently analyzed legacy+fresh devices and preserves retired-puzzle Replay history on fresh restore", async () => {

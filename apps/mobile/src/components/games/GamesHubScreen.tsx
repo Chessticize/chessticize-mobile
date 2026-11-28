@@ -503,7 +503,9 @@ export function GamesHubScreen({
       }
       return isWithinReviewDifficultyBand(
         puzzle.rating,
-        resolvePuzzleBenchmarkRating(puzzle.gameId)
+        resolvePuzzleBenchmarkRating(puzzle.gameId),
+        undefined,
+        puzzle.ratingSource
       );
     },
     [resolvePuzzleBenchmarkRating]
