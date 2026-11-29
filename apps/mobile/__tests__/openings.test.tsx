@@ -3,10 +3,13 @@ import { View } from "react-native";
 import TestRenderer, { act, type ReactTestInstance } from "react-test-renderer";
 import { Chess } from "chess.js";
 import {
+  analyzeOpeningRepertoire,
+  buildOpeningRepertoireTree,
   createMaiaGameState,
   createRepertoireCpScore,
   DEFAULT_MAIA_SETUP_PREFERENCES,
   normalizeRepertoireFenKey,
+  repertoireGameFromSans,
   type GameReviewEngine,
   type ImportedGameDraft
 } from "../../../packages/core/src/index.ts";
@@ -29,6 +32,7 @@ import { PracticeViewportProvider } from "../src/components/PracticeViewport.tsx
 import { FakeBackgroundBatchAnalysisBridge } from "../src/platform/backgroundBatchAnalysis.ts";
 import {
   isOpeningFindingEnrolledInReview,
+  OpeningAnalysisBanner,
   OpeningNodeScreen,
   OpeningsHubView,
   toggleOpeningFindingReview,
@@ -51,6 +55,21 @@ function findByTestId(root: ReactTestInstance, testID: string): ReactTestInstanc
 
 function queryByTestId(root: ReactTestInstance, testID: string): ReactTestInstance | null {
   return root.findAll((node) => node.props?.testID === testID)[0] ?? null;
+}
+
+function collectText(node: ReactTestInstance): string[] {
+  const out: string[] = [];
+  const walk = (item: ReactTestInstance | string | number): void => {
+    if (typeof item === "string" || typeof item === "number") {
+      out.push(String(item));
+      return;
+    }
+    for (const child of item.children) {
+      walk(child as ReactTestInstance | string | number);
+    }
+  };
+  walk(node);
+  return out;
 }
 
 function fenKeyAfter(sans: readonly string[]): string {
@@ -1486,5 +1505,154 @@ describe("Openings Repertoire UI (#807)", () => {
         ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:arrow_duel`
       })
     ).toBeUndefined();
+  });
+
+  test("OpeningNodeScreen at Start shows Your Repertoire, neutral hidden EvalBar, and suppresses illegal arrows", async () => {
+    const FakeBoard: OpeningNodeBoardComponent = ({ fen }) => (
+      <View testID={`opening-fake-board-${fen}`} />
+    );
+    const games = [
+      repertoireGameFromSans({
+        id: "g1",
+        userColor: "w",
+        sans: ["e4", "c5", "Nf3", "d6", "d4", "cxd4"],
+        outcome: "win",
+        playedAtMs: Date.parse(NOW_ISO),
+        openingName: "Sicilian Defense Canal Attack...4.d4 cxd4 5.Nxd4 Bd7"
+      }),
+      repertoireGameFromSans({
+        id: "g2",
+        userColor: "w",
+        sans: ["d4", "d5", "c4", "e6"],
+        outcome: "win",
+        playedAtMs: Date.parse(NOW_ISO),
+        openingName: "Queens Gambit Declined 3.Nc3 Nf6"
+      })
+    ];
+    const tree = buildOpeningRepertoireTree(games, "w", {
+      referenceTimestampMs: Date.parse(NOW_ISO)
+    });
+    // Plant an illegal Black move ("e7e5") on White-to-move Start to ensure legality filtering works
+    const badEvalMap = new Map([
+      [
+        tree.startFenKey,
+        {
+          fenKey: tree.startFenKey,
+          depth: 13,
+          lines: [
+            {
+              move: "e7e5",
+              score: { kind: "cp" as const, whiteCentipawns: 20, sideToMoveCentipawns: 20 },
+              pv: ["e7e5"]
+            }
+          ],
+          updatedAt: NOW_ISO
+        }
+      ]
+    ]);
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningNodeScreen
+          BoardComponent={FakeBoard}
+          color="w"
+          evalByFen={badEvalMap}
+          initialFenKey={tree.startFenKey}
+          tree={tree}
+          onBack={() => {}}
+        />
+      );
+    });
+
+    const texts = collectText(renderer.root);
+    expect(texts).toContain("Your Repertoire");
+    expect(texts.some((t) => t.includes("Sicilian Defense"))).toBe(false);
+    // ArrowHint must NOT render for illegal move e7e5 on White's turn
+    expect(renderer.root.findAllByProps({ move: "e7e5" })).toHaveLength(0);
+
+    // When no eval exists for Start, vertical EvalBar still renders in hidden neutral mode so board stays aligned
+    await act(async () => {
+      renderer.update(
+        <OpeningNodeScreen
+          BoardComponent={FakeBoard}
+          color="w"
+          evalByFen={new Map([["other-fen", badEvalMap.get(tree.startFenKey)!]])}
+          initialFenKey={tree.startFenKey}
+          tree={tree}
+          onBack={() => {}}
+        />
+      );
+    });
+    const evalBar = renderer.root.findByProps({ testID: "opening-node-eval-bar-label" });
+    expect(collectText(evalBar)).toContain("—");
+  });
+
+  test("OpeningAnalysisBanner and OpeningsHubView show Paused copy and clean root drift arrows", async () => {
+    const games = [
+      ...Array.from({ length: 6 }, (_, i) =>
+        repertoireGameFromSans({
+          id: `old-${i}`,
+          userColor: "w",
+          sans: ["d4", "d5", "c4"],
+          outcome: "win",
+          playedAtMs: Date.parse(NOW_ISO) - 240 * 86_400_000
+        })
+      ),
+      ...Array.from({ length: 8 }, (_, i) =>
+        repertoireGameFromSans({
+          id: `rec-${i}`,
+          userColor: "w",
+          sans: ["e4", "e5", "Nf3"],
+          outcome: "win",
+          playedAtMs: Date.parse(NOW_ISO) - 10 * 86_400_000
+        })
+      )
+    ];
+    const repertoire = analyzeOpeningRepertoire({
+      games,
+      options: { referenceTimestampMs: Date.parse(NOW_ISO) }
+    });
+    const whiteTree = buildOpeningRepertoireTree(games, "w", {
+      referenceTimestampMs: Date.parse(NOW_ISO)
+    });
+    const blackTree = buildOpeningRepertoireTree(games, "b", {
+      referenceTimestampMs: Date.parse(NOW_ISO)
+    });
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningsHubView
+          analysisState={{ status: "paused", completed: 0, total: 1, targetColor: "w" }}
+          blackAnalysis={repertoire.black}
+          blackTree={blackTree}
+          cachedEvalCount={0}
+          color="w"
+          whiteAnalysis={repertoire.white}
+          whiteTree={whiteTree}
+          onResumePhase2={() => {}}
+          onSelectNode={() => {}}
+        />
+      );
+    });
+    const hubTexts = collectText(renderer.root).join(" | ");
+    expect(hubTexts).toContain("Opening analysis paused (0/1)");
+    expect(hubTexts).not.toContain("Analyzing opening nodes");
+    expect(hubTexts).toContain("Recent shift: 1. d4 → e4");
+    expect(hubTexts).not.toContain("(start)");
+    expect(hubTexts).not.toContain("->");
+
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningAnalysisBanner
+          state={{ status: "paused", completed: 0, total: 1, targetColor: "b" }}
+          onResume={() => {}}
+        />
+      );
+    });
+    const stripText = collectText(renderer.root).join(" ");
+    expect(stripText).toContain("Black · Opening analysis paused (0/1)");
+    expect(stripText).not.toContain("Analyzing opening nodes");
   });
 });

@@ -239,12 +239,15 @@ export function useGamesTabController({
     setTab("games");
     setActiveGameReviewId(gameId);
   }
-  const interactiveStockfishActive =
+  const interactiveEngineActive =
     reviewAnalysisOpen ||
     (tab === "games" &&
       gamePracticeEntries.length === 0 &&
-      (activeReviewGame !== null || openingInspectorOpen || openingSnapshotLoading)) ||
+      (activeReviewGame !== null || openingInspectorOpen)) ||
     tab === "analysis";
+  const interactiveStockfishActive =
+    interactiveEngineActive ||
+    (tab === "games" && gamePracticeEntries.length === 0 && openingSnapshotLoading);
   const gamesBatchAnalysis = useGamesBatchAnalysis({
     store: service.gameReviewStore,
     practiceService: service,
@@ -302,6 +305,7 @@ export function useGamesTabController({
     gamesHubViewRef,
     gamesImportModalOpen,
     getSharedGameReviewArbiter,
+    interactiveEngineActive,
     interactiveStockfishActive,
     openGamePracticeSourceGame,
     openGameReview,

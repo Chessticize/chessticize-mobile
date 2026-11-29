@@ -392,8 +392,16 @@ export function GamesHubScreen({
   const batchCompleted = batch.state.status === "completed";
   // Decouple Games/Puzzles SQLite refreshes from background batch checkpoints while viewing
   // Openings so tapping or browsing Openings while Games Batch Analysis runs causes 0 re-scans!
-  const gamesBatchTick = hubView === "openings" ? 0 : batch.state.completedGames;
-  const gamesBatchCompletedTick = hubView === "openings" ? false : batchCompleted;
+  // Freeze the previous tick rather than resetting to 0 so the transition into Openings itself
+  // does not invalidate `hubSummary` and execute synchronous SQLite queries during tab switch.
+  const frozenBatchTickRef = useRef(batch.state.completedGames);
+  const frozenBatchCompletedRef = useRef(batchCompleted);
+  if (hubView !== "openings") {
+    frozenBatchTickRef.current = batch.state.completedGames;
+    frozenBatchCompletedRef.current = batchCompleted;
+  }
+  const gamesBatchTick = frozenBatchTickRef.current;
+  const gamesBatchCompletedTick = frozenBatchCompletedRef.current;
 
   const hubSummary = useMemo(() => {
     void revision;
@@ -1414,16 +1422,32 @@ export function GamesHubScreen({
     if (lastSyncedOpeningSnapshotRef.current === openingSnapshot) {
       return;
     }
-    lastSyncedOpeningSnapshotRef.current = openingSnapshot;
-    const synced = service.syncOpeningPuzzlesFromSnapshot(
-      openingSnapshot,
-      new Date(nowMs ?? Date.now()).toISOString()
-    );
-    setOpeningPuzzlesByColor({ white: synced.white, black: synced.black });
-    if (synced.upserted > 0 || synced.pruned > 0) {
-      setRevision((value) => value + 1);
+    let cancelled = false;
+    const runSync = () => {
+      if (cancelled) return;
+      lastSyncedOpeningSnapshotRef.current = openingSnapshot;
+      const synced = service.syncOpeningPuzzlesFromSnapshot(
+        openingSnapshot,
+        new Date(nowMs ?? Date.now()).toISOString()
+      );
+      if (cancelled) return;
+      setOpeningPuzzlesByColor({ white: synced.white, black: synced.black });
+      if (synced.upserted > 0 || synced.pruned > 0) {
+        setRevision((value) => value + 1);
+      }
+    };
+    if (batchBusy) {
+      const timer = setTimeout(runSync, 16);
+      return () => {
+        cancelled = true;
+        clearTimeout(timer);
+      };
     }
-  }, [effectiveHubView, nowMs, openingSnapshot, service]);
+    runSync();
+    return () => {
+      cancelled = true;
+    };
+  }, [batchBusy, effectiveHubView, nowMs, openingSnapshot, service]);
 
   const handlePracticeOpeningPuzzles = useCallback(
     (color: RepertoireColor) => {
@@ -2005,7 +2029,12 @@ export function GamesHubScreen({
           {effectiveHubView !== "openings" &&
           (effectiveOpeningAnalysisState.status === "running" ||
             effectiveOpeningAnalysisState.status === "paused" ||
-            effectiveOpeningAnalysisState.status === "error") ? (
+            effectiveOpeningAnalysisState.status === "error") &&
+          !(
+            effectiveOpeningAnalysisState.status === "paused" &&
+            effectiveOpeningAnalysisState.completed === 0 &&
+            batch.state.status !== "idle"
+          ) ? (
             <OpeningAnalysisBanner
               state={effectiveOpeningAnalysisState}
               testID="games-subtab-opening-strip"

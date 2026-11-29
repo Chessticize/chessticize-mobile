@@ -806,7 +806,7 @@ export function PracticePocScreen({
     gamesHubViewRef,
     gamesImportModalOpen,
     getSharedGameReviewArbiter,
-    interactiveStockfishActive,
+    interactiveEngineActive,
     openGamePracticeSourceGame,
     openGameReview: openInternalGameReview,
     openUserGameSourceInReview,
@@ -839,7 +839,7 @@ export function PracticePocScreen({
     acquireBatchEngines: acquireOpeningEngines,
     releaseBatchEngines: releaseOpeningEngines,
     onBeforeStartOrResume: () => gamesBatchAnalysis.pause(),
-    suspended: interactiveStockfishActive || openingInspectorOpen,
+    suspended: interactiveEngineActive || openingInspectorOpen,
     resumeAfterSuspendDelayMs: 350,
     onNodeEvaluated: bumpOpeningRevision,
     onSyncOpportunity: (reason) => {
@@ -2265,6 +2265,11 @@ export function PracticePocScreen({
             {(openingNodeAnalysis.state.status === "running" ||
               openingNodeAnalysis.state.status === "paused" ||
               openingNodeAnalysis.state.status === "error") &&
+            !(
+              openingNodeAnalysis.state.status === "paused" &&
+              openingNodeAnalysis.state.completed === 0 &&
+              gamesBatchAnalysis.state.status !== "idle"
+            ) &&
             !isOpenSession &&
             !(tab === "games" && gamePracticeEntries.length === 0 && activeReviewGame === null) ? (
               <OpeningAnalysisBanner
