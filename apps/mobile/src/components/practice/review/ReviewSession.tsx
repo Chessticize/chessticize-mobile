@@ -53,6 +53,7 @@ import type { MobileStockfishCapabilities } from "../../../platform/mobilePlatfo
 import { makeStyles, useBoardAppearance, useTheme } from "../../../theme/index.ts";
 import { typography as baseTypography } from "../../../theme/scales.ts";
 import { usePracticeViewport } from "../../PracticeViewport.tsx";
+import { AdaptiveBoardStageLayout } from "../shared/AdaptiveBoardStageLayout.tsx";
 import {
   arrowFromTo,
   type BoardMove,
@@ -1650,31 +1651,9 @@ export function ReviewSession({
       />
       {!adaptiveLayout.usesSessionRail ? reviewHeaderNode : null}
 
-      <View
+      <AdaptiveBoardStageLayout
         key="review-session-layout"
-        style={adaptiveLayout.usesSessionRail
-          ? [
-              styles.activeSessionAdaptiveLayout,
-              {
-                gap: adaptiveLayout.sessionRailGap,
-                width: adaptiveLayout.sessionPackedRowWidth
-              }
-            ]
-          : styles.historyPanel}
-        testID={adaptiveLayout.usesSessionRail
-          ? "review-session-adaptive-layout"
-          : "review-session-stacked-layout"}
-      >
-        <View
-          key="review-session-board-lane"
-          style={adaptiveLayout.usesSessionRail
-            ? [styles.activeSessionBoardLane, { width: boardSize }]
-            : styles.reviewBoardLane}
-          testID={adaptiveLayout.usesSessionRail
-            ? "review-session-board-lane"
-            : "review-board-lane"}
-        >
-          {!adaptiveLayout.usesSessionRail ? reviewPromptNode : null}
+        board={(
           <View
             key="review-board"
             accessible
@@ -1776,67 +1755,53 @@ export function ReviewSession({
               />
             ) : null}
           </View>
-          {!adaptiveLayout.usesSessionRail
-            && analysisEnabled
-            && reviewCuratedThemes.length > 0 ? (
-            <View
-              key="review-theme-catalog"
-              style={[styles.reviewThemeCatalogRail, { width: boardSize }]}
-              testID="review-theme-catalog"
-            >
-              <ThemeTagRail centered testID="review-theme-rail" themes={reviewCuratedThemes} />
-            </View>
-          ) : null}
-        </View>
-
-        {adaptiveLayout.usesSessionRail ? (
-          <ScrollView
-            style={[
-              styles.activeSessionControlRailScroll,
-              {
-                height: boardSize,
-                width: adaptiveLayout.sessionRailWidth
-              }
-            ]}
-            contentContainerStyle={[
-              styles.activeSessionControlRailScrollContent,
-              {
-                minHeight: boardSize,
-                width: adaptiveLayout.sessionRailWidth
-              }
-            ]}
-            testID="review-session-control-rail"
+        )}
+        boardSize={boardSize}
+        centerRailContent={reviewCentersRow}
+        packedRowWidth={adaptiveLayout.sessionPackedRowWidth}
+        railBoardLaneTestID="review-session-board-lane"
+        railContent={(
+          <>
+            {reviewHeaderNode}
+            {reviewPromptNode}
+            {analysisEnabled && reviewCuratedThemes.length > 0 ? (
+              <View
+                key="review-theme-catalog"
+                style={[
+                  styles.reviewThemeCatalogRail,
+                  { width: adaptiveLayout.sessionRailWidth }
+                ]}
+                testID="review-theme-catalog"
+              >
+                <ThemeTagRail centered testID="review-theme-rail" themes={reviewCuratedThemes} />
+              </View>
+            ) : null}
+            {reviewAnalysisColumnNode}
+          </>
+        )}
+        railContentCompact
+        railContentTestID="review-session-control-rail-content"
+        railGap={adaptiveLayout.sessionRailGap}
+        railLayoutTestID="review-session-adaptive-layout"
+        railScrollTestID="review-session-control-rail"
+        railWidth={adaptiveLayout.sessionRailWidth}
+        stackedAboveBoard={reviewPromptNode}
+        stackedBelowBoard={analysisEnabled && reviewCuratedThemes.length > 0 ? (
+          <View
+            key="review-theme-catalog"
+            style={[styles.reviewThemeCatalogRail, { width: boardSize }]}
+            testID="review-theme-catalog"
           >
-            <View
-              style={[
-                styles.activeSessionControlRail,
-                reviewCentersRow ? styles.activeSessionControlRailCentered : null,
-                {
-                  minHeight: boardSize,
-                  width: adaptiveLayout.sessionRailWidth
-                }
-              ]}
-              testID="review-session-control-rail-content"
-            >
-              {reviewHeaderNode}
-              {reviewPromptNode}
-              {analysisEnabled && reviewCuratedThemes.length > 0 ? (
-                <View
-                  key="review-theme-catalog"
-                  style={[
-                    styles.reviewThemeCatalogRail,
-                    { width: adaptiveLayout.sessionRailWidth }
-                  ]}
-                  testID="review-theme-catalog"
-                >
-                  <ThemeTagRail centered testID="review-theme-rail" themes={reviewCuratedThemes} />
-                </View>
-              ) : null}
-              {reviewAnalysisColumnNode}
-            </View>
-          </ScrollView>
-        ) : reviewAnalysisColumnNode}
-      </View>
+            <ThemeTagRail centered testID="review-theme-rail" themes={reviewCuratedThemes} />
+          </View>
+        ) : null}
+        stackedBoardLaneStyle={styles.reviewBoardLane}
+        stackedBoardLaneTestID="review-board-lane"
+        stackedLayoutStyle={styles.historyPanel}
+        stackedLayoutTestID="review-session-stacked-layout"
+        stackedSiblingAfterBoardLane={reviewAnalysisColumnNode}
+        usesRail={adaptiveLayout.usesSessionRail}
+      />
       {!adaptiveLayout.usesSessionRail && hasReviewContextActions ? (
         <Section rows testID="review-context-actions-bottom">
           {reviewScheduleControlNode}
@@ -2436,34 +2401,6 @@ const useStyles = makeStyles((theme) => ({
     position: "absolute",
     top: 0,
     width: 1
-  },
-  activeSessionAdaptiveLayout: {
-    alignSelf: "center",
-    alignItems: "center",
-    flexDirection: "row"
-  },
-  activeSessionBoardLane: {
-    alignItems: "center",
-    flexGrow: 0,
-    flexShrink: 0,
-    gap: 12,
-    justifyContent: "center",
-    minWidth: 0
-  },
-  activeSessionControlRailScroll: {
-    flexGrow: 0,
-    flexShrink: 0,
-    maxHeight: "100%"
-  },
-  activeSessionControlRailScrollContent: {
-    paddingBottom: 4
-  },
-  activeSessionControlRail: {
-    flexGrow: 1,
-    gap: 10
-  },
-  activeSessionControlRailCentered: {
-    justifyContent: "center"
   },
   puzzleTimeoutOverlay: {
     ...StyleSheet.absoluteFill,
