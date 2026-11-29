@@ -1557,7 +1557,7 @@ export const zhHantMessages = {
   "games.puzzles.recommendedInReview": "推薦題已全部加入",
   "games.puzzles.recommendedInfoA11y": "推薦題篩選標準",
   "games.puzzles.recommendedCriteriaTitle": "推薦複習題的篩選標準",
-  "games.puzzles.recommendedCriteriaBody": "排除讀秒（剩餘 ≤15 秒，子彈棋 ≤10 秒）與隨手快走（≤2 秒）失誤；題目難度採用 Lichess 尺度，依跨平台校準後的目前最高水準 +300 篩選；已移出複習的題目不再重推；每盤精選最多 2 題。",
+  "games.puzzles.recommendedCriteriaBody": "排除讀秒（剩餘 ≤15 秒，子彈棋 ≤10 秒）與隨手快走（≤2 秒）失誤；依跨平台校準後的目前最高水準（Lichess 尺度 +300）以保守難度估值篩選，避免誤濾可學好題（因此顯示的預估分可能高於上限）；已移出複習的題目不再重推。",
   "games.puzzles.recommendedCriteriaCurrentCap": "目前基準分：{{level}} · 推薦參考上限：~{{maxRating}}（+300）",
   "games.action.select": "選取",
   "games.selection.selectAllFiltered": "全選目前篩選 ({{count}})",

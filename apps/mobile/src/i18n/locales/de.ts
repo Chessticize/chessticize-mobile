@@ -1587,7 +1587,7 @@ export const deMessages = {
   "games.puzzles.recommendedInReview": "Empfohlene im Review",
   "games.puzzles.recommendedInfoA11y": "Kriterien für empfohlene Aufgaben",
   "games.puzzles.recommendedCriteriaTitle": "Auswahlkriterien für empfohlene Aufgaben",
-  "games.puzzles.recommendedCriteriaBody": "Schließt Zeitnot- (≤15 s, Bullet ≤10 s) und Impulsfehler (≤2 s) aus, kalibriert auf die Lichess-Skala bis +300 über deinem höchsten aktuellen Niveau, überspringt aus Wiederholen entfernte Aufgaben und wählt bis zu 2 pro Partie.",
+  "games.puzzles.recommendedCriteriaBody": "Schließt Zeitnot- (≤15 s, Bullet ≤10 s) und Impulsfehler (≤2 s) aus, nutzt eine konservative Schwierigkeitsschätzung gegenüber deinem kalibrierten Höchstniveau (+300 auf der Lichess-Skala), damit lernbare Aufgaben nicht wegfallen (angezeigte Wertungen können höher liegen), und überspringt aus Wiederholen entfernte Aufgaben.",
   "games.puzzles.recommendedCriteriaCurrentCap": "Aktueller Richtwert: {{level}} · Empfohlenes Zielmaximum: ~{{maxRating}} (+300)",
   "games.action.select": "Auswählen",
   "games.selection.selectAllFiltered": "Alle gefilterten wählen ({{count}})",

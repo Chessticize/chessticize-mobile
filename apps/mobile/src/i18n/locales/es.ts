@@ -1587,7 +1587,7 @@ export const esMessages = {
   "games.puzzles.recommendedInReview": "Recomendados en Repaso",
   "games.puzzles.recommendedInfoA11y": "Criterios de ejercicios recomendados",
   "games.puzzles.recommendedCriteriaTitle": "Cómo se eligen los recomendados",
-  "games.puzzles.recommendedCriteriaBody": "Excluye errores por apuro de tiempo (≤15 s; Bullet ≤10 s) o impulsivos (≤2 s), calibra el Elo a la escala de Lichess usando tu nivel máximo actual (+300), omite los ya retirados de Repaso y elige hasta los 2 mejores por partida.",
+  "games.puzzles.recommendedCriteriaBody": "Excluye errores por apuro de tiempo (≤15 s; Bullet ≤10 s) o impulsivos (≤2 s), aplica una estimación conservadora de dificultad frente a tu nivel máximo calibrado en escala Lichess (+300) para no descartar problemas útiles (la puntuación mostrada puede parecer mayor) y omite los ya retirados de Repaso.",
   "games.puzzles.recommendedCriteriaCurrentCap": "Nivel de referencia: {{level}} · Límite aproximado: ~{{maxRating}} (+300)",
   "games.action.select": "Seleccionar",
   "games.selection.selectAllFiltered": "Seleccionar todo ({{count}})",

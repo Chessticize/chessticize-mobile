@@ -9,7 +9,6 @@ import {
   normalizeGameRatingToPuzzleScale
 } from "./difficulty.ts";
 
-export const DEFAULT_MAX_RECOMMENDED_PUZZLES_PER_GAME = 2;
 export const MIN_RECOMMENDED_CALIBER_SCORE = 60;
 
 export interface ExternalGameRatingSignal {
@@ -175,15 +174,16 @@ export function isEligibleForRecommendedGamePuzzleReview(
 /**
  * Selects recommended game-extracted puzzles for Spaced Repetition Review:
  * 1. Excludes time-pressure (<=15s remaining, or <=10s bullet) and impulsive (<=2s spent) blunders.
- * 2. Excludes puzzles rated more than +300 above the player's game rating.
- * 3. Keeps at most `maxPerGame` (default 2) highest-caliber puzzles per game.
+ * 2. Excludes puzzles above the player's conservative difficulty band (`filterRating <= benchmark + 300`).
+ * 3. Keeps all eligible puzzles per game by default (extraction already caps per-game count), or
+ *    at most `maxPerGame` highest-caliber puzzles per game when explicitly requested.
  */
 export function selectRecommendedGamePuzzleIds(
   puzzles: readonly RecommendedGamePuzzleCandidate[],
   options: SelectRecommendedGamePuzzlesOptions = {}
 ): Set<string> {
-  const maxPerGame = options.maxPerGame ?? DEFAULT_MAX_RECOMMENDED_PUZZLES_PER_GAME;
-  if (maxPerGame <= 0 || puzzles.length === 0) {
+  const maxPerGame = options.maxPerGame;
+  if ((maxPerGame !== undefined && maxPerGame <= 0) || puzzles.length === 0) {
     return new Set();
   }
 
@@ -223,7 +223,8 @@ export function selectRecommendedGamePuzzleIds(
       }
       return left.id.localeCompare(right.id);
     });
-    for (const puzzle of list.slice(0, maxPerGame)) {
+    const kept = maxPerGame !== undefined ? list.slice(0, maxPerGame) : list;
+    for (const puzzle of kept) {
       recommended.add(puzzle.id);
     }
   }

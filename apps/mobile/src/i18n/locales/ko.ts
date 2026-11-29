@@ -1557,7 +1557,7 @@ export const koMessages = {
   "games.puzzles.recommendedInReview": "추천 문제 모두 추가됨",
   "games.puzzles.recommendedInfoA11y": "추천 문제 기준",
   "games.puzzles.recommendedCriteriaTitle": "추천 복습 문제 선정 기준",
-  "games.puzzles.recommendedCriteriaBody": "시간 압박(15초 이하, 불릿 10초 이하)과 2초 이하 성급한 실수를 제외하고, Lichess 기준으로 보정한 현재 최고 레이팅 +300 이내에서 복습에서 제외한 문제를 빼고 대국당 상위 2문제를 선정합니다.",
+  "games.puzzles.recommendedCriteriaBody": "시간 압박(15초 이하, 불릿 10초 이하)과 2초 이하 성급한 실수를 제외하고, Lichess 기준으로 보정한 현재 최고 레이팅 +300에 보수적 난이도 추정치를 적용해 학습 가능한 문제를 놓치지 않도록 합니다(표시 레이팅은 상한보다 높게 보일 수 있음). 복습에서 제외한 문제는 다시 추천하지 않습니다.",
   "games.puzzles.recommendedCriteriaCurrentCap": "현재 기준 레이팅: {{level}} · 추천 기준 상한: ~{{maxRating}} (+300)",
   "games.action.select": "선택",
   "games.selection.selectAllFiltered": "필터 결과 전체 선택 ({{count}})",
