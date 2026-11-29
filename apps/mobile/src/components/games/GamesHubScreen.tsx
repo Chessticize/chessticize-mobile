@@ -79,11 +79,13 @@ import {
   linkedAccountsNeedingAutoSync
 } from "./useBackgroundGamesAutoSync.ts";
 import {
+  OpeningAnalysisBanner,
   OpeningsHubView,
   useOpeningNodeAnalysis,
   type OpeningNodeAnalysisController,
   type OpeningNodeAnalysisState,
-  type OpeningNodeSelection
+  type OpeningNodeSelection,
+  type OpeningsHubUiState
 } from "../openings/index.tsx";
 import {
   GAMES_STATUS_FILTERS,
@@ -149,7 +151,7 @@ function buildGamesSqlFilter(
 
 export { AUTO_SYNC_STALE_MS, linkedAccountsNeedingAutoSync };
 
-const GAMES_PAGE_SIZE = 50;
+const GAMES_PAGE_SIZE = 20;
 const PUZZLES_PAGE_SIZE = 20;
 
 export type GamesHubView = "games" | "openings" | "puzzles";
@@ -177,6 +179,10 @@ export interface GamesHubScreenProps {
   openingColor?: RepertoireColor;
   initialOpeningColor?: RepertoireColor;
   onOpeningColorChange?: (color: RepertoireColor) => void;
+  openingsUiState?: OpeningsHubUiState;
+  onOpeningsUiStateChange?: (next: OpeningsHubUiState) => void;
+  initialVisibleGamesLimit?: number;
+  onVisibleGamesLimitChange?: (next: number) => void;
   openingController?: OpeningNodeAnalysisController;
   openingLoadProgress?: OpeningRepertoireBuildProgress | null;
   openingSnapshot?: OpeningRepertoireSnapshot | null;
@@ -213,6 +219,10 @@ export function GamesHubScreen({
   openingColor,
   initialOpeningColor = "w",
   onOpeningColorChange,
+  openingsUiState,
+  onOpeningsUiStateChange,
+  initialVisibleGamesLimit,
+  onVisibleGamesLimitChange,
   openingController,
   openingLoadProgress = null,
   openingSnapshot: externalOpeningSnapshot,
@@ -268,7 +278,19 @@ export function GamesHubScreen({
     "all" | "at_level" | "stretch"
   >("all");
   const [puzzleThemeFilter, setPuzzleThemeFilter] = useState<string>("all");
-  const [visibleGamesLimit, setVisibleGamesLimit] = useState<number>(GAMES_PAGE_SIZE);
+  const [visibleGamesLimit, setVisibleGamesLimitState] = useState<number>(
+    Math.max(GAMES_PAGE_SIZE, initialVisibleGamesLimit ?? GAMES_PAGE_SIZE)
+  );
+  const setVisibleGamesLimit = useCallback(
+    (updater: number | ((prev: number) => number)): void => {
+      setVisibleGamesLimitState((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        onVisibleGamesLimitChange?.(next);
+        return next;
+      });
+    },
+    [onVisibleGamesLimitChange]
+  );
   const [visiblePuzzlesLimit, setVisiblePuzzlesLimit] = useState<number>(PUZZLES_PAGE_SIZE);
   const [internalModalOpen, setInternalModalOpen] = useState(false);
   const [olderPickerOpen, setOlderPickerOpen] = useState(false);
@@ -350,23 +372,50 @@ export function GamesHubScreen({
   const batch = batchController ?? localBatch;
 
   const batchCompleted = batch.state.status === "completed";
-  const snapshot = useMemo(() => {
+  // Decouple Games/Puzzles SQLite refreshes from background batch checkpoints while viewing
+  // Openings so tapping or browsing Openings while Games Batch Analysis runs causes 0 re-scans!
+  const gamesBatchTick = hubView === "openings" ? 0 : batch.state.completedGames;
+  const gamesBatchCompletedTick = hubView === "openings" ? false : batchCompleted;
+
+  const hubSummary = useMemo(() => {
     void revision;
-    void batch.state.completedGames;
-    void batchCompleted;
-    // Fast index-only summary (<0.5ms) + analyzed-only games (~50 rows via index) instead of
-    // scanning 1,000+ unanalyzed rows (and their SQLite overflow pages) synchronously on mount!
+    void gamesBatchTick;
+    void gamesBatchCompletedTick;
     const gamesSummary = service.getImportedGamesSummary();
     const linkedAccounts = service.listLinkedAccounts();
-    const analyzedGames =
-      gamesSummary.totalCount > 0
-        ? service.listImportedGames({ analysisStatus: "analyzed", omitPgn: true })
-        : [];
+    const userPuzzleCount =
+      service.countUserPuzzles() + service.listOpeningPuzzles().length;
+    return { gamesSummary, linkedAccounts, userPuzzleCount };
+  }, [gamesBatchCompletedTick, gamesBatchTick, revision, service]);
+
+  const effectiveHubView: GamesHubView =
+    hubView === "puzzles" && hubSummary.userPuzzleCount === 0
+      ? "games"
+      : hubSummary.gamesSummary.totalCount === 0
+        ? "games"
+        : hubView;
+
+  const snapshot = useMemo(() => {
+    void revision;
+    void gamesBatchTick;
+    void gamesBatchCompletedTick;
+    // Openings sub-view never renders analyzedGames or userPuzzles — skip both SQLite scans!
+    if (effectiveHubView === "openings" || hubSummary.gamesSummary.totalCount === 0) {
+      return {
+        gamesSummary: hubSummary.gamesSummary,
+        analyzedGames: [] as StoredImportedGame[],
+        gameById: new Map<string, StoredImportedGame>(),
+        linkedAccounts: hubSummary.linkedAccounts,
+        orderedUserPuzzles: [] as StoredUserPuzzle[],
+        effectiveBenchmarkRating: undefined as number | undefined,
+        userPuzzleCount: hubSummary.userPuzzleCount
+      };
+    }
+    const analyzedGames = service.listImportedGames({ analysisStatus: "analyzed", omitPgn: true });
     const userPuzzles = [
       ...service.listUserPuzzles(),
       ...service.listOpeningPuzzlesAsUserPuzzles()
     ];
-    const userPuzzleCount = userPuzzles.length;
     const gameById = new Map<string, StoredImportedGame>();
     const gameOrderById = new Map<string, number>();
     analyzedGames.forEach((game, index) => {
@@ -383,25 +432,35 @@ export function GamesHubScreen({
         }
       }
     }
-    const orderedUserPuzzles = [...userPuzzles].sort((left, right) => {
-      const leftOrder = gameOrderById.get(left.gameId) ?? Number.MAX_SAFE_INTEGER;
-      const rightOrder = gameOrderById.get(right.gameId) ?? Number.MAX_SAFE_INTEGER;
-      if (leftOrder !== rightOrder) {
-        return leftOrder - rightOrder;
-      }
-      return left.gamePly - right.gamePly || left.id.localeCompare(right.id);
-    });
+    const orderedUserPuzzles =
+      effectiveHubView === "puzzles"
+        ? [...userPuzzles].sort((left, right) => {
+            const leftOrder = gameOrderById.get(left.gameId) ?? Number.MAX_SAFE_INTEGER;
+            const rightOrder = gameOrderById.get(right.gameId) ?? Number.MAX_SAFE_INTEGER;
+            if (leftOrder !== rightOrder) {
+              return leftOrder - rightOrder;
+            }
+            return left.gamePly - right.gamePly || left.id.localeCompare(right.id);
+          })
+        : userPuzzles;
     const effectiveBenchmarkRating = service.getEffectiveReviewBenchmarkRating();
     return {
-      gamesSummary,
+      gamesSummary: hubSummary.gamesSummary,
       analyzedGames,
       gameById,
-      linkedAccounts,
+      linkedAccounts: hubSummary.linkedAccounts,
       orderedUserPuzzles,
       effectiveBenchmarkRating,
-      userPuzzleCount
+      userPuzzleCount: userPuzzles.length
     };
-  }, [batch.state.completedGames, batchCompleted, revision, service]);
+  }, [
+    effectiveHubView,
+    gamesBatchCompletedTick,
+    gamesBatchTick,
+    hubSummary,
+    revision,
+    service
+  ]);
 
   const availableAccountFilters = useMemo(() => {
     const byKey = new Map<string, { key: string; label: string }>();
@@ -514,6 +573,9 @@ export function GamesHubScreen({
   );
 
   const hasBothPuzzleKindsInScope = useMemo(() => {
+    if (effectiveHubView !== "puzzles") {
+      return false;
+    }
     let hasArrow = false;
     let hasLine = false;
     for (const puzzle of puzzlesInGameScope) {
@@ -527,12 +589,15 @@ export function GamesHubScreen({
       }
     }
     return false;
-  }, [puzzlesInGameScope]);
+  }, [effectiveHubView, puzzlesInGameScope]);
 
   const effectivePuzzleKindFilter: "all" | "arrow_duel" | "line" =
     hasBothPuzzleKindsInScope ? puzzleKindFilter : "all";
 
   const availablePuzzleThemes = useMemo(() => {
+    if (effectiveHubView !== "puzzles") {
+      return [] as Array<{ themeId: string; count: number }>;
+    }
     const counts = new Map<string, number>();
     for (const puzzle of puzzlesInGameScope) {
       if (
@@ -548,7 +613,7 @@ export function GamesHubScreen({
     return [...counts.entries()]
       .map(([themeId, count]) => ({ themeId, count }))
       .sort((left, right) => right.count - left.count || left.themeId.localeCompare(right.themeId));
-  }, [effectivePuzzleKindFilter, puzzlesInGameScope]);
+  }, [effectiveHubView, effectivePuzzleKindFilter, puzzlesInGameScope]);
 
   const effectivePuzzleThemeFilter =
     puzzleThemeFilter === "all" ||
@@ -595,6 +660,9 @@ export function GamesHubScreen({
   );
 
   const hasDifficultySplitInScope = useMemo(() => {
+    if (effectiveHubView !== "puzzles") {
+      return false;
+    }
     let hasWithin = false;
     let hasStretch = false;
     for (const puzzle of puzzlesInGameScope) {
@@ -608,55 +676,50 @@ export function GamesHubScreen({
       }
     }
     return false;
-  }, [isPuzzleWithinReviewBand, puzzlesInGameScope]);
+  }, [effectiveHubView, isPuzzleWithinReviewBand, puzzlesInGameScope]);
 
   const effectivePuzzleDifficultyFilter: "all" | "at_level" | "stretch" =
     hasDifficultySplitInScope ? puzzleDifficultyFilter : "all";
 
-  const filteredOrderedUserPuzzles = useMemo(
-    () =>
-      puzzlesInGameScope.filter((puzzle) => {
-        if (
-          effectivePuzzleKindFilter !== "all" &&
-          puzzle.puzzleKind !== effectivePuzzleKindFilter
-        ) {
-          return false;
-        }
-        if (
-          effectivePuzzleDifficultyFilter === "at_level" &&
-          !isPuzzleWithinReviewBand(puzzle)
-        ) {
-          return false;
-        }
-        if (
-          effectivePuzzleDifficultyFilter === "stretch" &&
-          isPuzzleWithinReviewBand(puzzle)
-        ) {
-          return false;
-        }
-        if (
-          effectivePuzzleThemeFilter !== "all" &&
-          !curatedPuzzleThemes(puzzle.themes).includes(effectivePuzzleThemeFilter)
-        ) {
-          return false;
-        }
-        return true;
-      }),
-    [
-      effectivePuzzleDifficultyFilter,
-      effectivePuzzleKindFilter,
-      effectivePuzzleThemeFilter,
-      isPuzzleWithinReviewBand,
-      puzzlesInGameScope
-    ]
-  );
-
-  const effectiveHubView: GamesHubView =
-    hubView === "puzzles" && snapshot.userPuzzleCount === 0
-      ? "games"
-      : snapshot.gamesSummary.totalCount === 0
-        ? "games"
-        : hubView;
+  const filteredOrderedUserPuzzles = useMemo(() => {
+    if (effectiveHubView !== "puzzles") {
+      return [] as StoredUserPuzzle[];
+    }
+    return puzzlesInGameScope.filter((puzzle) => {
+      if (
+        effectivePuzzleKindFilter !== "all" &&
+        puzzle.puzzleKind !== effectivePuzzleKindFilter
+      ) {
+        return false;
+      }
+      if (
+        effectivePuzzleDifficultyFilter === "at_level" &&
+        !isPuzzleWithinReviewBand(puzzle)
+      ) {
+        return false;
+      }
+      if (
+        effectivePuzzleDifficultyFilter === "stretch" &&
+        isPuzzleWithinReviewBand(puzzle)
+      ) {
+        return false;
+      }
+      if (
+        effectivePuzzleThemeFilter !== "all" &&
+        !curatedPuzzleThemes(puzzle.themes).includes(effectivePuzzleThemeFilter)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    effectiveHubView,
+    effectivePuzzleDifficultyFilter,
+    effectivePuzzleKindFilter,
+    effectivePuzzleThemeFilter,
+    isPuzzleWithinReviewBand,
+    puzzlesInGameScope
+  ]);
 
   // Defer review_queue + removal lookups until the Puzzles sub-view is actually active.
   const puzzlesReviewState = useMemo(() => {
@@ -756,9 +819,14 @@ export function GamesHubScreen({
     [filteredOrderedUserPuzzles, visiblePuzzlesLimit]
   );
 
+  const prevGamesFilterKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    setVisibleGamesLimit(GAMES_PAGE_SIZE);
-  }, [effectiveAccountFilter, effectiveTimeClassFilter, statusFilter]);
+    const key = `${effectiveAccountFilter}|${effectiveTimeClassFilter}|${statusFilter}`;
+    if (prevGamesFilterKeyRef.current !== null && prevGamesFilterKeyRef.current !== key) {
+      setVisibleGamesLimit(GAMES_PAGE_SIZE);
+    }
+    prevGamesFilterKeyRef.current = key;
+  }, [effectiveAccountFilter, effectiveTimeClassFilter, setVisibleGamesLimit, statusFilter]);
 
   useEffect(() => {
     setVisiblePuzzlesLimit(PUZZLES_PAGE_SIZE);
@@ -787,7 +855,7 @@ export function GamesHubScreen({
     setPuzzleThemeFilter("all");
     setVisibleGamesLimit(GAMES_PAGE_SIZE);
     setVisiblePuzzlesLimit(PUZZLES_PAGE_SIZE);
-  }, []);
+  }, [setVisibleGamesLimit]);
 
   const unanalyzedCount = snapshot.gamesSummary.unanalyzedCount;
   const loadUnanalyzedGames = useCallback((): StoredImportedGame[] => {
@@ -1262,13 +1330,17 @@ export function GamesHubScreen({
   // Gently auto-start Phase 2 background analysis once when user enters Openings tab with pending targets
   const autoStartedOpeningKeyRef = useRef<string | null>(null);
   const openingNodeAnalysisStatus = openingNodeAnalysis.state.status;
+  const canRunOpeningAnalysis = Boolean(
+    analysisEngine || (openingController && stockfish)
+  );
+  const effectiveOpeningAnalysisState = openingAnalysisStateOverride ?? openingNodeAnalysis.state;
   const startOpeningNodeAnalysis = openingNodeAnalysis.start;
   useEffect(() => {
     if (
       effectiveHubView !== "openings" ||
       !openingSnapshot ||
       openingAnalysisStateOverride ||
-      !analysisEngine ||
+      !canRunOpeningAnalysis ||
       batchBusy
     ) {
       return;
@@ -1291,8 +1363,8 @@ export function GamesHubScreen({
     autoStartedOpeningKeyRef.current = key;
     startOpeningNodeAnalysis(combined, openingSnapshot.estimatedUserRating);
   }, [
-    analysisEngine,
     batchBusy,
+    canRunOpeningAnalysis,
     effectiveHubView,
     initialOpeningColor,
     openingAnalysisStateOverride,
@@ -1797,19 +1869,58 @@ export function GamesHubScreen({
             />
           ) : null}
 
+          {effectiveHubView !== "games" && batch.state.status !== "idle" ? (
+            <BatchAnalysisBanner
+              compact
+              state={batch.state}
+              testID="games-subtab-batch-strip"
+              onCancel={batch.cancel}
+              onDismiss={batch.dismiss}
+              onOpenGames={() => setHubView("games")}
+              onPause={batch.pause}
+              onResume={batch.resume}
+            />
+          ) : null}
+
+          {effectiveHubView !== "openings" &&
+          (effectiveOpeningAnalysisState.status === "running" ||
+            effectiveOpeningAnalysisState.status === "paused" ||
+            effectiveOpeningAnalysisState.status === "error") ? (
+            <OpeningAnalysisBanner
+              state={effectiveOpeningAnalysisState}
+              testID="games-subtab-opening-strip"
+              onOpenOpenings={() => {
+                if (
+                  effectiveOpeningAnalysisState.targetColor === "w" ||
+                  effectiveOpeningAnalysisState.targetColor === "b"
+                ) {
+                  onOpeningColorChange?.(effectiveOpeningAnalysisState.targetColor);
+                }
+                setHubView("openings");
+              }}
+              onPause={openingNodeAnalysis.pause}
+              onResume={openingNodeAnalysis.resume}
+              onRetry={openingNodeAnalysis.retry}
+            />
+          ) : null}
+
           {effectiveHubView === "openings" ? (
             openingSnapshot ? (
               <OpeningsHubView
                 adaptiveLayout={adaptiveLayout}
-                analysisState={openingAnalysisStateOverride ?? openingNodeAnalysis.state}
+                analysisState={effectiveOpeningAnalysisState}
                 blackAnalysis={openingSnapshot.analysis.black}
                 blackTree={openingSnapshot.trees.black}
                 cachedEvalCount={openingSnapshot.cachedEvalCount}
                 canBackfillMaia={openingNodeAnalysis.hasPolicyModel}
-                canRunPhase2={Boolean(analysisEngine)}
+                canRunPhase2={canRunOpeningAnalysis}
                 {...(openingColor !== undefined ? { color: openingColor } : {})}
                 evalCoverage={openingSnapshot.evalCoverage}
                 initialColor={initialOpeningColor}
+                {...(openingsUiState ? { persistedUiState: openingsUiState } : {})}
+                {...(onOpeningsUiStateChange
+                  ? { onPersistedUiStateChange: onOpeningsUiStateChange }
+                  : {})}
                 whiteAnalysis={openingSnapshot.analysis.white}
                 whiteTree={openingSnapshot.trees.white}
                 {...(onOpeningColorChange ? { onColorChange: onOpeningColorChange } : {})}

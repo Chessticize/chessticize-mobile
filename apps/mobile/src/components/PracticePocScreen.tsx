@@ -255,6 +255,7 @@ import { useReviewNavigationController } from "./practice/review/useReviewNaviga
 import { GamesHubScreen, type GamesHubView } from "./games/GamesHubScreen.tsx";
 import { useBackgroundGamesAutoSync } from "./games/useBackgroundGamesAutoSync.ts";
 import {
+  OpeningAnalysisBanner,
   OpeningNodeScreen,
   useOpeningNodeAnalysis,
   useOpeningRepertoireController
@@ -736,6 +737,7 @@ export function PracticePocScreen({
     openOpeningNode,
     openingCachedEvals,
     openingColor,
+    openingsHubUiState,
     openingInspectorOpen,
     openingLoadProgress,
     openingSnapshot,
@@ -744,6 +746,7 @@ export function PracticePocScreen({
     savePuzzlesForActiveNode,
     setGamesHubView,
     setOpeningColor,
+    setOpeningsHubUiState,
     toggleActiveFindingReview
   } = useOpeningRepertoireController({
     service,
@@ -751,6 +754,35 @@ export function PracticePocScreen({
     currentTimeMs,
     onReviewMutated: refreshState
   });
+
+  // Preserve vertical scroll offset & loaded-games page size across OpeningNodeScreen / GameReviewScreen Back navigation
+  const savedGamesScrollYRef = useRef<number | null>(null);
+  const pendingRestoreGamesScrollYRef = useRef<number | null>(null);
+  const gamesVisibleLimitRef = useRef<number>(20);
+  const captureGamesScrollY = useCallback(() => {
+    const offsetY = practiceMainScrollMetricsRef.current.offsetY;
+    savedGamesScrollYRef.current = offsetY > 0 ? offsetY : 0;
+  }, [practiceMainScrollMetricsRef]);
+  const restoreGamesScrollIfNeeded = useCallback(
+    (contentHeight?: number) => {
+      const targetY = pendingRestoreGamesScrollYRef.current;
+      if (targetY === null || targetY <= 0) {
+        pendingRestoreGamesScrollYRef.current = null;
+        return;
+      }
+      const scrollView = practiceMainScrollRef.current;
+      if (!scrollView) {
+        return;
+      }
+      scrollView.scrollTo({ y: targetY, animated: false });
+      practiceMainScrollMetricsRef.current.offsetY = targetY;
+      // Clear once contentHeight is tall enough to reach targetY (or when forced by fallback timer)
+      if (contentHeight === undefined || contentHeight >= targetY) {
+        pendingRestoreGamesScrollYRef.current = null;
+      }
+    },
+    [practiceMainScrollMetricsRef, practiceMainScrollRef]
+  );
 
   const pauseOpeningAnalysisRef = useRef<(() => void) | null>(null);
   const {
@@ -798,9 +830,47 @@ export function PracticePocScreen({
     releaseBatchEngines: releaseOpeningEngines,
     onBeforeStartOrResume: () => gamesBatchAnalysis.pause(),
     suspended: interactiveStockfishActive || openingInspectorOpen,
+    resumeAfterSuspendDelayMs: 350,
     onNodeEvaluated: bumpOpeningRevision
   });
   pauseOpeningAnalysisRef.current = openingNodeAnalysis.pause;
+
+  const handleOpenOpeningNodeWithScroll = useCallback(
+    (selection: Parameters<typeof openOpeningNode>[0]) => {
+      captureGamesScrollY();
+      openOpeningNode(selection);
+    },
+    [captureGamesScrollY, openOpeningNode]
+  );
+  const handleCloseOpeningInspectorWithScroll = useCallback(() => {
+    if (savedGamesScrollYRef.current !== null && savedGamesScrollYRef.current > 0) {
+      pendingRestoreGamesScrollYRef.current = savedGamesScrollYRef.current;
+    }
+    closeOpeningInspector();
+  }, [closeOpeningInspector]);
+  const handleCloseGameReviewWithScroll = useCallback(() => {
+    if (savedGamesScrollYRef.current !== null && savedGamesScrollYRef.current > 0) {
+      pendingRestoreGamesScrollYRef.current = savedGamesScrollYRef.current;
+    }
+    closeGameReview();
+  }, [closeGameReview]);
+
+  const gamesHubVisibleInMainScroll =
+    tab === "games" &&
+    gamePracticeEntries.length === 0 &&
+    activeReviewGame === null &&
+    activeOpeningNode === null;
+  useEffect(() => {
+    if (!gamesHubVisibleInMainScroll || pendingRestoreGamesScrollYRef.current === null) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      restoreGamesScrollIfNeeded();
+    }, 60);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [gamesHubVisibleInMainScroll, restoreGamesScrollIfNeeded]);
 
   useBackgroundGamesAutoSync({
     service,
@@ -1560,7 +1630,7 @@ export function PracticePocScreen({
     cancelStartingSprint,
     clearHistoryUnavailableAttempt: () => setHistoryUnavailableAttempt(null),
     clearReviewSurfaces,
-    closeOpeningInspector,
+    closeOpeningInspector: handleCloseOpeningInspectorWithScroll,
     closePersonalBestGuide,
     customRatingEditorOpen,
     dismissReviewReminderPermissionPrompt,
@@ -1996,7 +2066,7 @@ export function PracticePocScreen({
               moveFeedbackClient={moveFeedbackClient}
               practiceService={service}
               store={service.gameReviewStore}
-              onBack={closeGameReview}
+              onBack={handleCloseGameReviewWithScroll}
               onDeleteGame={(gameId) => {
                 service.deleteImportedGame(gameId);
                 bumpOpeningRevision();
@@ -2028,7 +2098,7 @@ export function PracticePocScreen({
               isFindingInReview={isOpeningFindingInReview}
               resolveSourceGame={resolveOpeningSourceGame}
               tree={activeOpeningTree}
-              onBack={closeOpeningInspector}
+              onBack={handleCloseOpeningInspectorWithScroll}
               onLaunchArrowDuel={(targetFinding) => {
                 const saved = savePuzzlesForActiveNode(targetFinding);
                 if (saved) {
@@ -2066,6 +2136,9 @@ export function PracticePocScreen({
             showsVerticalScrollIndicator={false}
             onContentSizeChange={(_contentWidth, contentHeight) => {
               practiceMainScrollMetricsRef.current.contentHeight = contentHeight;
+              if (gamesHubVisibleInMainScroll && pendingRestoreGamesScrollYRef.current !== null) {
+                restoreGamesScrollIfNeeded(contentHeight);
+              }
             }}
             onLayout={(event) => {
               practiceMainScrollMetricsRef.current.viewportHeight = event.nativeEvent.layout.height;
@@ -2110,10 +2183,37 @@ export function PracticePocScreen({
                 onDismiss={gamesBatchAnalysis.dismiss}
                 onOpenGames={() => {
                   clearGamesActiveSurface();
+                  gamesHubViewRef.current = "games";
+                  setGamesHubView("games");
                   setTab("games");
                 }}
                 onPause={gamesBatchAnalysis.pause}
                 onResume={gamesBatchAnalysis.resume}
+              />
+            ) : null}
+            {(openingNodeAnalysis.state.status === "running" ||
+              openingNodeAnalysis.state.status === "paused" ||
+              openingNodeAnalysis.state.status === "error") &&
+            !isOpenSession &&
+            !(tab === "games" && gamePracticeEntries.length === 0 && activeReviewGame === null) ? (
+              <OpeningAnalysisBanner
+                state={openingNodeAnalysis.state}
+                testID="global-opening-analysis-strip"
+                onOpenOpenings={() => {
+                  clearGamesActiveSurface();
+                  if (
+                    openingNodeAnalysis.state.targetColor === "w" ||
+                    openingNodeAnalysis.state.targetColor === "b"
+                  ) {
+                    setOpeningColor(openingNodeAnalysis.state.targetColor);
+                  }
+                  gamesHubViewRef.current = "openings";
+                  setGamesHubView("openings");
+                  setTab("games");
+                }}
+                onPause={openingNodeAnalysis.pause}
+                onResume={openingNodeAnalysis.resume}
+                onRetry={openingNodeAnalysis.retry}
               />
             ) : null}
             {reviewReminderPermissionPromptVisible ? (
@@ -2595,21 +2695,26 @@ export function PracticePocScreen({
               ) : (
                 <GamesHubScreen
                   adaptiveLayout={adaptiveLayout}
-                  analysisEngine={tab === "games" ? getSharedGameReviewArbiter() : null}
                   // Handled quietly at app launch & foreground resume by useBackgroundGamesAutoSync
                   autoSyncOnMount={false}
                   batchController={gamesBatchAnalysis}
                   getNowMs={currentTimeMs}
                   initialHubView={gamesHubViewRef.current}
+                  initialVisibleGamesLimit={gamesVisibleLimitRef.current}
                   importModalVisible={gamesImportModalOpen}
                   nowMs={nowMs}
                   openingColor={openingColor}
                   openingController={openingNodeAnalysis}
                   openingLoadProgress={openingLoadProgress}
                   openingSnapshot={openingSnapshot}
+                  openingsUiState={openingsHubUiState}
                   service={service}
                   stockfish={stockfish}
                   onHubViewChange={handleGamesHubViewChange}
+                  onOpeningsUiStateChange={setOpeningsHubUiState}
+                  onVisibleGamesLimitChange={(next) => {
+                    gamesVisibleLimitRef.current = next;
+                  }}
                   onStoreMutated={() => {
                     bumpOpeningRevision();
                     refreshState();
@@ -2618,6 +2723,7 @@ export function PracticePocScreen({
                   onOpeningCohortFilterChange={handleOpeningCohortFilterChange}
                   onOpeningColorChange={setOpeningColor}
                   onOpenGameReview={(gameId) => {
+                    captureGamesScrollY();
                     if (onOpenGameReview) {
                       onOpenGameReview(gameId);
                     } else {
@@ -2627,7 +2733,7 @@ export function PracticePocScreen({
                   onPracticeMyGamePuzzles={(options) => {
                     startMyGamePuzzlesSessionForOptions(options);
                   }}
-                  onOpenOpeningNode={openOpeningNode}
+                  onOpenOpeningNode={handleOpenOpeningNodeWithScroll}
                   onPracticeBlindspotFocusedRun={(request) => {
                     const startDrill = (): void => {
                       try {

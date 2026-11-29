@@ -76,6 +76,8 @@ export interface UseGamesBatchAnalysisOptions {
   initialState?: GamesBatchAnalysisState;
   /** When true (e.g. interactive Stockfish analysis or single-game review is active), pauses batch and auto-resumes when false. */
   suspended?: boolean;
+  /** Optional settle delay (ms) before auto-resuming after `suspended` clears so Back transitions stay smooth. */
+  resumeAfterSuspendDelayMs?: number;
   /** When true, disables internal listeners (used when an external batch controller is injected). */
   disabled?: boolean;
   /** Optional platform bridge for Android Foreground Service / iOS BGContinuedProcessingTask & beginBackgroundTask. */
@@ -133,6 +135,7 @@ export function useGamesBatchAnalysis({
   extractionOptions,
   initialState = INITIAL_GAMES_BATCH_STATE,
   suspended = false,
+  resumeAfterSuspendDelayMs = 0,
   disabled = false,
   backgroundBridge,
   onBeforeStartOrResume
@@ -952,9 +955,24 @@ export function useGamesBatchAnalysis({
       return;
     }
     if (pausedByInteractiveRef.current && !pausedByBackgroundRef.current) {
+      if (resumeAfterSuspendDelayMs > 0) {
+        const timer = setTimeout(() => {
+          if (
+            mountedRef.current &&
+            pausedByInteractiveRef.current &&
+            !pausedByBackgroundRef.current &&
+            !suspendedRef.current
+          ) {
+            resumeInternal(false);
+          }
+        }, resumeAfterSuspendDelayMs);
+        return () => {
+          clearTimeout(timer);
+        };
+      }
       resumeInternal(false);
     }
-  }, [disabled, requestPause, resumeInternal, suspended]);
+  }, [disabled, requestPause, resumeAfterSuspendDelayMs, resumeInternal, suspended]);
 
   useEffect(() => {
     if (disabled) {

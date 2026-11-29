@@ -1,6 +1,11 @@
+export {
+  OpeningAnalysisBanner,
+  type OpeningAnalysisBannerProps
+} from "./OpeningAnalysisBanner.tsx";
 export { OpeningWinRateBar, type OpeningWinRateBarProps } from "./OpeningWinRateBar.tsx";
 export {
   OpeningsHubView,
+  type OpeningsHubUiState,
   type OpeningsHubViewProps,
   type OpeningNodeSelection
 } from "./OpeningsHubView.tsx";

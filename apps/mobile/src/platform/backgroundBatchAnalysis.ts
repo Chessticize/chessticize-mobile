@@ -110,7 +110,10 @@ function normalizeEvent(raw: unknown): BackgroundBatchAnalysisEvent | null {
 let activeNativeBackgroundSessionOwner: object | null = null;
 
 export function createNativeBackgroundBatchAnalysisBridge(): BackgroundBatchAnalysisBridge | null {
-  if (Platform.OS !== "ios" && Platform.OS !== "android") {
+  // Out-of-app background execution uses Android's Foreground Service only. On iOS,
+  // BGContinuedProcessingTask heavily throttles CPU and expires quickly, so iOS runs
+  // full-speed multi-worker analysis while in-app and cleanly checkpoints on background.
+  if (Platform.OS !== "android") {
     return null;
   }
   const nativeModule = NativeModules?.BackgroundBatchAnalysis as

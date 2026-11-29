@@ -258,7 +258,8 @@ export function useGamesTabController({
       refreshState();
     },
     ...(onBeforeStartOrResumeBatch ? { onBeforeStartOrResume: onBeforeStartOrResumeBatch } : {}),
-    suspended: interactiveStockfishActive
+    suspended: interactiveStockfishActive,
+    resumeAfterSuspendDelayMs: 350
   });
 
   function openGameReview(gameId: string, initialPly: number | null = null): void {

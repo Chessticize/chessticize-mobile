@@ -878,7 +878,7 @@ describe("GamesHubScreen", () => {
     expect(requestedUrls[0]).toContain("lichess.org/api/games/user/alice");
   });
 
-  it("paginates large games lists in 50-item pages and supports theme/type filters in Puzzles view", () => {
+  it("paginates large games lists in 20-item pages and supports theme/type filters in Puzzles view", () => {
     const service = new PracticeService(new MemoryStore());
     const manyGames = Array.from({ length: 65 }, (_, index) =>
       makeDraft({
@@ -939,12 +939,17 @@ describe("GamesHubScreen", () => {
       />
     );
 
-    // Games list paginates at 50 initially and reveals the rest via Show more.
+    // Games list paginates at 20 initially and reveals more via Show more.
     expect(hasTestID(renderer, "game-row-g-page-0")).toBe(true);
-    expect(hasTestID(renderer, "game-row-g-page-49")).toBe(true);
-    expect(hasTestID(renderer, "game-row-g-page-50")).toBe(false);
-    expect(textContent(findByTestID(renderer, "games-show-more"))).toContain("50/65");
+    expect(hasTestID(renderer, "game-row-g-page-19")).toBe(true);
+    expect(hasTestID(renderer, "game-row-g-page-20")).toBe(false);
+    expect(textContent(findByTestID(renderer, "games-show-more"))).toContain("20/65");
 
+    press(renderer, "games-show-more");
+    expect(hasTestID(renderer, "game-row-g-page-39")).toBe(true);
+    expect(textContent(findByTestID(renderer, "games-show-more"))).toContain("40/65");
+
+    press(renderer, "games-show-more");
     press(renderer, "games-show-more");
     expect(hasTestID(renderer, "game-row-g-page-64")).toBe(true);
     expect(hasTestID(renderer, "games-show-more")).toBe(false);
