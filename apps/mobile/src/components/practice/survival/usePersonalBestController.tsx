@@ -44,6 +44,7 @@ export interface UsePersonalBestControllerInput {
     mode?: BoardInputLockMode
   ) => number;
   commitState: (nextState: SprintState | null) => void;
+  isBoardSyncInProgress: () => boolean;
   locale: SupportedLocale;
   nowMs: number;
   pauseActiveSprint: (reason: string) => void;
@@ -73,6 +74,7 @@ export function usePersonalBestController({
   commitBoardFen,
   commitBoardInputLocked,
   commitState,
+  isBoardSyncInProgress,
   locale,
   nowMs,
   pauseActiveSprint,
@@ -229,12 +231,33 @@ export function usePersonalBestController({
       return;
     }
     try {
-      const resumed = nextSprint.config.survival && !personalBestChallengeDesignPreview
+      let resumed = nextSprint.config.survival && !personalBestChallengeDesignPreview
         ? service.resumeSprint(captureLiveNowIso())
         : resumeSprintState(nextSprint, captureLiveNowIso());
+      const arrowDuelReplyHandoffStillAnimating =
+        resumed.status === "active" &&
+        resumed.currentPuzzle?.kind === "arrow_duel" &&
+        resumed.currentPuzzle.phase === "reply_handoff" &&
+        isBoardSyncInProgress();
+      if (
+        nextSprint.config.survival &&
+        !personalBestChallengeDesignPreview &&
+        resumed.status === "active" &&
+        resumed.currentPuzzle?.kind === "arrow_duel" &&
+        resumed.currentPuzzle.phase === "reply_handoff" &&
+        !arrowDuelReplyHandoffStillAnimating
+      ) {
+        resumed = service.beginArrowDuelReply(captureLiveNowIso());
+      }
       commitState(resumed);
       commitBoardFen(resumed.currentPuzzle?.currentFen ?? null);
-      commitBoardInputLocked(false, "resume-survival", resumed.currentPuzzle?.puzzle.id ?? null);
+      commitBoardInputLocked(
+        arrowDuelReplyHandoffStillAnimating,
+        arrowDuelReplyHandoffStillAnimating
+          ? "resume-awaiting-arrow-duel-reply-handoff"
+          : "resume-survival",
+        resumed.currentPuzzle?.puzzle.id ?? null
+      );
       setPracticeExitConfirmationVisible(false);
       refreshState();
     } catch (caught) {
@@ -274,12 +297,20 @@ export function usePersonalBestController({
 
   function continuePersonalBestRun(run: PersonalBestPausedRunPresentation): void {
     try {
-      const nextState = run.resumeState
+      let nextState = run.resumeState
         ?? service.resumeSurvival(run.id, captureLiveNowIso());
       selectPersonalBestPausedRun(run);
       setPersonalBestSourcePickerVisible(false);
       setPersonalBestHubVisible(false);
       cancelPendingBoardOperations();
+      if (
+        !run.resumeState &&
+        nextState.status === "active" &&
+        nextState.currentPuzzle?.kind === "arrow_duel" &&
+        nextState.currentPuzzle.phase === "reply_handoff"
+      ) {
+        nextState = service.beginArrowDuelReply(captureLiveNowIso());
+      }
       setMode(nextState.config.mode);
       commitState(nextState);
       commitBoardFen(nextState.currentPuzzle?.currentFen ?? null);
@@ -319,7 +350,7 @@ export function usePersonalBestController({
       if (!personalBestChallengeDesignPreview) {
         service.markSurvivalGuideSeen();
       }
-      const startState = personalBestChallengeDesignPreview
+      let startState = personalBestChallengeDesignPreview
         ? basePersonalBestPresentation.startStates?.[effectiveSelection.challengeType]
           ?? basePersonalBestPresentation.startState
         : service.startSurvival({
@@ -335,6 +366,14 @@ export function usePersonalBestController({
       setPersonalBestGuideOpponentReplyEnabled(null);
       setPersonalBestHubVisible(false);
       cancelPendingBoardOperations();
+      if (
+        !personalBestChallengeDesignPreview &&
+        startState.status === "active" &&
+        startState.currentPuzzle?.kind === "arrow_duel" &&
+        startState.currentPuzzle.phase === "reply_handoff"
+      ) {
+        startState = service.beginArrowDuelReply(captureLiveNowIso());
+      }
       setMode(startState.config.mode);
       commitState(startState);
       commitBoardFen(startState.currentPuzzle?.currentFen ?? null);

@@ -11375,6 +11375,43 @@ describe("PracticePocScreen", () => {
     await settleFeedbackSnapshot();
   });
 
+  it("recovers a Survival Arrow Duel run paused during reply handoff, left to the hub, and continued", async () => {
+    const service = createProductionArrowSurvivalService();
+    service.markSurvivalGuideSeen();
+    const renderer = renderScreen({
+      practiceService: service,
+      runManagementEnabled: true
+    });
+
+    openSurvivalHubFromHome(renderer);
+    press(renderer, "personal-best-type-arrow_duel");
+    press(renderer, "personal-best-hub-start");
+
+    const started = requireArrowDuelState(activeSprintForTest(service));
+    await boardMove(renderer, started.correctMove);
+    expect(requireArrowDuelState(activeSprintForTest(service)).phase).toBe("reply_handoff");
+
+    // Pause during reply handoff and leave the Survival run to Practice Home.
+    press(renderer, "session-abandon");
+    press(renderer, "personal-best-pause-and-leave");
+    expect(service.getActiveSprint()).toBeUndefined();
+    const pausedRun = service.listResumableSurvivalRuns()[0];
+    expect(pausedRun).toBeTruthy();
+
+    // Re-enter the Survival Hub and continue the paused Arrow Duel run.
+    press(renderer, "personal-best-home-card");
+    press(renderer, `personal-best-paused-continue-${pausedRun!.id}`);
+
+    // Continuing must advance out of reply_handoff into reply so the reply move is accepted.
+    const resumed = requireArrowDuelState(activeSprintForTest(service));
+    expect(resumed.phase).toBe("reply");
+    expect(() => findByTestId(renderer, "board-input-blocker")).toThrow();
+    const expectedReply = resumed.puzzle.solutionMoves[1]!;
+    await boardMove(renderer, expectedReply);
+    expect(findByTestId(renderer, "move-feedback-overlay")).toBeTruthy();
+    await settleFeedbackSnapshot();
+  });
+
   it("pauses Sprint and puzzle clocks during reply, then times out without redundant copy", async () => {
     let wallClockMs = Date.parse("2026-08-03T12:00:00.000Z");
     const service = createMobilePracticeService("familiar15");

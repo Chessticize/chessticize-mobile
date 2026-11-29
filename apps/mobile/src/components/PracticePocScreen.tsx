@@ -764,6 +764,7 @@ export function PracticePocScreen({
     commitBoardFen,
     commitBoardInputLocked,
     commitState,
+    isBoardSyncInProgress,
     locale,
     nowMs,
     pauseActiveSprint,

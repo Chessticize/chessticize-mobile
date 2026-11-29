@@ -1613,6 +1613,8 @@ export function useSessionBoardEngine({
     }
   }
 
+  // Invalidates any in-flight board animations, handoffs, or premove replays.
+  // Callers must commit the next input-lock revision right afterwards.
   function cancelPendingBoardOperations(): void {
     boardOperationGenerationRef.current += 1;
     boardSyncOwnerRef.current = null;
