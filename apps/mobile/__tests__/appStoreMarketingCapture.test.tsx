@@ -320,5 +320,16 @@ describe("App Store marketing capture fixture", () => {
     expect(gamesHub.fixture.initialTab).toBe("games");
     expect(gamesHub.fixture.initialGameReview).toBeUndefined();
     expect(gamesHub.practiceService.getSettings().language).toBe("ja");
+
+    const arrowDuel20 = loadFixture("2.0:dark-arrow-duel@en");
+    expect(arrowDuel20.fixture.appearance).toBe("dark");
+    expect(arrowDuel20.fixture.initialActiveState?.currentPuzzle).toMatchObject({
+      kind: "arrow_duel",
+      solved: false
+    });
+    if (arrowDuel20.fixture.initialActiveState?.currentPuzzle?.kind === "arrow_duel") {
+      expect(arrowDuel20.fixture.initialActiveState.currentPuzzle.candidates).toHaveLength(2);
+      expect(arrowDuel20.fixture.initialActiveState.currentPuzzle.selectedMove).toBeUndefined();
+    }
   });
 });

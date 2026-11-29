@@ -976,7 +976,7 @@ function loadMarketing20Fixture(
 
   const activeSnapshot =
     frameId === "dark-arrow-duel"
-      ? buildArrowDuelReplySnapshot(marketingStory.fictionalUser.activeSnapshots.arrowDuel)
+      ? buildActiveSnapshot("arrow_duel", marketingStory.fictionalUser.activeSnapshots.arrowDuel)
       : undefined;
 
   return {
