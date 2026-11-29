@@ -5491,12 +5491,14 @@ function repairLegacyOpeningPuzzles(db: SyncSqliteDatabase): void {
   const rows = db
     .prepare("SELECT * FROM opening_puzzles WHERE archived = 0")
     .all() as Record<string, unknown>[];
+  if (rows.length === 0) return;
   const updateMoves = db.prepare(
     "UPDATE opening_puzzles SET solution_moves_json = ? WHERE id = ?"
   );
-  const updateSeededPuzzle = hasTable(db, "puzzles")
-    ? db.prepare("UPDATE puzzles SET moves_json = ? WHERE id = ?")
-    : null;
+  const updateSeededPuzzle =
+    hasTable(db, "puzzles") && hasColumn(db, "puzzles", "moves_json")
+      ? db.prepare("UPDATE puzzles SET moves_json = ? WHERE id = ?")
+      : null;
   const archiveBroken = db.prepare("UPDATE opening_puzzles SET archived = 1 WHERE id = ?");
   const deleteBrokenReview = hasTable(db, "review_queue")
     ? db.prepare("DELETE FROM review_queue WHERE puzzle_id = ?")
