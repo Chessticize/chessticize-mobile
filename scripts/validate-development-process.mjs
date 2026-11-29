@@ -328,12 +328,16 @@ assert.equal(landingPageAssetManifest.sourceCollection, "mobile-2.0-current");
 assert.equal(landingPageAssetManifest.assets.length, 71);
 assert.ok(
   landingPageAssetManifest.sources.some(
-    ({ appSourceCommit }) => appSourceCommit === "83a8a5272ee60fdd3c66e9704fd0b5291976bf52"
+    ({ collection, appSourceCommit }) =>
+      collection === "mobile-2.0/app-store-raw-en" &&
+      appSourceCommit === "0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d"
   )
 );
 assert.ok(
   landingPageAssetManifest.sources.some(
-    ({ captureRunnerCommit }) => captureRunnerCommit === "2c0ce5e82c6ed67c608cfd5543120d7ab6d222d6"
+    ({ collection, appSourceCommit }) =>
+      collection === "mobile-2.0/duo-inner" &&
+      appSourceCommit === "0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d"
   )
 );
 assert.match(landingPageTest, /verifiable provenance/);

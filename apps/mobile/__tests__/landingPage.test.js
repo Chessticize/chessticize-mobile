@@ -142,16 +142,15 @@ describe('public landing page', () => {
       expect.arrayContaining([
         {
           collection: 'mobile-2.0/app-store-raw-en',
-          appSourceCommit: '83a8a5272ee60fdd3c66e9704fd0b5291976bf52',
+          appSourceCommit: '0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d',
         },
         {
           collection: 'mobile-2.0/localized-site-captures',
-          appSourceCommit: '83a8a5272ee60fdd3c66e9704fd0b5291976bf52',
+          appSourceCommit: '0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d',
         },
         {
-          collection: 'mobile-1.6/duo-inner-b2ba-final',
-          appSourceCommit: 'b2ba55b8d8e1b443c82490b9e1508d733ecc9207',
-          captureRunnerCommit: '2c0ce5e82c6ed67c608cfd5543120d7ab6d222d6',
+          collection: 'mobile-2.0/duo-inner',
+          appSourceCommit: '0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d',
         },
       ]),
     );
@@ -174,12 +173,7 @@ describe('public landing page', () => {
       expect(asset.source).not.toMatch(/Users\/|scratch\//);
       if (asset.source.startsWith('mobile-2.0/')) {
         expect(asset.sourceCommit).toBe(
-          '83a8a5272ee60fdd3c66e9704fd0b5291976bf52',
-        );
-      }
-      if (asset.source.startsWith('mobile-1.6/')) {
-        expect(asset.sourceCommit).toBe(
-          'b2ba55b8d8e1b443c82490b9e1508d733ecc9207',
+          '0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d',
         );
       }
       if (asset.output.endsWith('.webp')) {
