@@ -19,6 +19,7 @@ import {
   type RepertoireColor,
   type RepertoireFinding
 } from "../../../../../packages/core/src/index.ts";
+import type { StoredUserPuzzle } from "../../../../../packages/storage/src/game-review-store.ts";
 import type { StoredOpeningNodeEval } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import { makeStyles, useBoardAppearance, useTheme } from "../../theme/index.ts";
@@ -65,6 +66,8 @@ export interface OpeningNodeScreenProps {
   inReview?: boolean;
   /** Dynamic review-state check for whichever node the user browses to. */
   isFindingInReview?: (finding: RepertoireFinding) => boolean;
+  /** Resolve the ordinary game-extracted puzzle (`ug_*`) for the current opening node, if one exists. */
+  resolveNodePuzzle?: (finding: RepertoireFinding) => StoredUserPuzzle | undefined;
   /** Resolve a gameId into human-readable opponent/date/result metadata. */
   resolveSourceGame?: (gameId: string) => OpeningSourceGameMeta | undefined;
   /** Called whenever the user navigates to a different repertoire FEN so parent can persist state. */
@@ -141,6 +144,7 @@ export function OpeningNodeScreen({
   initialEngineEnabled = false,
   inReview = false,
   isFindingInReview,
+  resolveNodePuzzle,
   resolveSourceGame,
   onNodeChange,
   BoardComponent = Chessboard as unknown as OpeningNodeBoardComponent,
@@ -332,23 +336,33 @@ export function OpeningNodeScreen({
   const recommendedArrow =
     recommendedUci && isLegalUci(displayFen, recommendedUci) ? uciEndpoints(recommendedUci) : null;
 
-  // Gate Arrow Duel strictly to Active Leaks (never Working Traps, Strengths, or Resolved Habits)
-  const canArrowDuel = Boolean(
-    resolvedNodeFinding &&
-      resolvedNodeFinding.quadrant === "active_leak" &&
-      resolvedNodeFinding.playedUci &&
-      resolvedNodeFinding.bestUci &&
-      resolvedNodeFinding.playedUci !== resolvedNodeFinding.bestUci &&
-      onLaunchArrowDuel
-  );
-  // Gate one-tap Line Drill to Tactical Blind Spots with a verified critical best move
-  const canLineDrill = Boolean(
-    resolvedNodeFinding &&
-      resolvedNodeFinding.quadrant === "practical_blind_spot" &&
-      resolvedNodeFinding.blindSpotKind === "tactical" &&
-      resolvedNodeFinding.bestUci &&
-      onLaunchLineDrill
-  );
+  const matchedNodePuzzle =
+    resolvedNodeFinding && resolveNodePuzzle
+      ? resolveNodePuzzle(resolvedNodeFinding)
+      : undefined;
+
+  // When `resolveNodePuzzle` is provided (production app), puzzle actions strictly bind to
+  // real game-extracted puzzles (`extractor.ts`) at this node — never synthesizing a separate
+  // opening-only puzzle. Without `resolveNodePuzzle` (isolated UI stories), keep presentational gating.
+  const canArrowDuel = resolveNodePuzzle
+    ? Boolean(matchedNodePuzzle?.puzzleKind === "arrow_duel" && onLaunchArrowDuel)
+    : Boolean(
+        resolvedNodeFinding &&
+          resolvedNodeFinding.quadrant === "active_leak" &&
+          resolvedNodeFinding.playedUci &&
+          resolvedNodeFinding.bestUci &&
+          resolvedNodeFinding.playedUci !== resolvedNodeFinding.bestUci &&
+          onLaunchArrowDuel
+      );
+  const canLineDrill = resolveNodePuzzle
+    ? Boolean(matchedNodePuzzle?.puzzleKind === "line" && onLaunchLineDrill)
+    : Boolean(
+        resolvedNodeFinding &&
+          resolvedNodeFinding.quadrant === "practical_blind_spot" &&
+          resolvedNodeFinding.blindSpotKind === "tactical" &&
+          resolvedNodeFinding.bestUci &&
+          onLaunchLineDrill
+      );
   const canWatchRefutation = Boolean(
     !isExploring &&
       !showingSibling &&
@@ -359,14 +373,15 @@ export function OpeningNodeScreen({
       resolvedNodeFinding.refutationPvUci &&
       resolvedNodeFinding.refutationPvUci.length > 0
   );
-  // Gate Add to Review strictly to actionable findings with a known best move
-  const canToggleReview = Boolean(
-    resolvedNodeFinding &&
-      resolvedNodeFinding.bestUci &&
-      (resolvedNodeFinding.quadrant === "active_leak" ||
-        resolvedNodeFinding.quadrant === "practical_blind_spot") &&
-      onToggleReview
-  );
+  const canToggleReview = resolveNodePuzzle
+    ? Boolean(matchedNodePuzzle && onToggleReview)
+    : Boolean(
+        resolvedNodeFinding &&
+          resolvedNodeFinding.bestUci &&
+          (resolvedNodeFinding.quadrant === "active_leak" ||
+            resolvedNodeFinding.quadrant === "practical_blind_spot") &&
+          onToggleReview
+      );
   const currentInReview = resolvedNodeFinding
     ? isFindingInReview
       ? isFindingInReview(resolvedNodeFinding)
@@ -402,8 +417,13 @@ export function OpeningNodeScreen({
     : t("openings.action.sparMaia");
   const sparPrimary = Boolean(
     resolvedNodeFinding &&
-      resolvedNodeFinding.quadrant === "practical_blind_spot" &&
-      resolvedNodeFinding.blindSpotKind !== "tactical"
+      ((resolvedNodeFinding.quadrant === "practical_blind_spot" &&
+        resolvedNodeFinding.blindSpotKind !== "tactical") ||
+        (resolveNodePuzzle &&
+          (resolvedNodeFinding.quadrant === "active_leak" ||
+            resolvedNodeFinding.quadrant === "practical_blind_spot") &&
+          !canArrowDuel &&
+          !canLineDrill))
   );
   const sparTargetPlies = useMemo(() => {
     const matchedAction = analysis?.reinforcementActions.find(

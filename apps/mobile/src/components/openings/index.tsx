@@ -25,6 +25,7 @@ export {
 export {
   isOpeningFindingEnrolledInReview,
   openingPuzzleIdentityFor,
+  resolveOpeningFindingGamePuzzle,
   saveOpeningPuzzlesForFinding,
   toggleOpeningFindingReview,
   useOpeningRepertoireController,

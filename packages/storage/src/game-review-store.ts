@@ -1,5 +1,6 @@
 import {
   USER_GAME_PUZZLE_ID_PREFIX,
+  detectPhaseTag,
   fenAfterUci,
   fenPositionKey,
   fenSideToMove,
@@ -209,19 +210,36 @@ export function userGamePuzzleIdFor(
 }
 
 /**
- * Cross-game and cross-source canonical decision position key (`"<solverColor>|<4-field FEN>"`).
- * Independent of `gameId` and `puzzleKind`:
- * - For `line` puzzles, advances past the opponent's auto-played setup move (`solutionMoves[0]`)
- *   to the exact position where the solver chooses a move.
+ * Resolves the exact decision FEN where the solver chooses a move:
+ * - For `line` puzzles, advances past the opponent's auto-played setup move (`solutionMoves[0]`).
  * - For `arrow_duel` puzzles, `initialFen` is already the decision position.
+ */
+export function puzzleDecisionFen(
+  puzzle: Pick<StoredUserPuzzle, "puzzleKind" | "initialFen" | "solutionMoves">
+): string {
+  return puzzle.puzzleKind === "line" && puzzle.solutionMoves[0]
+    ? (fenAfterUci(puzzle.initialFen, puzzle.solutionMoves[0]) ?? puzzle.initialFen)
+    : puzzle.initialFen;
+}
+
+/**
+ * Classifies whether an ordinary game-extracted puzzle belongs to the opening phase,
+ * reusing the standard puzzle tagger's `detectPhaseTag` (`ply <= 20 && majorsAndMinors >= 11`).
+ */
+export function isOpeningPhaseUserPuzzle(
+  puzzle: Pick<StoredUserPuzzle, "puzzleKind" | "initialFen" | "solutionMoves" | "gamePly">
+): boolean {
+  return detectPhaseTag(puzzleDecisionFen(puzzle), puzzle.gamePly) === "opening";
+}
+
+/**
+ * Cross-game and cross-source canonical decision position key (`"<solverColor>|<4-field FEN>"`).
+ * Independent of `gameId` and `puzzleKind`.
  */
 export function puzzleDecisionPositionKey(
   puzzle: Pick<StoredUserPuzzle, "puzzleKind" | "initialFen" | "solutionMoves">
 ): string {
-  const decisionFen =
-    puzzle.puzzleKind === "line" && puzzle.solutionMoves[0]
-      ? (fenAfterUci(puzzle.initialFen, puzzle.solutionMoves[0]) ?? puzzle.initialFen)
-      : puzzle.initialFen;
+  const decisionFen = puzzleDecisionFen(puzzle);
   const solverColor = fenSideToMove(decisionFen);
   return `${solverColor}|${fenPositionKey(decisionFen)}`;
 }

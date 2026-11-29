@@ -745,8 +745,8 @@ export function PracticePocScreen({
     openingSnapshot,
     openingSnapshotLoading,
     persistOpeningSnapshotNow,
+    resolveGamePuzzleForFinding,
     resolveOpeningSourceGame,
-    savePuzzlesForActiveNode,
     setGamesHubView,
     setOpeningColor,
     setOpeningsHubUiState,
@@ -2167,25 +2167,24 @@ export function PracticePocScreen({
               finding={activeOpeningNode.finding}
               initialFenKey={activeOpeningNode.fenKey}
               isFindingInReview={isOpeningFindingInReview}
+              resolveNodePuzzle={resolveGamePuzzleForFinding}
               resolveSourceGame={resolveOpeningSourceGame}
               tree={activeOpeningTree}
               onBack={handleCloseOpeningInspectorWithScroll}
               onLaunchArrowDuel={(targetFinding) => {
-                const saved = savePuzzlesForActiveNode(targetFinding);
-                if (saved) {
+                const matched = resolveGamePuzzleForFinding(targetFinding);
+                if (matched) {
                   startMyGamePuzzlesSessionForOptions({
-                    puzzleIds: saved.siblingId
-                      ? [saved.primaryId, saved.siblingId]
-                      : [saved.primaryId],
+                    puzzleIds: [matched.id],
                     initialIndex: 0
                   });
                 }
               }}
               onLaunchLineDrill={(targetFinding) => {
-                const saved = savePuzzlesForActiveNode(targetFinding);
-                if (saved) {
+                const matched = resolveGamePuzzleForFinding(targetFinding);
+                if (matched) {
                   startMyGamePuzzlesSessionForOptions({
-                    puzzleIds: [saved.primaryId],
+                    puzzleIds: [matched.id],
                     initialIndex: 0
                   });
                 }

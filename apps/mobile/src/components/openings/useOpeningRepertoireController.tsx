@@ -6,14 +6,12 @@ import {
   type RepertoireColor,
   type RepertoireFinding
 } from "../../../../../packages/core/src/index.ts";
-import { userPuzzleReviewContextFor } from "../../../../../packages/storage/src/game-review-store.ts";
 import {
-  buildContrastiveSiblingDuelFromFinding,
-  buildOpeningPuzzleFromFinding,
-  extractCompanionOpeningPuzzleIds,
+  userPuzzleReviewContextFor,
+  type StoredUserPuzzle
+} from "../../../../../packages/storage/src/game-review-store.ts";
+import {
   openingPuzzleIdFor,
-  removableCompanionOpeningPuzzleIds,
-  withCompanionOpeningPuzzleIds,
   type StoredOpeningNodeEval
 } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import type {
@@ -51,170 +49,78 @@ export function openingPuzzleIdentityFor(target: RepertoireFinding): OpeningPuzz
   return { id, isDuel, puzzleKind };
 }
 
+export function resolveOpeningFindingGamePuzzle(
+  service: PracticeService,
+  target: RepertoireFinding
+): StoredUserPuzzle | undefined {
+  return service.findGamePuzzleForOpeningNode({
+    color: target.color,
+    fenKey: target.fenKey,
+    ...(target.playedUci ? { playedUci: target.playedUci } : {})
+  });
+}
+
 export function isOpeningFindingEnrolledInReview(
   service: PracticeService,
   target: RepertoireFinding
 ): boolean {
-  if (!target.bestUci) {
+  const matched = resolveOpeningFindingGamePuzzle(service, target);
+  if (!matched) {
     return false;
   }
-  const { id, puzzleKind } = openingPuzzleIdentityFor(target);
-  const existing = service.getOpeningPuzzle(id);
-  if (!existing) {
-    return false;
-  }
-  return Boolean(service.getReviewQueueState(userPuzzleReviewContextFor({ id, puzzleKind })));
+  return Boolean(service.getReviewQueueState(userPuzzleReviewContextFor(matched)));
 }
 
 export interface SaveOpeningPuzzlesParams {
   service: PracticeService;
   finding: RepertoireFinding;
-  tree: OpeningRepertoireTree;
-  analysis: ColorRepertoireAnalysis;
-  evalByFen: ReadonlyMap<string, StoredOpeningNodeEval>;
-  estimatedRating: number;
-  nowIso: string;
+  tree?: OpeningRepertoireTree;
+  analysis?: ColorRepertoireAnalysis;
+  evalByFen?: ReadonlyMap<string, StoredOpeningNodeEval>;
+  estimatedRating?: number;
+  nowIso?: string;
   recordCompanionForReview?: boolean;
 }
 
+/**
+ * Resolves the ordinary game-extracted puzzle (`user_puzzles` from `extractor.ts`)
+ * corresponding to an opening finding. Never synthesizes a separate `ug_op_*` puzzle.
+ */
 export function saveOpeningPuzzlesForFinding({
   service,
-  finding,
-  tree,
-  analysis,
-  evalByFen,
-  estimatedRating,
-  nowIso,
-  recordCompanionForReview = false
+  finding
 }: SaveOpeningPuzzlesParams): { primaryId: string; siblingId: string | null } | null {
-  if (!finding.bestUci) {
+  const matched = resolveOpeningFindingGamePuzzle(service, finding);
+  if (!matched) {
     return null;
   }
-  const { id } = openingPuzzleIdentityFor(finding);
-  const existing = service.getOpeningPuzzle(id);
-  const existingCompanionIds = existing
-    ? extractCompanionOpeningPuzzleIds(existing.themes)
-    : [];
-  const matchingDrillAction = analysis.reinforcementActions.find(
-    (action) => action.kind === "short_line_drill" && action.sourceFindingId === finding.id
-  );
-  const draft = buildOpeningPuzzleFromFinding({
-    finding,
-    tree,
-    estimatedRating,
-    nowIso,
-    ...(existing ? { existingCreatedAt: existing.createdAt } : {}),
-    ...(matchingDrillAction?.expectedOpponentReplies
-      ? { expectedOpponentReplies: matchingDrillAction.expectedOpponentReplies }
-      : {}),
-    evalByFen
-  });
-  if (!draft) {
-    return null;
-  }
-  let siblingId: string | null = null;
-  const siblingDraft = buildContrastiveSiblingDuelFromFinding({
-    finding,
-    tree,
-    evalByFen,
-    estimatedRating,
-    nowIso
-  });
-  if (siblingDraft) {
-    const existingSibling = service.getOpeningPuzzle(siblingDraft.id);
-    const savedSibling = service.upsertOpeningPuzzle({
-      ...siblingDraft,
-      ...(existingSibling ? { createdAt: existingSibling.createdAt } : {})
-    });
-    siblingId = savedSibling.id;
-  }
-  const persistedCompanionIds = recordCompanionForReview
-    ? siblingId
-      ? [...existingCompanionIds, siblingId]
-      : existingCompanionIds
-    : existingCompanionIds;
-  const savedPrimary = service.upsertOpeningPuzzle({
-    ...draft,
-    themes: withCompanionOpeningPuzzleIds(draft.themes, persistedCompanionIds)
-  });
-  return { primaryId: savedPrimary.id, siblingId };
+  return { primaryId: matched.id, siblingId: null };
 }
 
 export interface ToggleOpeningFindingReviewParams {
   service: PracticeService;
   finding: RepertoireFinding;
-  tree: OpeningRepertoireTree;
-  analysis: ColorRepertoireAnalysis;
-  evalByFen: ReadonlyMap<string, StoredOpeningNodeEval>;
-  estimatedRating: number;
-  nowIso: string;
+  tree?: OpeningRepertoireTree;
+  analysis?: ColorRepertoireAnalysis;
+  evalByFen?: ReadonlyMap<string, StoredOpeningNodeEval>;
+  estimatedRating?: number;
+  nowIso?: string;
 }
 
 export function toggleOpeningFindingReview({
   service,
-  finding,
-  tree,
-  analysis,
-  evalByFen,
-  estimatedRating,
-  nowIso
+  finding
 }: ToggleOpeningFindingReviewParams): "enrolled" | "removed" | "noop" {
-  if (!finding.bestUci) {
+  const matched = resolveOpeningFindingGamePuzzle(service, finding);
+  if (!matched) {
     return "noop";
   }
-  const { id, puzzleKind } = openingPuzzleIdentityFor(finding);
-  const ctx = userPuzzleReviewContextFor({ id, puzzleKind });
-  const existing = service.getOpeningPuzzle(id);
-  if (existing && service.getReviewQueueState(ctx)) {
+  const ctx = userPuzzleReviewContextFor(matched);
+  if (service.getReviewQueueState(ctx)) {
     service.removeReview(ctx);
-    const removableCompanions = removableCompanionOpeningPuzzleIds({
-      removedPrimaryId: existing.id,
-      allOpeningPuzzles: service.listOpeningPuzzles(),
-      isEnrolled: (otherId, otherKind) =>
-        Boolean(
-          service.getReviewQueueState(
-            userPuzzleReviewContextFor({ id: otherId, puzzleKind: otherKind })
-          )
-        )
-    });
-    for (const companionId of removableCompanions) {
-      service.removeReview(
-        userPuzzleReviewContextFor({
-          id: companionId,
-          puzzleKind: "arrow_duel"
-        })
-      );
-    }
-    service.upsertOpeningPuzzle({
-      ...existing,
-      themes: withCompanionOpeningPuzzleIds(existing.themes, []),
-      updatedAt: nowIso
-    });
     return "removed";
   }
-
-  const saved = saveOpeningPuzzlesForFinding({
-    service,
-    finding,
-    tree,
-    analysis,
-    evalByFen,
-    estimatedRating,
-    nowIso,
-    recordCompanionForReview: true
-  });
-  if (!saved) {
-    return "noop";
-  }
-  service.enrollReview(userPuzzleReviewContextFor({ id: saved.primaryId, puzzleKind }));
-  if (saved.siblingId) {
-    service.enrollReview(
-      userPuzzleReviewContextFor({
-        id: saved.siblingId,
-        puzzleKind: "arrow_duel"
-      })
-    );
-  }
+  service.enrollReview(ctx);
   return "enrolled";
 }
 
@@ -230,7 +136,7 @@ export interface UseOpeningRepertoireControllerParams {
 export function useOpeningRepertoireController({
   service,
   isGamesTab,
-  currentTimeMs,
+  currentTimeMs: _currentTimeMs,
   onReviewMutated,
   deferPersistentSnapshotRef
 }: UseOpeningRepertoireControllerParams) {
@@ -460,66 +366,36 @@ export function useOpeningRepertoireController({
       : openingSnapshot.analysis.black;
   }, [activeOpeningNode, openingSnapshot]);
 
+  const resolveGamePuzzleForFinding = useCallback(
+    (target: RepertoireFinding) => resolveOpeningFindingGamePuzzle(service, target),
+    [service]
+  );
+
   const isFindingInReview = useCallback(
     (target: RepertoireFinding) => isOpeningFindingEnrolledInReview(service, target),
     [service]
   );
 
   const savePuzzlesForActiveNode = useCallback(
-    (target: RepertoireFinding, options?: { recordCompanionForReview?: boolean }) => {
-      if (!activeOpeningTree || !activeOpeningAnalysis || !openingSnapshot) {
-        return null;
-      }
-      return saveOpeningPuzzlesForFinding({
+    (target: RepertoireFinding) =>
+      saveOpeningPuzzlesForFinding({
         service,
-        finding: target,
-        tree: activeOpeningTree,
-        analysis: activeOpeningAnalysis,
-        evalByFen: openingCachedEvals,
-        estimatedRating: openingSnapshot.estimatedUserRating,
-        nowIso: new Date(currentTimeMs()).toISOString(),
-        ...(options?.recordCompanionForReview !== undefined
-          ? { recordCompanionForReview: options.recordCompanionForReview }
-          : {})
-      });
-    },
-    [
-      activeOpeningAnalysis,
-      activeOpeningTree,
-      currentTimeMs,
-      openingCachedEvals,
-      openingSnapshot,
-      service
-    ]
+        finding: target
+      }),
+    [service]
   );
 
   const toggleActiveFindingReview = useCallback(
     (target: RepertoireFinding) => {
-      if (!activeOpeningTree || !activeOpeningAnalysis || !openingSnapshot) {
-        return;
-      }
       const outcome = toggleOpeningFindingReview({
         service,
-        finding: target,
-        tree: activeOpeningTree,
-        analysis: activeOpeningAnalysis,
-        evalByFen: openingCachedEvals,
-        estimatedRating: openingSnapshot.estimatedUserRating,
-        nowIso: new Date(currentTimeMs()).toISOString()
+        finding: target
       });
       if (outcome !== "noop") {
         onReviewMutated();
       }
     },
-    [
-      activeOpeningAnalysis,
-      activeOpeningTree,
-      currentTimeMs,
-      onReviewMutated,
-      openingCachedEvals,
-      openingSnapshot,
-      service
-    ]
+    [onReviewMutated, service]
   );
 
   return {
@@ -541,6 +417,7 @@ export function useOpeningRepertoireController({
     openingSnapshot,
     openingSnapshotLoading,
     persistOpeningSnapshotNow,
+    resolveGamePuzzleForFinding,
     resolveOpeningSourceGame,
     savePuzzlesForActiveNode,
     setGamesHubView,

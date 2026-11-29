@@ -1012,7 +1012,7 @@ function compareDedupeCandidatePriority(
   const candidateOpening = isOpeningPuzzleId(candidate.id);
   const incumbentOpening = isOpeningPuzzleId(incumbent.id);
   if (candidateOpening !== incumbentOpening) {
-    return candidateOpening ? 1 : -1;
+    return candidateOpening ? -1 : 1;
   }
   const candidateCaliber = candidate.caliberScore ?? -1;
   const incumbentCaliber = incumbent.caliberScore ?? -1;
@@ -1034,7 +1034,7 @@ function compareDedupeCandidatePriority(
  *
  * Winner precedence for colliding decision positions:
  * 1. Currently enrolled in Review (preserves active SRS status in UI).
- * 2. Opening puzzle over single-game puzzle (aggregates across games, survives game delete).
+ * 2. Ordinary game-extracted puzzle (`ug_*`) over legacy synthetic opening puzzle (`ug_op_*`).
  * 3. Higher `caliberScore`, then newer `playedAt`, then deterministic `id`.
  */
 export function dedupePuzzlesByDecisionPosition(params: {
