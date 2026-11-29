@@ -200,6 +200,32 @@ describe("PracticePocScreen", () => {
     expect(service.getActiveSprint()).toBeUndefined();
   });
 
+  it("dismisses an active session guide before unwinding its underlying Custom setup flow on Back", () => {
+    const systemBack = createTestSystemBackSource("android");
+    const service = createMobilePracticeService("familiar15");
+    const renderer = renderScreen({
+      practiceService: service,
+      sprintGuidanceEnabled: true,
+      systemBack
+    });
+
+    press(renderer, "practice-mode-custom");
+    expect(findByTestId(renderer, "custom-sprint-setup")).toBeTruthy();
+
+    press(renderer, "start-sprint-button");
+    expect(findByTestId(renderer, "practice-session-guide-callout")).toBeTruthy();
+
+    // Back must dismiss the guide transient first, leaving Custom setup intact.
+    expect(systemBack.invoke()).toBe(true);
+    expect(() => findByTestId(renderer, "practice-session-guide-callout")).toThrow();
+    expect(findByTestId(renderer, "custom-sprint-setup")).toBeTruthy();
+
+    // A second Back unwinds Custom setup to Practice Home, then delegates to the platform.
+    expect(systemBack.invoke()).toBe(true);
+    expect(findByTestId(renderer, "practice-home")).toBeTruthy();
+    expect(systemBack.invoke()).toBe(false);
+  });
+
   it("keeps the active-sprint exit destination valid when the deadline expires during Predictive Back", () => {
     const systemBack = createTestSystemBackSource("android");
     const service = createMobilePracticeService("random1000");
