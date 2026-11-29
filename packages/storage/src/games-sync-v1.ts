@@ -246,9 +246,14 @@ export interface GamesV1SyncOptions {
   maxBatchRecords?: number;
   maxBatchBytes?: number;
   /**
-   * Invoked immediately after Phase-1 remote changes are applied locally (before
-   * outbox seeding and Phase-2 CloudKit pushes) so the UI can refresh counts and
-   * game lists in real time even while uploads are still in flight or later fail.
+   * Optional event-loop yield hook used between heavy chunked decode/apply/seed/push
+   * steps so the JS thread stays responsive. Defaults to `setTimeout(resolve, 0)`.
+   */
+  yieldToEventLoop?: () => Promise<void>;
+  /**
+   * Invoked as Phase-1 remote changes are applied locally (incrementally per chunk on
+   * large pulls, and immediately on small pulls — always before outbox seeding and
+   * Phase-2 CloudKit pushes) so the UI can refresh counts and game lists in real time.
    */
   onRemoteApplied?: (applied: GamesV1ApplyResult) => void;
 }
@@ -267,8 +272,14 @@ export function hasGamesV1RemoteChanges(applied: GamesV1ApplyResult): boolean {
   );
 }
 
-function yieldToEventLoop(): Promise<void> {
+function defaultYieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function yieldSlice(options: GamesV1SyncOptions): Promise<void> {
+  const yieldFn = options.yieldToEventLoop ?? defaultYieldToEventLoop;
+  await yieldFn();
+  assertCurrent(options);
 }
 
 export interface GamesV1SyncResult {
@@ -324,7 +335,15 @@ const RATING_SOURCE_RANK: Readonly<Record<UserGamePuzzleRatingSource, number>> =
 };
 
 const RECORD_FRAMING_OVERHEAD_BYTES = 256;
-const OUTBOX_FETCH_PAGE_SIZE = 200;
+const OUTBOX_FETCH_PAGE_SIZE = 40;
+const DECODE_CHUNK_SIZE = 20;
+const APPLY_GAMES_CHUNK_SIZE = 15;
+const APPLY_PUZZLES_CHUNK_SIZE = 40;
+const APPLY_OPENING_SHARDS_CHUNK_SIZE = 8;
+const APPLY_PROGRESS_CHUNK_SIZE = 100;
+const HASH_WRITE_CHUNK_SIZE = 150;
+const SEED_CHUNK_SIZE = 25;
+const PUSH_ENCODE_CHUNK_SIZE = 20;
 
 export const GAMES_V1_OUTBOX_KIND_PRIORITY: Readonly<Record<GamesV1RecordKind, number>> = {
   linked_account: 0,
@@ -341,13 +360,13 @@ export const GAMES_V1_OUTBOX_KIND_PRIORITY: Readonly<Record<GamesV1RecordKind, n
 };
 
 export function openingEvalShardKey(fenKey: string): string {
-  let hash = 0xcbf29ce484222325n;
+  // Exact low-6-bit equivalence of 64-bit FNV-1a (`0xcbf29ce484222325n`, prime `0x100000001b3n`)
+  // mod 64 without heap-allocating BigInts on Hermes.
+  let hash = 0x25; // 0xcbf29ce484222325n & 63n
   for (let i = 0; i < fenKey.length; i += 1) {
-    hash ^= BigInt(fenKey.charCodeAt(i));
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+    hash = ((hash ^ (fenKey.charCodeAt(i) & 63)) * 0x33) & 63; // 0x100000001b3n & 63n === 0x33
   }
-  const bucket = Number(hash % BigInt(OPENING_EVAL_SHARD_COUNT));
-  return `s${String(bucket).padStart(2, "0")}`;
+  return `s${String(hash).padStart(2, "0")}`;
 }
 
 export function linkedAccountEntityKey(
@@ -775,10 +794,34 @@ export function groupOpeningNodeEvalsByShard(
   return byShard;
 }
 
-function seedGamesV1OutboxIfNeeded(
+function emptyRemoteMergeBatch(): GamesV1RemoteMergeBatch {
+  return {
+    linkedAccounts: [],
+    importedGames: [],
+    userPuzzles: [],
+    openingPuzzles: [],
+    openingEvalShards: [],
+    ugAttempts: [],
+    ugReviewQueue: [],
+    ugReviewRemovals: [],
+    ugRatings: [],
+    maiaRatedGames: [],
+    maiaRatingAnchors: [],
+    tombstones: []
+  };
+}
+
+interface SeedHashEntry {
+  identity: GamesV1RecordIdentity;
+  mapKey: string;
+  value: unknown;
+}
+
+async function seedGamesV1OutboxIfNeededAsync(
   persistence: GamesV1Persistence,
-  now: () => string
-): void {
+  now: () => string,
+  options: GamesV1SyncOptions
+): Promise<void> {
   const state = persistence.readState();
   if (state.outboxSeededAt !== undefined) {
     return;
@@ -786,19 +829,301 @@ function seedGamesV1OutboxIfNeeded(
   const snapshot = persistence.exportGamesV1Snapshot();
   const tombstones = persistence.listTombstones();
   const syncedHashes = persistence.readSyncedHashes();
-  const desired = buildLocalGamesV1RecordMap(snapshot, tombstones);
-  const dirty: GamesV1RecordIdentity[] = [];
-  for (const [mapKey, entry] of desired.entries()) {
-    if (syncedHashes.get(mapKey) === entry.hash) {
-      continue;
-    }
-    dirty.push(entry.identity);
+
+  // Collect lightweight references without JSON.stringify — only identity + canonical hash are needed.
+  const candidates: SeedHashEntry[] = [];
+  const seenKeys = new Set<string>();
+  const addPresent = (identity: GamesV1RecordIdentity, value: unknown): void => {
+    const mapKey = gamesV1IdentityMapKey(identity);
+    seenKeys.add(mapKey);
+    candidates.push({ identity, mapKey, value });
+  };
+
+  addPresent(
+    { kind: "games_preferences", entityKey: "default" },
+    extractGamesV1Preferences(snapshot.settings, snapshot.maiaSetup)
+  );
+  for (const account of snapshot.linkedAccounts) {
+    addPresent(
+      {
+        kind: "linked_account",
+        entityKey: linkedAccountEntityKey(account.platform, account.username)
+      },
+      account
+    );
   }
+  for (const bundle of snapshot.importedGames) {
+    addPresent({ kind: "imported_game", entityKey: bundle.game.id }, bundle);
+  }
+  for (const puzzle of snapshot.userPuzzles) {
+    addPresent({ kind: "user_puzzle", entityKey: puzzle.id }, puzzle);
+  }
+  for (const puzzle of snapshot.openingPuzzles) {
+    addPresent({ kind: "opening_puzzle", entityKey: puzzle.id }, puzzle);
+  }
+  const openingShards = groupOpeningNodeEvalsByShard(snapshot.openingNodeEvals);
+  for (const [shardKey, evals] of openingShards.entries()) {
+    const shard: GamesV1OpeningEvalShard = { shardKey, evals };
+    addPresent({ kind: "opening_eval_shard", entityKey: shardKey }, shard);
+  }
+  for (const attempt of snapshot.ugAttempts) {
+    if (isUserGamePuzzleId(attempt.puzzleId)) {
+      addPresent({ kind: "ug_attempt", entityKey: attempt.id }, attempt);
+    }
+  }
+  for (const review of snapshot.ugReviewQueue) {
+    if (isUserGamePuzzleId(review.puzzleId)) {
+      addPresent(
+        {
+          kind: "ug_review_schedule",
+          entityKey: reviewEntityKey(review.puzzleId, review.mode, review.ratingKey)
+        },
+        { kind: "scheduled", review }
+      );
+    }
+  }
+  for (const removal of snapshot.ugReviewRemovals) {
+    if (isUserGamePuzzleId(removal.puzzleId)) {
+      const entityKey = reviewEntityKey(removal.puzzleId, removal.mode, removal.ratingKey);
+      const mapKey = gamesV1IdentityMapKey({ kind: "ug_review_schedule", entityKey });
+      if (!seenKeys.has(mapKey)) {
+        addPresent({ kind: "ug_review_schedule", entityKey }, { kind: "removed", removal });
+      }
+    }
+  }
+  for (const rating of snapshot.ugRatings) {
+    if (isUserGameRatingKey(rating.key)) {
+      addPresent(
+        { kind: "ug_rating", entityKey: ratingEntityKey(rating.key, rating.generation) },
+        rating
+      );
+    }
+  }
+  for (const maiaGame of snapshot.maiaRatedGames) {
+    addPresent({ kind: "maia_rated_game", entityKey: maiaGame.gameId }, maiaGame);
+  }
+  for (const anchor of snapshot.maiaRatingAnchors) {
+    addPresent({ kind: "maia_rating_anchor", entityKey: anchor.timeClass }, anchor);
+  }
+  for (const tombstone of tombstones) {
+    const identity: GamesV1RecordIdentity = {
+      kind: tombstone.kind,
+      entityKey: tombstone.entityKey
+    };
+    const mapKey = gamesV1IdentityMapKey(identity);
+    if (!seenKeys.has(mapKey)) {
+      addPresent(identity, { state: "deleted", deletedAt: tombstone.deletedAt });
+    }
+  }
+
+  const dirty: GamesV1RecordIdentity[] = [];
+  for (let i = 0; i < candidates.length; i += SEED_CHUNK_SIZE) {
+    if (i > 0) {
+      await yieldSlice(options);
+    }
+    const end = Math.min(i + SEED_CHUNK_SIZE, candidates.length);
+    for (let j = i; j < end; j += 1) {
+      const entry = candidates[j]!;
+      if (syncedHashes.get(entry.mapKey) === hashCanonicalValue(entry.value)) {
+        continue;
+      }
+      dirty.push(entry.identity);
+    }
+  }
+
   const seededAt = now();
   if (dirty.length > 0) {
-    persistence.stageOutbox(dirty, seededAt);
+    for (let i = 0; i < dirty.length; i += HASH_WRITE_CHUNK_SIZE) {
+      if (i > 0) {
+        await yieldSlice(options);
+      }
+      persistence.stageOutbox(dirty.slice(i, i + HASH_WRITE_CHUNK_SIZE), seededAt);
+    }
   }
   persistence.writeState({ outboxSeededAt: seededAt });
+}
+
+function isSmallRemoteMergeBatch(batch: GamesV1RemoteMergeBatch): boolean {
+  return (
+    batch.importedGames.length <= APPLY_GAMES_CHUNK_SIZE &&
+    batch.userPuzzles.length <= APPLY_PUZZLES_CHUNK_SIZE &&
+    batch.openingPuzzles.length <= APPLY_PUZZLES_CHUNK_SIZE &&
+    batch.openingEvalShards.length <= APPLY_OPENING_SHARDS_CHUNK_SIZE &&
+    batch.ugAttempts.length <= APPLY_PROGRESS_CHUNK_SIZE &&
+    batch.ugReviewQueue.length <= APPLY_PROGRESS_CHUNK_SIZE &&
+    batch.ugReviewRemovals.length <= APPLY_PROGRESS_CHUNK_SIZE &&
+    batch.maiaRatedGames.length <= APPLY_PROGRESS_CHUNK_SIZE
+  );
+}
+
+/**
+ * Splits a large remote merge batch into topologically ordered chunks so each
+ * SQLite transaction stays short (~5-15ms) and the JS event loop can service
+ * touches, tab switches, and UI renders between chunks.
+ *
+ * Crash safety: intermediate chunks never advance `serverChangeToken`; the token
+ * is committed only after every chunk and hash update completes. Because every
+ * entity merge is deterministic and monotonic, an interrupted pull resumes cleanly.
+ */
+async function applyGamesV1RemoteBatchChunked(params: {
+  persistence: GamesV1Persistence;
+  batch: GamesV1RemoteMergeBatch;
+  finalStatePatch: GamesV1StatePatch;
+  hashUpdates: ReadonlyMap<string, string>;
+  options: GamesV1SyncOptions;
+}): Promise<GamesV1ApplyResult> {
+  const { persistence, batch, finalStatePatch, hashUpdates, options } = params;
+
+  if (isSmallRemoteMergeBatch(batch) && hashUpdates.size <= HASH_WRITE_CHUNK_SIZE) {
+    const applied = persistence.applyGamesV1RemoteBatch(batch, finalStatePatch, hashUpdates);
+    if (hasGamesV1RemoteChanges(applied)) {
+      options.onRemoteApplied?.({ ...applied });
+    }
+    return applied;
+  }
+
+  const totalApplied: GamesV1ApplyResult = { ...EMPTY_APPLY_RESULT };
+  const emptyHashes = new Map<string, string>();
+  const intermediatePatch: GamesV1StatePatch = {
+    zoneInitialized: true,
+    ...(finalStatePatch.lastPullAt !== undefined ? { lastPullAt: finalStatePatch.lastPullAt } : {})
+  };
+  let chunksExecuted = 0;
+
+  const applyChunk = async (chunk: GamesV1RemoteMergeBatch): Promise<void> => {
+    if (chunksExecuted > 0) {
+      await yieldSlice(options);
+    }
+    chunksExecuted += 1;
+    const delta = persistence.applyGamesV1RemoteBatch(chunk, intermediatePatch, emptyHashes);
+    addApplyResult(totalApplied, delta);
+    if (hasGamesV1RemoteChanges(delta)) {
+      options.onRemoteApplied?.({ ...delta });
+    }
+  };
+
+  // 1) Tombstones, linked accounts, and synced preferences first so tombstones are persisted
+  //    before any entity upserts run.
+  if (
+    batch.tombstones.length > 0 ||
+    batch.linkedAccounts.length > 0 ||
+    batch.preferences !== undefined
+  ) {
+    const metaChunk = emptyRemoteMergeBatch();
+    metaChunk.tombstones = batch.tombstones;
+    metaChunk.linkedAccounts = batch.linkedAccounts;
+    if (batch.preferences !== undefined) {
+      metaChunk.preferences = batch.preferences;
+    }
+    await applyChunk(metaChunk);
+  }
+
+  // 2) Co-locate each game's userPuzzles in the same chunk as its importedGame so
+  //    reconcileImportedGamePuzzleCount sees accurate counts immediately without false restage.
+  const puzzlesByGameId = new Map<string, StoredUserPuzzle[]>();
+  for (const puzzle of batch.userPuzzles) {
+    const bucket = puzzlesByGameId.get(puzzle.gameId);
+    if (bucket) {
+      bucket.push(puzzle);
+    } else {
+      puzzlesByGameId.set(puzzle.gameId, [puzzle]);
+    }
+  }
+
+  for (let i = 0; i < batch.importedGames.length; i += APPLY_GAMES_CHUNK_SIZE) {
+    const slice = batch.importedGames.slice(i, i + APPLY_GAMES_CHUNK_SIZE);
+    const chunk = emptyRemoteMergeBatch();
+    chunk.importedGames = slice;
+    for (const bundle of slice) {
+      const matching = puzzlesByGameId.get(bundle.game.id);
+      if (matching) {
+        chunk.userPuzzles.push(...matching);
+        puzzlesByGameId.delete(bundle.game.id);
+      }
+    }
+    await applyChunk(chunk);
+  }
+
+  // 3) Remaining userPuzzles belonging to games that already existed locally.
+  if (puzzlesByGameId.size > 0) {
+    const remainingPuzzles: StoredUserPuzzle[] = [];
+    for (const bucket of puzzlesByGameId.values()) {
+      remainingPuzzles.push(...bucket);
+    }
+    for (let i = 0; i < remainingPuzzles.length; i += APPLY_PUZZLES_CHUNK_SIZE) {
+      const chunk = emptyRemoteMergeBatch();
+      chunk.userPuzzles = remainingPuzzles.slice(i, i + APPLY_PUZZLES_CHUNK_SIZE);
+      await applyChunk(chunk);
+    }
+  }
+
+  // 4) Opening puzzles & opening eval shards (needed before ug_* progress checks hasKnownPuzzle).
+  for (let i = 0; i < batch.openingPuzzles.length; i += APPLY_PUZZLES_CHUNK_SIZE) {
+    const chunk = emptyRemoteMergeBatch();
+    chunk.openingPuzzles = batch.openingPuzzles.slice(i, i + APPLY_PUZZLES_CHUNK_SIZE);
+    await applyChunk(chunk);
+  }
+
+  for (let i = 0; i < batch.openingEvalShards.length; i += APPLY_OPENING_SHARDS_CHUNK_SIZE) {
+    const chunk = emptyRemoteMergeBatch();
+    chunk.openingEvalShards = batch.openingEvalShards.slice(i, i + APPLY_OPENING_SHARDS_CHUNK_SIZE);
+    await applyChunk(chunk);
+  }
+
+  // 5) User-game attempts, review queue, removals, ratings (chunked if large).
+  for (let i = 0; i < batch.ugAttempts.length; i += APPLY_PROGRESS_CHUNK_SIZE) {
+    const chunk = emptyRemoteMergeBatch();
+    chunk.ugAttempts = batch.ugAttempts.slice(i, i + APPLY_PROGRESS_CHUNK_SIZE);
+    await applyChunk(chunk);
+  }
+
+  for (let i = 0; i < batch.ugReviewQueue.length; i += APPLY_PROGRESS_CHUNK_SIZE) {
+    const chunk = emptyRemoteMergeBatch();
+    chunk.ugReviewQueue = batch.ugReviewQueue.slice(i, i + APPLY_PROGRESS_CHUNK_SIZE);
+    await applyChunk(chunk);
+  }
+
+  if (batch.ugReviewRemovals.length > 0 || batch.ugRatings.length > 0) {
+    const chunk = emptyRemoteMergeBatch();
+    chunk.ugReviewRemovals = batch.ugReviewRemovals;
+    chunk.ugRatings = batch.ugRatings;
+    await applyChunk(chunk);
+  }
+
+  // 6) Maia anchors + rated games (anchors first so deterministic recompute always sees them).
+  if (batch.maiaRatingAnchors.length > 0 || batch.maiaRatedGames.length > 0) {
+    if (batch.maiaRatedGames.length <= APPLY_PROGRESS_CHUNK_SIZE) {
+      const chunk = emptyRemoteMergeBatch();
+      chunk.maiaRatingAnchors = batch.maiaRatingAnchors;
+      chunk.maiaRatedGames = batch.maiaRatedGames;
+      await applyChunk(chunk);
+    } else {
+      if (batch.maiaRatingAnchors.length > 0) {
+        const anchorChunk = emptyRemoteMergeBatch();
+        anchorChunk.maiaRatingAnchors = batch.maiaRatingAnchors;
+        await applyChunk(anchorChunk);
+      }
+      for (let i = 0; i < batch.maiaRatedGames.length; i += APPLY_PROGRESS_CHUNK_SIZE) {
+        const chunk = emptyRemoteMergeBatch();
+        chunk.maiaRatedGames = batch.maiaRatedGames.slice(i, i + APPLY_PROGRESS_CHUNK_SIZE);
+        await applyChunk(chunk);
+      }
+    }
+  }
+
+  // 7) Persist synced hashes in small batches, then atomically advance serverChangeToken.
+  if (hashUpdates.size > 0) {
+    const entries = [...hashUpdates.entries()];
+    for (let i = 0; i < entries.length; i += HASH_WRITE_CHUNK_SIZE) {
+      if (chunksExecuted > 0 || i > 0) {
+        await yieldSlice(options);
+      }
+      persistence.writeSyncedHashes(new Map(entries.slice(i, i + HASH_WRITE_CHUNK_SIZE)));
+    }
+  }
+  persistence.writeState(finalStatePatch);
+
+  return totalApplied;
 }
 
 export async function syncGamesV1(
@@ -825,7 +1150,7 @@ export async function syncGamesV1(
   // reflects pre-upgrade local preference edits; fresh devices pull first so remote state
   // populates syncedHashes before any one-time seed runs.
   if (state.serverChangeToken !== undefined && state.outboxSeededAt === undefined) {
-    seedGamesV1OutboxIfNeeded(store.gamesV1, now);
+    await seedGamesV1OutboxIfNeededAsync(store.gamesV1, now, options);
     state = store.gamesV1.readState();
   }
 
@@ -872,42 +1197,48 @@ export async function syncGamesV1(
 
   if (pulledAnyPage && token !== undefined) {
     pulledRecordCount = pulledRecords.length + pulledDeletedRecords.length;
-    if (pulledRecordCount >= 25) {
-      await yieldToEventLoop();
-      assertCurrent(options);
-    }
-    const localTombstones = store.gamesV1.listTombstones();
-    const localPrefsDirty =
-      state.serverChangeToken !== undefined &&
-      store.gamesV1.hasOutbox({ kind: "games_preferences", entityKey: "default" });
-
-    const { batch, hashUpdates } = decodeGamesV1Page({
-      records: pulledRecords,
-      deletedRecords: pulledDeletedRecords,
-      localTombstones,
-      skipRemotePreferences: localPrefsDirty,
-      deletedAtFallback: now()
-    });
-
-    const pageApplied = store.gamesV1.applyGamesV1RemoteBatch(
-      batch,
-      {
+    if (pulledRecordCount === 0) {
+      store.gamesV1.writeState({
         zoneInitialized: true,
         serverChangeToken: token,
         serverChangeTokenFingerprint: fingerprintOpaqueToken(token),
         lastPullAt: now()
-      },
-      hashUpdates
-    );
-    addApplyResult(applied, pageApplied);
-    state = store.gamesV1.readState();
-    if (hasGamesV1RemoteChanges(pageApplied)) {
-      options.onRemoteApplied?.({ ...pageApplied });
+      });
+      state = store.gamesV1.readState();
+    } else {
+      const localTombstones = store.gamesV1.listTombstones();
+      const localPrefsDirty =
+        state.serverChangeToken !== undefined &&
+        store.gamesV1.hasOutbox({ kind: "games_preferences", entityKey: "default" });
+
+      const { batch, hashUpdates } = await decodeGamesV1PageAsync({
+        records: pulledRecords,
+        deletedRecords: pulledDeletedRecords,
+        localTombstones,
+        skipRemotePreferences: localPrefsDirty,
+        deletedAtFallback: now(),
+        options
+      });
+
+      const pageApplied = await applyGamesV1RemoteBatchChunked({
+        persistence: store.gamesV1,
+        batch,
+        finalStatePatch: {
+          zoneInitialized: true,
+          serverChangeToken: token,
+          serverChangeTokenFingerprint: fingerprintOpaqueToken(token),
+          lastPullAt: now()
+        },
+        hashUpdates,
+        options
+      });
+      addApplyResult(applied, pageApplied);
+      state = store.gamesV1.readState();
     }
   }
 
   if (state.outboxSeededAt === undefined) {
-    seedGamesV1OutboxIfNeeded(store.gamesV1, now);
+    await seedGamesV1OutboxIfNeededAsync(store.gamesV1, now, options);
     state = store.gamesV1.readState();
   }
 
@@ -923,35 +1254,29 @@ export async function syncGamesV1(
   };
 }
 
-function decodeGamesV1Page(params: {
+async function decodeGamesV1PageAsync(params: {
   records: readonly { recordName: string; kind: string; schemaVersion: number; payload: string }[];
   deletedRecords: readonly ProgressV2DeletedRecord[];
   localTombstones: readonly GamesV1Tombstone[];
   skipRemotePreferences: boolean;
   deletedAtFallback: string;
-}): { batch: GamesV1RemoteMergeBatch; hashUpdates: Map<string, string> } {
-  const { records, deletedRecords, localTombstones, skipRemotePreferences, deletedAtFallback } =
-    params;
+  options: GamesV1SyncOptions;
+}): Promise<{ batch: GamesV1RemoteMergeBatch; hashUpdates: Map<string, string> }> {
+  const {
+    records,
+    deletedRecords,
+    localTombstones,
+    skipRemotePreferences,
+    deletedAtFallback,
+    options
+  } = params;
 
   const physicallyDeleted = new Set(deletedRecords.map((item) => item.recordName));
   const localTombstoneByKey = new Map(
     localTombstones.map((t) => [gamesV1IdentityMapKey(t), t])
   );
 
-  const batch: GamesV1RemoteMergeBatch = {
-    linkedAccounts: [],
-    importedGames: [],
-    userPuzzles: [],
-    openingPuzzles: [],
-    openingEvalShards: [],
-    ugAttempts: [],
-    ugReviewQueue: [],
-    ugReviewRemovals: [],
-    ugRatings: [],
-    maiaRatedGames: [],
-    maiaRatingAnchors: [],
-    tombstones: []
-  };
+  const batch = emptyRemoteMergeBatch();
   const hashUpdates = new Map<string, string>();
 
   for (const deleted of deletedRecords) {
@@ -962,121 +1287,128 @@ function decodeGamesV1Page(params: {
     batch.tombstones.push({ ...identity, deletedAt: deletedAtFallback });
   }
 
-  for (const record of records) {
-    if (physicallyDeleted.has(record.recordName)) {
-      continue;
+  for (let start = 0; start < records.length; start += DECODE_CHUNK_SIZE) {
+    if (start > 0) {
+      await yieldSlice(options);
     }
-    const payload = decodeGamesV1Record(record);
-    if (!payload) {
-      // Forward-compatibility: ignore unknown future record kinds in GamesV1 cleanly.
-      continue;
-    }
-    const identity: GamesV1RecordIdentity = {
-      kind: payload.kind,
-      entityKey: payload.entityKey
-    };
-    const mapKey = gamesV1IdentityMapKey(identity);
+    const end = Math.min(start + DECODE_CHUNK_SIZE, records.length);
+    for (let index = start; index < end; index += 1) {
+      const record = records[index]!;
+      if (physicallyDeleted.has(record.recordName)) {
+        continue;
+      }
+      const payload = decodeGamesV1Record(record);
+      if (!payload) {
+        // Forward-compatibility: ignore unknown future record kinds in GamesV1 cleanly.
+        continue;
+      }
+      const identity: GamesV1RecordIdentity = {
+        kind: payload.kind,
+        entityKey: payload.entityKey
+      };
+      const mapKey = gamesV1IdentityMapKey(identity);
 
-    if (payload.state === "deleted") {
-      batch.tombstones.push({ ...identity, deletedAt: payload.deletedAt });
-      hashUpdates.set(mapKey, hashCanonicalValue({ state: "deleted", deletedAt: payload.deletedAt }));
-      continue;
-    }
+      if (payload.state === "deleted") {
+        batch.tombstones.push({ ...identity, deletedAt: payload.deletedAt });
+        hashUpdates.set(mapKey, hashCanonicalValue({ state: "deleted", deletedAt: payload.deletedAt }));
+        continue;
+      }
 
-    const existingTombstone = localTombstoneByKey.get(mapKey);
-    hashUpdates.set(mapKey, hashCanonicalValue(payload.value));
+      const existingTombstone = localTombstoneByKey.get(mapKey);
+      hashUpdates.set(mapKey, hashCanonicalValue(payload.value));
 
-    switch (payload.kind) {
-      case "linked_account": {
-        const account = payload.value as LinkedGameAccount;
-        if (existingTombstone && existingTombstone.deletedAt >= account.createdAt) {
-          continue;
+      switch (payload.kind) {
+        case "linked_account": {
+          const account = payload.value as LinkedGameAccount;
+          if (existingTombstone && existingTombstone.deletedAt >= account.createdAt) {
+            continue;
+          }
+          batch.linkedAccounts.push(account);
+          break;
         }
-        batch.linkedAccounts.push(account);
-        break;
-      }
-      case "imported_game": {
-        const bundle = payload.value as GamesV1ImportedGameBundle;
-        if (existingTombstone && existingTombstone.deletedAt >= bundle.game.updatedAt) {
-          continue;
+        case "imported_game": {
+          const bundle = payload.value as GamesV1ImportedGameBundle;
+          if (existingTombstone && existingTombstone.deletedAt >= bundle.game.updatedAt) {
+            continue;
+          }
+          batch.importedGames.push(bundle);
+          break;
         }
-        batch.importedGames.push(bundle);
-        break;
-      }
-      case "user_puzzle": {
-        const puzzle = payload.value as StoredUserPuzzle;
-        const gameTombstone = localTombstoneByKey.get(
-          gamesV1IdentityMapKey({ kind: "imported_game", entityKey: puzzle.gameId })
-        );
-        if (gameTombstone && gameTombstone.deletedAt >= puzzle.createdAt) {
-          continue;
+        case "user_puzzle": {
+          const puzzle = payload.value as StoredUserPuzzle;
+          const gameTombstone = localTombstoneByKey.get(
+            gamesV1IdentityMapKey({ kind: "imported_game", entityKey: puzzle.gameId })
+          );
+          if (gameTombstone && gameTombstone.deletedAt >= puzzle.createdAt) {
+            continue;
+          }
+          if (existingTombstone && existingTombstone.deletedAt >= puzzle.createdAt) {
+            continue;
+          }
+          batch.userPuzzles.push(puzzle);
+          break;
         }
-        if (existingTombstone && existingTombstone.deletedAt >= puzzle.createdAt) {
-          continue;
+        case "opening_puzzle": {
+          const puzzle = payload.value as StoredOpeningPuzzle;
+          if (existingTombstone && existingTombstone.deletedAt >= puzzle.updatedAt) {
+            continue;
+          }
+          batch.openingPuzzles.push(puzzle);
+          break;
         }
-        batch.userPuzzles.push(puzzle);
-        break;
-      }
-      case "opening_puzzle": {
-        const puzzle = payload.value as StoredOpeningPuzzle;
-        if (existingTombstone && existingTombstone.deletedAt >= puzzle.updatedAt) {
-          continue;
+        case "opening_eval_shard": {
+          const shard = payload.value as Partial<GamesV1OpeningEvalShard> | null | undefined;
+          if (shard && typeof shard.shardKey === "string" && Array.isArray(shard.evals)) {
+            batch.openingEvalShards.push({
+              shardKey: shard.shardKey,
+              evals: shard.evals
+            });
+          }
+          break;
         }
-        batch.openingPuzzles.push(puzzle);
-        break;
-      }
-      case "opening_eval_shard": {
-        const shard = payload.value as Partial<GamesV1OpeningEvalShard> | null | undefined;
-        if (shard && typeof shard.shardKey === "string" && Array.isArray(shard.evals)) {
-          batch.openingEvalShards.push({
-            shardKey: shard.shardKey,
-            evals: shard.evals
-          });
+        case "ug_attempt": {
+          const attempt = payload.value as AttemptHistoryRow;
+          if (!isUserGamePuzzleId(attempt.puzzleId)) {
+            continue;
+          }
+          if (existingTombstone) {
+            continue;
+          }
+          batch.ugAttempts.push(attempt);
+          break;
         }
-        break;
-      }
-      case "ug_attempt": {
-        const attempt = payload.value as AttemptHistoryRow;
-        if (!isUserGamePuzzleId(attempt.puzzleId)) {
-          continue;
+        case "ug_review_schedule": {
+          const entry = payload.value as
+            | { kind: "scheduled"; review: ExportedReviewQueueState }
+            | { kind: "removed"; removal: ReviewScheduleRemoval };
+          if (entry?.kind === "scheduled" && isUserGamePuzzleId(entry.review.puzzleId)) {
+            batch.ugReviewQueue.push(entry.review);
+          } else if (entry?.kind === "removed" && isUserGamePuzzleId(entry.removal.puzzleId)) {
+            batch.ugReviewRemovals.push(entry.removal);
+          }
+          break;
         }
-        if (existingTombstone) {
-          continue;
+        case "ug_rating": {
+          const rating = payload.value as RatingRecord;
+          if (isUserGameRatingKey(rating.key)) {
+            batch.ugRatings.push(rating);
+          }
+          break;
         }
-        batch.ugAttempts.push(attempt);
-        break;
-      }
-      case "ug_review_schedule": {
-        const entry = payload.value as
-          | { kind: "scheduled"; review: ExportedReviewQueueState }
-          | { kind: "removed"; removal: ReviewScheduleRemoval };
-        if (entry?.kind === "scheduled" && isUserGamePuzzleId(entry.review.puzzleId)) {
-          batch.ugReviewQueue.push(entry.review);
-        } else if (entry?.kind === "removed" && isUserGamePuzzleId(entry.removal.puzzleId)) {
-          batch.ugReviewRemovals.push(entry.removal);
+        case "maia_rated_game": {
+          batch.maiaRatedGames.push(payload.value as MaiaRatedGameRecord);
+          break;
         }
-        break;
-      }
-      case "ug_rating": {
-        const rating = payload.value as RatingRecord;
-        if (isUserGameRatingKey(rating.key)) {
-          batch.ugRatings.push(rating);
+        case "maia_rating_anchor": {
+          batch.maiaRatingAnchors.push(payload.value as MaiaRatingAnchorRecord);
+          break;
         }
-        break;
-      }
-      case "maia_rated_game": {
-        batch.maiaRatedGames.push(payload.value as MaiaRatedGameRecord);
-        break;
-      }
-      case "maia_rating_anchor": {
-        batch.maiaRatingAnchors.push(payload.value as MaiaRatingAnchorRecord);
-        break;
-      }
-      case "games_preferences": {
-        if (!skipRemotePreferences) {
-          batch.preferences = payload.value as GamesV1SyncedPreferences;
+        case "games_preferences": {
+          if (!skipRemotePreferences) {
+            batch.preferences = payload.value as GamesV1SyncedPreferences;
+          }
+          break;
         }
-        break;
       }
     }
   }
@@ -1288,12 +1620,17 @@ async function pushGamesV1Changes(
   const maxBytes = options.maxBatchBytes ?? GAMES_V1_MAX_BATCH_BYTES;
   let pushed = 0;
 
+  let pageIterations = 0;
   while (true) {
     assertCurrent(options);
     const outbox = persistence.listOutbox(OUTBOX_FETCH_PAGE_SIZE);
     if (outbox.length === 0) {
       return pushed;
     }
+    if (pageIterations > 0) {
+      await yieldSlice(options);
+    }
+    pageIterations += 1;
 
     const resolvedValues = persistence.resolveOutboxRecordValues(outbox);
     const tombstones = persistence.listTombstones();
@@ -1301,33 +1638,40 @@ async function pushGamesV1Changes(
     const toPush: PreparedGamesV1PushItem[] = [];
     const obsoleteEntries: GamesV1OutboxEntry[] = [];
 
-    for (const entry of outbox) {
-      const mapKey = gamesV1IdentityMapKey(entry);
-      if (resolvedValues.has(mapKey)) {
-        const value = resolvedValues.get(mapKey);
-        const encoded = encodePresentRecord(entry, value);
-        toPush.push({
-          entry,
-          mapKey,
-          record: encoded.record,
-          hash: encoded.hash,
-          estimatedBytes: utf8ByteLength(encoded.record.payload) + RECORD_FRAMING_OVERHEAD_BYTES
-        });
-        continue;
+    for (let start = 0; start < outbox.length; start += PUSH_ENCODE_CHUNK_SIZE) {
+      if (start > 0) {
+        await yieldSlice(options);
       }
-      const tombstone = tombstoneByKey.get(mapKey);
-      if (tombstone) {
-        const encoded = encodeDeletedRecord(tombstone);
-        toPush.push({
-          entry,
-          mapKey,
-          record: encoded.record,
-          hash: encoded.hash,
-          estimatedBytes: utf8ByteLength(encoded.record.payload) + RECORD_FRAMING_OVERHEAD_BYTES
-        });
-        continue;
+      const end = Math.min(start + PUSH_ENCODE_CHUNK_SIZE, outbox.length);
+      for (let i = start; i < end; i += 1) {
+        const entry = outbox[i]!;
+        const mapKey = gamesV1IdentityMapKey(entry);
+        if (resolvedValues.has(mapKey)) {
+          const value = resolvedValues.get(mapKey);
+          const encoded = encodePresentRecord(entry, value);
+          toPush.push({
+            entry,
+            mapKey,
+            record: encoded.record,
+            hash: encoded.hash,
+            estimatedBytes: utf8ByteLength(encoded.record.payload) + RECORD_FRAMING_OVERHEAD_BYTES
+          });
+          continue;
+        }
+        const tombstone = tombstoneByKey.get(mapKey);
+        if (tombstone) {
+          const encoded = encodeDeletedRecord(tombstone);
+          toPush.push({
+            entry,
+            mapKey,
+            record: encoded.record,
+            hash: encoded.hash,
+            estimatedBytes: utf8ByteLength(encoded.record.payload) + RECORD_FRAMING_OVERHEAD_BYTES
+          });
+          continue;
+        }
+        obsoleteEntries.push(entry);
       }
-      obsoleteEntries.push(entry);
     }
 
     if (obsoleteEntries.length > 0) {
@@ -1516,32 +1860,112 @@ export function decodeGamesV1Record(record: {
   return undefined;
 }
 
+/**
+ * Zero-BigInt, zero-intermediate-JSON streaming 128-bit canonical value hash
+ * using 4 independent 32-bit integer lanes (`Math.imul`). Avoids Hermes BigInt
+ * heap allocation and ICU `localeCompare` overhead on large game/eval bundles.
+ */
 export function hashCanonicalValue(value: unknown): string {
-  const json = canonicalJson(value);
-  let h1 = 0xcbf29ce484222325n;
-  let h2 = 0x84222325cbf29ce4n;
-  for (let index = 0; index < json.length; index += 1) {
-    const code = BigInt(json.charCodeAt(index));
-    h1 ^= code;
-    h1 = BigInt.asUintN(64, h1 * 0x100000001b3n);
-    h2 ^= code ^ 0xffn;
-    h2 = BigInt.asUintN(64, h2 * 0x100000001b3n);
-  }
-  return `${h1.toString(16).padStart(16, "0")}${h2.toString(16).padStart(16, "0")}`;
-}
+  let h0 = 0x811c9dc5;
+  let h1 = 0x9e3779b9;
+  let h2 = 0x85ebca6b;
+  let h3 = 0xc2b2ae35;
 
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalJson).join(",")}]`;
-  }
-  if (!value || typeof value !== "object") {
-    return JSON.stringify(value);
-  }
-  return `{${Object.entries(value as Record<string, unknown>)
-    .filter(([, child]) => child !== undefined)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, child]) => `${JSON.stringify(key)}:${canonicalJson(child)}`)
-    .join(",")}}`;
+  const mixCode = (code: number): void => {
+    h0 = Math.imul(h0 ^ code, 0x01000193);
+    h1 = Math.imul(h1 ^ ((code + 0x9e3779b9) | 0), 0x85ebca6b);
+    h2 = Math.imul(h2 ^ ((code ^ 0x55aa) | 0), 0xc2b2ae35);
+    h3 = Math.imul(h3 ^ (((code << 5) | (code >>> 27)) ^ 0xa5a5), 0x27d4eb2f);
+  };
+
+  const mixString = (str: string): void => {
+    mixCode(0x22); // '"'
+    for (let i = 0; i < str.length; i += 1) {
+      mixCode(str.charCodeAt(i));
+    }
+    mixCode(0x22);
+    mixCode(str.length);
+  };
+
+  const walk = (node: unknown): void => {
+    if (node === null) {
+      mixCode(0x6e); // 'n'
+      return;
+    }
+    switch (typeof node) {
+      case "boolean":
+        mixCode(node ? 0x74 : 0x66); // 't' / 'f'
+        return;
+      case "number": {
+        mixCode(0x23); // '#'
+        const text = Number.isFinite(node) ? String(node) : "null";
+        for (let i = 0; i < text.length; i += 1) {
+          mixCode(text.charCodeAt(i));
+        }
+        return;
+      }
+      case "string":
+        mixString(node);
+        return;
+      case "undefined":
+        mixCode(0x75); // 'u'
+        return;
+      case "object": {
+        if (Array.isArray(node)) {
+          mixCode(0x5b); // '['
+          for (let i = 0; i < node.length; i += 1) {
+            if (i > 0) mixCode(0x2c); // ','
+            const item = node[i];
+            walk(item === undefined ? null : item);
+          }
+          mixCode(0x5d); // ']'
+          return;
+        }
+        const record = node as Record<string, unknown>;
+        const keys = Object.keys(record);
+        if (keys.length > 1) {
+          keys.sort(); // UTF-16 code unit order (fast, deterministic across engines)
+        }
+        mixCode(0x7b); // '{'
+        let emitted = 0;
+        for (let i = 0; i < keys.length; i += 1) {
+          const key = keys[i]!;
+          const child = record[key];
+          if (child === undefined) {
+            continue;
+          }
+          if (emitted > 0) mixCode(0x2c); // ','
+          mixString(key);
+          mixCode(0x3a); // ':'
+          walk(child);
+          emitted += 1;
+        }
+        mixCode(0x7d); // '}'
+        return;
+      }
+      default:
+        mixCode(0x3f);
+    }
+  };
+
+  walk(value);
+
+  // Final avalanche across all 4 lanes
+  h0 ^= h2 >>> 16;
+  h0 = Math.imul(h0, 0x85ebca6b);
+  h1 ^= h3 >>> 16;
+  h1 = Math.imul(h1, 0xc2b2ae35);
+  h2 ^= h0 >>> 16;
+  h2 = Math.imul(h2, 0x27d4eb2f);
+  h3 ^= h1 >>> 16;
+  h3 = Math.imul(h3, 0x165667b1);
+
+  return (
+    (h0 >>> 0).toString(16).padStart(8, "0") +
+    (h1 >>> 0).toString(16).padStart(8, "0") +
+    (h2 >>> 0).toString(16).padStart(8, "0") +
+    (h3 >>> 0).toString(16).padStart(8, "0")
+  );
 }
 
 function maxOptionalIso(a?: string, b?: string): string | undefined {

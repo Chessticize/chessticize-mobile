@@ -3982,13 +3982,26 @@ export class SyncSQLiteStore implements PracticeStore {
 
   private exportGamesV1Snapshot(): GamesV1LocalSnapshot {
     const allExported = this.exportLocalData();
+    const plyRows = this.db
+      .prepare("SELECT * FROM game_ply_evals ORDER BY game_id ASC, ply ASC")
+      .all() as GamePlyEvalRow[];
+    const plyEvalsByGameId = new Map<string, StoredGamePlyEval[]>();
+    for (const row of plyRows) {
+      const bucket = plyEvalsByGameId.get(row.game_id);
+      const mapped = gamePlyEvalFromRow(row);
+      if (bucket) {
+        bucket.push(mapped);
+      } else {
+        plyEvalsByGameId.set(row.game_id, [mapped]);
+      }
+    }
     return {
       settings: this.getSettings(),
       maiaSetup: this.getMaiaSetupPreferences(),
       linkedAccounts: this.listLinkedAccounts(),
       importedGames: this.listImportedGames().map((game) => ({
         game,
-        plyEvals: this.listGamePlyEvaluations(game.id)
+        plyEvals: plyEvalsByGameId.get(game.id) ?? []
       })),
       userPuzzles: this.listUserPuzzles({ includeArchived: true }),
       openingPuzzles: this.listOpeningPuzzles({ includeArchived: true }),
@@ -4011,9 +4024,15 @@ export class SyncSQLiteStore implements PracticeStore {
   ): GamesV1ApplyResult {
     return this.transaction(() => {
       let outcome: ReturnType<typeof applyGamesV1BatchToTarget>;
+      let anyOpeningInputsChanged = false;
       this.gamesV1OutboxSuppressed = true;
       try {
-        let openingShardsByKey: Map<string, StoredOpeningNodeEval[]> | undefined;
+        let openingShardsByKey: Map<string, Map<string, StoredOpeningNodeEval>> | undefined;
+        let upsertImportedGameStmt: ReturnType<typeof this.db.prepare> | undefined;
+        let deleteOpeningGameMovesStmt: ReturnType<typeof this.db.prepare> | undefined;
+        let upsertUserPuzzleStmt: ReturnType<typeof this.db.prepare> | undefined;
+        let countActiveUserPuzzlesStmt: ReturnType<typeof this.db.prepare> | undefined;
+        let updateGamePuzzleCountStmt: ReturnType<typeof this.db.prepare> | undefined;
         outcome = applyGamesV1BatchToTarget(
           {
             getSettings: () => this.getSettings(),
@@ -4059,9 +4078,8 @@ export class SyncSQLiteStore implements PracticeStore {
                 prev.timeClass !== g.timeClass ||
                 prev.white.rating !== g.white.rating ||
                 prev.black.rating !== g.black.rating;
-              this.db
-                .prepare(
-                  `INSERT INTO imported_games (
+              upsertImportedGameStmt ??= this.db.prepare(
+                `INSERT INTO imported_games (
                     id, platform, username, user_color, played_at, time_control, time_class, rated,
                     url, white_username, white_rating, white_is_ai, black_username, black_rating,
                     black_is_ai, winner, termination, eco, opening, pgn,
@@ -4095,39 +4113,42 @@ export class SyncSQLiteStore implements PracticeStore {
                     puzzle_count = excluded.puzzle_count,
                     created_at = excluded.created_at,
                     updated_at = excluded.updated_at`
-                )
-                .run(
-                  g.id,
-                  g.platform,
-                  g.username ?? null,
-                  g.userColor,
-                  g.playedAt,
-                  g.timeControl ?? null,
-                  g.timeClass,
-                  boolToInt(g.rated),
-                  g.url ?? null,
-                  g.white.username,
-                  g.white.rating ?? null,
-                  boolToInt(g.white.isAi ?? false),
-                  g.black.username,
-                  g.black.rating ?? null,
-                  boolToInt(g.black.isAi ?? false),
-                  g.winner ?? null,
-                  g.termination ?? null,
-                  g.eco ?? null,
-                  g.opening ?? null,
-                  g.pgn,
-                  g.analysisStatus,
-                  g.analysisCheckpointPly,
-                  g.whiteAccuracy ?? null,
-                  g.blackAccuracy ?? null,
-                  g.puzzleCount,
-                  g.createdAt,
-                  g.updatedAt
-                );
+              );
+              upsertImportedGameStmt.run(
+                g.id,
+                g.platform,
+                g.username ?? null,
+                g.userColor,
+                g.playedAt,
+                g.timeControl ?? null,
+                g.timeClass,
+                boolToInt(g.rated),
+                g.url ?? null,
+                g.white.username,
+                g.white.rating ?? null,
+                boolToInt(g.white.isAi ?? false),
+                g.black.username,
+                g.black.rating ?? null,
+                boolToInt(g.black.isAi ?? false),
+                g.winner ?? null,
+                g.termination ?? null,
+                g.eco ?? null,
+                g.opening ?? null,
+                g.pgn,
+                g.analysisStatus,
+                g.analysisCheckpointPly,
+                g.whiteAccuracy ?? null,
+                g.blackAccuracy ?? null,
+                g.puzzleCount,
+                g.createdAt,
+                g.updatedAt
+              );
               if (openingInputsChanged) {
-                this.db.prepare("DELETE FROM opening_game_moves WHERE game_id = ?").run(g.id);
-                this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+                deleteOpeningGameMovesStmt ??= this.db.prepare(
+                  "DELETE FROM opening_game_moves WHERE game_id = ?"
+                );
+                deleteOpeningGameMovesStmt.run(g.id);
+                anyOpeningInputsChanged = true;
               }
               if (bundle.plyEvals.length > 0) {
                 this.saveGamePlyEvaluations(g.id, bundle.plyEvals, {
@@ -4146,9 +4167,8 @@ export class SyncSQLiteStore implements PracticeStore {
             listUserPuzzlesForGame: (gameId) =>
               this.listUserPuzzles({ gameId, includeArchived: true }),
             upsertSyncedUserPuzzle: (stored) => {
-              this.db
-                .prepare(
-                  `INSERT INTO user_puzzles (
+              upsertUserPuzzleStmt ??= this.db.prepare(
+                `INSERT INTO user_puzzles (
                     id, game_id, game_ply, game_move_number, puzzle_kind, game_moment_kind,
                     initial_fen, solution_moves_json, stockfish_eval, stockfish_best_move,
                     stockfish_eval_after_first_move, punishment_line_json, themes_json,
@@ -4180,34 +4200,34 @@ export class SyncSQLiteStore implements PracticeStore {
                     archived = excluded.archived,
                     archive_reason = excluded.archive_reason,
                     content_revision = excluded.content_revision`
-                )
-                .run(
-                  stored.id,
-                  stored.gameId,
-                  stored.gamePly,
-                  stored.gameMoveNumber,
-                  stored.puzzleKind,
-                  stored.momentKind,
-                  stored.initialFen,
-                  JSON.stringify(stored.solutionMoves),
-                  stored.stockfishEval ?? null,
-                  stored.stockfishBestMove ?? null,
-                  stored.stockfishEvalAfterFirstMove ?? null,
-                  stored.punishmentLine === undefined ? null : JSON.stringify(stored.punishmentLine),
-                  JSON.stringify(stored.themes),
-                  stored.rating,
-                  stored.ratingSource ?? null,
-                  stored.opponentName ?? null,
-                  stored.playedAt ?? null,
-                  stored.timeClass ?? null,
-                  stored.clockRemainingSec ?? null,
-                  stored.timeSpentSec ?? null,
-                  stored.caliberScore ?? null,
-                  stored.createdAt,
-                  boolToInt(stored.archived),
-                  stored.archived ? (stored.archiveReason ?? "user") : null,
-                  stored.contentRevision ?? 1
-                );
+              );
+              upsertUserPuzzleStmt.run(
+                stored.id,
+                stored.gameId,
+                stored.gamePly,
+                stored.gameMoveNumber,
+                stored.puzzleKind,
+                stored.momentKind,
+                stored.initialFen,
+                JSON.stringify(stored.solutionMoves),
+                stored.stockfishEval ?? null,
+                stored.stockfishBestMove ?? null,
+                stored.stockfishEvalAfterFirstMove ?? null,
+                stored.punishmentLine === undefined ? null : JSON.stringify(stored.punishmentLine),
+                JSON.stringify(stored.themes),
+                stored.rating,
+                stored.ratingSource ?? null,
+                stored.opponentName ?? null,
+                stored.playedAt ?? null,
+                stored.timeClass ?? null,
+                stored.clockRemainingSec ?? null,
+                stored.timeSpentSec ?? null,
+                stored.caliberScore ?? null,
+                stored.createdAt,
+                boolToInt(stored.archived),
+                stored.archived ? (stored.archiveReason ?? "user") : null,
+                stored.contentRevision ?? 1
+              );
               this.seedPuzzles([storedUserPuzzleToPuzzle(stored)]);
             },
             deleteSyncedUserPuzzle: (puzzleId) => {
@@ -4226,20 +4246,30 @@ export class SyncSQLiteStore implements PracticeStore {
             },
             listOpeningNodeEvalsForShard: (shardKey) => {
               if (!openingShardsByKey) {
-                openingShardsByKey = groupOpeningNodeEvalsByShard(this.listOpeningNodeEvals());
+                openingShardsByKey = new Map();
+                for (const item of this.listOpeningNodeEvals()) {
+                  const key = openingEvalShardKey(item.fenKey);
+                  let shardMap = openingShardsByKey.get(key);
+                  if (!shardMap) {
+                    shardMap = new Map();
+                    openingShardsByKey.set(key, shardMap);
+                  }
+                  shardMap.set(item.fenKey, item);
+                }
               }
-              return openingShardsByKey.get(shardKey) ?? [];
+              const shardMap = openingShardsByKey.get(shardKey);
+              return shardMap ? [...shardMap.values()] : [];
             },
             upsertSyncedOpeningNodeEval: (record) => {
               this.upsertOpeningNodeEval(record);
               if (openingShardsByKey) {
                 const shardKey = openingEvalShardKey(record.fenKey);
-                const existingBucket = openingShardsByKey.get(shardKey) ?? [];
-                const nextBucket = [
-                  ...existingBucket.filter((item) => item.fenKey !== record.fenKey),
-                  record
-                ].sort((a, b) => a.fenKey.localeCompare(b.fenKey));
-                openingShardsByKey.set(shardKey, nextBucket);
+                let shardMap = openingShardsByKey.get(shardKey);
+                if (!shardMap) {
+                  shardMap = new Map();
+                  openingShardsByKey.set(shardKey, shardMap);
+                }
+                shardMap.set(record.fenKey, record);
               }
             },
             migrateSyncedDuplicateReview: (loser, winner, nowIso) =>
@@ -4249,15 +4279,17 @@ export class SyncSQLiteStore implements PracticeStore {
               if (!existingGame) {
                 return false;
               }
-              const countRow = this.db
-                .prepare("SELECT COUNT(*) AS count FROM user_puzzles WHERE game_id = ? AND archived = 0")
-                .get(gameId) as { count: number };
+              countActiveUserPuzzlesStmt ??= this.db.prepare(
+                "SELECT COUNT(*) AS count FROM user_puzzles WHERE game_id = ? AND archived = 0"
+              );
+              const countRow = countActiveUserPuzzlesStmt.get(gameId) as { count: number };
               if (countRow.count === existingGame.puzzleCount) {
                 return false;
               }
-              this.db
-                .prepare("UPDATE imported_games SET puzzle_count = ? WHERE id = ?")
-                .run(countRow.count, gameId);
+              updateGamePuzzleCountStmt ??= this.db.prepare(
+                "UPDATE imported_games SET puzzle_count = ? WHERE id = ?"
+              );
+              updateGamePuzzleCountStmt.run(countRow.count, gameId);
               return true;
             },
             importSyncedUserGameProgress: ({ attempts, reviewQueue, reviewRemovals, ratings }) => {
@@ -4288,6 +4320,9 @@ export class SyncSQLiteStore implements PracticeStore {
         );
       } finally {
         this.gamesV1OutboxSuppressed = false;
+      }
+      if (anyOpeningInputsChanged) {
+        this.db.prepare("DELETE FROM opening_repertoire_cache").run();
       }
       if (outcome.restage.length > 0) {
         this.stageGamesV1Outbox(outcome.restage, statePatch.lastPullAt ?? new Date().toISOString());
