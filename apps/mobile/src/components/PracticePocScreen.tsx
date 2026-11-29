@@ -64,19 +64,11 @@ import {
 import type {
   ArrowDuelReplyChallengeDesignPreview
 } from "./arrowDuelReplyChallengePreview.ts";
-import {
-  mobileBackDestination,
-  resolveMobileBackIntent,
-  type MobileBackDestination,
-  type MobileBackDetail,
-  type MobileBackIntent,
-  type MobileBackPrimaryTab,
-  type MobileBackState,
-  type MobileBackTab,
-  type MobileBackTransient
+import type {
+  MobileBackPrimaryTab,
+  MobileBackTab
 } from "../navigation/mobileBackContract.ts";
 import type {
-  MobileSystemBackEdge,
   MobileSystemBackSource
 } from "../navigation/mobileSystemBack.ts";
 import type {
@@ -181,6 +173,7 @@ export type {
 } from "./practice/session/sessionGuideStage.tsx";
 export { isAppReviewRequestSurfaceBlocked } from "./practice/shared/useAppReviewPrompt.ts";
 import { useAppReviewPrompt } from "./practice/shared/useAppReviewPrompt.ts";
+import { useMobileBackController } from "./practice/shared/useMobileBackController.tsx";
 import { makeStyles, useBoardAppearance, useTheme } from "../theme/index.ts";
 import { LARGE_TITLE_MAX_FONT_SCALE } from "../theme/scales.ts";
 import { chessPieceSpriteFor } from "./practice/shared/chessPieceSprite.ts";
@@ -514,6 +507,10 @@ export function PracticePocScreen({
     startPracticeRun: (runId: string) => void;
     startSprint: (nextMode?: SprintMode, useCustomTiming?: boolean, practiceRunId?: string) => void;
   } | null>(null);
+  const backTransitionRef = useRef<{
+    cancel: (key: string) => void;
+    defer: (key: string, resumeAfterCancel: () => void) => boolean;
+  } | null>(null);
   // Initialized once the service effect runs. Keeping this out of the useRef
   // argument matters because React evaluates that argument on every render.
   const scheduledReviewAttemptCountRef = useRef<number | null>(null);
@@ -818,6 +815,7 @@ export function PracticePocScreen({
     service
   });
   const activeRunManagementPresentation = runManagementPresentation ?? internalRunManagement.presentation;
+  const activeRunManagementScreen = activeRunManagementPresentation?.screen;
   const ratingEditingMovedToHome = runEloEditingMovedToHome || activeRunManagementPresentation !== undefined;
   const customThemeChoices = useThemeChoiceSelection({
     controlledSelection: customThemeSelection?.selectedThemes,
@@ -1080,7 +1078,8 @@ export function PracticePocScreen({
     settingsAdvancedRatingsOpen
   } = useSettingsController({
     currentTimeMs,
-    deferBackRelevantTransition,
+    deferBackRelevantTransition: (key, resumeAfterCancel) =>
+      backTransitionRef.current?.defer(key, resumeAfterCancel) ?? false,
     emitTrace,
     iCloudSyncErrorDetails,
     iCloudSyncSupportBundle,
@@ -1203,7 +1202,7 @@ export function PracticePocScreen({
     arrowDuelTargetCorrect,
     beginFirstUseSessionGuides,
     cancelDeferredBackTransition: (key) => {
-      deferredBackTransitionsRef.current.delete(key);
+      backTransitionRef.current?.cancel(key);
     },
     cancelPendingBoardOperations,
     captureLiveNowIso,
@@ -1218,7 +1217,8 @@ export function PracticePocScreen({
     customInitialRating,
     customPerPuzzleSeconds,
     customTargetCorrect,
-    deferBackRelevantTransition,
+    deferBackRelevantTransition: (key, resumeAfterCancel) =>
+      backTransitionRef.current?.defer(key, resumeAfterCancel) ?? false,
     getCurrentBoardFen,
     injectMateIn2FocusedRun,
     isActive,
@@ -1274,14 +1274,12 @@ export function PracticePocScreen({
       __CHESSTICIZE_CHESSBOARD_DEBUG__?: boolean;
       __CHESSTICIZE_CHESSBOARD_DEBUG_SINK__?: (event: string, details: Record<string, unknown>) => void;
     };
-    const deferredBackTransitions = deferredBackTransitionsRef.current;
     globals.__CHESSTICIZE_CHESSBOARD_DEBUG__ = isPracticeDebugEnabled();
     globals.__CHESSTICIZE_CHESSBOARD_DEBUG_SINK__ = (event, details) => {
       const message = `${event} ${JSON.stringify(details)}`;
       setChessboardDebugEvents((events) => [...events.slice(-7), message]);
     };
     return () => {
-      deferredBackTransitions.clear();
       globals.__CHESSTICIZE_CHESSBOARD_DEBUG__ = undefined;
       globals.__CHESSTICIZE_CHESSBOARD_DEBUG_SINK__ = undefined;
     };
@@ -1532,6 +1530,70 @@ export function PracticePocScreen({
   const visibleHistoryAttempts = historyView?.attempts ?? [];
   const visibleHistoryPage = historyView?.page;
   const contentOwnsHeader = tab === "review" || tab === "history" || tab === "games";
+  const {
+    cancelDeferredBackTransition,
+    deferBackRelevantTransition,
+    mobileBackPreview,
+    topBackTransient
+  } = useMobileBackController({
+    activeGameReviewId,
+    activeRunManagementPresentation,
+    cancelStartingSprint,
+    clearHistoryUnavailableAttempt: () => setHistoryUnavailableAttempt(null),
+    clearReviewSurfaces,
+    closePersonalBestGuide,
+    customRatingEditorOpen,
+    dismissReviewReminderPermissionPrompt,
+    dismissSessionGuide,
+    dispatchReviewBackCommand,
+    gamesImportModalOpen,
+    hasHistoryUnavailableAttempt: historyUnavailableAttempt !== null,
+    historyFiltersExpanded,
+    historyProgressOpen,
+    isFinished,
+    isOpenSession,
+    isSessionGuideVisible,
+    isSurvivalPauseVisible,
+    isSurvivalState,
+    leavePersonalBestPaused,
+    mode,
+    navigateToTab,
+    pausePersonalBestChallenge,
+    personalBestGuideIntent,
+    personalBestGuideVisible,
+    personalBestHubVisible,
+    personalBestRecordsVisible,
+    personalBestSourcePickerVisible,
+    practiceExitConfirmationVisible,
+    resetToIdle,
+    resolvedTacticalProfilePresentation,
+    reviewAnalysisOpen,
+    reviewFiltersExpanded,
+    reviewReminderPermissionPromptVisible,
+    reviewSessionSource,
+    reviewSurfaceOpen,
+    setActiveGameReviewId,
+    setCustomRatingEditorOpen,
+    setGamesImportModalOpen,
+    setHistoryFiltersExpanded,
+    setHistoryProgressOpen,
+    setMode,
+    setPersonalBestHubVisible,
+    setPersonalBestRecordsVisible,
+    setPersonalBestSourcePickerVisible,
+    setPracticeExitConfirmationVisible,
+    setReviewFiltersExpanded,
+    setSettingsAdvancedRatingsOpen,
+    settingsAdvancedRatingsOpen,
+    startingMode,
+    state,
+    systemBack,
+    tab
+  });
+  backTransitionRef.current = {
+    cancel: cancelDeferredBackTransition,
+    defer: deferBackRelevantTransition
+  };
   const { cancelAppReviewSession } = useAppReviewPrompt({
     appStoreReviewRequestClient,
     appVersion: platformCapabilities.applicationMetadata.versionName,

@@ -1,7 +1,142 @@
-type MobileBackPreview = MobileBackDestination & {
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
+import type { SprintMode, SprintState } from "../../../../../../packages/core/src/index.ts";
+import {
+  mobileBackDestination,
+  resolveMobileBackIntent,
+  type MobileBackDestination,
+  type MobileBackDetail,
+  type MobileBackIntent,
+  type MobileBackState,
+  type MobileBackTab,
+  type MobileBackTransient
+} from "../../../navigation/mobileBackContract.ts";
+import type {
+  MobileSystemBackEdge,
+  MobileSystemBackSource
+} from "../../../navigation/mobileSystemBack.ts";
+import type { PracticeRunManagementPresentation } from "../../practiceRunPresentation.ts";
+import type { TacticalProfilePresentation } from "../../tacticalProfilePresentation.ts";
+import type { useReviewNavigationController } from "../review/useReviewNavigationController.tsx";
+
+export type MobileBackPreview = MobileBackDestination & {
   edge: MobileSystemBackEdge;
   progress: number;
 };
+
+interface UseMobileBackControllerInput {
+  activeGameReviewId: string | null;
+  activeRunManagementPresentation?: PracticeRunManagementPresentation;
+  cancelStartingSprint: () => void;
+  clearReviewSurfaces: () => void;
+  closePersonalBestGuide: () => void;
+  customRatingEditorOpen: boolean;
+  dismissReviewReminderPermissionPrompt: () => void;
+  dismissSessionGuide: () => void;
+  dispatchReviewBackCommand: (kind: "close-analysis" | "return-to-owner") => void;
+  gamesImportModalOpen: boolean;
+  hasHistoryUnavailableAttempt: boolean;
+  historyFiltersExpanded: boolean;
+  historyProgressOpen: boolean;
+  isFinished: boolean;
+  isOpenSession: boolean;
+  isSessionGuideVisible: boolean;
+  isSurvivalPauseVisible: boolean;
+  isSurvivalState: boolean;
+  leavePersonalBestPaused: () => void;
+  mode: SprintMode;
+  navigateToTab: (nextTab: MobileBackTab) => void;
+  pausePersonalBestChallenge: () => void;
+  personalBestGuideIntent: "first-entry" | "learn-hub" | null;
+  personalBestGuideVisible: boolean;
+  personalBestHubVisible: boolean;
+  personalBestRecordsVisible: boolean;
+  personalBestSourcePickerVisible: boolean;
+  practiceExitConfirmationVisible: boolean;
+  resetToIdle: () => void;
+  resolvedTacticalProfilePresentation?: TacticalProfilePresentation;
+  reviewAnalysisOpen: boolean;
+  reviewFiltersExpanded: boolean;
+  reviewReminderPermissionPromptVisible: boolean;
+  reviewSessionSource: ReturnType<typeof useReviewNavigationController>["reviewSessionSource"];
+  reviewSurfaceOpen: boolean;
+  setActiveGameReviewId: Dispatch<SetStateAction<string | null>>;
+  setCustomRatingEditorOpen: Dispatch<SetStateAction<boolean>>;
+  setGamesImportModalOpen: Dispatch<SetStateAction<boolean>>;
+  setHistoryFiltersExpanded: Dispatch<SetStateAction<boolean>>;
+  setHistoryProgressOpen: Dispatch<SetStateAction<boolean>>;
+  clearHistoryUnavailableAttempt: () => void;
+  setMode: Dispatch<SetStateAction<SprintMode>>;
+  setPersonalBestHubVisible: Dispatch<SetStateAction<boolean>>;
+  setPersonalBestRecordsVisible: Dispatch<SetStateAction<boolean>>;
+  setPersonalBestSourcePickerVisible: Dispatch<SetStateAction<boolean>>;
+  setPracticeExitConfirmationVisible: Dispatch<SetStateAction<boolean>>;
+  setReviewFiltersExpanded: Dispatch<SetStateAction<boolean>>;
+  setSettingsAdvancedRatingsOpen: Dispatch<SetStateAction<boolean>>;
+  settingsAdvancedRatingsOpen: boolean;
+  startingMode: SprintMode | null;
+  state: SprintState | null;
+  systemBack?: MobileSystemBackSource;
+  tab: MobileBackTab;
+}
+
+// Owns Android system/predictive Back state derivation, deferred back-relevant
+// transition queuing, intent execution, and systemBack listener registration.
+export function useMobileBackController({
+  activeGameReviewId,
+  activeRunManagementPresentation,
+  cancelStartingSprint,
+  clearHistoryUnavailableAttempt,
+  clearReviewSurfaces,
+  closePersonalBestGuide,
+  customRatingEditorOpen,
+  dismissReviewReminderPermissionPrompt,
+  dismissSessionGuide,
+  dispatchReviewBackCommand,
+  gamesImportModalOpen,
+  hasHistoryUnavailableAttempt,
+  historyFiltersExpanded,
+  historyProgressOpen,
+  isFinished,
+  isOpenSession,
+  isSessionGuideVisible,
+  isSurvivalPauseVisible,
+  isSurvivalState,
+  leavePersonalBestPaused,
+  mode,
+  navigateToTab,
+  pausePersonalBestChallenge,
+  personalBestGuideIntent,
+  personalBestGuideVisible,
+  personalBestHubVisible,
+  personalBestRecordsVisible,
+  personalBestSourcePickerVisible,
+  practiceExitConfirmationVisible,
+  resetToIdle,
+  resolvedTacticalProfilePresentation,
+  reviewAnalysisOpen,
+  reviewFiltersExpanded,
+  reviewReminderPermissionPromptVisible,
+  reviewSessionSource,
+  reviewSurfaceOpen,
+  setActiveGameReviewId,
+  setCustomRatingEditorOpen,
+  setGamesImportModalOpen,
+  setHistoryFiltersExpanded,
+  setHistoryProgressOpen,
+  setMode,
+  setPersonalBestHubVisible,
+  setPersonalBestRecordsVisible,
+  setPersonalBestSourcePickerVisible,
+  setPracticeExitConfirmationVisible,
+  setReviewFiltersExpanded,
+  setSettingsAdvancedRatingsOpen,
+  settingsAdvancedRatingsOpen,
+  startingMode,
+  state,
+  systemBack,
+  tab
+}: UseMobileBackControllerInput) {
   const deferredBackTransitionsRef = useRef(new Map<string, () => void>());
   const resumeDeferredBackTransitionsRef = useRef<(() => void) | null>(null);
   const predictiveBackIntentRef = useRef<MobileBackIntent | null>(null);
@@ -158,8 +293,8 @@ type MobileBackPreview = MobileBackDestination & {
         return true;
       case "return-to-owner":
         if (resolvedState.detail?.kind === "review-session") {
-          if (historyUnavailableAttempt) {
-            setHistoryUnavailableAttempt(null);
+          if (hasHistoryUnavailableAttempt) {
+            clearHistoryUnavailableAttempt();
           } else {
             dispatchReviewBackCommand(intent.kind);
           }
@@ -277,3 +412,22 @@ type MobileBackPreview = MobileBackDestination & {
       unsubscribe();
     };
   }, [systemBack]);
+
+  useEffect(() => {
+    const deferredBackTransitions = deferredBackTransitionsRef.current;
+    return () => {
+      deferredBackTransitions.clear();
+    };
+  }, []);
+
+  function cancelDeferredBackTransition(key: string): void {
+    deferredBackTransitionsRef.current.delete(key);
+  }
+
+  return {
+    cancelDeferredBackTransition,
+    deferBackRelevantTransition,
+    mobileBackPreview,
+    topBackTransient
+  };
+}
