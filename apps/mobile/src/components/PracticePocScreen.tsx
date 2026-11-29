@@ -745,7 +745,6 @@ export function PracticePocScreen({
   const arrowDuelReplyChallengeTimeoutHandlerRef = useRef<() => void>(() => undefined);
   const arrowDuelReplyPreparationContinueRef = useRef<(() => void) | null>(null);
   const nowMsRef = useRef<number>(currentTimeMs());
-  const reviewBackCommandIdRef = useRef(0);
   const { fontScale, height, width } = usePracticeViewport();
   const insets = useSafeAreaInsets();
 
@@ -803,12 +802,6 @@ export function PracticePocScreen({
   const [arrowDuelReplyPreparationAcknowledged, setArrowDuelReplyPreparationAcknowledged] =
     useState(false);
   const [aggregateRevision, setAggregateRevision] = useState(0);
-  const [reviewQueue, setReviewQueue] = useState<ReviewQueueState[]>([]);
-  const [dueReviewItems, setDueReviewItems] = useState<ReviewQueueItem[]>([]);
-  const [sessionReplayItems, setSessionReplayItems] =
-    useState<SessionReplayItem[]>(() => [
-      ...(sprintRulesDesignPreview?.resultReplayItems ?? [])
-    ]);
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => currentTimeMs());
   const [resumableSprint, setResumableSprint] = useState<SprintState | null>(null);
@@ -877,11 +870,6 @@ export function PracticePocScreen({
     setHistoryProgressOpen,
     toggleHistoryAttentionReason
   } = useHistoryController();
-  const [historyReviewEntries, setHistoryReviewEntries] = useState<ReviewEntry[]>([]);
-  const [reviewBoardTouchActive, setReviewBoardTouchActive] = useState(false);
-  const [historyUnavailableAttempt, setHistoryUnavailableAttempt] = useState<HistoryUnavailableAttempt | null>(null);
-  const [historyReviewInitialIndex, setHistoryReviewInitialIndex] = useState(0);
-  const [reviewSessionSource, setReviewSessionSource] = useState<ReviewEntry["source"] | null>(null);
   const [customSprintMode, setCustomSprintMode] = useState<"custom" | "arrow_duel">("custom");
   const [customDurationSeconds, setCustomDurationSeconds] = useState(5 * 60);
   const [customPerPuzzleSeconds, setCustomPerPuzzleSeconds] = useState(20);
@@ -943,127 +931,7 @@ export function PracticePocScreen({
   const [activeAbandonAnchor, setActiveAbandonAnchor] = useState<{
     left: number; top: number; width: number; maxHeight: number;
   } | null>(null);
-  const [reviewFiltersExpanded, setReviewFiltersExpanded] = useState(false);
-  const [gamesImportModalOpen, setGamesImportModalOpen] = useState(false);
-  const gamesHubViewRef = useRef<"games" | "puzzles">("games");
-  const [activeGameReviewId, setActiveGameReviewId] = useState<string | null>(
-    initialGameReview?.gameId ?? null
-  );
-  const [activeGameReviewInitialPly, setActiveGameReviewInitialPly] = useState<number | null>(
-    initialGameReview?.initialPly ?? null
-  );
-  const [gamePracticeEntries, setGamePracticeEntries] = useState<ReviewEntry[]>([]);
-  const [gamePracticeInitialIndex, setGamePracticeInitialIndex] = useState<number>(0);
-  const gamePracticeReturnTabRef = useRef<Tab>("games");
-  const gameReviewArbiterRef = useRef<UciEngineArbiter | null>(null);
-  useEffect(() => {
-    return () => {
-      gameReviewArbiterRef.current?.terminate();
-      gameReviewArbiterRef.current = null;
-    };
-  }, []);
-  const getSharedGameReviewArbiter = useCallback((): UciEngineArbiter | null => {
-    if (gameReviewArbiterRef.current) {
-      return gameReviewArbiterRef.current;
-    }
-    const transport = stockfish.createTransport();
-    if (!transport) {
-      return null;
-    }
-    gameReviewArbiterRef.current = new UciEngineArbiter(transport);
-    return gameReviewArbiterRef.current;
-  }, [stockfish]);
-  const activeReviewGame = useMemo(
-    () => (tab === "games" && activeGameReviewId !== null
-      ? service.getImportedGame(activeGameReviewId) ?? null
-      : null),
-    [activeGameReviewId, service, tab]
-  );
-  function startMyGamePuzzlesSessionForOptions(
-    options?: MyGamePuzzlesLaunchOptions
-  ): void {
-    setError(null);
-    const kindFilter =
-      options?.mode === "arrow_duel"
-        ? "arrow_duel"
-        : options?.mode === "standard"
-          ? "line"
-          : undefined;
-    const rawStoredPuzzles = service.listUserPuzzles({
-      ...(kindFilter ? { puzzleKind: kindFilter } : {}),
-      ...(options?.gameId ? { gameId: options.gameId } : {}),
-      ...(options?.timeClass ? { timeClass: options.timeClass } : {}),
-      ...(options?.themes && options.themes.length > 0 ? { themes: options.themes } : {})
-    });
-    let orderedPuzzles = rawStoredPuzzles;
-    if (options?.puzzleIds && options.puzzleIds.length > 0) {
-      const byId = new Map(rawStoredPuzzles.map((puzzle) => [puzzle.id, puzzle]));
-      orderedPuzzles = options.puzzleIds
-        .map((id) => byId.get(id))
-        .filter((item): item is (typeof rawStoredPuzzles)[number] => item !== undefined);
-    } else {
-      const gameOrder = new Map<string, number>();
-      service.listImportedGames().forEach((g, idx) => gameOrder.set(g.id, idx));
-      orderedPuzzles = [...rawStoredPuzzles].sort((left, right) => {
-        const lOrder = gameOrder.get(left.gameId) ?? Number.MAX_SAFE_INTEGER;
-        const rOrder = gameOrder.get(right.gameId) ?? Number.MAX_SAFE_INTEGER;
-        if (lOrder !== rOrder) {
-          return lOrder - rOrder;
-        }
-        return left.gamePly - right.gamePly || left.id.localeCompare(right.id);
-      });
-    }
-    if (orderedPuzzles.length === 0) {
-      return;
-    }
-    const entries = orderedPuzzles.map((stored) => {
-      const mode: "standard" | "arrow_duel" =
-        stored.puzzleKind === "arrow_duel" ? "arrow_duel" : "standard";
-      const puzzle = storedUserPuzzleToPuzzle(stored);
-      return buildServiceReviewEntry(service, {
-        puzzle,
-        mode,
-        ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:${mode}`,
-        source: "history"
-      });
-    });
-    const clampedIndex = Math.max(
-      0,
-      Math.min(options?.initialIndex ?? 0, entries.length - 1)
-    );
-    gamePracticeReturnTabRef.current = tab;
-    setGamePracticeInitialIndex(clampedIndex);
-    setGamePracticeEntries(entries);
-    setTab("games");
-  }
-  function openUserGameSourceInReview(gameId: string): void {
-    if (state?.status === "active") {
-      try {
-        service.pauseSprint(captureLiveNowIso());
-      } catch {
-        // Allow navigating back to the source game even if pause is unavailable.
-      }
-    }
-    setState(null);
-    setTab("games");
-    setActiveGameReviewId(gameId);
-  }
   const [customRatingEditorOpen, setCustomRatingEditorOpen] = useState(false);
-  const [reviewAnalysisOpen, setReviewAnalysisOpen] = useState(false);
-  const interactiveStockfishActive =
-    reviewAnalysisOpen ||
-    (tab === "games" && gamePracticeEntries.length === 0 && activeReviewGame !== null) ||
-    tab === "analysis";
-  const gamesBatchAnalysis = useGamesBatchAnalysis({
-    store: service.gameReviewStore,
-    practiceService: service,
-    getEngine: getSharedGameReviewArbiter,
-    onGameUpdated: () => {
-      refreshState();
-    },
-    suspended: interactiveStockfishActive
-  });
-  const [reviewBackCommand, setReviewBackCommand] = useState<ReviewBackCommand | null>(null);
   const [mobileBackPreview, setMobileBackPreview] = useState<MobileBackPreview | null>(null);
   const [seededHistoryStatus, setSeededHistoryStatus] = useState<string | null>(null);
   const seedingHistoryRef = useRef(false);
@@ -1682,12 +1550,6 @@ export function PracticePocScreen({
     });
   }
 
-  function promoteNextFutureReviewsToDue(): ReviewQueueDuePromotionResult {
-    const result = service.promoteNextFutureReviewsToDue(nowIso());
-    refreshState();
-    refreshReviewReminder("dev-promote-next-due", true);
-    return result;
-  }
 
   function commitState(nextState: SprintState | null): void {
     stateRef.current = nextState;
@@ -2878,109 +2740,6 @@ export function PracticePocScreen({
     }
   }
 
-  function showSessionReplay(scope: "all" | "mistakes" = "all"): void {
-    const sessionId = stateRef.current?.id;
-    const allReplayItems: SessionReplayItem[] =
-      sprintRulesDesignPreview?.resultReplayItems
-        ? [...sprintRulesDesignPreview.resultReplayItems]
-        : sessionId ? service.getSessionReplay(sessionId) : [];
-    const replayItems = scope === "mistakes"
-      ? selectMistakeReplayItems(allReplayItems)
-      : allReplayItems;
-    resetToIdle();
-    setSessionReplayItems(replayItems);
-    navigateToTab("review");
-  }
-
-  function clearSessionReplayUnclear(attemptId: string): AttemptEvent | null {
-    const currentItem = sessionReplayItems.find((item) => item.attempt.id === attemptId);
-    if (!currentItem) {
-      return null;
-    }
-    const updatedAt = new Date(currentTimeMs()).toISOString();
-    try {
-      const storedAttempt = service.getHistoryAttempt(attemptId);
-      const updatedAttempt = storedAttempt
-        ? withAttemptClarity(
-            currentItem.attempt,
-            service.setAttemptUnclear(attemptId, false, updatedAt)
-          )
-        : withAttemptClarity(currentItem.attempt, {
-            unclear: false,
-            unclearUpdatedAt: updatedAt
-          });
-      setSessionReplayItems((items) => items.map((item) => (
-        item.attempt.id === attemptId
-          ? { ...item, attempt: updatedAttempt }
-          : item
-      )));
-      if (storedAttempt) {
-        refreshState();
-      }
-      return updatedAttempt;
-    } catch (caught) {
-      setError(errorMessage(caught));
-      return null;
-    }
-  }
-
-  function openReviewQueue(): void {
-    setSessionReplayItems([]);
-    navigateToTab("review");
-  }
-
-  function exitSessionReview(): void {
-    setSessionReplayItems([]);
-    navigateToTab("practice");
-  }
-
-  function openHistoryReview(attemptId: string): void {
-    // Computed on demand: the unpaged review view scans the full attempt history,
-    // which is too expensive to rebuild on every render.
-    const historyReviewView = service.getHistoryView(historyQuery(nowIso()));
-    const historyReviewAttempts = historyReviewView.attempts;
-    const selectedAttempt = historyReviewAttempts.find((attempt) => attempt.id === attemptId);
-    if (!selectedAttempt) {
-      return;
-    }
-    const selectedPuzzle = service.getPuzzle(selectedAttempt.puzzleId);
-    const selectedReplayAvailability = historyAttemptReplayAvailability({
-      attempt: selectedAttempt,
-      puzzle: selectedPuzzle
-    });
-    if (selectedReplayAvailability.status === "unavailable") {
-      setHistoryReviewEntries([]);
-      setHistoryUnavailableAttempt({
-        attempt: selectedAttempt,
-        replayAvailability: selectedReplayAvailability
-      });
-      return;
-    }
-    const entries = historyReviewAttempts
-      .map((attempt): ReviewEntry | null => {
-        const puzzle = service.getPuzzle(attempt.puzzleId);
-        const replayAvailability = puzzle
-          ? historyAttemptReplayAvailability({ attempt, puzzle })
-          : { status: "unavailable" as const, reason: "puzzle-unavailable" as const };
-        return puzzle && replayAvailability.status === "available"
-          ? buildServiceReviewEntry(service, {
-              puzzle,
-              mode: replayAvailability.mode,
-              ratingKey: replayAvailability.ratingKey,
-              source: "history",
-              attempt
-            })
-          : null;
-      })
-      .filter((entry): entry is ReviewEntry => Boolean(entry));
-    const nextIndex = Math.max(0, entries.findIndex((entry) => entry.attempt?.id === attemptId));
-    if (entries.length === 0) {
-      return;
-    }
-    setHistoryUnavailableAttempt(null);
-    setHistoryReviewEntries(entries);
-    setHistoryReviewInitialIndex(nextIndex);
-  }
 
   function toggleUnclearPrompt(): void {
     if (!unclearPrompt) {
@@ -3007,35 +2766,6 @@ export function PracticePocScreen({
     }
   }
 
-  function clearHistoryAttemptUnclear(attemptId: string): void {
-    try {
-      const updated = service.setAttemptUnclear(attemptId, false, new Date(currentTimeMs()).toISOString());
-      setHistoryReviewEntries((entries) => entries.map((entry) => entry.attempt?.id === attemptId
-        ? { ...entry, attempt: withAttemptClarity(entry.attempt, updated) }
-        : entry));
-      setHistoryUnavailableAttempt((current) => current?.attempt.id === attemptId
-        ? { ...current, attempt: withAttemptClarity(current.attempt, updated) }
-        : current);
-      refreshState();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  function reviewScheduleChanged(clearedAttemptId?: string): void {
-    if (clearedAttemptId) {
-      const updated = service.getHistoryAttempt(clearedAttemptId);
-      if (updated) {
-        setHistoryReviewEntries((entries) => entries.map((entry) => entry.attempt?.id === clearedAttemptId
-          ? { ...entry, attempt: withAttemptClarity(entry.attempt, updated) }
-          : entry));
-        setHistoryUnavailableAttempt((current) => current?.attempt.id === clearedAttemptId
-          ? { ...current, attempt: withAttemptClarity(current.attempt, updated) }
-          : current);
-      }
-    }
-    refreshState();
-  }
 
   function syncBoardAfterMove(
     nextState: SprintState,
