@@ -751,6 +751,7 @@ export function PracticePocScreen({
     onReviewMutated: refreshState
   });
 
+  const pauseOpeningAnalysisRef = useRef<(() => void) | null>(null);
   const {
     activeGameReviewId,
     activeGameReviewInitialPly,
@@ -774,6 +775,7 @@ export function PracticePocScreen({
   } = useGamesTabController({
     captureLiveNowIso,
     initialGameReview,
+    onBeforeStartOrResumeBatch: () => pauseOpeningAnalysisRef.current?.(),
     openingInspectorOpen,
     openingSnapshotLoading,
     refreshState,
@@ -788,13 +790,12 @@ export function PracticePocScreen({
   });
   const openingNodeAnalysis = useOpeningNodeAnalysis({
     service,
-    engine: tab === "games" ? getSharedGameReviewArbiter() : null,
-    suspended:
-      interactiveStockfishActive ||
-      gamesBatchAnalysis.state.status === "running" ||
-      openingInspectorOpen,
+    getEngine: getSharedGameReviewArbiter,
+    onBeforeStartOrResume: () => gamesBatchAnalysis.pause(),
+    suspended: interactiveStockfishActive || openingInspectorOpen,
     onNodeEvaluated: bumpOpeningRevision
   });
+  pauseOpeningAnalysisRef.current = openingNodeAnalysis.pause;
 
   const handleGamesHubViewChange = useCallback(
     (view: GamesHubView) => {

@@ -32,6 +32,7 @@ interface UseGamesTabControllerInput {
   };
   openingInspectorOpen?: boolean;
   openingSnapshotLoading?: boolean;
+  onBeforeStartOrResumeBatch?: () => void;
   refreshState: () => void;
   reviewAnalysisOpen: boolean;
   service: PracticeService;
@@ -50,6 +51,7 @@ export function useGamesTabController({
   initialGameReview,
   openingInspectorOpen = false,
   openingSnapshotLoading = false,
+  onBeforeStartOrResumeBatch,
   refreshState,
   reviewAnalysisOpen,
   service,
@@ -173,6 +175,7 @@ export function useGamesTabController({
     onGameUpdated: () => {
       refreshState();
     },
+    ...(onBeforeStartOrResumeBatch ? { onBeforeStartOrResume: onBeforeStartOrResumeBatch } : {}),
     suspended: interactiveStockfishActive
   });
 

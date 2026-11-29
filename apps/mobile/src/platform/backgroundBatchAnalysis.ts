@@ -107,6 +107,8 @@ function normalizeEvent(raw: unknown): BackgroundBatchAnalysisEvent | null {
   return null;
 }
 
+let activeNativeBackgroundSessionOwnerToken = 0;
+
 export function createNativeBackgroundBatchAnalysisBridge(): BackgroundBatchAnalysisBridge | null {
   if (Platform.OS !== "ios" && Platform.OS !== "android") {
     return null;
@@ -134,16 +136,35 @@ export function createNativeBackgroundBatchAnalysisBridge(): BackgroundBatchAnal
     return emitter;
   };
 
+  // Track ownership per bridge instance so a previous job's async finally->stop()
+  // never tears down a newly started peer job (e.g. switching Games Batch <-> Opening Deep Scan).
+  let ownedSessionToken: number | null = null;
+  const isCurrentOwner = (): boolean =>
+    ownedSessionToken !== null && ownedSessionToken === activeNativeBackgroundSessionOwnerToken;
+
   return {
     async start(input) {
+      activeNativeBackgroundSessionOwnerToken += 1;
+      const myToken = activeNativeBackgroundSessionOwnerToken;
+      ownedSessionToken = myToken;
       try {
         const result = await nativeModule.start?.(input);
-        return normalizeStartResult(result);
+        const normalized = normalizeStartResult(result);
+        if (!normalized.active && ownedSessionToken === myToken) {
+          ownedSessionToken = null;
+        }
+        return normalized;
       } catch {
+        if (ownedSessionToken === myToken) {
+          ownedSessionToken = null;
+        }
         return INACTIVE_BACKGROUND_BATCH_RESULT;
       }
     },
     async updateProgress(input) {
+      if (!isCurrentOwner()) {
+        return;
+      }
       try {
         await nativeModule.updateProgress?.(input);
       } catch {
@@ -151,6 +172,10 @@ export function createNativeBackgroundBatchAnalysisBridge(): BackgroundBatchAnal
       }
     },
     async finish(input) {
+      if (!isCurrentOwner()) {
+        return;
+      }
+      ownedSessionToken = null;
       try {
         await nativeModule.finish?.(input);
       } catch {
@@ -158,6 +183,10 @@ export function createNativeBackgroundBatchAnalysisBridge(): BackgroundBatchAnal
       }
     },
     async stop() {
+      if (!isCurrentOwner()) {
+        return;
+      }
+      ownedSessionToken = null;
       try {
         await nativeModule.stop?.();
       } catch {
@@ -168,6 +197,9 @@ export function createNativeBackgroundBatchAnalysisBridge(): BackgroundBatchAnal
       const subscription = getEmitter().addListener(
         BACKGROUND_BATCH_ANALYSIS_EVENT,
         (payload: unknown) => {
+          if (!isCurrentOwner()) {
+            return;
+          }
           const event = normalizeEvent(payload);
           if (event) {
             listener(event);

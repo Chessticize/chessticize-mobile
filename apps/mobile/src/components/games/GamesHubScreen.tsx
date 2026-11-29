@@ -350,11 +350,13 @@ export function GamesHubScreen({
     };
   }, []);
 
+  const pauseLocalOpeningAnalysisRef = useRef<(() => void) | null>(null);
   const localBatch = useGamesBatchAnalysis({
     store: service.gameReviewStore,
     practiceService: service,
     getEngine: resolveAnalysisEngine,
     onGameUpdated: refreshHub,
+    onBeforeStartOrResume: () => pauseLocalOpeningAnalysisRef.current?.(),
     disabled: Boolean(batchController),
     ...(initialBatchState ? { initialState: initialBatchState } : {})
   });
@@ -1181,10 +1183,11 @@ export function GamesHubScreen({
     service,
     engine: openingController ? null : (analysisEngine ?? null),
     disabled: Boolean(openingController),
-    suspended: batchBusy,
+    onBeforeStartOrResume: () => batch.pause(),
     onNodeEvaluated: refreshHub,
     ...(openingAnalysisStateOverride ? { initialState: openingAnalysisStateOverride } : {})
   });
+  pauseLocalOpeningAnalysisRef.current = localOpeningNodeAnalysis.pause;
   const openingNodeAnalysis = openingController ?? localOpeningNodeAnalysis;
   const openingAnalysisBusy = openingNodeAnalysis.state.status === "running";
 

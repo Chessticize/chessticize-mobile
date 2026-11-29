@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { NativeModules } from "react-native";
+import { AppState, NativeModules, type AppStateStatus } from "react-native";
 import {
   type GameReviewEngine,
   type HumanPolicyModel,
@@ -8,6 +8,12 @@ import {
   type RepertoireEvalTarget
 } from "../../../../../packages/core/src/index.ts";
 import type { PracticeService } from "../../../../../packages/storage/src/practice-service.ts";
+import { getActiveLocale, translate } from "../../i18n/index.ts";
+import {
+  createNativeBackgroundBatchAnalysisBridge,
+  INACTIVE_BACKGROUND_BATCH_RESULT,
+  type BackgroundBatchAnalysisBridge
+} from "../../platform/backgroundBatchAnalysis.ts";
 import { createNativeHumanPolicyModel } from "../../platform/nativeHumanPolicy.ts";
 
 export interface OpeningNodeAnalysisState {
@@ -29,15 +35,21 @@ export interface OpeningNodeAnalysisController {
 export interface UseOpeningNodeAnalysisParams {
   service: PracticeService;
   engine?: GameReviewEngine | null;
+  /** Optional lazy engine resolver so analysis survives tab switches cleanly. */
+  getEngine?: () => GameReviewEngine | null;
   policyModel?: HumanPolicyModel | null;
   /** When true (default), lazily loads on-device Maia-2 if `policyModel` is omitted. */
   useNativePolicyFallback?: boolean;
   suspended?: boolean;
   /** When true, disables internal listeners and native probes (used when an external controller is injected). */
   disabled?: boolean;
+  /** Optional platform bridge for Android Foreground Service / iOS BGContinuedProcessingTask & beginBackgroundTask. */
+  backgroundBridge?: BackgroundBatchAnalysisBridge | null;
+  /** Invoked before starting or resuming opening analysis (e.g. to pause competing batch game analysis). */
+  onBeforeStartOrResume?: () => void;
   depth?: number;
   multiPv?: number;
-  /** Minimum ms between batched `onNodeEvaluated` UI refreshes (default: 2500). */
+  /** Minimum ms between batched `onNodeEvaluated` UI refreshes (default: 6000). */
   refreshThrottleMs?: number;
   onNodeEvaluated?: () => void;
   initialState?: OpeningNodeAnalysisState;
@@ -55,19 +67,22 @@ function clampMaiaRatingBand(rating: number): number {
 }
 
 /**
- * Progressive Phase-2 background evaluation loop for deduplicated opening FEN targets.
- * Shares the singleton UciEngineArbiter, wires on-device Maia-2 rating-band scoring
- * (including backfilling Maia probabilities onto cached Stockfish-only rows and scoring
- * both engine top moves + observed opponent replies), yields cleanly when `suspended`,
- * handles Pause -> Resume without race conditions, and throttles UI refreshes.
+ * Progressive Phase-2 & Deep Scan background evaluation loop for deduplicated opening FEN
+ * targets. Shares the singleton UciEngineArbiter, runs across tabs and out-of-app via the
+ * native BackgroundBatchAnalysis bridge (iOS BGContinuedProcessingTask / beginBackgroundTask,
+ * Android Foreground Service), wires on-device Maia-2 rating-band scoring, yields cleanly
+ * during interactive Stockfish sessions, and coordinates mutual pause with Batch Game Analysis.
  */
 export function useOpeningNodeAnalysis({
   service,
   engine = null,
+  getEngine,
   policyModel,
   useNativePolicyFallback = true,
   suspended = false,
   disabled = false,
+  backgroundBridge,
+  onBeforeStartOrResume,
   depth = DEFAULT_OPENING_NODE_DEPTH,
   multiPv = DEFAULT_OPENING_NODE_MULTIPV,
   refreshThrottleMs = DEFAULT_REFRESH_THROTTLE_MS,
@@ -82,12 +97,22 @@ export function useOpeningNodeAnalysis({
   const cursorRef = useRef(0);
   const ratingRef = useRef(1400);
   const pausedRef = useRef(false);
+  const pausedByInteractiveRef = useRef(false);
+  const pausedByBackgroundRef = useRef(false);
+  const pausedByLockRef = useRef(false);
   const runningRef = useRef(false);
   const pendingRestartRef = useRef(false);
+  const mountedRef = useRef(true);
+  const runGenerationRef = useRef(0);
+
   const suspendedRef = useRef(suspended);
   suspendedRef.current = suspended;
   const engineRef = useRef(engine);
   engineRef.current = engine;
+  const getEngineRef = useRef(getEngine);
+  getEngineRef.current = getEngine;
+  const onBeforeStartOrResumeRef = useRef(onBeforeStartOrResume);
+  onBeforeStartOrResumeRef.current = onBeforeStartOrResume;
   const abortRef = useRef<AbortController | null>(null);
   const onNodeEvaluatedRef = useRef(onNodeEvaluated);
   onNodeEvaluatedRef.current = onNodeEvaluated;
@@ -95,6 +120,147 @@ export function useOpeningNodeAnalysis({
   const ownedNativePolicyRef = useRef<ManagedHumanPolicyModel | null | undefined>(undefined);
   const policyUnavailableRef = useRef(false);
   const [policyAvailable, setPolicyAvailable] = useState(true);
+
+  const defaultBackgroundBridgeRef = useRef<BackgroundBatchAnalysisBridge | null | undefined>(
+    undefined
+  );
+  const backgroundBridgePropRef = useRef(backgroundBridge);
+  backgroundBridgePropRef.current = backgroundBridge;
+  const backgroundSessionActiveRef = useRef(false);
+  const lastProgressPushUnitsRef = useRef(-1);
+  const lastProgressPushAtMsRef = useRef(0);
+
+  const resolveEngine = useCallback((): GameReviewEngine | null => {
+    if (getEngineRef.current) {
+      return getEngineRef.current();
+    }
+    return engineRef.current ?? null;
+  }, []);
+
+  const resolveBackgroundBridge = useCallback((): BackgroundBatchAnalysisBridge | null => {
+    if (disabled) {
+      return null;
+    }
+    if (backgroundBridgePropRef.current !== undefined) {
+      return backgroundBridgePropRef.current;
+    }
+    if (defaultBackgroundBridgeRef.current === undefined) {
+      defaultBackgroundBridgeRef.current = createNativeBackgroundBatchAnalysisBridge();
+    }
+    return defaultBackgroundBridgeRef.current;
+  }, [disabled]);
+
+  const resetBackgroundSessionFlags = useCallback((): void => {
+    backgroundSessionActiveRef.current = false;
+    lastProgressPushUnitsRef.current = -1;
+    lastProgressPushAtMsRef.current = 0;
+  }, []);
+
+  const formatOpeningSubtitle = useCallback((completed: number, total: number): string => {
+    const locale = getActiveLocale();
+    return translate(locale, "openings.progress.analyzing", {
+      completed: Math.max(0, completed),
+      total: Math.max(1, total)
+    });
+  }, []);
+
+  const startBackgroundSession = useCallback(
+    (completed: number, total: number, generation: number): void => {
+      const bridge = resolveBackgroundBridge();
+      if (!bridge) {
+        resetBackgroundSessionFlags();
+        return;
+      }
+      const locale = getActiveLocale();
+      lastProgressPushUnitsRef.current = -1;
+      lastProgressPushAtMsRef.current = 0;
+      void bridge
+        .start({
+          title: "Chessticize",
+          subtitle: formatOpeningSubtitle(completed, total),
+          pausedSubtitle: translate(locale, "games.batch.pausedWhileLocked"),
+          totalUnits: Math.max(1, total),
+          pauseLabel: translate(locale, "common.pause"),
+          cancelLabel: translate(locale, "common.cancel")
+        })
+        .then((result) => {
+          const normalized = result ?? INACTIVE_BACKGROUND_BATCH_RESULT;
+          if (
+            !mountedRef.current ||
+            generation !== runGenerationRef.current ||
+            (!runningRef.current && !pausedByLockRef.current)
+          ) {
+            if (normalized.active) {
+              void bridge.stop();
+            }
+            return;
+          }
+          backgroundSessionActiveRef.current = normalized.active;
+        })
+        .catch(() => {
+          resetBackgroundSessionFlags();
+        });
+    },
+    [formatOpeningSubtitle, resetBackgroundSessionFlags, resolveBackgroundBridge]
+  );
+
+  const pushBackgroundProgress = useCallback(
+    (completed: number, total: number, force = false): void => {
+      const bridge = resolveBackgroundBridge();
+      if (!bridge || !backgroundSessionActiveRef.current) {
+        return;
+      }
+      const safeTotal = Math.max(1, total);
+      const safeCompleted = Math.min(safeTotal, Math.max(0, completed));
+      const nowMs = Date.now();
+      if (
+        !force &&
+        Math.abs(safeCompleted - lastProgressPushUnitsRef.current) < 2 &&
+        nowMs - lastProgressPushAtMsRef.current < 500
+      ) {
+        return;
+      }
+      lastProgressPushUnitsRef.current = safeCompleted;
+      lastProgressPushAtMsRef.current = nowMs;
+      void bridge.updateProgress({
+        title: "Chessticize",
+        subtitle: formatOpeningSubtitle(safeCompleted, safeTotal),
+        completedUnits: safeCompleted,
+        totalUnits: safeTotal
+      });
+    },
+    [formatOpeningSubtitle, resolveBackgroundBridge]
+  );
+
+  const stopBackgroundSession = useCallback((): void => {
+    const bridge = resolveBackgroundBridge();
+    const wasActive = backgroundSessionActiveRef.current;
+    resetBackgroundSessionFlags();
+    if (bridge && wasActive) {
+      void bridge.stop();
+    }
+  }, [resetBackgroundSessionFlags, resolveBackgroundBridge]);
+
+  const finishBackgroundSession = useCallback(
+    (total: number): void => {
+      const bridge = resolveBackgroundBridge();
+      const wasActive = backgroundSessionActiveRef.current;
+      resetBackgroundSessionFlags();
+      if (!bridge || !wasActive) {
+        return;
+      }
+      const locale = getActiveLocale();
+      void bridge.finish({
+        title: "Chessticize",
+        body: translate(locale, "openings.progress.coverage", {
+          covered: total,
+          total
+        }),
+        notifyIfBackgrounded: true
+      });
+    },
+    [resetBackgroundSessionFlags, resolveBackgroundBridge]
+  );
 
   const resolvePolicyModel = useCallback((): HumanPolicyModel | null => {
     if (disabled || policyUnavailableRef.current) {
@@ -116,9 +282,6 @@ export function useOpeningNodeAnalysis({
     return ownedNativePolicyRef.current ?? null;
   }, [disabled, policyModel, useNativePolicyFallback]);
 
-  // Reset availability whenever an explicit policyModel prop changes, and probe the
-  // native Maia-2 bridge asynchronously so devices with the bridge but missing model
-  // assets never display a dead Maia-backfill Analyze prompt.
   useEffect(() => {
     if (disabled) {
       return;
@@ -154,25 +317,21 @@ export function useOpeningNodeAnalysis({
     };
   }, [disabled, policyModel, useNativePolicyFallback]);
 
-  useEffect(() => {
-    return () => {
-      const owned = ownedNativePolicyRef.current;
-      ownedNativePolicyRef.current = undefined;
-      if (owned) {
-        void owned.unload().catch(() => undefined);
-      }
-    };
-  }, []);
-
   const runLoop = useCallback(async () => {
-    if (!engineRef.current) return;
+    const activeEngine = resolveEngine();
+    if (!activeEngine) return;
     if (runningRef.current) {
-      // Remember that a restart/resume was requested while an aborted iteration is unwinding.
       pendingRestartRef.current = true;
       return;
     }
     runningRef.current = true;
     pendingRestartRef.current = false;
+    runGenerationRef.current += 1;
+    const myGeneration = runGenerationRef.current;
+
+    if (!backgroundSessionActiveRef.current) {
+      startBackgroundSession(cursorRef.current, queueRef.current.length, myGeneration);
+    }
 
     let dirtySinceRefresh = 0;
     let lastRefreshMs = Date.now();
@@ -182,12 +341,15 @@ export function useOpeningNodeAnalysis({
       const finished = cursorRef.current >= queueRef.current.length;
       if (force || finished || now - lastProgressUiMs >= PROGRESS_UI_THROTTLE_MS) {
         lastProgressUiMs = now;
-        setState({
-          status: finished ? "done" : "running",
-          completed: cursorRef.current,
-          total: queueRef.current.length
-        });
+        if (mountedRef.current) {
+          setState({
+            status: finished ? "done" : "running",
+            completed: cursorRef.current,
+            total: queueRef.current.length
+          });
+        }
       }
+      pushBackgroundProgress(cursorRef.current, queueRef.current.length, force || finished);
     };
     const flushRefresh = (force: boolean) => {
       if (dirtySinceRefresh === 0) return;
@@ -204,11 +366,27 @@ export function useOpeningNodeAnalysis({
       let skippedInBurst = 0;
 
       while (cursorRef.current < queueRef.current.length) {
-        if (pausedRef.current || suspendedRef.current || !engineRef.current) {
+        const currentEngine = resolveEngine();
+        if (
+          !mountedRef.current ||
+          pausedRef.current ||
+          pausedByInteractiveRef.current ||
+          pausedByBackgroundRef.current ||
+          pausedByLockRef.current ||
+          suspendedRef.current ||
+          !currentEngine
+        ) {
           flushRefresh(true);
-          setState((prev) =>
-            prev.status === "running" ? { ...prev, status: "paused" } : prev
-          );
+          if (!pausedByLockRef.current) {
+            stopBackgroundSession();
+          }
+          if (mountedRef.current) {
+            setState((prev) =>
+              prev.status === "running"
+                ? { ...prev, status: "paused", completed: cursorRef.current }
+                : prev
+            );
+          }
           return;
         }
 
@@ -230,7 +408,7 @@ export function useOpeningNodeAnalysis({
           cursorRef.current += 1;
           skippedInBurst += 1;
           publishRunningProgress(false);
-          if (skippedInBurst >= 25) {
+          if (skippedInBurst >= 10) {
             skippedInBurst = 0;
             await new Promise<void>((resolve) => setTimeout(resolve, 0));
           }
@@ -241,16 +419,9 @@ export function useOpeningNodeAnalysis({
 
         let lines: RepertoireEngineLine[] = hasFreshStockfish && cached ? [...cached.lines] : [];
         if (!hasFreshStockfish) {
-          const activeEngine = engineRef.current;
-          if (!activeEngine) {
-            flushRefresh(true);
-            setState((prev) => ({ ...prev, status: "paused" }));
-            return;
-          }
           const controller = new AbortController();
           abortRef.current = controller;
-
-          const analyzedLines = await activeEngine.analyze({
+          const analyzedLines = await currentEngine.analyze({
             fen: target.fullFen,
             depth,
             multiPv,
@@ -258,18 +429,29 @@ export function useOpeningNodeAnalysis({
             signal: controller.signal
           });
           abortRef.current = null;
-
           if (
             controller.signal.aborted ||
+            !mountedRef.current ||
             pausedRef.current ||
+            pausedByInteractiveRef.current ||
+            pausedByBackgroundRef.current ||
+            pausedByLockRef.current ||
             suspendedRef.current ||
-            !engineRef.current
+            !resolveEngine()
           ) {
             flushRefresh(true);
-            setState((prev) => ({ ...prev, status: "paused" }));
+            if (!pausedByLockRef.current) {
+              stopBackgroundSession();
+            }
+            if (mountedRef.current) {
+              setState((prev) =>
+                prev.status === "running"
+                  ? { ...prev, status: "paused", completed: cursorRef.current }
+                  : prev
+              );
+            }
             return;
           }
-
           lines = analyzedLines.map((line) => ({
             move: line.move,
             score: line.score,
@@ -284,7 +466,6 @@ export function useOpeningNodeAnalysis({
 
         if (activePolicy && !target.isUserTurn && lines.length > 0 && needsMaiaBackfill) {
           try {
-            // Score union of Stockfish top moves + actual observed opponent replies!
             const candidateMoves = Array.from(
               new Set([...lines.map((l) => l.move), ...(target.observedReplyUcis ?? [])])
             );
@@ -300,9 +481,6 @@ export function useOpeningNodeAnalysis({
               }
             }
           } catch {
-            // If native Maia-2 fails to load or score, mark unavailable so Maia-only
-            // backfill targets do not keep offering a dead Analyze button, while letting
-            // Stockfish node caching continue unaffected.
             policyUnavailableRef.current = true;
             setPolicyAvailable(false);
           }
@@ -328,6 +506,9 @@ export function useOpeningNodeAnalysis({
           Date.now() - nodeStartedAtMs >= 10 &&
           cursorRef.current < queueRef.current.length &&
           !pausedRef.current &&
+          !pausedByInteractiveRef.current &&
+          !pausedByBackgroundRef.current &&
+          !pausedByLockRef.current &&
           !suspendedRef.current
         ) {
           await new Promise<void>((resolve) => setTimeout(resolve, INTER_NODE_YIELD_MS));
@@ -336,16 +517,34 @@ export function useOpeningNodeAnalysis({
 
       flushRefresh(true);
       if (queueRef.current.length > 0 && cursorRef.current >= queueRef.current.length) {
-        setState({
-          status: "done",
-          completed: queueRef.current.length,
-          total: queueRef.current.length
-        });
+        finishBackgroundSession(queueRef.current.length);
+        if (mountedRef.current) {
+          setState({
+            status: "done",
+            completed: queueRef.current.length,
+            total: queueRef.current.length
+          });
+        }
+      } else {
+        stopBackgroundSession();
       }
     } catch (error) {
       flushRefresh(true);
-      if (pausedRef.current || suspendedRef.current || !engineRef.current) {
-        setState((prev) => ({ ...prev, status: "paused" }));
+      if (!pausedByLockRef.current) {
+        stopBackgroundSession();
+      }
+      if (!mountedRef.current) {
+        return;
+      }
+      if (
+        pausedRef.current ||
+        pausedByInteractiveRef.current ||
+        pausedByBackgroundRef.current ||
+        pausedByLockRef.current ||
+        suspendedRef.current ||
+        !resolveEngine()
+      ) {
+        setState((prev) => ({ ...prev, status: "paused", completed: cursorRef.current }));
       } else {
         setState((prev) => ({
           ...prev,
@@ -358,46 +557,54 @@ export function useOpeningNodeAnalysis({
       abortRef.current = null;
       if (
         pendingRestartRef.current &&
+        mountedRef.current &&
         !pausedRef.current &&
+        !pausedByInteractiveRef.current &&
+        !pausedByBackgroundRef.current &&
+        !pausedByLockRef.current &&
         !suspendedRef.current &&
-        engineRef.current &&
+        resolveEngine() &&
         cursorRef.current < queueRef.current.length
       ) {
         pendingRestartRef.current = false;
         void runLoop();
       }
     }
-  }, [depth, multiPv, refreshThrottleMs, resolvePolicyModel, service]);
+  }, [
+    depth,
+    finishBackgroundSession,
+    multiPv,
+    pushBackgroundProgress,
+    refreshThrottleMs,
+    resolveEngine,
+    resolvePolicyModel,
+    service,
+    startBackgroundSession,
+    stopBackgroundSession
+  ]);
 
-  useEffect(() => {
-    if ((suspended || !engine) && runningRef.current) {
-      abortRef.current?.abort();
-    } else if (
-      engine &&
-      !suspended &&
-      !pausedRef.current &&
-      queueRef.current.length > cursorRef.current &&
-      state.status === "paused"
-    ) {
-      setState((prev) => ({ ...prev, status: "running" }));
-      void runLoop();
-    }
-  }, [engine, runLoop, state.status, suspended]);
-
-  useEffect(() => {
-    return () => {
-      pausedRef.current = true;
-      pendingRestartRef.current = false;
-      abortRef.current?.abort();
-    };
-  }, []);
+  const pause = useCallback(() => {
+    pausedRef.current = true;
+    pausedByInteractiveRef.current = false;
+    pausedByBackgroundRef.current = false;
+    pausedByLockRef.current = false;
+    pendingRestartRef.current = false;
+    abortRef.current?.abort();
+    stopBackgroundSession();
+    setState((prev) =>
+      prev.status === "running"
+        ? { ...prev, status: "paused", completed: cursorRef.current }
+        : prev
+    );
+  }, [stopBackgroundSession]);
 
   const start = useCallback(
     (targets: readonly RepertoireEvalTarget[], userRating = 1400) => {
-      if (!engine || targets.length === 0) return;
+      const activeEngine = resolveEngine();
+      if (!activeEngine || targets.length === 0) return;
+      onBeforeStartOrResumeRef.current?.();
       const activePolicy = resolvePolicyModel();
       const targetBand = clampMaiaRatingBand(userRating);
-      // Merge duplicate FENs across White/Black queues preserving opponent-turn Maia needs & observed replies
       const mergedByFen = new Map<string, RepertoireEvalTarget>();
       for (const t of targets) {
         const existing = mergedByFen.get(t.fenKey);
@@ -412,7 +619,6 @@ export function useOpeningNodeAnalysis({
               : undefined;
           mergedByFen.set(t.fenKey, {
             ...existing,
-            // If either color treats this FEN as opponent-turn, keep isUserTurn=false so Maia2 scores it!
             isUserTurn: existing.isUserTurn && t.isUserTurn,
             priority: Math.max(existing.priority, t.priority),
             ...(mergedReplies && mergedReplies.length > 0 ? { observedReplyUcis: mergedReplies } : {})
@@ -435,6 +641,7 @@ export function useOpeningNodeAnalysis({
         }
       }
       if (pending.length === 0) {
+        stopBackgroundSession();
         setState({ status: "done", completed: targets.length, total: targets.length });
         return;
       }
@@ -442,36 +649,164 @@ export function useOpeningNodeAnalysis({
       cursorRef.current = 0;
       ratingRef.current = userRating;
       pausedRef.current = false;
+      pausedByInteractiveRef.current = false;
+      pausedByBackgroundRef.current = false;
+      pausedByLockRef.current = false;
       setState({ status: "running", completed: 0, total: pending.length });
       void runLoop();
     },
-    [depth, engine, resolvePolicyModel, runLoop, service]
+    [depth, resolveEngine, resolvePolicyModel, runLoop, service, stopBackgroundSession]
   );
 
-  const pause = useCallback(() => {
-    pausedRef.current = true;
-    pendingRestartRef.current = false;
-    abortRef.current?.abort();
-    setState((prev) => (prev.status === "running" ? { ...prev, status: "paused" } : prev));
-  }, []);
+  const resumeInternal = useCallback(
+    (notifyPeer: boolean) => {
+      if (queueRef.current.length <= cursorRef.current) return;
+      if (!resolveEngine()) return;
+      if (notifyPeer) {
+        onBeforeStartOrResumeRef.current?.();
+      }
+      pausedRef.current = false;
+      pausedByInteractiveRef.current = false;
+      pausedByBackgroundRef.current = false;
+      pausedByLockRef.current = false;
+      setState((prev) => ({ ...prev, status: "running", completed: cursorRef.current }));
+      void runLoop();
+    },
+    [resolveEngine, runLoop]
+  );
 
   const resume = useCallback(() => {
-    if (queueRef.current.length <= cursorRef.current) return;
-    pausedRef.current = false;
-    setState((prev) => ({ ...prev, status: "running" }));
-    void runLoop();
-  }, [runLoop]);
+    resumeInternal(true);
+  }, [resumeInternal]);
 
   const retry = useCallback(() => {
     if (queueRef.current.length <= cursorRef.current) return;
+    if (!resolveEngine()) return;
+    onBeforeStartOrResumeRef.current?.();
     pausedRef.current = false;
+    pausedByInteractiveRef.current = false;
+    pausedByBackgroundRef.current = false;
+    pausedByLockRef.current = false;
     setState({
       status: "running",
       completed: cursorRef.current,
       total: queueRef.current.length
     });
     void runLoop();
-  }, [runLoop]);
+  }, [resolveEngine, runLoop]);
+
+  // Interactive Stockfish / missing engine suspend & auto-resume
+  const effectiveEngineAvailable = Boolean(getEngine ? getEngine() : engine);
+  useEffect(() => {
+    if (disabled) {
+      return;
+    }
+    if (suspended || !effectiveEngineAvailable) {
+      if (runningRef.current) {
+        pausedByInteractiveRef.current = true;
+        abortRef.current?.abort();
+      }
+      return;
+    }
+    if (
+      pausedByInteractiveRef.current &&
+      !pausedRef.current &&
+      !pausedByBackgroundRef.current &&
+      !pausedByLockRef.current &&
+      queueRef.current.length > cursorRef.current
+    ) {
+      resumeInternal(false);
+    }
+  }, [disabled, effectiveEngineAvailable, resumeInternal, suspended]);
+
+  // Native background bridge events (Android notification actions, iOS lock/unlock, OS expiration)
+  useEffect(() => {
+    if (disabled) {
+      return;
+    }
+    const bridge = resolveBackgroundBridge();
+    if (!bridge) {
+      return;
+    }
+    return bridge.subscribe((event) => {
+      const ownsWork =
+        runningRef.current ||
+        backgroundSessionActiveRef.current ||
+        pausedByLockRef.current ||
+        pausedByBackgroundRef.current;
+      if (!ownsWork) {
+        return;
+      }
+      if (event.type === "pause_requested" || event.type === "cancel_requested") {
+        pause();
+      } else if (event.type === "lock_paused") {
+        pausedByLockRef.current = true;
+        pausedByBackgroundRef.current = true;
+        abortRef.current?.abort();
+      } else if (event.type === "unlock_resumed") {
+        pausedByLockRef.current = false;
+        if (
+          pausedByBackgroundRef.current &&
+          !pausedRef.current &&
+          !runningRef.current &&
+          !suspendedRef.current
+        ) {
+          resumeInternal(false);
+        }
+      } else if (event.type === "expiration_warning") {
+        pausedByLockRef.current = false;
+        if (runningRef.current) {
+          pausedByBackgroundRef.current = true;
+          abortRef.current?.abort();
+        } else {
+          stopBackgroundSession();
+        }
+      }
+    });
+  }, [disabled, pause, resolveBackgroundBridge, resumeInternal, stopBackgroundSession]);
+
+  // Keep running when app enters background if native background session is active;
+  // otherwise pause cleanly and auto-resume on foreground return.
+  useEffect(() => {
+    if (disabled) {
+      return;
+    }
+    const handleAppStateChange = (nextAppState: AppStateStatus): void => {
+      if (nextAppState === "background" && runningRef.current) {
+        if (!backgroundSessionActiveRef.current) {
+          pausedByBackgroundRef.current = true;
+          abortRef.current?.abort();
+        }
+      } else if (
+        nextAppState === "active" &&
+        pausedByBackgroundRef.current &&
+        !pausedRef.current &&
+        !suspendedRef.current
+      ) {
+        resumeInternal(false);
+      }
+    };
+    const subscription = AppState.addEventListener("change", handleAppStateChange);
+    return () => {
+      subscription.remove();
+    };
+  }, [disabled, resumeInternal]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      pausedRef.current = true;
+      pendingRestartRef.current = false;
+      abortRef.current?.abort();
+      stopBackgroundSession();
+      const owned = ownedNativePolicyRef.current;
+      ownedNativePolicyRef.current = undefined;
+      if (owned) {
+        void owned.unload().catch(() => undefined);
+      }
+    };
+  }, [stopBackgroundSession]);
 
   const hasPolicyModel = !disabled && policyAvailable && Boolean(resolvePolicyModel());
   return useMemo(

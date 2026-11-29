@@ -74,6 +74,8 @@ export interface UseGamesBatchAnalysisOptions {
   disabled?: boolean;
   /** Optional platform bridge for Android Foreground Service / iOS BGContinuedProcessingTask & beginBackgroundTask. */
   backgroundBridge?: BackgroundBatchAnalysisBridge | null;
+  /** Invoked before starting or resuming batch game analysis (e.g. to pause competing opening analysis). */
+  onBeforeStartOrResume?: () => void;
 }
 
 export interface GamesBatchAnalysisController {
@@ -108,7 +110,8 @@ export function useGamesBatchAnalysis({
   initialState = INITIAL_GAMES_BATCH_STATE,
   suspended = false,
   disabled = false,
-  backgroundBridge
+  backgroundBridge,
+  onBeforeStartOrResume
 }: UseGamesBatchAnalysisOptions): GamesBatchAnalysisController {
   const [state, setState] = useState<GamesBatchAnalysisState>(initialState);
 
@@ -300,6 +303,8 @@ export function useGamesBatchAnalysis({
 
   const onGameUpdatedRef = useRef(onGameUpdated);
   onGameUpdatedRef.current = onGameUpdated;
+  const onBeforeStartOrResumeRef = useRef(onBeforeStartOrResume);
+  onBeforeStartOrResumeRef.current = onBeforeStartOrResume;
   const getEngineRef = useRef(getEngine);
   getEngineRef.current = getEngine;
   const pass1OptionsRef = useRef(pass1Options);
@@ -668,6 +673,7 @@ export function useGamesBatchAnalysis({
       if (targets.length === 0) {
         return;
       }
+      onBeforeStartOrResumeRef.current?.();
       abortControllerRef.current?.abort();
       stopBackgroundSession();
       runGenerationRef.current += 1;
@@ -696,18 +702,28 @@ export function useGamesBatchAnalysis({
     stopBackgroundSession();
   }, [requestPause, stopBackgroundSession]);
 
+  const resumeInternal = useCallback(
+    (notifyPeer: boolean): void => {
+      if (runningRef.current || nextIndexRef.current >= queueRef.current.length) {
+        return;
+      }
+      if (notifyPeer) {
+        onBeforeStartOrResumeRef.current?.();
+      }
+      runGenerationRef.current += 1;
+      pauseReasonRef.current = "none";
+      pausedByLockRef.current = false;
+      pausedByBackgroundRef.current = false;
+      pausedByInteractiveRef.current = false;
+      runningRef.current = true;
+      void runQueue(runGenerationRef.current);
+    },
+    [runQueue]
+  );
+
   const resume = useCallback((): void => {
-    if (runningRef.current || nextIndexRef.current >= queueRef.current.length) {
-      return;
-    }
-    runGenerationRef.current += 1;
-    pauseReasonRef.current = "none";
-    pausedByLockRef.current = false;
-    pausedByBackgroundRef.current = false;
-    pausedByInteractiveRef.current = false;
-    runningRef.current = true;
-    void runQueue(runGenerationRef.current);
-  }, [runQueue]);
+    resumeInternal(true);
+  }, [resumeInternal]);
 
   const cancel = useCallback((): void => {
     pausedByLockRef.current = false;
@@ -747,6 +763,14 @@ export function useGamesBatchAnalysis({
       return;
     }
     return bridge.subscribe((event) => {
+      const ownsWork =
+        runningRef.current ||
+        backgroundSessionActiveRef.current ||
+        pausedByLockRef.current ||
+        pausedByBackgroundRef.current;
+      if (!ownsWork) {
+        return;
+      }
       if (event.type === "pause_requested") {
         pause();
       } else if (event.type === "cancel_requested") {
@@ -757,7 +781,7 @@ export function useGamesBatchAnalysis({
       } else if (event.type === "unlock_resumed") {
         pausedByLockRef.current = false;
         if (pausedByBackgroundRef.current && !runningRef.current && !suspendedRef.current) {
-          resume();
+          resumeInternal(false);
         }
       } else if (event.type === "expiration_warning") {
         pausedByLockRef.current = false;
@@ -768,7 +792,7 @@ export function useGamesBatchAnalysis({
         }
       }
     });
-  }, [cancel, disabled, pause, requestPause, resolveBackgroundBridge, resume, stopBackgroundSession]);
+  }, [cancel, disabled, pause, requestPause, resolveBackgroundBridge, resumeInternal, stopBackgroundSession]);
 
   useEffect(() => {
     if (disabled) {
@@ -781,9 +805,9 @@ export function useGamesBatchAnalysis({
       return;
     }
     if (pausedByInteractiveRef.current && !pausedByBackgroundRef.current) {
-      resume();
+      resumeInternal(false);
     }
-  }, [disabled, requestPause, resume, suspended]);
+  }, [disabled, requestPause, resumeInternal, suspended]);
 
   useEffect(() => {
     if (disabled) {
@@ -803,14 +827,14 @@ export function useGamesBatchAnalysis({
         pausedByBackgroundRef.current &&
         !suspendedRef.current
       ) {
-        resume();
+        resumeInternal(false);
       }
     };
     const subscription = AppState.addEventListener("change", handleAppStateChange);
     return () => {
       subscription.remove();
     };
-  }, [disabled, requestPause, resume]);
+  }, [disabled, requestPause, resumeInternal]);
 
   useEffect(() => {
     mountedRef.current = true;

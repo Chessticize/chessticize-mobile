@@ -24,6 +24,7 @@ import {
   ReviewSession
 } from "../src/components/practice/review/ReviewSession.tsx";
 import { PracticeViewportProvider } from "../src/components/PracticeViewport.tsx";
+import { FakeBackgroundBatchAnalysisBridge } from "../src/platform/backgroundBatchAnalysis.ts";
 import {
   isOpeningFindingEnrolledInReview,
   OpeningNodeScreen,
@@ -803,6 +804,99 @@ describe("Openings Repertoire UI (#807)", () => {
       renderer.root.findByProps({ testID: "openings-deep-scan" }).props.onPress();
     });
     expect(onStartDeepScan).toHaveBeenCalledWith("w");
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("useOpeningNodeAnalysis runs out-of-app via BackgroundBatchAnalysisBridge and triggers mutual pause callback on start/resume", async () => {
+    const service = buildSeededService();
+    const bridge = new FakeBackgroundBatchAnalysisBridge({
+      active: true,
+      supportsContinuedBackground: true,
+      mode: "ios_continued_processing"
+    });
+    const onBeforeStartOrResume = jest.fn();
+
+    let resolvePending: ((value: Array<{ multipv: number; move: string; depth: number; score: ReturnType<typeof createRepertoireCpScore>; pv: string[] }>) => void) | null = null;
+    const engine: GameReviewEngine = {
+      analyze: jest.fn(({ signal }) => {
+        return new Promise((resolve, reject) => {
+          if (signal?.aborted) {
+            reject(new Error("aborted"));
+            return;
+          }
+          const onAbort = () => reject(new Error("aborted"));
+          signal?.addEventListener("abort", onAbort, { once: true });
+          resolvePending = (val) => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve(val);
+          };
+        });
+      })
+    };
+
+    let controller!: OpeningNodeAnalysisController;
+    function Harness() {
+      controller = useOpeningNodeAnalysis({
+        service,
+        getEngine: () => engine,
+        policyModel: null,
+        backgroundBridge: bridge,
+        onBeforeStartOrResume
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+
+    const targets = [
+      {
+        fenKey: "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq -",
+        fullFen: "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1",
+        color: "w" as const,
+        ply: 1,
+        visits: 10,
+        isUserTurn: false,
+        priority: 10
+      }
+    ];
+
+    await act(async () => {
+      controller.start(targets, 1450);
+    });
+    expect(onBeforeStartOrResume).toHaveBeenCalledTimes(1);
+    expect(bridge.startCalls.length).toBe(1);
+    expect(controller.state.status).toBe("running");
+
+    // Native pause_requested from OS notification pauses cleanly and stops background session
+    await act(async () => {
+      bridge.emit({ type: "pause_requested" });
+    });
+    expect(controller.state.status).toBe("paused");
+    expect(bridge.stopCallCount).toBeGreaterThanOrEqual(1);
+
+    // Explicit resume notifies peer again to pause competing Games Batch Analysis
+    await act(async () => {
+      controller.resume();
+    });
+    expect(onBeforeStartOrResume).toHaveBeenCalledTimes(2);
+    expect(controller.state.status).toBe("running");
+
+    // Complete evaluation and confirm finish notification is called
+    await act(async () => {
+      resolvePending?.([
+        { multipv: 1, move: "d7d5", depth: 13, score: createRepertoireCpScore(20, "w"), pv: ["d7d5"] }
+      ]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(controller.state.status).toBe("done");
+    expect(bridge.finishCalls.length).toBe(1);
 
     await act(async () => {
       renderer.unmount();
