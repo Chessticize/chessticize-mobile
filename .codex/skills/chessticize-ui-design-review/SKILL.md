@@ -1,6 +1,6 @@
 ---
 name: chessticize-ui-design-review
-description: Automatically capture, pixel-inspect, and iterate on any Chessticize user-visible UI addition, layout change, visual polish, onboarding guide, or marketing/web UI change BEFORE handing off to the user or merging. Runs a fast multi-viewport Interaction Lab + dark/large-text/locale pass, escalates to targeted native Simulator capture whenever native-only boundaries change, enforces Chessticize's concrete visual and taste contracts distilled from historical review rounds, and loops author fixes until the independent visual review passes. Skip for pure core, storage, CLI, or documentation changes with zero user-visible UI delta.
+description: Automatically capture, pixel-inspect, and iterate on any Chessticize user-visible UI addition, layout change, visual polish, onboarding guide, marketing/web UI change, or on-demand full-app responsive layout audit (`--tier audit`) BEFORE handing off to the user or merging. Runs a fast multi-viewport Interaction Lab + dark/large-text/locale pass, escalates to targeted native Simulator capture whenever native-only boundaries change, enforces Chessticize's concrete visual and taste contracts distilled from historical review rounds, and loops author fixes until the independent visual review passes. Skip for pure core, storage, CLI, or documentation changes with zero user-visible UI delta.
 ---
 
 # Chessticize Automated UI Design Review
@@ -38,7 +38,7 @@ This skill complements rather than replaces:
 
 ## 1. Select A Bounded Review Matrix
 
-Scope captures to affected screens/states plus directly adjacent layouts. Never run an unrequested 696-capture full-catalog pass for a single-screen edit, and never skip wide/narrow extremes because "iPhone portrait looked fine."
+Scope captures to affected screens/states plus directly adjacent layouts. Never run an unrequested 696-capture full-catalog pass for a single-screen edit, and never skip wide/narrow extremes because "iPhone portrait looked fine." For explicit milestone or pre-release **full-app responsive layout audits**, use `--tier audit` and follow [full-app-layout-audit.md](./references/full-app-layout-audit.md).
 
 ### Standard Viewport Matrix (Interaction Lab)
 
@@ -47,8 +47,9 @@ All preset keys live in `apps/mobile-lab/src/labDeviceFrame.ts`. Pick the releva
 | Change scope | Required Lab viewports | Themes / Scales / Locales |
 | --- | --- | --- |
 | Ordinary component or single-screen layout | `phonePortrait`, `compactPhone`, `ipad11Landscape`, `duoInnerLandscape` | `light` + `dark` (`--audit`); `textSize:largest` when text/buttons/modals change |
-| Responsive grid, new screen, or shared chrome | `phonePortrait`, `compactPhone`, `ipad11Portrait`, `ipad11Landscape`, `duoOuter`, `duoInnerPortrait`, `duoInnerLandscape`, `splitViewThird`, `stageManagerShort`, `androidPhonePortrait`, `androidTabletLandscape` | `light` + `dark` (`--audit`) + `textSize:largest` |
-| Copy or localization edit | `phonePortrait`, `compactPhone`, `ipad11Landscape` | Affected locales (prioritize expansion-heavy `de`, `fr`, `es`, `pt-BR` and CJK wrapping in `ja`, `zh-Hans`, `ko` per [Localization](../../../docs/LOCALIZATION.md)) |
+| Responsive grid, new screen, or shared chrome (`--tier full`) | `phonePortrait`, `compactPhone`, `phoneLandscape`, `ipad11Portrait`, `ipad11Landscape`, `ipad13Portrait`, `ipad13Landscape`, `duoOuter`, `duoInnerPortrait`, `duoInnerLandscape`, `splitViewThird`, `stageManagerShort`, `androidPhonePortrait`, `androidTabletPortrait`, `androidTabletLandscape` | `light` + `dark` (`--audit`) + `textSize:largest` (`phonePortrait`, `compactPhone`) |
+| Full-App Layout Audit (`--tier audit`, on-demand milestone sweep) | Curated 18 primary screens across 13 poses (`phonePortrait`, `compactPhone`, `phoneLandscape`, `ipad13Portrait`, `ipad13Landscape`, `duoOuter`, `duoInnerPortrait`, `duoInnerLandscape`, `splitViewThird`, `stageManagerShort`, `androidPhonePortrait`, `androidTabletPortrait`, `androidTabletLandscape`) | All 13 poses in `light` + `phonePortrait`/`ipad13Landscape` in `dark` (`--audit`) + `phonePortrait` AX5. Follow [full-app-layout-audit.md](./references/full-app-layout-audit.md) |
+| Copy or localization edit (`--tier copy`) | `phonePortrait`, `compactPhone`, `ipad11Landscape` | Affected locales (prioritize expansion-heavy `de`, `fr`, `es`, `pt-BR` and CJK wrapping in `ja`, `zh-Hans`, `ko` per [Localization](../../../docs/LOCALIZATION.md)) |
 | Pure refactor (zero intended visual change) | Default visual-regression set against `origin/main` baseline | Must prove 0 unintended pixel diff via `pnpm mobile:lab:visual` |
 
 ### States To Include
@@ -81,8 +82,11 @@ Use the dedicated review runner (built on `apps/mobile-lab/scripts/labBrowser.ts
 # Standard tier: phonePortrait, compactPhone, ipad11Landscape, duoInnerLandscape (light + dark + AX5 + WCAG/dark audit)
 pnpm mobile:ui:review --only "<story-id-substring>"
 
-# Full responsive tier (new screens, shared chrome, grid/layout changes): 11 viewports incl. Duo, Split View, Stage Manager, Android
+# Full responsive tier (new screens, shared chrome, grid/layout changes): 15 viewports incl. phoneLandscape, iPad 11/13, Duo, Split View, Stage Manager, Android phone/tablet
 pnpm mobile:ui:review --tier full --only "<story-id-substring>"
+
+# Full-App Layout Audit (pre-release, new device form factor, or shared layout/theme refactor): curated 18 primary screens x 13 device poses + dark/AX5 anchors
+pnpm mobile:ui:review --tier audit
 
 # Localization / copy expansion tier (en, de, ja, zh-Hans across phone, compact, iPad landscape)
 pnpm mobile:ui:review --tier copy --only "<story-id-substring>"
@@ -118,25 +122,28 @@ Read [historical-pitfalls.md](./references/historical-pitfalls.md) for real exam
 
 1. **Multi-Viewport & Column Integrity**
    - No orphaned full-width cards or rows left dangling outside a wide-screen two-column grid (e.g., iPad / Duo landscape).
-   - Long narrow lists and forms must not stretch awkwardly edge-to-edge on tablets: split into balanced columns or apply bounded max widths (`560 pt` results, `760 pt` forms) while keeping mobile single-column intact.
+   - Long narrow lists and forms must not stretch awkwardly edge-to-edge on tablets: split into balanced **independent vertical columns** (never `flexWrap` pairs that leave huge vertical voids beneath shorter cards) or apply bounded max widths (`560 pt` results, `760 pt` forms) while keeping mobile single-column DOM order intact.
+   - Regular-width portrait tablets (`ipad13Portrait`, `ipad11Portrait`, `androidTabletPortrait`) must scale portrait chessboards up cleanly (`680–720 pt`, height-clamped) and center portrait cards (`760 pt` max) rather than stranding a tiny `480 pt` phone board in empty space.
    - New session/board screens must match Puzzle session's landscape two-pane geometry: board + side rail vertically centered together, balanced board-to-rail proportion, no giant dead gap between board and rail, and no cramped board next to an oversized rail.
-   - Check wide-short (`stageManagerShort`) and narrow (`compactPhone`, `splitViewThird`, `duoOuter`) windows for collapsed columns or clipped panels.
+   - Check wide-short (`stageManagerShort`, `phoneLandscape`) and narrow (`compactPhone`, `splitViewThird`, `duoOuter`) windows for collapsed columns or clipped panels.
 
 2. **Safe Area, Chrome & Floating Bar Clearance**
    - Titles, controls, and bottom CTAs must clear top safe areas, iOS Liquid Glass floating bars, Android system bars, and iPhone Duo's `84 pt` hardware column.
+   - Lab story wrappers must apply real `useSafeAreaInsets()`, `height: viewport.height`, and the grouped `surfaceRaised` canvas so Lab captures cannot produce false greens that hide safe-area or Duo rail collisions.
    - Top-level iPad tab screens must keep the floating Liquid Glass bar visible and let scrollable content pass edge-to-edge underneath it (no pinned dead header strip).
    - Drilled-in detail screens show their own top bar without the tab's large title and keep the tab bar; focused full-screen sessions and results hide the tab bar.
    - Modals/sheets must keep close/cancel and primary buttons reachable on short landscape and AX-max viewports (scroll padding on `contentContainerStyle`, never clipped flush to the card edge).
 
-3. **Alignment, Dividers & Visual Rhythm**
+3. **Alignment, Surface Hierarchy, Dividers & Visual Rhythm**
+   - Grouped screens keep `theme.colors.surfaceRaised` on the root canvas and `theme.colors.surface` on cards/controls so elevation hierarchy holds cleanly against the safe-area shell in both Light and Dark themes.
    - Leading icon tiles, puzzle status icons, and W/L/D result badges are **vertically centered** inside their rows across Practice Home, History, Review, Games Hub, and Settings.
    - Trailing badges, chevrons, ratings, and right-column controls share a clean vertical anchor regardless of whether an optional action button or selection state appears in sibling rows.
    - Selection uses an `accentSoft` background tint — **never** an injected checkmark that shifts ratings or labels out of alignment.
    - Hairline row separators run **full bleed** under the leading icon (do not leave a broken gap under the icon).
-   - Cards/panels fill their intended column width cleanly; centered summary metrics (such as Practice Home Progress) remain symmetrically centered unless the spec explicitly changes them.
+   - Cards/panels fill their intended column width cleanly (including single stretched buttons inside `flexDirection: "row"` bars wrapped in `flex: 1`); centered summary metrics (such as Practice Home Progress) remain symmetrically centered unless the spec explicitly changes them.
 
 4. **Clipping, Truncation, Wrapping & Localization / AX-Max Overflow**
-   - Zero clipped digits, chart/EvalBar scores, badges, or abruptly cut-off headers at left/right edges.
+   - Zero clipped digits, chart/EvalBar scores, badges, flex-row stepper buttons (`TextInput` needs `flexBasis: 0, flexGrow: 1, flexShrink: 1, minWidth: 0` + `overflow: "hidden"` container + `flexShrink: 0` buttons), or abruptly cut-off headers at left/right edges.
    - Multi-tag and time-filter rows scroll horizontally instead of wrapping into uneven multi-line cards; sibling cards in a list maintain uniform height.
    - Dense action buttons or pills that do not fit on one line stack or wrap cleanly into two intentional lines instead of cramping or truncating mid-word.
    - At `textSize:largest` (AX5), type hierarchy still holds (`body <= headline <= title <= large title`), rows stack label-over-control cleanly, two-button rows stack full width, and touch targets remain at least `44 x 44 pt` via shared `ui/Button`.
