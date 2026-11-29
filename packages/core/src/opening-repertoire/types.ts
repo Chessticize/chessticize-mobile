@@ -140,11 +140,21 @@ export interface RepertoireMainLineSummary {
   canonicalLine: string;
   openingName?: string;
   visits: number;
+  wins: number;
+  draws: number;
+  losses: number;
   sharePct: number;
   recentVisits: number;
   recentSharePct: number;
   scorePct: number;
   isAbandoned: boolean;
+}
+
+export interface RepertoireSubtreeSummary {
+  activeLeaks: number;
+  blindSpots: number;
+  workingTraps: number;
+  directFinding?: RepertoireFinding;
 }
 
 export type RepertoireQuadrant =

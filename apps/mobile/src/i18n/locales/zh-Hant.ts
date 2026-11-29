@@ -1743,5 +1743,17 @@ export const zhHantMessages = {
   "openings.empty.title": "對局數還不夠",
   "openings.empty.body": "至少匯入 5 局{{color}}對局後即可生成開局譜。",
   "openings.drift.label": "近期換譜：{{from}} -> {{to}}",
-  "openings.back": "返回"
+  "openings.back": "返回",
+  "openings.section.repertoire": "你的開局譜",
+  "openings.action.browseTree": "瀏覽開局樹",
+  "openings.badge.historical": "歷史譜",
+  "openings.continuations.yourMoves": "你的選擇",
+  "openings.continuations.opponentReplies": "對手應著",
+  "openings.continuations.empty": "此處尚無歷史記錄，可在棋盤上自由走子研究。",
+  "openings.breadcrumb.start": "開局",
+  "openings.study.exploring": "試走變化",
+  "openings.study.backToLine": "回到原譜",
+  "openings.study.engineTitle": "引擎候選線",
+  "openings.study.engineToggle": "引擎",
+  "openings.study.engineThinking": "計算中…"
 } as const satisfies LocaleCatalog;

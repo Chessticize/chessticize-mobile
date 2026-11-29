@@ -133,6 +133,7 @@ export type LabScenarioId =
   | "openings-hub-low-sample"
   | "openings-node-inspector-leak"
   | "openings-node-inspector-trap"
+  | "openings-node-browser-study"
   | "openings-seeded-maia-spar";
 
 export type LabScenarioGroup =
@@ -431,6 +432,7 @@ const scenarioDefinitions: Record<LabScenarioId, LabScenarioMetadata> = {
   "openings-hub-low-sample": defineScenario("openings-hub-low-sample", "Openings", "Hub · low game sample", "openings--hub-low-sample", "Clean empty guidance when fewer than 5 games exist for the selected repertoire color.", "games", ["White/Black toggle", "Minimum 5-game guidance"], ["Games Hub"], "contained"),
   "openings-node-inspector-leak": defineScenario("openings-node-inspector-leak", "Openings", "Node Inspector · Active Leak & Sibling", "openings--node-inspector-leak", "Full-screen Opening Node Inspector with contrastive red/green arrows, EvalBar, negative-transfer sibling switcher, 1-tap Arrow Duel / Review / Maia Spar actions, and continuations.", "games", ["Contrastive red/green board arrows", "Negative-transfer sibling switcher", "Arrow Duel / Add to Review / Spar with Maia bar", "Interactive continuations and source games"], ["Arrow Duel ReviewSession", "Maia Sparring", "Game Review"], "contained"),
   "openings-node-inspector-trap": defineScenario("openings-node-inspector-trap", "Openings", "Node Inspector · Working Trap", "openings--node-inspector-trap", "Working Trap watchlist node showing engine dubious mark alongside strong practical win rate in calm neutral styling.", "games", ["Calm non-nagging watchlist presentation", "Board arrows and practical score telemetry"], ["Openings Hub"], "contained"),
+  "openings-node-browser-study": defineScenario("openings-node-browser-study", "Openings", "Repertoire Browser & Live Study", "openings--node-browser-study", "Interactive repertoire tree browser showing move breadcrumbs, per-branch move distribution (% and game count), W/D/L win-rate bars, downstream weakness indicators, draggable What-If exploration, and live Stockfish MultiPV study lines.", "games", ["Clickable move breadcrumbs", "Per-branch frequency % and W/D/L bars", "Downstream Active Leak / Blind Spot indicators", "Interactive board exploration + live Stockfish MultiPV lines"], ["Weakness Node Inspector", "Maia Sparring"], "contained"),
   "openings-seeded-maia-spar": defineScenario("openings-seeded-maia-spar", "Openings", "Seeded Maia Opening Sparring", "openings--seeded-maia-spar", "Ephemeral casual Maia Play session launched directly from a move-5 Alien Gambit blind-spot FEN without overwriting any paused rated Maia game.", "games", ["Custom FEN starting position", "Casual unrated sparring", "Same-FEN rematch"], ["Opening Node Inspector", "Game Review"], "contained"),
 };
 

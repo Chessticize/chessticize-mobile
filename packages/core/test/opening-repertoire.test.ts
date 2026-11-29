@@ -4,6 +4,8 @@ import { Chess } from "chess.js";
 import {
   analyzeOpeningRepertoire,
   buildOpeningRepertoireTree,
+  buildRepertoireBreadcrumbs,
+  computeSubtreeFindingSummary,
   createRepertoireCpScore,
   detectRepertoireDrift,
   normalizeRepertoireFenKey,
@@ -427,4 +429,34 @@ test("selectRepertoireEvalTargets respects target cap and prioritizes recurring 
   const targets = selectRepertoireEvalTargets(tree, 5);
   assert.equal(targets.length, 5);
   assert.ok(targets[0]!.priority >= targets[4]!.priority);
+});
+
+test("buildRepertoireBreadcrumbs and computeSubtreeFindingSummary connect browsing from Start to downstream leaks", () => {
+  const games = [
+    ...makeGames("sib", "w", ["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 8, loss: 2 }, 15),
+    ...makeGames("leak", "w", ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 2, loss: 7 }, 10)
+  ];
+  const nodeEvals = [
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"], [{ move: "e2e4", whiteCp: 53 }]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: -55 }])
+  ];
+  const tree = buildOpeningRepertoireTree(games, "w", { referenceTimestampMs: BASE_NOW_MS });
+  const analysis = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+
+  const leak = analysis.white.activeLeaks[0]!;
+  const breadcrumbs = buildRepertoireBreadcrumbs(tree, leak.fenKey, leak.canonicalLine);
+  assert.equal(breadcrumbs[0]?.label, "Start");
+  assert.equal(breadcrumbs[1]?.label, "1. d4");
+  assert.equal(breadcrumbs[breadcrumbs.length - 1]?.fenKey, leak.fenKey);
+
+  const subtree = computeSubtreeFindingSummary(tree, analysis.white);
+  const afterD4C6 = fenAfterSans(["d4", "c6"]).fenKey;
+  assert.equal(subtree[afterD4C6]?.activeLeaks, 1, "ancestor 1.d4 c6 should show 1 downstream active leak");
+  assert.equal(subtree[leak.fenKey]?.directFinding?.id, leak.id);
+  const mainLine = analysis.white.mainLines[0]!;
+  assert.ok(mainLine.wins + mainLine.draws + mainLine.losses === mainLine.visits);
 });

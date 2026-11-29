@@ -1774,5 +1774,17 @@ export const esMessages = {
   "openings.empty.title": "Faltan partidas",
   "openings.empty.body": "Importa al menos 5 partidas con {{color}} para analizar tu repertorio.",
   "openings.drift.label": "Cambio reciente: {{from}} -> {{to}}",
-  "openings.back": "Atrás"
+  "openings.back": "Atrás",
+  "openings.section.repertoire": "Tu repertorio",
+  "openings.action.browseTree": "Explorar árbol",
+  "openings.badge.historical": "Anterior",
+  "openings.continuations.yourMoves": "Tus jugadas",
+  "openings.continuations.opponentReplies": "Respuestas rivales",
+  "openings.continuations.empty": "Sin partidas aquí — mueve en el tablero para estudiar.",
+  "openings.breadcrumb.start": "Inicio",
+  "openings.study.exploring": "Explorando",
+  "openings.study.backToLine": "Volver a la línea",
+  "openings.study.engineTitle": "Líneas del motor",
+  "openings.study.engineToggle": "Motor",
+  "openings.study.engineThinking": "Analizando…"
 } as const satisfies LocaleCatalog;

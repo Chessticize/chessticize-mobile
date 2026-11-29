@@ -1743,5 +1743,17 @@ export const koMessages = {
   "openings.empty.title": "대국이 더 필요합니다",
   "openings.empty.body": "{{color}} 대국을 5국 이상 가져오면 레퍼토리가 분석됩니다.",
   "openings.drift.label": "최근 변화: {{from}} -> {{to}}",
-  "openings.back": "뒤로"
+  "openings.back": "뒤로",
+  "openings.section.repertoire": "내 레퍼토리",
+  "openings.action.browseTree": "트리 탐색",
+  "openings.badge.historical": "이전",
+  "openings.continuations.yourMoves": "내 응수",
+  "openings.continuations.opponentReplies": "상대 응수",
+  "openings.continuations.empty": "기록된 수가 없습니다. 보드에서 직접 수를 두어 연구하세요.",
+  "openings.breadcrumb.start": "시작",
+  "openings.study.exploring": "연구 중",
+  "openings.study.backToLine": "원래 수순으로",
+  "openings.study.engineTitle": "엔진 추천 수",
+  "openings.study.engineToggle": "엔진",
+  "openings.study.engineThinking": "분석 중…"
 } as const satisfies LocaleCatalog;

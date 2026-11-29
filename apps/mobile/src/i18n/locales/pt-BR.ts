@@ -1774,5 +1774,17 @@ export const ptBRMessages = {
   "openings.empty.title": "Ainda poucas partidas",
   "openings.empty.body": "Importe pelo menos 5 partidas de {{color}} para mapear seu repertório.",
   "openings.drift.label": "Mudança recente: {{from}} -> {{to}}",
-  "openings.back": "Voltar"
+  "openings.back": "Voltar",
+  "openings.section.repertoire": "Seu repertório",
+  "openings.action.browseTree": "Explorar árvore",
+  "openings.badge.historical": "Anterior",
+  "openings.continuations.yourMoves": "Seus lances",
+  "openings.continuations.opponentReplies": "Respostas do oponente",
+  "openings.continuations.empty": "Sem partidas aqui — mova no tabuleiro para estudar.",
+  "openings.breadcrumb.start": "Início",
+  "openings.study.exploring": "Explorando",
+  "openings.study.backToLine": "Voltar à linha",
+  "openings.study.engineTitle": "Linhas do motor",
+  "openings.study.engineToggle": "Motor",
+  "openings.study.engineThinking": "Analisando…"
 } as const satisfies LocaleCatalog;

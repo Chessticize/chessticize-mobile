@@ -1774,5 +1774,17 @@ export const frMessages = {
   "openings.empty.title": "Pas assez de parties",
   "openings.empty.body": "Importez au moins 5 parties avec les {{color}} pour cartographier votre répertoire.",
   "openings.drift.label": "Changement récent : {{from}} -> {{to}}",
-  "openings.back": "Retour"
+  "openings.back": "Retour",
+  "openings.section.repertoire": "Votre répertoire",
+  "openings.action.browseTree": "Explorer l’arbre",
+  "openings.badge.historical": "Ancien",
+  "openings.continuations.yourMoves": "Vos coups",
+  "openings.continuations.opponentReplies": "Réponses adverses",
+  "openings.continuations.empty": "Aucune partie ici — jouez sur l’échiquier pour étudier.",
+  "openings.breadcrumb.start": "Début",
+  "openings.study.exploring": "Exploration",
+  "openings.study.backToLine": "Revenir à la ligne",
+  "openings.study.engineTitle": "Lignes du moteur",
+  "openings.study.engineToggle": "Moteur",
+  "openings.study.engineThinking": "Analyse…"
 } as const satisfies LocaleCatalog;

@@ -5,6 +5,7 @@ import { Chess } from "chess.js";
 import {
   createRepertoireCpScore,
   normalizeRepertoireFenKey,
+  type GameReviewEngine,
   type ImportedGameDraft
 } from "../../../packages/core/src/index.ts";
 import { MemoryStore } from "../../../packages/storage/src/memory-store.ts";
@@ -213,9 +214,43 @@ function createPopulatedOpeningsService(includePhase2Evals: boolean): PracticeSe
   return service;
 }
 
-const LabBoardAdapter: OpeningNodeBoardComponent = ({ boardSize, fen, flipped }) => (
-  <BoardPlaceholder boardSize={boardSize} fen={fen} flipped={Boolean(flipped)} />
+const LabBoardAdapter: OpeningNodeBoardComponent = ({ boardSize, fen, flipped, onMove }) => (
+  <BoardPlaceholder
+    boardSize={boardSize}
+    fen={fen}
+    flipped={Boolean(flipped)}
+    onMove={onMove as never}
+  />
 );
+
+const STORY_STUDY_ENGINE: GameReviewEngine = {
+  async analyze({ fen }) {
+    const turn = fen.split(" ")[1] === "b" ? "b" : "w";
+    return [
+      {
+        multipv: 1,
+        move: "e2e4",
+        depth: 15,
+        score: createRepertoireCpScore(58, turn),
+        pv: ["e2e4", "f5g6", "e4d5", "e6d5"]
+      },
+      {
+        multipv: 2,
+        move: "h2h4",
+        depth: 15,
+        score: createRepertoireCpScore(32, turn),
+        pv: ["h2h4", "h7h5", "e2e4"]
+      },
+      {
+        multipv: 3,
+        move: "g2g4",
+        depth: 15,
+        score: createRepertoireCpScore(-48, turn),
+        pv: ["g2g4", "f5g6", "h2h4", "h7h5"]
+      }
+    ];
+  }
+};
 
 function OpeningsHubStoryShell({
   includePhase2Evals = true,
@@ -259,7 +294,7 @@ function OpeningsHubStoryShell({
 function OpeningNodeInspectorStoryShell({
   mode
 }: {
-  mode: "leak" | "trap";
+  mode: "leak" | "trap" | "browser";
 }): React.JSX.Element {
   const service = useMemo(() => createPopulatedOpeningsService(true), []);
   const snapshot = useMemo(() => service.getOpeningRepertoireSnapshot(), [service]);
@@ -270,16 +305,25 @@ function OpeningNodeInspectorStoryShell({
   const finding =
     mode === "leak"
       ? snapshot.analysis.white.activeLeaks[0]
-      : snapshot.analysis.white.workingTraps[0];
+      : mode === "trap"
+        ? snapshot.analysis.white.workingTraps[0]
+        : undefined;
+  const startKey =
+    mode === "browser"
+      ? fenKeyAfter(["d4"])
+      : (finding?.fenKey ?? snapshot.trees.white.startFenKey);
 
   return (
     <View style={{ flex: 1 }}>
       <OpeningNodeScreen
+        analysis={snapshot.analysis.white}
         BoardComponent={LabBoardAdapter}
         color="w"
+        engine={STORY_STUDY_ENGINE}
         evalByFen={evalByFen}
         finding={finding}
-        initialFenKey={finding?.fenKey ?? snapshot.trees.white.startFenKey}
+        initialEngineEnabled={mode === "browser"}
+        initialFenKey={startKey}
         tree={snapshot.trees.white}
         onBack={() => undefined}
         onLaunchArrowDuel={() => undefined}
@@ -351,6 +395,11 @@ export const NodeInspectorLeak: StoryObj = {
 export const NodeInspectorTrap: StoryObj = {
   tags: ["new"],
   render: () => <OpeningNodeInspectorStoryShell mode="trap" />
+};
+
+export const NodeBrowserStudy: StoryObj = {
+  tags: ["new"],
+  render: () => <OpeningNodeInspectorStoryShell mode="browser" />
 };
 
 export const SeededMaiaSpar: StoryObj = {

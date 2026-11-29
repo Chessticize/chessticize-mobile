@@ -1,11 +1,13 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
-import type {
-  ColorRepertoireAnalysis,
-  OpeningRepertoireTree,
-  RepertoireColor,
-  RepertoireEvalTarget,
-  RepertoireFinding
+import {
+  computeSubtreeFindingSummary,
+  type ColorRepertoireAnalysis,
+  type OpeningRepertoireTree,
+  type RepertoireColor,
+  type RepertoireEvalTarget,
+  type RepertoireFinding,
+  type RepertoireMainLineSummary
 } from "../../../../../packages/core/src/index.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import { makeStyles, useTheme } from "../../theme/index.ts";
@@ -50,6 +52,13 @@ function formatLineTitle(finding: RepertoireFinding): string {
   return finding.playedSan ? `${finding.canonicalLine} · ${finding.playedSan}` : finding.canonicalLine;
 }
 
+function formatMainLineTitle(line: RepertoireMainLineSummary): string {
+  if (line.openingName) {
+    return line.openingName.split(":")[0]?.trim() || line.openingName;
+  }
+  return line.canonicalLine;
+}
+
 function formatEvalDrop(finding: RepertoireFinding): string | null {
   if (finding.evalBeforeUserCp === undefined || finding.evalAfterUserCp === undefined) {
     return null;
@@ -92,6 +101,11 @@ export function OpeningsHubView({
   const tree = activeColor === "w" ? whiteTree : blackTree;
   const useTwoColumns = Boolean(adaptiveLayout?.usesHomeColumns);
 
+  const subtreeSummary = useMemo(
+    () => computeSubtreeFindingSummary(tree, analysis),
+    [analysis, tree]
+  );
+
   const colorLabel =
     activeColor === "w" ? t("openings.color.white") : t("openings.color.black");
   const isPhase2Running = analysisState?.status === "running";
@@ -104,6 +118,76 @@ export function OpeningsHubView({
     cachedEvalCount < analysis.evalTargets.length;
 
   const primaryDrift = analysis.drift[0];
+
+  const renderMainLineRow = (line: RepertoireMainLineSummary) => {
+    const summary = subtreeSummary[line.fenKey];
+    const gamesText = t("openings.metric.games", { count: line.visits });
+    const shareText = `${Math.round(line.sharePct)}%`;
+    const scoreText = `${Math.round(line.scorePct)}%`;
+    const scoreTone: "positive" | "negative" | "neutral" =
+      line.scorePct >= analysis.baselineScorePct + 4
+        ? "positive"
+        : line.scorePct <= analysis.baselineScorePct - 6
+          ? "negative"
+          : "neutral";
+
+    return (
+      <Pressable
+        key={line.fenKey}
+        accessibilityRole="button"
+        style={({ pressed }) => [
+          styles.row,
+          line.isAbandoned ? styles.rowMuted : null,
+          pressed ? styles.rowPressed : null
+        ]}
+        testID={`opening-mainline-${line.fenKey}`}
+        onPress={() =>
+          onSelectNode({
+            color: activeColor,
+            fenKey: line.fenKey,
+            ...(summary?.directFinding ? { finding: summary.directFinding } : {})
+          })
+        }
+      >
+        <View style={styles.rowBody}>
+          <View style={styles.titleLine}>
+            <AppText numberOfLines={1} style={styles.rowTitle} variant="headline">
+              {formatMainLineTitle(line)}
+            </AppText>
+            {line.isAbandoned ? (
+              <Badge label={t("openings.badge.historical")} tone="neutral" />
+            ) : null}
+          </View>
+          <AppText numberOfLines={1} style={styles.rowSubtitle} variant="caption">
+            {line.canonicalLine}
+          </AppText>
+          <View style={styles.rowMeta}>
+            <AppText style={styles.metaText} variant="caption">
+              {`${shareText} · ${gamesText}`}
+            </AppText>
+            <OpeningWinRateBar draws={line.draws} losses={line.losses} wins={line.wins} />
+          </View>
+          <View style={styles.shareTrack}>
+            <View
+              style={[
+                styles.shareFill,
+                { width: `${Math.max(4, Math.min(100, Math.round(line.sharePct)))}%` }
+              ]}
+            />
+          </View>
+        </View>
+        <View style={styles.rowTrailing}>
+          {summary && summary.activeLeaks > 0 ? (
+            <View style={[styles.dotIndicator, { backgroundColor: theme.colors.danger.s500 }]} />
+          ) : summary && summary.blindSpots > 0 ? (
+            <View style={[styles.dotIndicator, { backgroundColor: theme.colors.warning.s500 }]} />
+          ) : null}
+          <Badge label={scoreText} tone={scoreTone} />
+          <Icon color={theme.colors.text.tertiary} name="chevronRight" size={16} />
+        </View>
+      </Pressable>
+    );
+  };
 
   const renderFindingRow = (
     finding: RepertoireFinding,
@@ -190,8 +274,34 @@ export function OpeningsHubView({
     );
   }
 
+  const repertoireSection = (
+    <Section
+      header={t("openings.section.repertoire")}
+      headerAccessory={
+        <Button
+          label={t("openings.action.browseTree")}
+          size="compact"
+          testID="openings-browse-tree"
+          variant="plain"
+          onPress={() =>
+            onSelectNode({
+              color: activeColor,
+              fenKey: tree.startFenKey
+            })
+          }
+        />
+      }
+      rows
+      testID="openings-repertoire-section"
+    >
+      {analysis.mainLines.slice(0, 6).map((line) => renderMainLineRow(line))}
+    </Section>
+  );
+
   const leftColumn = (
     <View style={styles.column}>
+      {!useTwoColumns && analysis.mainLines.length > 0 ? repertoireSection : null}
+
       {analysis.activeLeaks.length > 0 ? (
         <Section
           header={t("openings.section.activeLeaks")}
@@ -230,6 +340,8 @@ export function OpeningsHubView({
 
   const rightColumn = (
     <View style={styles.column}>
+      {useTwoColumns && analysis.mainLines.length > 0 ? repertoireSection : null}
+
       {analysis.coreStrengths.length > 0 ? (
         <Section
           header={t("openings.section.strengths")}
@@ -417,6 +529,9 @@ const useStyles = makeStyles((theme) => ({
     minHeight: 56,
     gap: 12
   },
+  rowMuted: {
+    opacity: 0.65
+  },
   rowPressed: {
     backgroundColor: theme.colors.surfaceSunken
   },
@@ -424,8 +539,14 @@ const useStyles = makeStyles((theme) => ({
     flex: 1,
     gap: 3
   },
+  titleLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
   rowTitle: {
-    color: theme.colors.text.primary
+    color: theme.colors.text.primary,
+    flexShrink: 1
   },
   rowSubtitle: {
     color: theme.colors.text.secondary
@@ -439,10 +560,26 @@ const useStyles = makeStyles((theme) => ({
   metaText: {
     color: theme.colors.text.tertiary
   },
+  shareTrack: {
+    height: 3,
+    borderRadius: theme.shape.capsule,
+    backgroundColor: theme.colors.surfaceSunken,
+    overflow: "hidden",
+    marginTop: 2
+  },
+  shareFill: {
+    height: "100%",
+    backgroundColor: theme.colors.accent.s400
+  },
   rowTrailing: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6
+  },
+  dotIndicator: {
+    width: 7,
+    height: 7,
+    borderRadius: 4
   },
   watchlistHeader: {
     flexDirection: "row",

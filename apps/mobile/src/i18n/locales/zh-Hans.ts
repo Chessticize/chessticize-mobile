@@ -1743,5 +1743,17 @@ export const zhHansMessages = {
   "openings.empty.title": "对局数还不够",
   "openings.empty.body": "至少导入 5 局{{color}}对局后即可生成开局谱。",
   "openings.drift.label": "近期换谱：{{from}} -> {{to}}",
-  "openings.back": "返回"
+  "openings.back": "返回",
+  "openings.section.repertoire": "你的开局谱",
+  "openings.action.browseTree": "浏览开局树",
+  "openings.badge.historical": "历史谱",
+  "openings.continuations.yourMoves": "你的选择",
+  "openings.continuations.opponentReplies": "对手应着",
+  "openings.continuations.empty": "这里暂无历史对局记录，可在棋盘上自由走子研究。",
+  "openings.breadcrumb.start": "开局",
+  "openings.study.exploring": "试走变化",
+  "openings.study.backToLine": "回到原谱",
+  "openings.study.engineTitle": "引擎候选线",
+  "openings.study.engineToggle": "引擎",
+  "openings.study.engineThinking": "计算中…"
 } as const satisfies LocaleCatalog;

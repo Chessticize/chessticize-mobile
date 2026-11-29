@@ -7,6 +7,7 @@ import {
   createRepertoireCpScore,
   DEFAULT_MAIA_SETUP_PREFERENCES,
   normalizeRepertoireFenKey,
+  type GameReviewEngine,
   type ImportedGameDraft
 } from "../../../packages/core/src/index.ts";
 import { MemoryStore } from "../../../packages/storage/src/memory-store.ts";
@@ -137,8 +138,16 @@ describe("Openings Repertoire UI (#807)", () => {
     });
 
     expect(queryByTestId(renderer.root, "openings-hub-view")).not.toBeNull();
+    expect(queryByTestId(renderer.root, "openings-repertoire-section")).not.toBeNull();
+    expect(queryByTestId(renderer.root, "openings-browse-tree")).not.toBeNull();
     expect(queryByTestId(renderer.root, "openings-active-leaks-section")).not.toBeNull();
     expect(queryByTestId(renderer.root, "openings-watchlist-section")).not.toBeNull();
+
+    // Tap Browse Tree to open from the starting position
+    await act(async () => {
+      findByTestId(renderer.root, "openings-browse-tree").props.onPress();
+    });
+    expect(selections[0]?.fenKey).toBe(service.getOpeningRepertoireSnapshot().trees.white.startFenKey);
 
     // Tap the active leak row
     const leakKey = fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"]);
@@ -147,10 +156,10 @@ describe("Openings Repertoire UI (#807)", () => {
       leakRow.props.onPress();
     });
 
-    expect(selections).toHaveLength(1);
-    expect(selections[0]?.fenKey).toBe(leakKey);
-    expect(selections[0]?.finding?.playedSan).toBe("g4");
-    expect(selections[0]?.finding?.bestSan).toBe("e4");
+    expect(selections).toHaveLength(2);
+    expect(selections[1]?.fenKey).toBe(leakKey);
+    expect(selections[1]?.finding?.playedSan).toBe("g4");
+    expect(selections[1]?.finding?.bestSan).toBe("e4");
 
     await act(async () => {
       renderer.unmount();
@@ -250,6 +259,85 @@ describe("Openings Repertoire UI (#807)", () => {
 
     expect(renderedFen).toBe(alienFen);
     expect(service.getActiveMaiaGame()?.id).toBe("active-rated-1");
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("OpeningNodeScreen supports repertoire browsing with distribution/weakness dots, breadcrumbs, What-If exploration, and live Stockfish study", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const evalByFen = new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
+    const afterD4Key = fenKeyAfter(["d4"]);
+
+    let capturedOnMove: ((result: { move: { from: string; to: string; promotion?: string } }) => void) | undefined;
+    let renderedFen = "";
+    const MockBoard: OpeningNodeBoardComponent = (props) => {
+      renderedFen = props.fen;
+      capturedOnMove = props.onMove as unknown as typeof capturedOnMove;
+      return React.createElement(View, { testID: "mock-study-board" });
+    };
+
+    const fakeEngine: GameReviewEngine = {
+      async analyze({ fen }) {
+        const turn = fen.split(" ")[1] === "b" ? "b" : "w";
+        return [
+          { multipv: 1, move: "c7c5", depth: 15, score: createRepertoireCpScore(15, turn), pv: ["c7c5", "d4d5"] },
+          { multipv: 2, move: "d7d5", depth: 15, score: createRepertoireCpScore(20, turn), pv: ["d7d5", "b1c3"] }
+        ];
+      }
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningNodeScreen
+          analysis={snapshot.analysis.white}
+          BoardComponent={MockBoard}
+          color="w"
+          engine={fakeEngine}
+          evalByFen={evalByFen}
+          initialFenKey={afterD4Key}
+          tree={snapshot.trees.white}
+          onBack={() => undefined}
+        />
+      );
+    });
+
+    // Breadcrumb has Start + 1. d4
+    expect(queryByTestId(renderer.root, "opening-crumb-0")).not.toBeNull();
+    expect(queryByTestId(renderer.root, "opening-crumb-1")).not.toBeNull();
+
+    // Branch 1...c6 carries a downstream active-leak dot
+    expect(queryByTestId(renderer.root, "opening-cont-leak-dot-c7c6")).not.toBeNull();
+
+    // Toggle live Stockfish study engine on -> renders candidate lines
+    await act(async () => {
+      findByTestId(renderer.root, "opening-engine-toggle").props.onPress();
+    });
+    expect(queryByTestId(renderer.root, "opening-live-engine")).not.toBeNull();
+    expect(queryByTestId(renderer.root, "opening-engine-line-0")).not.toBeNull();
+
+    // Play an unrecorded What-If move (1...e6) on the board -> enters Exploring state
+    await act(async () => {
+      capturedOnMove?.({ move: { from: "e7", to: "e6" } });
+    });
+    expect(queryByTestId(renderer.root, "opening-explore-strip")).not.toBeNull();
+    expect(normalizeRepertoireFenKey(renderedFen)).toBe(fenKeyAfter(["d4", "e6"]));
+
+    // Reset back to repertoire line
+    await act(async () => {
+      findByTestId(renderer.root, "opening-reset-explore").props.onPress();
+    });
+    expect(queryByTestId(renderer.root, "opening-explore-strip")).toBeNull();
+    expect(normalizeRepertoireFenKey(renderedFen)).toBe(afterD4Key);
+
+    // Step backward to Start via breadcrumb 0
+    await act(async () => {
+      findByTestId(renderer.root, "opening-crumb-0").props.onPress();
+    });
+    expect(normalizeRepertoireFenKey(renderedFen)).toBe(snapshot.trees.white.startFenKey);
 
     await act(async () => {
       renderer.unmount();

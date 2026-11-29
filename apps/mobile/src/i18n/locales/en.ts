@@ -1774,7 +1774,19 @@ export const enMessages = {
   "openings.empty.title": "Not enough games yet",
   "openings.empty.body": "Import at least 5 games as {{color}} to map your repertoire.",
   "openings.drift.label": "Recent shift: {{from}} -> {{to}}",
-  "openings.back": "Back"
+  "openings.back": "Back",
+  "openings.section.repertoire": "Your Repertoire",
+  "openings.action.browseTree": "Browse Tree",
+  "openings.badge.historical": "Historical",
+  "openings.continuations.yourMoves": "Your moves",
+  "openings.continuations.opponentReplies": "Opponent replies",
+  "openings.continuations.empty": "No recorded moves here — play on the board to explore.",
+  "openings.breadcrumb.start": "Start",
+  "openings.study.exploring": "Exploring",
+  "openings.study.backToLine": "Back to line",
+  "openings.study.engineTitle": "Engine Lines",
+  "openings.study.engineToggle": "Engine",
+  "openings.study.engineThinking": "Analyzing…"
 } as const satisfies Record<string, MessageValue>;
 
 export type EnMessages = typeof enMessages;

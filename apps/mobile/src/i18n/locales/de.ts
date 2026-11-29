@@ -1774,5 +1774,17 @@ export const deMessages = {
   "openings.empty.title": "Noch zu wenige Partien",
   "openings.empty.body": "Importiere mindestens 5 Partien mit {{color}}, um dein Repertoire auszuwerten.",
   "openings.drift.label": "Neuer Wechsel: {{from}} -> {{to}}",
-  "openings.back": "Zurück"
+  "openings.back": "Zurück",
+  "openings.section.repertoire": "Dein Repertoire",
+  "openings.action.browseTree": "Baum öffnen",
+  "openings.badge.historical": "Früher",
+  "openings.continuations.yourMoves": "Deine Züge",
+  "openings.continuations.opponentReplies": "Gegnerantworten",
+  "openings.continuations.empty": "Keine Partien hier — ziehe auf dem Brett zum Analysieren.",
+  "openings.breadcrumb.start": "Start",
+  "openings.study.exploring": "Variantenstudium",
+  "openings.study.backToLine": "Zurück zur Linie",
+  "openings.study.engineTitle": "Engine-Varianten",
+  "openings.study.engineToggle": "Engine",
+  "openings.study.engineThinking": "Analysiere…"
 } as const satisfies LocaleCatalog;

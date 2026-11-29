@@ -39,6 +39,14 @@
       }
     ]
   },
+  "openings-node-browser-study": {
+    "issues": [
+      {
+        "issueNumber": 807,
+        "changeNote": "Interactive Repertoire Browser and Study Board with per-branch distribution/win-rate bars, downstream weakness dots, What-If exploration, and live Stockfish MultiPV lines."
+      }
+    ]
+  },
   "openings-seeded-maia-spar": {
     "issues": [
       {

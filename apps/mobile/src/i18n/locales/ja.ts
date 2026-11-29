@@ -1744,5 +1744,17 @@ export const jaMessages = {
   "openings.empty.title": "対局数が不足しています",
   "openings.empty.body": "{{color}}の対局を5局以上インポートすると表示されます。",
   "openings.drift.label": "最近の変化: {{from}} -> {{to}}",
-  "openings.back": "戻る"
+  "openings.back": "戻る",
+  "openings.section.repertoire": "レパートリー",
+  "openings.action.browseTree": "ツリーを見る",
+  "openings.badge.historical": "過去",
+  "openings.continuations.yourMoves": "自分の指し手",
+  "openings.continuations.opponentReplies": "相手の応手",
+  "openings.continuations.empty": "記録された手はありません。盤上で自由に検討できます。",
+  "openings.breadcrumb.start": "初期",
+  "openings.study.exploring": "検討中",
+  "openings.study.backToLine": "元の手順へ",
+  "openings.study.engineTitle": "エンジン候補手",
+  "openings.study.engineToggle": "エンジン",
+  "openings.study.engineThinking": "解析中…"
 } as const satisfies LocaleCatalog;

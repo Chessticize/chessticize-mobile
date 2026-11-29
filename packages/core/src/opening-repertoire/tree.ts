@@ -6,16 +6,19 @@
 import { Chess } from "chess.js";
 import { parsePgnGame } from "../game-review/pgn-parser.ts";
 import type {
+  ColorRepertoireAnalysis,
   OpeningRepertoireTree,
   OpeningTreeMoveEdge,
   OpeningTreeNode,
   RepertoireColor,
   RepertoireDriftItem,
   RepertoireEvalTarget,
+  RepertoireFinding,
   RepertoireGameInput,
   RepertoireGameOutcome,
   RepertoireMainLineSummary,
   RepertoireMoveInput,
+  RepertoireSubtreeSummary,
   RepertoireTreeOptions
 } from "./types.ts";
 
@@ -539,6 +542,9 @@ export function summarizeRepertoireMainLines(
           canonicalLine: targetNode.canonicalLine,
           ...(targetNode.topOpeningName ? { openingName: targetNode.topOpeningName } : {}),
           visits: targetNode.visits,
+          wins: targetNode.wins,
+          draws: targetNode.draws,
+          losses: targetNode.losses,
           sharePct: round1((100 * targetNode.visits) / tree.totalGames),
           recentVisits: targetNode.recentVisits,
           recentSharePct,
@@ -566,6 +572,9 @@ export function summarizeRepertoireMainLines(
           canonicalLine: afterNode.canonicalLine,
           ...(afterNode.topOpeningName ? { openingName: afterNode.topOpeningName } : {}),
           visits: afterNode.visits,
+          wins: afterNode.wins,
+          draws: afterNode.draws,
+          losses: afterNode.losses,
           sharePct: round1((100 * afterNode.visits) / tree.totalGames),
           recentVisits: afterNode.recentVisits,
           recentSharePct,
@@ -634,4 +643,183 @@ export function selectRepertoireEvalTargets(
   return [...candidates.values()]
     .sort((a, b) => b.priority - a.priority || b.visits - a.visits || a.fenKey.localeCompare(b.fenKey))
     .slice(0, maxTargets);
+}
+
+export interface RepertoireBreadcrumbStep {
+  fenKey: string;
+  fullFen: string;
+  ply: number;
+  label: string;
+  moveSan?: string;
+  moveUci?: string;
+}
+
+/**
+ * Reconstruct the breadcrumb path from the starting position to `targetFenKey`
+ * using the node's canonical SAN sequence so users jumping directly into a
+ * weakness can step backward through their repertoire tree all the way to move 1.
+ */
+export function buildRepertoireBreadcrumbs(
+  tree: OpeningRepertoireTree,
+  targetFenKey: string,
+  fallbackCanonicalLine?: string
+): RepertoireBreadcrumbStep[] {
+  const startNode = tree.nodes[tree.startFenKey];
+  const startFullFen = startNode?.fullFen ?? STANDARD_START_FEN;
+  const steps: RepertoireBreadcrumbStep[] = [
+    {
+      fenKey: tree.startFenKey,
+      fullFen: startFullFen,
+      ply: 0,
+      label: "Start"
+    }
+  ];
+  if (targetFenKey === tree.startFenKey) {
+    return steps;
+  }
+
+  const canonicalLine = tree.nodes[targetFenKey]?.canonicalLine ?? fallbackCanonicalLine;
+  if (!canonicalLine || canonicalLine === "(start)") {
+    const targetNode = tree.nodes[targetFenKey];
+    if (targetNode) {
+      steps.push({
+        fenKey: targetNode.fenKey,
+        fullFen: targetNode.fullFen,
+        ply: targetNode.minPly,
+        label: canonicalLine || "Position"
+      });
+    }
+    return steps;
+  }
+
+  const tokens = canonicalLine
+    .replace(/\d+\.+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const chess = new Chess();
+  for (let i = 0; i < tokens.length; i++) {
+    const san = tokens[i];
+    if (!san) break;
+    try {
+      const mv = chess.move(san);
+      if (!mv) break;
+      const fullFen = chess.fen();
+      const fenKey = normalizeRepertoireFenKey(fullFen);
+      const ply = i + 1;
+      const moveNum = Math.floor(i / 2) + 1;
+      const label = i % 2 === 0 ? `${moveNum}. ${mv.san}` : mv.san;
+      steps.push({
+        fenKey,
+        fullFen,
+        ply,
+        label,
+        moveSan: mv.san,
+        moveUci: `${mv.from}${mv.to}${mv.promotion ?? ""}`
+      });
+      if (fenKey === targetFenKey) break;
+    } catch {
+      break;
+    }
+  }
+  return steps;
+}
+
+/**
+ * Compute per-node finding summaries across the opening DAG, propagating
+ * unique finding IDs upward to ancestors so browsing from move 1 highlights
+ * which branches contain Active Leaks, Blind Spots, or Watchlist traps downstream.
+ */
+export function computeSubtreeFindingSummary(
+  tree: OpeningRepertoireTree,
+  analysis: Pick<
+    ColorRepertoireAnalysis,
+    "activeLeaks" | "practicalBlindSpots" | "workingTraps" | "coreStrengths"
+  >
+): Record<string, RepertoireSubtreeSummary> {
+  // Build reverse adjacency map (childFenKey -> Set<parentFenKey>)
+  const parentsByChild = new Map<string, Set<string>>();
+  for (const node of Object.values(tree.nodes)) {
+    for (const edge of node.moves) {
+      let set = parentsByChild.get(edge.toFenKey);
+      if (!set) {
+        set = new Set<string>();
+        parentsByChild.set(edge.toFenKey, set);
+      }
+      set.add(node.fenKey);
+    }
+  }
+
+  const leakIdsByFen = new Map<string, Set<string>>();
+  const blindSpotIdsByFen = new Map<string, Set<string>>();
+  const trapIdsByFen = new Map<string, Set<string>>();
+  const directFindingByFen = new Map<string, RepertoireFinding>();
+
+  const registerDirect = (finding: RepertoireFinding) => {
+    const existing = directFindingByFen.get(finding.fenKey);
+    const rank = (q: RepertoireFinding["quadrant"]) =>
+      q === "active_leak" ? 4 : q === "practical_blind_spot" ? 3 : q === "working_trap" ? 2 : 1;
+    if (
+      !existing ||
+      rank(finding.quadrant) > rank(existing.quadrant) ||
+      (rank(finding.quadrant) === rank(existing.quadrant) && finding.priorityScore > existing.priorityScore)
+    ) {
+      directFindingByFen.set(finding.fenKey, finding);
+    }
+  };
+
+  const propagateUp = (startFen: string, id: string, bucket: Map<string, Set<string>>) => {
+    const visited = new Set<string>([startFen]);
+    const queue = [startFen];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      let ids = bucket.get(current);
+      if (!ids) {
+        ids = new Set<string>();
+        bucket.set(current, ids);
+      }
+      ids.add(id);
+      const parents = parentsByChild.get(current);
+      if (!parents) continue;
+      for (const p of parents) {
+        if (!visited.has(p)) {
+          visited.add(p);
+          queue.push(p);
+        }
+      }
+    }
+  };
+
+  for (const f of analysis.activeLeaks) {
+    registerDirect(f);
+    propagateUp(f.fenKey, f.id, leakIdsByFen);
+  }
+  for (const f of analysis.practicalBlindSpots) {
+    registerDirect(f);
+    propagateUp(f.fenKey, f.id, blindSpotIdsByFen);
+  }
+  for (const f of analysis.workingTraps) {
+    registerDirect(f);
+    propagateUp(f.fenKey, f.id, trapIdsByFen);
+  }
+  for (const f of analysis.coreStrengths) {
+    registerDirect(f);
+  }
+
+  const out: Record<string, RepertoireSubtreeSummary> = {};
+  for (const fenKey of Object.keys(tree.nodes)) {
+    const activeLeaks = leakIdsByFen.get(fenKey)?.size ?? 0;
+    const blindSpots = blindSpotIdsByFen.get(fenKey)?.size ?? 0;
+    const workingTraps = trapIdsByFen.get(fenKey)?.size ?? 0;
+    const directFinding = directFindingByFen.get(fenKey);
+    if (activeLeaks > 0 || blindSpots > 0 || workingTraps > 0 || directFinding) {
+      out[fenKey] = {
+        activeLeaks,
+        blindSpots,
+        workingTraps,
+        ...(directFinding ? { directFinding } : {})
+      };
+    }
+  }
+  return out;
 }
