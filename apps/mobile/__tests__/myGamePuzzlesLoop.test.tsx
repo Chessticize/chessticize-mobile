@@ -34,7 +34,14 @@ function makeDraft(index: number, timeClass: "blitz" | "rapid"): ImportedGameDra
   };
 }
 
+const LOOP_ARROW_DUEL_FENS = [
+  "rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2",
+  "rnbqkbnr/ppp1pppp/8/3p4/4P3/5P2/PPPP2PP/RNBQKBNR w KQkq - 0 2",
+  "rnbqkbnr/pp1ppppp/8/2p5/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2"
+] as const;
+
 function makeArrowDuelPuzzle(index: number): ExtractedGamePuzzle {
+  const fen = LOOP_ARROW_DUEL_FENS[(index - 1) % LOOP_ARROW_DUEL_FENS.length]!;
   return {
     idSeed: `loop-ad-${index}`,
     ply: 3,
@@ -43,7 +50,7 @@ function makeArrowDuelPuzzle(index: number): ExtractedGamePuzzle {
     momentKind: "own_mistake_punished",
     userColor: "w",
     puzzleColor: "w",
-    initialFen: "rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2",
+    initialFen: fen,
     solutionMoves: ["g2g4", "d8h4"],
     prevCp: 0,
     cp: -10000,
@@ -54,7 +61,7 @@ function makeArrowDuelPuzzle(index: number): ExtractedGamePuzzle {
       bestEvalWhite: 10,
       blunderEvalWhite: -10000,
       punishmentLine: ["d8h4"],
-      decisionFen: "rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2"
+      decisionFen: fen
     },
     themes: ["fork", "mateIn1"],
     lengthTag: "oneMove",

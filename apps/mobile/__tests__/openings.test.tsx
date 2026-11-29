@@ -19,6 +19,7 @@ import {
 import { USER_GAME_RATING_KEY_PREFIX } from "../../../packages/storage/src/game-review-store.ts";
 import { buildPracticeAdaptiveLayout } from "../src/components/adaptivePracticeLayout.ts";
 import { GamesHubScreen } from "../src/components/games/GamesHubScreen.tsx";
+import { autoEnrollRecommendedPuzzlesForGame } from "../src/components/games/autoEnrollRecommended.ts";
 import { useBackgroundGamesAutoSync } from "../src/components/games/useBackgroundGamesAutoSync.ts";
 import {
   buildServiceReviewEntry,
@@ -1327,5 +1328,125 @@ describe("Openings Repertoire UI (#807)", () => {
     await act(async () => {
       renderer.unmount();
     });
+  });
+
+  test("Openings hub shows Explore lines copy and auto-generated Opening Puzzles card that launches practice", async () => {
+    const service = buildSeededService();
+    const launched: Array<{ puzzleIds?: string[] }> = [];
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <GamesHubScreen
+          initialHubView="openings"
+          nowMs={NOW_MS}
+          service={service}
+          onOpenGameReview={() => undefined}
+          onOpenOpeningNode={() => undefined}
+          onPracticeMyGamePuzzles={(opts) => {
+            launched.push({ ...(opts?.puzzleIds ? { puzzleIds: opts.puzzleIds } : {}) });
+          }}
+        />
+      );
+    });
+
+    // Explore lines wording replaces Browse Tree
+    const overallBtn = renderer.root.findByProps({ testID: "openings-browse-tree" });
+    const overallText = overallBtn
+      .findAll((node) => typeof node.props?.children === "string")
+      .map((node) => String(node.props.children))
+      .join(" ");
+    expect(overallText).toContain("Explore lines");
+    expect(overallText).not.toContain("Browse Tree");
+
+    // Auto-generated Opening Puzzles card appears at top of Openings with Practice CTA
+    const puzzlesCard = renderer.root.findByProps({ testID: "openings-puzzles-card" });
+    expect(puzzlesCard).toBeDefined();
+    expect(service.listOpeningPuzzles().length).toBeGreaterThanOrEqual(1);
+
+    const practiceBtn = renderer.root.findByProps({ testID: "openings-puzzles-practice" });
+    await act(async () => {
+      practiceBtn.props.onPress();
+    });
+    expect(launched.length).toBe(1);
+    expect(launched[0]?.puzzleIds?.length ?? 0).toBeGreaterThanOrEqual(1);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("autoEnrollRecommendedPuzzlesForGame skips duplicate decision_fen_key already enrolled via Opening Puzzle", () => {
+    const service = buildSeededService();
+    service.saveSettings({
+      ...service.getSettings(),
+      gameReview: {
+        ...service.getSettings().gameReview,
+        autoAddRecommendedToReview: true
+      }
+    });
+
+    // Materialize and enroll the opening puzzle for the premature 5.g4 leak
+    const snap = service.getOpeningRepertoireSnapshot();
+    const synced = service.syncOpeningPuzzlesFromSnapshot(snap, NOW_ISO);
+    const leakOpeningId = synced.white.puzzleIds[0]!;
+    const leakOpening = service.getOpeningPuzzle(leakOpeningId)!;
+    service.enrollReview({
+      puzzleId: leakOpening.id,
+      mode: leakOpening.puzzleKind === "arrow_duel" ? "arrow_duel" : "standard",
+      ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:${
+        leakOpening.puzzleKind === "arrow_duel" ? "arrow_duel" : "standard"
+      }`
+    });
+
+    // Now add a single-game puzzle for the exact same decision FEN on one of the imported games
+    const gameId = service.listImportedGames({ omitPgn: true })[0]!.id;
+    const [gamePuzzle] = service.replaceGameUserPuzzles(
+      gameId,
+      [
+        {
+          idSeed: "dup-opening-leak",
+          ply: leakOpening.ply,
+          moveNumber: leakOpening.moveNumber,
+          puzzleKind: "arrow_duel",
+          momentKind: "own_blunder_punished",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: leakOpening.initialFen,
+          solutionMoves: [...leakOpening.solutionMoves],
+          ...(leakOpening.stockfishBestMove
+            ? {
+                arrowDuel: {
+                  bestMove: leakOpening.stockfishBestMove,
+                  blunderMove: leakOpening.solutionMoves[0] ?? "g2g4",
+                  bestEvalWhite: 65,
+                  blunderEvalWhite: -140,
+                  punishmentLine: ["f5g6"],
+                  decisionFen: leakOpening.initialFen
+                }
+              }
+            : {}),
+          prevCp: 65,
+          cp: -140,
+          winChanceSwing: 28,
+          themes: ["opening"],
+          lengthTag: "short",
+          phaseTag: "opening",
+          caliberScore: 90
+        }
+      ],
+      { opponentName: "Rival", timeClass: "blitz", playedAt: NOW_ISO }
+    );
+    service.updateUserPuzzleRating(gamePuzzle!.id, 1450, "sf_heuristic_v2");
+
+    // Auto-enroll MUST skip gamePuzzle because its decision_fen_key is already enrolled via Opening Puzzle!
+    const newlyEnrolled = autoEnrollRecommendedPuzzlesForGame(service, gameId);
+    expect(newlyEnrolled).toBe(0);
+    expect(
+      service.getReviewQueueState({
+        puzzleId: gamePuzzle!.id,
+        mode: "arrow_duel",
+        ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:arrow_duel`
+      })
+    ).toBeUndefined();
   });
 });

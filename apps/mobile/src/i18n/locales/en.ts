@@ -1788,7 +1788,7 @@ export const enMessages = {
   "openings.drift.label": "Recent shift: {{from}} -> {{to}}",
   "openings.back": "Back",
   "openings.section.repertoire": "Your Repertoire",
-  "openings.action.browseTree": "Browse Tree",
+  "openings.action.browseTree": "Explore lines",
   "openings.badge.historical": "Historical",
   "openings.continuations.yourMoves": "Your moves",
   "openings.continuations.opponentReplies": "Opponent replies",
@@ -1832,7 +1832,9 @@ export const enMessages = {
   "openings.help.body": "Tap Overall to browse move-by-move from move 1. Win Rate counts a draw as half a win.",
   "openings.action.stepBack": "Step back one move",
   "openings.badge.transposed": "+{{count}} transposed",
-  "openings.loading": "Mapping your opening repertoire…"
+  "openings.loading": "Mapping your opening repertoire…",
+  "openings.puzzles.title": "Opening Puzzles",
+  "openings.puzzles.practice": "Practice"
 } as const satisfies Record<string, MessageValue>;
 
 export type EnMessages = typeof enMessages;

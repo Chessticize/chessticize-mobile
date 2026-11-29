@@ -1788,7 +1788,7 @@ export const frMessages = {
   "openings.drift.label": "Changement récent : {{from}} -> {{to}}",
   "openings.back": "Retour",
   "openings.section.repertoire": "Votre répertoire",
-  "openings.action.browseTree": "Explorer l’arbre",
+  "openings.action.browseTree": "Explorer les variantes",
   "openings.badge.historical": "Ancien",
   "openings.continuations.yourMoves": "Vos coups",
   "openings.continuations.opponentReplies": "Réponses adverses",
@@ -1832,5 +1832,7 @@ export const frMessages = {
   "openings.help.body": "Touchez Total pour parcourir l’arbre dès le 1er coup. Le taux de victoires compte une nulle comme une demi-victoire.",
   "openings.action.stepBack": "Reculer d’un coup",
   "openings.badge.transposed": "+{{count}} transposition",
-  "openings.loading": "Préparation du répertoire…"
+  "openings.loading": "Préparation du répertoire…",
+  "openings.puzzles.title": "Problèmes d’ouverture",
+  "openings.puzzles.practice": "S’entraîner"
 } as const satisfies LocaleCatalog;
