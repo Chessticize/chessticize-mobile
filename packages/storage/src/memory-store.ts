@@ -2428,6 +2428,10 @@ export class MemoryStore implements PracticeStore {
       .map((item) => JSON.parse(JSON.stringify(item)) as StoredOpeningPuzzle);
   }
 
+  countOpeningPuzzles(filter?: OpeningPuzzleFilter): number {
+    return this.listOpeningPuzzles(filter).length;
+  }
+
   archiveOpeningPuzzle(puzzleId: string, archived = true): void {
     const existing = this.openingPuzzles.get(puzzleId);
     if (!existing) return;

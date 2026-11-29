@@ -108,7 +108,7 @@ function findByTestID(root: ReactTestInstance, testID: string): ReactTestInstanc
 }
 
 describe("Wave 4 My Game Puzzles closed-loop experience (#768)", () => {
-  test("InGameDiagnosisCard stays hidden for <3 analyzed games and appears with blindspot drill for >=3", () => {
+  test("InGameDiagnosisCard stays hidden for <3 analyzed games and appears with blindspot drill for >=3", async () => {
     const store = new MemoryStore();
     const service = new PracticeService(store);
     const launches: Array<MyGamePuzzlesLaunchOptions | undefined> = [];
@@ -168,6 +168,9 @@ describe("Wave 4 My Game Puzzles closed-loop experience (#768)", () => {
         onPracticeMyGamePuzzles={(opts) => launches.push(opts)}
       />
     );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
 
     expect(findByTestID(rendererFull.root, "games-diagnosis-card")).not.toBeNull();
     expect(findByTestID(rendererFull.root, "games-diagnosis-clock")).not.toBeNull();

@@ -4,6 +4,7 @@ import {
   AppState,
   Linking,
   Platform,
+  Pressable,
   ScrollView,
   StatusBar,
   Text,
@@ -1252,7 +1253,7 @@ export function PracticePocScreen({
   }, [notificationClient, service]);
 
   useEffect(() => {
-    if (!isActive && !isShowingFeedbackSnapshot) {
+    if (!isActive && !isShowingFeedbackSnapshot && tab !== "games") {
       refreshState();
     }
     // The tab transition is the trigger; status values and refreshState are read at that moment.
@@ -2124,6 +2125,35 @@ export function PracticePocScreen({
                 });
               }}
             />
+          ) : tab === "games" &&
+            gamePracticeEntries.length === 0 &&
+            activeOpeningNode !== null &&
+            (activeOpeningTree === null || activeOpeningAnalysis === null) ? (
+            <View
+              style={{
+                flex: 1,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 12,
+                padding: 24
+              }}
+              testID="opening-node-loading"
+            >
+              <ActivityIndicator color={appTheme.colors.accent.s600} size="large" />
+              <Text style={{ color: appTheme.colors.text.secondary, fontSize: 15 }}>
+                {t("openings.loading")}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                style={{ paddingHorizontal: 16, paddingVertical: 8 }}
+                testID="opening-node-loading-back"
+                onPress={handleCloseOpeningInspectorWithScroll}
+              >
+                <Text style={{ color: appTheme.colors.accent.s600, fontSize: 15, fontWeight: "600" }}>
+                  {t("common.back")}
+                </Text>
+              </Pressable>
+            </View>
           ) : tab === "games" &&
             gamePracticeEntries.length === 0 &&
             activeOpeningNode !== null &&

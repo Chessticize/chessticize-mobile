@@ -248,50 +248,51 @@ export function useOpeningRepertoireController({
     excludeBotGames: true
   });
   const [openingRevision, setOpeningRevision] = useState(0);
-  const [asyncOpeningSnapshot, setAsyncOpeningSnapshot] =
-    useState<OpeningRepertoireSnapshot | null>(null);
+  const openingSnapshotKey = useMemo(
+    () => `${openingRevision}:${JSON.stringify(openingCohortFilter)}`,
+    [openingCohortFilter, openingRevision]
+  );
+  const [asyncOpeningEntry, setAsyncOpeningEntry] = useState<{
+    key: string;
+    snapshot: OpeningRepertoireSnapshot;
+  } | null>(null);
   const [openingLoadProgress, setOpeningLoadProgress] =
     useState<OpeningRepertoireBuildProgress | null>(null);
 
   const openingInspectorOpen = activeOpeningNode !== null;
   const openingsActive = isGamesTab && (gamesHubView === "openings" || openingInspectorOpen);
 
-  // Instant O(1) cache hit when warm; non-blocking chunked async build on cold first open or eval
-  // update. Intentionally decoupled from `aggregateRevision` so Batch Game Analysis checkpoints
-  // never trigger synchronous repertoire rebuilds on the UI thread.
+  // Pure O(1) RAM-only peek during render (ZERO SQLite reads or JSON.parse on render!) so
+  // switching to Openings commits the SegmentedControl highlight & spinner on the very first frame.
   const cachedOpeningSnapshot = useMemo(() => {
     void openingRevision;
     if (!openingsActive) {
       return null;
     }
-    return service.peekCachedOpeningRepertoireSnapshot(openingCohortFilter);
+    return service.peekInMemoryOpeningRepertoireSnapshot(openingCohortFilter);
   }, [openingCohortFilter, openingRevision, openingsActive, service]);
 
-  const openingSnapshot = openingsActive ? (cachedOpeningSnapshot ?? asyncOpeningSnapshot) : null;
-  const openingSnapshotLoading = openingsActive && openingSnapshot === null;
+  const matchingAsyncSnapshot =
+    asyncOpeningEntry?.key === openingSnapshotKey ? asyncOpeningEntry.snapshot : null;
+  const openingSnapshot = openingsActive
+    ? matchingAsyncSnapshot &&
+      (!cachedOpeningSnapshot ||
+        (cachedOpeningSnapshot.treesLoaded === false && matchingAsyncSnapshot.treesLoaded !== false))
+      ? matchingAsyncSnapshot
+      : (cachedOpeningSnapshot ?? matchingAsyncSnapshot)
+    : null;
+  const openingSnapshotLoading =
+    openingsActive &&
+    (openingSnapshot === null || (openingInspectorOpen && openingSnapshot.treesLoaded === false));
 
-  // Staggered idle pre-hydration of persistent SQLite snapshot + eval cache into RAM after
-  // entering the Games tab so neither initial scroll nor tapping Openings/Blind Spots hitches.
+  // Warm the WeakMap subtree summary + eval map only when full trees are already hydrated in RAM.
   useEffect(() => {
-    if (!isGamesTab || openingsActive) {
-      return;
-    }
-    const snapTimer = setTimeout(() => {
-      service.peekCachedOpeningRepertoireSnapshot(openingCohortFilter);
-    }, 450);
-    const evalsTimer = setTimeout(() => {
-      service.getOpeningNodeEvalsMap();
-    }, 700);
-    return () => {
-      clearTimeout(snapTimer);
-      clearTimeout(evalsTimer);
-    };
-  }, [isGamesTab, openingCohortFilter, openingRevision, openingsActive, service]);
-
-  // Warm the WeakMap subtree summary + eval map shortly after the Openings hub renders so
-  // tapping a Blind Spot / Active Leak / Overall row opens OpeningNodeScreen with zero hitch.
-  useEffect(() => {
-    if (!openingsActive || !openingSnapshot || openingInspectorOpen) {
+    if (
+      !openingsActive ||
+      !openingSnapshot ||
+      openingSnapshot.treesLoaded === false ||
+      openingInspectorOpen
+    ) {
       return;
     }
     const timer = setTimeout(() => {
@@ -306,12 +307,13 @@ export function useOpeningRepertoireController({
 
   useEffect(() => {
     if (!openingsActive) {
-      setAsyncOpeningSnapshot(null);
+      setAsyncOpeningEntry(null);
       setOpeningLoadProgress(null);
       return;
     }
-    if (cachedOpeningSnapshot) {
-      setAsyncOpeningSnapshot(cachedOpeningSnapshot);
+    const requireFullTrees = openingInspectorOpen;
+    if (cachedOpeningSnapshot && (!requireFullTrees || cachedOpeningSnapshot.treesLoaded !== false)) {
+      setAsyncOpeningEntry({ key: openingSnapshotKey, snapshot: cachedOpeningSnapshot });
       setOpeningLoadProgress(null);
       return;
     }
@@ -327,11 +329,12 @@ export function useOpeningRepertoireController({
             setOpeningLoadProgress(progress);
           }
         },
-        !(deferPersistentSnapshotRef?.current ?? false)
+        !(deferPersistentSnapshotRef?.current ?? false),
+        { requireFullTrees }
       )
       .then((built) => {
         if (!controller.signal.aborted) {
-          setAsyncOpeningSnapshot(built);
+          setAsyncOpeningEntry({ key: openingSnapshotKey, snapshot: built });
           setOpeningLoadProgress(null);
         }
       })
@@ -345,7 +348,9 @@ export function useOpeningRepertoireController({
     cachedOpeningSnapshot,
     deferPersistentSnapshotRef,
     openingCohortFilter,
+    openingInspectorOpen,
     openingRevision,
+    openingSnapshotKey,
     openingsActive,
     service
   ]);
@@ -424,7 +429,9 @@ export function useOpeningRepertoireController({
   );
 
   const activeOpeningTree = useMemo(() => {
-    if (!activeOpeningNode || !openingSnapshot) return null;
+    if (!activeOpeningNode || !openingSnapshot || openingSnapshot.treesLoaded === false) {
+      return null;
+    }
     return activeOpeningNode.color === "w"
       ? openingSnapshot.trees.white
       : openingSnapshot.trees.black;

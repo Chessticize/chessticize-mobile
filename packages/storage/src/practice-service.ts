@@ -135,7 +135,7 @@ import {
   passesOpeningArrowDuelQualityBar,
   storedOpeningGameMovesToRepertoireInput,
   storedOpeningPuzzleToUserPuzzle,
-  stripOpeningTreeForCache,
+  stripOpeningTreeSummaryForCache,
   toRepertoireNodeEvalInput,
   toRepertoireNodeMaiaInput,
   withCompanionOpeningPuzzleIds,
@@ -341,6 +341,12 @@ export interface OpeningRepertoireBuildProgress {
 export interface OpeningRepertoireSnapshot {
   analysis: OpeningRepertoireAnalysisResult;
   trees: { white: OpeningRepertoireTree; black: OpeningRepertoireTree };
+  /**
+   * False when hydrated from the compact persistent Openings Hub summary cache (which stores
+   * only root tree nodes for O(1) cold launch). Full trees are lazily built from indexed
+   * `opening_game_moves` when opening `OpeningNodeScreen` or running Deep Scan.
+   */
+  treesLoaded?: boolean;
   cachedEvalCount: number;
   evalCoverage: {
     white: OpeningColorEvalCoverage;
@@ -374,6 +380,7 @@ export class PracticeService {
     }
   >();
   private repertoireSnapshotCache = new Map<string, OpeningRepertoireSnapshot>();
+  private repertoireRamSnapshotCache = new Map<string, OpeningRepertoireSnapshot>();
   private openingNodeEvalsCache: Map<string, StoredOpeningNodeEval> | null = null;
   private readonly store: PracticeStore;
   private readonly tacticalProfile: TacticalProfileService | undefined;
@@ -813,6 +820,7 @@ export class PracticeService {
     }
     this.repertoireEvalsRevision += 1;
     this.repertoireSnapshotCache.clear();
+    this.repertoireRamSnapshotCache.clear();
   }
 
   /**
@@ -873,12 +881,14 @@ export class PracticeService {
     this.openingNodeEvalsCache = null;
     this.repertoireEvalsRevision += 1;
     this.repertoireSnapshotCache.clear();
+    this.repertoireRamSnapshotCache.clear();
   }
 
   invalidateOpeningRepertoireCache(): void {
     this.repertoireGamesRevision += 1;
     this.repertoireTreeCache.clear();
     this.repertoireSnapshotCache.clear();
+    this.repertoireRamSnapshotCache.clear();
   }
 
   /**
@@ -893,6 +903,7 @@ export class PracticeService {
     this.repertoireGamesRevision += 1;
     this.repertoireTreeCache.clear();
     this.repertoireSnapshotCache.clear();
+    this.repertoireRamSnapshotCache.clear();
   }
 
   upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle {
@@ -905,6 +916,10 @@ export class PracticeService {
 
   listOpeningPuzzles(filter?: OpeningPuzzleFilter): StoredOpeningPuzzle[] {
     return this.store.listOpeningPuzzles(filter);
+  }
+
+  countOpeningPuzzles(filter?: OpeningPuzzleFilter): number {
+    return this.store.countOpeningPuzzles(filter);
   }
 
   listOpeningPuzzlesAsUserPuzzles(filter?: OpeningPuzzleFilter): StoredUserPuzzle[] {
@@ -921,10 +936,42 @@ export class PracticeService {
    * Drill). Respects previously archived opening puzzles, preserves existing Review companion
    * tags and `createdAt`, and skips redundant SQLite writes when content is unchanged.
    */
+  /**
+   * Lightweight summary of already-persisted opening puzzles by color (avoids rebuilding
+   * full opening trees or scanning `opening_node_evals` during cold Openings Hub display).
+   */
+  summarizeStoredOpeningPuzzles(): {
+    white: OpeningPuzzlesColorSummary;
+    black: OpeningPuzzlesColorSummary;
+  } {
+    const empty = (): OpeningPuzzlesColorSummary => ({
+      puzzleIds: [],
+      arrowDuelCount: 0,
+      lineCount: 0
+    });
+    const white = empty();
+    const black = empty();
+    for (const puzzle of this.store.listOpeningPuzzles({ includeArchived: false })) {
+      const bucket = puzzle.color === "w" ? white : black;
+      bucket.puzzleIds.push(puzzle.id);
+      if (puzzle.puzzleKind === "arrow_duel") {
+        bucket.arrowDuelCount += 1;
+      } else {
+        bucket.lineCount += 1;
+      }
+    }
+    return { white, black };
+  }
+
   syncOpeningPuzzlesFromSnapshot(
     snapshot: OpeningRepertoireSnapshot,
     nowIso = new Date().toISOString()
   ): OpeningPuzzlesSyncResult {
+    // Compact cold Hub summary snapshots omit non-root tree nodes; preserve already-persisted
+    // opening puzzles without pruning or loading the eval cache until full trees are built.
+    if (snapshot.treesLoaded === false) {
+      return { upserted: 0, pruned: 0, ...this.summarizeStoredOpeningPuzzles() };
+    }
     const evalByFen = this.getOpeningNodeEvalsMap();
     let upserted = 0;
     let pruned = 0;
@@ -1285,6 +1332,29 @@ export class PracticeService {
     return `${filterKey}|${optKey}|${minEvalDepth}`;
   }
 
+  private ramRepertoireCacheKey(
+    filter?: OpeningRepertoireCohortFilter,
+    options?: RepertoireAnalysisOptions,
+    minEvalDepth = 13
+  ): string {
+    return `${this.repertoireGamesRevision}|${this.repertoireEvalsRevision}|${this.persistentRepertoireCacheKey(filter, options, minEvalDepth)}`;
+  }
+
+  private setRepertoireSnapshotCaches(
+    snapKey: string,
+    ramKey: string,
+    snapshot: OpeningRepertoireSnapshot
+  ): void {
+    if (this.repertoireSnapshotCache.size >= 6) {
+      this.repertoireSnapshotCache.clear();
+    }
+    this.repertoireSnapshotCache.set(snapKey, snapshot);
+    if (this.repertoireRamSnapshotCache.size >= 6) {
+      this.repertoireRamSnapshotCache.clear();
+    }
+    this.repertoireRamSnapshotCache.set(ramKey, snapshot);
+  }
+
   private loadPersistentRepertoireSnapshot(
     filter: OpeningRepertoireCohortFilter | undefined,
     options: RepertoireAnalysisOptions | undefined,
@@ -1308,6 +1378,7 @@ export class PracticeService {
         referenceTimestampMs: number;
         whiteTree: unknown;
         blackTree: unknown;
+        treesLoaded?: boolean;
         cachedEvalCount: number;
         evalCoverage: OpeningRepertoireSnapshot["evalCoverage"];
         estimatedUserRating: number;
@@ -1331,6 +1402,7 @@ export class PracticeService {
       const snapshot: OpeningRepertoireSnapshot = {
         analysis,
         trees,
+        treesLoaded: payload.treesLoaded === true,
         cachedEvalCount: payload.cachedEvalCount,
         evalCoverage: payload.evalCoverage,
         estimatedUserRating: payload.estimatedUserRating,
@@ -1338,10 +1410,8 @@ export class PracticeService {
         analyzedGames: payload.analyzedGames,
         truncatedGamesCount: payload.truncatedGamesCount
       };
-      if (this.repertoireSnapshotCache.size >= 6) {
-        this.repertoireSnapshotCache.clear();
-      }
-      this.repertoireSnapshotCache.set(snapKey, snapshot);
+      const ramKey = this.ramRepertoireCacheKey(filter, options, minEvalDepth);
+      this.setRepertoireSnapshotCaches(snapKey, ramKey, snapshot);
       return snapshot;
     } catch {
       return null;
@@ -1362,8 +1432,9 @@ export class PracticeService {
         blackAnalysis: snapshot.analysis.black,
         totalGames: snapshot.analysis.totalGames,
         referenceTimestampMs: snapshot.analysis.referenceTimestampMs,
-        whiteTree: stripOpeningTreeForCache(snapshot.trees.white),
-        blackTree: stripOpeningTreeForCache(snapshot.trees.black),
+        whiteTree: stripOpeningTreeSummaryForCache(snapshot.trees.white),
+        blackTree: stripOpeningTreeSummaryForCache(snapshot.trees.black),
+        treesLoaded: false,
         cachedEvalCount: snapshot.cachedEvalCount,
         evalCoverage: snapshot.evalCoverage,
         estimatedUserRating: snapshot.estimatedUserRating,
@@ -1573,6 +1644,7 @@ export class PracticeService {
     return {
       analysis,
       trees: analysis.trees,
+      treesLoaded: true,
       cachedEvalCount,
       evalCoverage: {
         white: computeCoverage(
@@ -1593,7 +1665,17 @@ export class PracticeService {
     };
   }
 
-  /** O(1) non-blocking cache peek for UI transitions; hits in-memory or persistent SQLite snapshot cache. */
+  /** Pure O(1) RAM-only lookup with ZERO SQLite calls — safe inside React render / useMemo. */
+  peekInMemoryOpeningRepertoireSnapshot(
+    filter?: OpeningRepertoireCohortFilter,
+    options?: RepertoireAnalysisOptions,
+    minEvalDepth = 13
+  ): OpeningRepertoireSnapshot | null {
+    const ramKey = this.ramRepertoireCacheKey(filter, options, minEvalDepth);
+    return this.repertoireRamSnapshotCache.get(ramKey) ?? null;
+  }
+
+  /** Fast cache peek; hits in-memory or compact (~190 KB) persistent Openings Hub SQLite summary. */
   peekCachedOpeningRepertoireSnapshot(
     filter?: OpeningRepertoireCohortFilter,
     options?: RepertoireAnalysisOptions,
@@ -1615,10 +1697,11 @@ export class PracticeService {
   ): OpeningRepertoireSnapshot {
     const treeKey = this.repertoireFilterCacheKey(filter, options);
     const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
+    const ramKey = this.ramRepertoireCacheKey(filter, options, minEvalDepth);
     const cachedSnap =
       this.repertoireSnapshotCache.get(snapKey) ??
       this.loadPersistentRepertoireSnapshot(filter, options, minEvalDepth, snapKey);
-    if (cachedSnap) {
+    if (cachedSnap && cachedSnap.treesLoaded !== false) {
       return cachedSnap;
     }
 
@@ -1686,10 +1769,7 @@ export class PracticeService {
     }
 
     const snapshot = this.finishRepertoireSnapshotFromTrees(treeEntry, options, minEvalDepth);
-    if (this.repertoireSnapshotCache.size >= 6) {
-      this.repertoireSnapshotCache.clear();
-    }
-    this.repertoireSnapshotCache.set(snapKey, snapshot);
+    this.setRepertoireSnapshotCaches(snapKey, ramKey, snapshot);
     this.savePersistentRepertoireSnapshot(filter, options, minEvalDepth, snapshot);
     return snapshot;
   }
@@ -1716,8 +1796,8 @@ export class PracticeService {
 
   /**
    * Non-blocking chunked opening repertoire snapshot builder for mobile UI (Hermes).
-   * Yields to the JS event loop between small game-parse slices and tree/classification
-   * stages so opening the Openings tab or running background analysis never freezes touches.
+   * Yields to the JS event loop before reading SQLite and between parse/tree/classification
+   * stages so opening the Openings tab or opening a node commits the UI state immediately.
    */
   async getOpeningRepertoireSnapshotAsync(
     filter?: OpeningRepertoireCohortFilter,
@@ -1725,27 +1805,35 @@ export class PracticeService {
     minEvalDepth = 13,
     signal?: AbortSignal,
     onProgress?: (progress: OpeningRepertoireBuildProgress) => void,
-    persistSnapshot = true
+    persistSnapshot = true,
+    extraOptions?: { requireFullTrees?: boolean }
   ): Promise<OpeningRepertoireSnapshot> {
+    const requireFullTrees = extraOptions?.requireFullTrees === true;
     const yieldFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
     const startEvalsRevision = this.repertoireEvalsRevision;
+    const ramKey = this.ramRepertoireCacheKey(filter, options, minEvalDepth);
+    const ramHit = this.repertoireRamSnapshotCache.get(ramKey);
+    if (ramHit && (!requireFullTrees || ramHit.treesLoaded !== false)) {
+      return ramHit;
+    }
+
+    // Yield one frame BEFORE touching SQLite so the UI tab highlight & spinner paint first!
+    await yieldFrame();
+    if (signal?.aborted) {
+      throw new Error("aborted");
+    }
+
     const treeKey = this.repertoireFilterCacheKey(filter, options);
     const snapKey = `${treeKey}|${startEvalsRevision}|${minEvalDepth}`;
     const cachedSnap =
       this.repertoireSnapshotCache.get(snapKey) ??
       this.loadPersistentRepertoireSnapshot(filter, options, minEvalDepth, snapKey);
-    if (cachedSnap) {
+    if (cachedSnap && (!requireFullTrees || cachedSnap.treesLoaded !== false)) {
       return cachedSnap;
     }
 
     let treeEntry = this.repertoireTreeCache.get(treeKey);
     if (!treeEntry) {
-      // Yield one frame before reading/parsing so the loading state renders immediately
-      // and any active Batch Analysis engine can yield cleanly first.
-      await yieldFrame();
-      if (signal?.aborted) {
-        throw new Error("aborted");
-      }
       const { capped, totalMatchingGames, truncatedGamesCount } =
         this.collectMatchingImportedGames(filter, true);
       const total = capped.length;
@@ -1845,6 +1933,26 @@ export class PracticeService {
       this.repertoireTreeCache.set(treeKey, treeEntry);
     }
 
+    if (cachedSnap && cachedSnap.treesLoaded === false) {
+      const upgradedTrees = {
+        white: treeEntry.whiteTree,
+        black: treeEntry.blackTree
+      };
+      const upgraded: OpeningRepertoireSnapshot = {
+        ...cachedSnap,
+        trees: upgradedTrees,
+        treesLoaded: true,
+        analysis: {
+          ...cachedSnap.analysis,
+          trees: upgradedTrees
+        }
+      };
+      if (this.repertoireEvalsRevision === startEvalsRevision) {
+        this.setRepertoireSnapshotCaches(snapKey, ramKey, upgraded);
+      }
+      return upgraded;
+    }
+
     await yieldFrame();
     if (signal?.aborted) throw new Error("aborted");
     const targetBand = Math.max(
@@ -1884,10 +1992,7 @@ export class PracticeService {
       resolvedOptions.referenceTimestampMs ?? 0
     );
     if (this.repertoireEvalsRevision === startEvalsRevision) {
-      if (this.repertoireSnapshotCache.size >= 6) {
-        this.repertoireSnapshotCache.clear();
-      }
-      this.repertoireSnapshotCache.set(snapKey, snapshot);
+      this.setRepertoireSnapshotCaches(snapKey, ramKey, snapshot);
       if (persistSnapshot) {
         this.savePersistentRepertoireSnapshot(filter, options, minEvalDepth, snapshot);
       }

@@ -683,7 +683,7 @@ export interface StoredOpeningRepertoireCache {
   updatedAt: string;
 }
 
-export const OPENING_REPERTOIRE_CACHE_VERSION = "v3";
+export const OPENING_REPERTOIRE_CACHE_VERSION = "v4";
 
 /** Fast deterministic signature for detecting whether a game's PGN or color/outcome changed. */
 export function openingPgnSignatureFor(game: {
@@ -778,6 +778,29 @@ export function stripOpeningTreeForCache(tree: OpeningRepertoireTree): unknown {
   };
 }
 
+/**
+ * Compact tree summary for persistent Openings Hub cache: retains only tree metadata and the
+ * root node (used for the Overall W/D/L bar), shrinking 1,000-game cache blobs from ~20 MB to ~190 KB.
+ * Full tree nodes are lazily built from indexed `opening_game_moves` only when opening the tree browser.
+ */
+export function stripOpeningTreeSummaryForCache(tree: OpeningRepertoireTree): unknown {
+  const root = tree.nodes[tree.startFenKey];
+  const nodes: Record<string, unknown> = {};
+  if (root) {
+    const { gameIds: _ignoredNodeIds, moves: _ignoredMoves, ...restNode } = root;
+    void _ignoredNodeIds;
+    void _ignoredMoves;
+    nodes[tree.startFenKey] = {
+      ...restNode,
+      moves: []
+    };
+  }
+  return {
+    ...tree,
+    nodes
+  };
+}
+
 /** Rehydrate a cached OpeningRepertoireTree (restoring `edge.toFullFen` and empty `gameIds`). */
 export function hydrateOpeningTreeFromCache(raw: unknown): OpeningRepertoireTree {
   const tree = raw as OpeningRepertoireTree & {
@@ -810,6 +833,7 @@ export interface OpeningRepertoireStore {
   upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle;
   getOpeningPuzzle(puzzleId: string): StoredOpeningPuzzle | undefined;
   listOpeningPuzzles(filter?: OpeningPuzzleFilter): StoredOpeningPuzzle[];
+  countOpeningPuzzles(filter?: OpeningPuzzleFilter): number;
   archiveOpeningPuzzle(puzzleId: string, archived?: boolean): void;
   listOpeningGameMoves(gameIds?: readonly string[]): StoredOpeningGameMoves[];
   upsertOpeningGameMoves(records: readonly StoredOpeningGameMoves[]): void;

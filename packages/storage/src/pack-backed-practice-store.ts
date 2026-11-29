@@ -615,6 +615,10 @@ export class PackBackedPracticeStore implements PracticeStore {
     return this.userStore.listOpeningPuzzles(filter);
   }
 
+  countOpeningPuzzles(filter?: OpeningPuzzleFilter): number {
+    return this.userStore.countOpeningPuzzles(filter);
+  }
+
   archiveOpeningPuzzle(puzzleId: string, archived?: boolean): void {
     this.userStore.archiveOpeningPuzzle(puzzleId, archived);
   }
