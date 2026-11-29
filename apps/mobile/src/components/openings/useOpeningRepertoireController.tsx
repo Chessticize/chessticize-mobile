@@ -248,12 +248,14 @@ export function useOpeningRepertoireController({
     excludeBotGames: true
   });
   const [openingRevision, setOpeningRevision] = useState(0);
-  const openingSnapshotKey = useMemo(
-    () => `${openingRevision}:${JSON.stringify(openingCohortFilter)}`,
-    [openingCohortFilter, openingRevision]
+  const openingCohortKey = useMemo(
+    () => JSON.stringify(openingCohortFilter),
+    [openingCohortFilter]
   );
+  const openingSnapshotKey = `${openingRevision}:${openingCohortKey}`;
   const [asyncOpeningEntry, setAsyncOpeningEntry] = useState<{
     key: string;
+    cohortKey: string;
     snapshot: OpeningRepertoireSnapshot;
   } | null>(null);
   const [openingLoadProgress, setOpeningLoadProgress] =
@@ -272,14 +274,19 @@ export function useOpeningRepertoireController({
     return service.peekInMemoryOpeningRepertoireSnapshot(openingCohortFilter);
   }, [openingCohortFilter, openingRevision, openingsActive, service]);
 
-  const matchingAsyncSnapshot =
+  const exactAsyncSnapshot =
     asyncOpeningEntry?.key === openingSnapshotKey ? asyncOpeningEntry.snapshot : null;
+  // Keep displaying the latest snapshot for the same cohort filter while `openingRevision`
+  // refreshes asynchronously (stale-while-revalidate) so incremental analysis progress never
+  // flashes the loading spinner or drops `openingSnapshot` to null.
+  const sameCohortAsyncSnapshot =
+    asyncOpeningEntry?.cohortKey === openingCohortKey ? asyncOpeningEntry.snapshot : null;
   const openingSnapshot = openingsActive
-    ? matchingAsyncSnapshot &&
+    ? exactAsyncSnapshot &&
       (!cachedOpeningSnapshot ||
-        (cachedOpeningSnapshot.treesLoaded === false && matchingAsyncSnapshot.treesLoaded !== false))
-      ? matchingAsyncSnapshot
-      : (cachedOpeningSnapshot ?? matchingAsyncSnapshot)
+        (cachedOpeningSnapshot.treesLoaded === false && exactAsyncSnapshot.treesLoaded !== false))
+      ? exactAsyncSnapshot
+      : (cachedOpeningSnapshot ?? sameCohortAsyncSnapshot)
     : null;
   const openingSnapshotLoading =
     openingsActive &&
@@ -313,7 +320,11 @@ export function useOpeningRepertoireController({
     }
     const requireFullTrees = openingInspectorOpen;
     if (cachedOpeningSnapshot && (!requireFullTrees || cachedOpeningSnapshot.treesLoaded !== false)) {
-      setAsyncOpeningEntry({ key: openingSnapshotKey, snapshot: cachedOpeningSnapshot });
+      setAsyncOpeningEntry({
+        key: openingSnapshotKey,
+        cohortKey: openingCohortKey,
+        snapshot: cachedOpeningSnapshot
+      });
       setOpeningLoadProgress(null);
       return;
     }
@@ -334,7 +345,11 @@ export function useOpeningRepertoireController({
       )
       .then((built) => {
         if (!controller.signal.aborted) {
-          setAsyncOpeningEntry({ key: openingSnapshotKey, snapshot: built });
+          setAsyncOpeningEntry({
+            key: openingSnapshotKey,
+            cohortKey: openingCohortKey,
+            snapshot: built
+          });
           setOpeningLoadProgress(null);
         }
       })
@@ -348,6 +363,7 @@ export function useOpeningRepertoireController({
     cachedOpeningSnapshot,
     deferPersistentSnapshotRef,
     openingCohortFilter,
+    openingCohortKey,
     openingInspectorOpen,
     openingRevision,
     openingSnapshotKey,

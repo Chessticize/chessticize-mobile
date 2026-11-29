@@ -8,9 +8,12 @@ import {
   computeSubtreeFindingSummary,
   createRepertoireCpScore,
   detectRepertoireDrift,
+  normalizeOpeningName,
   normalizeRepertoireFenKey,
+  openingFamilyName,
   repertoireGameFromPgn,
   repertoireGameFromSans,
+  resolveNodeOpeningName,
   selectRepertoireEvalTargets,
   selectRepertoireEvalTargetsWithMeta,
   shouldUpgradeOpeningChildMultiPv,
@@ -799,4 +802,71 @@ test("selectRepertoireEvalTargetsWithMeta attaches parentFenKeys and shouldUpgra
 
   assert.equal(shouldUpgradeOpeningChildMultiPv([parentEval], soundChildEval, "w"), false);
   assert.equal(shouldUpgradeOpeningChildMultiPv([parentEval], mistakeChildEval, "w"), true);
+});
+
+test("normalizeOpeningName & resolveNodeOpeningName clean ECO slugs and prevent deep titles on Start/shallow nodes", () => {
+  assert.equal(
+    normalizeOpeningName("Sicilian Defense Canal Attack...4.d4 cxd4 5.Nxd4 Bd7"),
+    "Sicilian Defense Canal Attack"
+  );
+  assert.equal(
+    normalizeOpeningName("Alekhines Defense Scandinavian Variation 3.exd5 Nxd5 4.Nf3"),
+    "Alekhine's Defense Scandinavian Variation"
+  );
+  assert.equal(
+    normalizeOpeningName("Four Knights Game Scotch Variation Accepted...7.Bd3 O O 8.O O d5"),
+    "Four Knights Game Scotch Variation Accepted"
+  );
+  assert.equal(
+    normalizeOpeningName("Caro Kann Defense Two Knights Attack 3...dxe4 4.Nxe4"),
+    "Caro-Kann Defense Two Knights Attack"
+  );
+  assert.equal(
+    normalizeOpeningName("Englund Gambit 2.dxe5 Nc6 3.Nf3 Qe7"),
+    "Englund Gambit"
+  );
+  assert.equal(
+    normalizeOpeningName("Queens Pawn Opening Zukertort Variation 2...e6 3.Bf4 Nf6 4.Nbd2"),
+    "Queen's Pawn Opening Zukertort Variation"
+  );
+  assert.equal(
+    openingFamilyName("Alekhine's Defense Scandinavian Variation"),
+    "Alekhine's Defense"
+  );
+
+  const mixed = new Map<string, number>([
+    ["Sicilian Defense Canal Attack...4.d4 cxd4 5.Nxd4 Bd7", 5],
+    ["Caro Kann Defense Two Knights Attack 3...dxe4", 4]
+  ]);
+  assert.equal(resolveNodeOpeningName(mixed, 0), undefined, "root Start node must never borrow a single game ECO title");
+  assert.equal(resolveNodeOpeningName(mixed, 1), undefined, "mixed ply-1 node should stay unlabeled");
+
+  const shallowAlekhine = new Map<string, number>([
+    ["Alekhines Defense Scandinavian Variation 3.exd5 Nxd5 4.Nf3", 6],
+    ["Alekhines Defense Modern Variation 3.d4 d6", 4]
+  ]);
+  assert.equal(resolveNodeOpeningName(shallowAlekhine, 2), "Alekhine's Defense");
+  assert.equal(
+    resolveNodeOpeningName(
+      new Map([["Philidor Defense Hanham Lion Variation 5.Be2 Be7", 6]]),
+      8
+    ),
+    "Philidor Defense Hanham Lion Variation"
+  );
+});
+
+test("detectRepertoireDrift suppresses same-move top shifts even when distribution changes sharply", () => {
+  // Older: 50% e4, 50% d4 (tie/slight e4 lead); Recent: 100% e4 -> TVD=0.50 (>= 0.45) but top move is still e4!
+  const games: RepertoireGameInput[] = [
+    ...makeGames("old-e4", "w", ["e4", "e5", "Nf3"], { win: 6 }, 240),
+    ...makeGames("old-d4", "w", ["d4", "d5", "c4"], { win: 5 }, 240),
+    ...makeGames("rec-e4", "w", ["e4", "e5", "Nf3"], { win: 15 }, 10)
+  ];
+  const tree = buildOpeningRepertoireTree(games, "w", { referenceTimestampMs: BASE_NOW_MS });
+  const drift = detectRepertoireDrift(tree);
+  assert.equal(
+    drift.some((item) => item.previousTopMoveSan === item.currentTopMoveSan),
+    false,
+    "detectRepertoireDrift must never emit e4 -> e4 same-move shifts"
+  );
 });

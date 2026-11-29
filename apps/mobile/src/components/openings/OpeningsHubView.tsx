@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
+  normalizeOpeningName,
   type ColorRepertoireAnalysis,
   type OpeningRepertoireTree,
   type RepertoireColor,
@@ -66,11 +67,14 @@ export interface OpeningsHubViewProps {
 
 function formatLineTitle(finding: RepertoireFinding): string {
   if (finding.openingName) {
-    const shortName = finding.openingName.split(":")[0]?.trim() || finding.openingName;
-    if (finding.playedSan) {
-      return `${shortName} · ${finding.playedSan}`;
+    const cleaned = normalizeOpeningName(finding.openingName);
+    const shortName = cleaned.split(":")[0]?.trim() || cleaned;
+    if (shortName) {
+      if (finding.playedSan) {
+        return `${shortName} · ${finding.playedSan}`;
+      }
+      return shortName;
     }
-    return shortName;
   }
   return finding.playedSan ? `${finding.canonicalLine} · ${finding.playedSan}` : finding.canonicalLine;
 }
@@ -727,23 +731,33 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
           </View>
         ) : null}
 
-        {analysis.drift.length > 0 ? (
+        {analysis.drift.some((item) => item.previousTopMoveSan !== item.currentTopMoveSan) ? (
           <ScrollView
             contentContainerStyle={styles.driftRow}
             horizontal
             showsHorizontalScrollIndicator={false}
             testID="openings-drift-badge"
           >
-            {analysis.drift.slice(0, 3).map((item) => (
-              <Badge
-                key={`${item.fenKey}-${item.currentTopMoveSan}`}
-                label={t("openings.drift.label", {
-                  from: `${item.canonicalLine} ${item.previousTopMoveSan}`,
-                  to: item.currentTopMoveSan
-                })}
-                tone="accent"
-              />
-            ))}
+            {analysis.drift
+              .filter((item) => item.previousTopMoveSan !== item.currentTopMoveSan)
+              .slice(0, 3)
+              .map((item) => {
+                const isRootShift =
+                  item.ply === 0 || !item.canonicalLine || item.canonicalLine === "(start)";
+                const fromLabel = isRootShift
+                  ? `1. ${item.previousTopMoveSan}`
+                  : `${item.canonicalLine} ${item.previousTopMoveSan}`;
+                return (
+                  <Badge
+                    key={`${item.fenKey}-${item.currentTopMoveSan}`}
+                    label={t("openings.drift.label", {
+                      from: fromLabel,
+                      to: item.currentTopMoveSan
+                    })}
+                    tone="accent"
+                  />
+                );
+              })}
           </ScrollView>
         ) : null}
 
@@ -752,10 +766,15 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
             <View style={styles.progressRow}>
               <View style={styles.progressBody}>
                 <AppText variant="caption">
-                  {t("openings.progress.analyzing", {
-                    completed: analysisState?.completed ?? 0,
-                    total: analysisState?.total ?? 0
-                  })}
+                  {t(
+                    isPhase2Paused
+                      ? "openings.progress.paused"
+                      : "openings.progress.analyzing",
+                    {
+                      completed: analysisState?.completed ?? 0,
+                      total: analysisState?.total ?? 0
+                    }
+                  )}
                 </AppText>
                 <View style={styles.progressTrack}>
                   <View

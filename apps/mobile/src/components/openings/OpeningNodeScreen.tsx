@@ -6,6 +6,8 @@ import Chessboard, { type MoveResult } from "react-native-chessboard";
 import {
   buildRepertoireBreadcrumbs,
   computeSubtreeFindingSummary,
+  isLegalUci,
+  normalizeOpeningName,
   normalizeRepertoireFenKey,
   winPercent,
   type AnalysisScore,
@@ -209,10 +211,16 @@ export function OpeningNodeScreen({
     : isExploring
       ? [...breadcrumbs.slice(1).map((b) => b.label), ...exploreSteps.map((e) => e.label)].join(" ")
       : (node?.canonicalLine ?? resolvedNodeFinding?.canonicalLine ?? t("openings.breadcrumb.start"));
-  const headerTitle =
-    resolvedNodeFinding?.openingName?.split(":")[0]?.trim() ||
-    node?.topOpeningName?.split(":")[0]?.trim() ||
-    (currentTreeFenKey === tree.startFenKey ? t("openings.section.repertoire") : displayLine);
+  const isAtRootStart = !showingSibling && !isExploring && currentTreeFenKey === tree.startFenKey;
+  const normalizedFindingOpening = resolvedNodeFinding?.openingName
+    ? normalizeOpeningName(resolvedNodeFinding.openingName).split(":")[0]?.trim()
+    : undefined;
+  const normalizedNodeOpening = node?.topOpeningName
+    ? normalizeOpeningName(node.topOpeningName).split(":")[0]?.trim()
+    : undefined;
+  const headerTitle = isAtRootStart
+    ? t("openings.section.repertoire")
+    : normalizedFindingOpening || normalizedNodeOpening || displayLine;
 
   // Live Stockfish MultiPV study effect (runs only when user toggles Engine on)
   const analyzeReqRef = useRef(0);
@@ -285,20 +293,23 @@ export function OpeningNodeScreen({
 
   // Contrastive board arrows: habitual mistake (red) vs recommended move (green),
   // or engine-verified sibling shared move in Sibling Comparison mode.
-  const habitualArrow =
+  // Always validate UCI legality against displayFen so stale/corrupt evals never draw illegal arrows.
+  const habitualUci =
     !showingSibling &&
     !isExploring &&
     resolvedNodeFinding &&
     (resolvedNodeFinding.quadrant === "active_leak" || resolvedNodeFinding.quadrant === "working_trap")
-      ? uciEndpoints(resolvedNodeFinding.playedUci)
-      : null;
-  const recommendedArrow = showingSibling
+      ? resolvedNodeFinding.playedUci
+      : undefined;
+  const habitualArrow =
+    habitualUci && isLegalUci(displayFen, habitualUci) ? uciEndpoints(habitualUci) : null;
+  const recommendedUci = showingSibling
     ? resolvedNodeFinding?.negativeTransferSibling?.engineVerified
-      ? uciEndpoints(resolvedNodeFinding.negativeTransferSibling.sharedMoveUci)
-      : null
-    : uciEndpoints(
-        liveTopLine?.move ?? resolvedNodeFinding?.bestUci ?? cachedEval?.lines[0]?.move
-      );
+      ? resolvedNodeFinding.negativeTransferSibling.sharedMoveUci
+      : undefined
+    : (liveTopLine?.move ?? resolvedNodeFinding?.bestUci ?? cachedEval?.lines[0]?.move);
+  const recommendedArrow =
+    recommendedUci && isLegalUci(displayFen, recommendedUci) ? uciEndpoints(recommendedUci) : null;
 
   // Gate Arrow Duel strictly to Active Leaks (never Working Traps, Strengths, or Resolved Habits)
   const canArrowDuel = Boolean(
@@ -498,18 +509,15 @@ export function OpeningNodeScreen({
 
       <View style={styles.boardRow}>
         {!useHorizontalEvalBar && hasAnyEvalSurface ? (
-          topScore ? (
-            <EvalBar
-              flipped={flipped}
-              length={boardSize}
-              orientation="vertical"
-              score={topScore}
-              testID="opening-node-eval-bar"
-              whiteWinPercent={whiteWinPct}
-            />
-          ) : (
-            <View style={{ width: 26, height: boardSize }} />
-          )
+          <EvalBar
+            flipped={flipped}
+            hidden={!topScore}
+            length={boardSize}
+            orientation="vertical"
+            score={topScore ?? { kind: "cp", whiteCentipawns: 0, sideToMoveCentipawns: 0 }}
+            testID="opening-node-eval-bar"
+            whiteWinPercent={whiteWinPct}
+          />
         ) : null}
 
         <View

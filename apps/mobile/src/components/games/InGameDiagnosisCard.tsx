@@ -76,6 +76,20 @@ export function InGameDiagnosisCard({
   const impulsivePct = Math.round(clock.knownShares.impulsive * 100);
   const deliberatePct = Math.round(clock.knownShares.deliberate * 100);
 
+  const clockSummaryText = showClock
+    ? t("games.insights.clockSummary", {
+        timeTrouble: timeTroublePct,
+        impulsive: impulsivePct,
+        deliberate: deliberatePct
+      })
+    : "";
+  const clockLegendParts = clockSummaryText ? clockSummaryText.split(" · ") : [];
+  const clockLegendColors = [
+    theme.colors.danger.s500,
+    theme.colors.warning.s500,
+    theme.colors.accent.fill
+  ] as const;
+
   return (
     <Section surfaceStyle={styles.card} testID="games-diagnosis-card">
       <View style={styles.headerRow}>
@@ -119,13 +133,32 @@ export function InGameDiagnosisCard({
               />
             ) : null}
           </View>
-          <AppText tone="secondary" variant="caption">
-            {t("games.insights.clockSummary", {
-              timeTrouble: timeTroublePct,
-              impulsive: impulsivePct,
-              deliberate: deliberatePct
-            })}
-          </AppText>
+          {clockLegendParts.length === 3 ? (
+            <View
+              accessible
+              accessibilityLabel={clockSummaryText}
+              style={styles.clockLegendRow}
+              testID="games-diagnosis-clock-legend"
+            >
+              {clockLegendParts.map((label, idx) => (
+                <View key={idx} style={styles.clockLegendItem}>
+                  <View
+                    style={[
+                      styles.clockLegendDot,
+                      { backgroundColor: clockLegendColors[idx] }
+                    ]}
+                  />
+                  <AppText tone="secondary" variant="caption">
+                    {label}
+                  </AppText>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <AppText tone="secondary" variant="caption">
+              {clockSummaryText}
+            </AppText>
+          )}
         </View>
       ) : null}
 
@@ -134,6 +167,7 @@ export function InGameDiagnosisCard({
           contentContainerStyle={styles.blindspotsRow}
           horizontal
           showsHorizontalScrollIndicator={false}
+          style={styles.blindspotsScroll}
           testID="games-diagnosis-blindspots"
         >
           {diagnosis.topBlindspots
@@ -207,7 +241,23 @@ const useStyles = makeStyles((theme) => ({
     color: theme.colors.text.primary
   },
   clockSection: {
-    gap: 4
+    gap: 6
+  },
+  clockLegendRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10
+  },
+  clockLegendItem: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 5
+  },
+  clockLegendDot: {
+    borderRadius: 999,
+    height: 7,
+    width: 7
   },
   clockBar: {
     backgroundColor: theme.colors.surfaceStrong,
@@ -219,10 +269,14 @@ const useStyles = makeStyles((theme) => ({
   clockSegment: {
     height: 6
   },
+  blindspotsScroll: {
+    marginHorizontal: -16
+  },
   blindspotsRow: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 6
+    gap: 6,
+    paddingHorizontal: 16
   },
   blindspotChip: {
     backgroundColor: theme.colors.surfaceSunken,

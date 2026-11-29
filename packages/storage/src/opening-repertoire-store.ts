@@ -683,7 +683,7 @@ export interface StoredOpeningRepertoireCache {
   updatedAt: string;
 }
 
-export const OPENING_REPERTOIRE_CACHE_VERSION = "v4";
+export const OPENING_REPERTOIRE_CACHE_VERSION = "v5";
 
 /** Fast deterministic signature for detecting whether a game's PGN or color/outcome changed. */
 export function openingPgnSignatureFor(game: {

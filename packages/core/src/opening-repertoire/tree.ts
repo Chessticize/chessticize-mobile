@@ -679,7 +679,8 @@ export function buildOpeningRepertoireTree(
       }
     }
 
-    const topOpeningName = topMapKey(node.openings);
+    const resolvedMinPly = Number.isFinite(node.minPly) ? node.minPly : 0;
+    const topOpeningName = resolveNodeOpeningName(node.openings, resolvedMinPly);
     nodes[fenKey] = {
       fenKey,
       fullFen: node.fullFen,
@@ -738,6 +739,133 @@ export function buildOpeningRepertoireTree(
   };
 }
 
+const OPENING_SLUG_REPLACEMENTS: readonly (readonly [RegExp, string])[] = [
+  [/\bO O O\b/g, "O-O-O"],
+  [/\bO O\b/g, "O-O"],
+  [/\bCaro Kann\b/gi, "Caro-Kann"],
+  [/\bNimzo Indian\b/gi, "Nimzo-Indian"],
+  [/\bBogo Indian\b/gi, "Bogo-Indian"],
+  [/\bAlekhines\b/gi, "Alekhine's"],
+  [/\bPetrovs\b/gi, "Petrov's"],
+  [/\bPonzianis\b/gi, "Ponziani's"],
+  [/\bRetis\b/gi, "Reti's"],
+  [/\bBirds\b/gi, "Bird's"],
+  [/\bLarsens\b/gi, "Larsen's"],
+  [/\bOwens\b/gi, "Owen's"],
+  [/\bQueens\b/g, "Queen's"],
+  [/\bKings\b/g, "King's"]
+];
+
+/**
+ * Normalizes raw Chess.com / Lichess PGN opening names into clean, human-readable titles:
+ * - Strips embedded move-number continuations (e.g. `...4.d4 cxd4`, `3.exd5 Nxd5`, `with 1 e4 2.d4`).
+ * - Restores apostrophes and hyphens lost in Chess.com ECO URL slugs (`Alekhines`, `Caro Kann`, `O O`).
+ */
+export function normalizeOpeningName(rawName: string): string {
+  let cleaned = rawName.trim();
+  if (!cleaned) return "";
+
+  cleaned = cleaned
+    .replace(/\s*\.\.\.\s*\d+\..*$/u, "")
+    .replace(/\s+\bwith\s+\d+(?:\.|\s+)[KQRBN]?[a-h1-8x+=#-].*$/iu, "")
+    .replace(/\s+\d+\.{1,3}\s*(?:[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8]|O-?O(?:-?O)?).*$/u, "")
+    .replace(/\s*\.\.\.+\s*$/u, "")
+    .trim();
+
+  for (const [pattern, replacement] of OPENING_SLUG_REPLACEMENTS) {
+    cleaned = cleaned.replace(pattern, replacement);
+  }
+
+  cleaned = cleaned
+    .replace(/\s{2,}/g, " ")
+    .replace(/[\s:,\-–—]+$/u, "")
+    .trim();
+
+  return cleaned;
+}
+
+/**
+ * Extracts the broad opening family from a normalized opening name (e.g.
+ * `"Alekhine's Defense Scandinavian Variation"` -> `"Alekhine's Defense"`,
+ * `"Sicilian Defense: Najdorf Variation"` -> `"Sicilian Defense"`).
+ */
+export function openingFamilyName(normalizedName: string): string {
+  const beforeColon = normalizedName.split(":")[0]?.trim() || normalizedName;
+  const familyMatch = beforeColon.match(
+    /^(.+?\b(?:Defense|Defence|Opening|Game|Gambit|System|Attack|Countergambit|Tango))\b/i
+  );
+  if (familyMatch?.[1]) {
+    return familyMatch[1].trim();
+  }
+  return beforeColon;
+}
+
+/**
+ * Resolves a depth-appropriate opening display name for a repertoire tree node so:
+ * - The starting position (`minPly === 0`) never borrows a single deep game's ECO title.
+ * - Single-move roots (`minPly === 1`, e.g. `1. e4`) only show an opening name if >= 80% of games
+ *   belong to the same opening family; otherwise they stay unlabeled so the move (`1. e4`) is shown.
+ * - Shallow nodes (`minPly === 2..3`, e.g. `1. e4 Nf6`) collapse deep sub-variations to their
+ *   opening family (`Alekhine's Defense`) rather than advertising an unplayed 6-ply sub-line.
+ */
+export function resolveNodeOpeningName(
+  openings: ReadonlyMap<string, number>,
+  minPly: number
+): string | undefined {
+  if (minPly <= 0 || openings.size === 0) {
+    return undefined;
+  }
+
+  const normalizedCounts = new Map<string, number>();
+  const familyCounts = new Map<string, number>();
+  let totalCount = 0;
+
+  for (const [raw, count] of openings.entries()) {
+    const clean = normalizeOpeningName(raw);
+    if (!clean) continue;
+    normalizedCounts.set(clean, (normalizedCounts.get(clean) ?? 0) + count);
+    const family = openingFamilyName(clean);
+    if (family) {
+      familyCounts.set(family, (familyCounts.get(family) ?? 0) + count);
+    }
+    totalCount += count;
+  }
+
+  if (totalCount === 0) {
+    return undefined;
+  }
+
+  let topFamily: string | undefined;
+  let topFamilyCount = 0;
+  for (const [family, count] of familyCounts.entries()) {
+    if (count > topFamilyCount) {
+      topFamily = family;
+      topFamilyCount = count;
+    }
+  }
+
+  if (minPly === 1) {
+    return topFamily && topFamilyCount / totalCount >= 0.8 ? topFamily : undefined;
+  }
+
+  if (minPly <= 3) {
+    return topFamily && topFamilyCount / totalCount >= 0.55 ? topFamily : undefined;
+  }
+
+  let topSpecific: string | undefined;
+  let topSpecificCount = 0;
+  for (const [name, count] of normalizedCounts.entries()) {
+    if (count > topSpecificCount) {
+      topSpecific = name;
+      topSpecificCount = count;
+    }
+  }
+  if (topSpecific && (normalizedCounts.size === 1 || topSpecificCount / totalCount >= 0.5)) {
+    return topSpecific;
+  }
+  return topFamily ?? topSpecific;
+}
+
 /**
  * Detect material repertoire shifts between older games and the recent window
  * at early user-turn decision nodes (ply <= 8).
@@ -762,7 +890,7 @@ export function detectRepertoireDrift(tree: OpeningRepertoireTree): RepertoireDr
     }
     const shiftMagnitude = round3(0.5 * tvd);
     if (!prevTop || !currTop) continue;
-    if (prevTop.uci === currTop.uci && shiftMagnitude < 0.45) continue;
+    if (prevTop.uci === currTop.uci) continue;
     if (shiftMagnitude < 0.35) continue;
 
     items.push({

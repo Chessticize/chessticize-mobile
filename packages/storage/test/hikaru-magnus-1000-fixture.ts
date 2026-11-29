@@ -212,23 +212,37 @@ export function seedHikaruMagnus1000Corpus(
       ...blackKeys.slice(0, half)
     ]);
     for (const fenKey of realFenKeys) {
+      const treeNode =
+        initialSnap.trees.white.nodes[fenKey] ?? initialSnap.trees.black.nodes[fenKey];
+      const turn = treeNode?.turn ?? (fenKey.includes(" w ") ? "w" : "b");
+      const firstMove = treeNode?.moves[0]?.uci ?? (turn === "w" ? "e2e4" : "e7e5");
+      const secondMove =
+        treeNode?.moves[1]?.uci ??
+        (firstMove === (turn === "w" ? "e2e4" : "e7e5")
+          ? turn === "w"
+            ? "d2d4"
+            : "c7c5"
+          : turn === "w"
+            ? "e2e4"
+            : "e7e5");
+      const sideCp = turn === "w" ? 20 : -20;
       service.saveOpeningNodeEval({
         fenKey,
         depth: 13,
         lines: [
           {
-            move: "e7e5",
-            score: { kind: "cp", whiteCentipawns: 20, sideToMoveCentipawns: -20 },
-            pv: ["e7e5", "g1f3", "b8c6"]
+            move: firstMove,
+            score: { kind: "cp", whiteCentipawns: 20, sideToMoveCentipawns: sideCp },
+            pv: [firstMove]
           },
           {
-            move: "c7c5",
-            score: { kind: "cp", whiteCentipawns: 25, sideToMoveCentipawns: -25 },
-            pv: ["c7c5", "g1f3", "d7d6"]
+            move: secondMove,
+            score: { kind: "cp", whiteCentipawns: 15, sideToMoveCentipawns: turn === "w" ? 15 : -15 },
+            pv: [secondMove]
           }
         ],
         maiaRatingBand: 1600,
-        maiaMoveProbabilities: { e7e5: 0.35, c7c5: 0.3 },
+        maiaMoveProbabilities: { [firstMove]: 0.35, [secondMove]: 0.3 },
         updatedAt: syncedAt
       });
       openingEvalRows += 1;

@@ -49,7 +49,9 @@ export function OpeningAnalysisBanner({
   const headline =
     state.status === "error"
       ? `${colorPrefix}${t("openings.progress.error")}`
-      : `${colorPrefix}${t("openings.progress.analyzing", { completed, total })}`;
+      : state.status === "paused"
+        ? `${colorPrefix}${t("openings.progress.paused", { completed, total })}`
+        : `${colorPrefix}${t("openings.progress.analyzing", { completed, total })}`;
 
   return (
     <View
