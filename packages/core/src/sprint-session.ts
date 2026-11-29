@@ -776,3 +776,124 @@ function generateId(): string {
   }
   return `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
+
+export interface ActiveSprintDeadlines {
+  opponentReplyClocksPaused: boolean;
+  sprintDeadlineReached: boolean;
+  puzzleDeadlineReached: boolean;
+  replyDeadlineReached: boolean;
+  anyReached: boolean;
+}
+
+/**
+ * Evaluates whether an active non-survival sprint has reached its run, puzzle,
+ * or Arrow Duel opponent-reply deadline at an explicit `nowMs` timestamp.
+ */
+export function evaluateActiveSprintDeadlines(
+  state: SprintState,
+  nowMs: number
+): ActiveSprintDeadlines {
+  if (state.status !== "active" || state.config.survival !== undefined) {
+    return {
+      opponentReplyClocksPaused: false,
+      sprintDeadlineReached: false,
+      puzzleDeadlineReached: false,
+      replyDeadlineReached: false,
+      anyReached: false
+    };
+  }
+  const sprintDeadlineMs = new Date(state.deadlineAt).getTime();
+  const puzzleDeadlineMs = state.currentPuzzleDeadlineAt
+    ? new Date(state.currentPuzzleDeadlineAt).getTime()
+    : null;
+  const opponentReplyClocksPaused =
+    state.currentPuzzle?.kind === "arrow_duel" &&
+    state.currentPuzzle.phase !== "choice";
+  const replyDeadlineMs =
+    state.currentPuzzle?.kind === "arrow_duel" &&
+    state.currentPuzzle.phase === "reply" &&
+    state.currentPuzzle.replyDeadlineAt
+      ? new Date(state.currentPuzzle.replyDeadlineAt).getTime()
+      : null;
+  const replyDeadlineReached = replyDeadlineMs !== null && nowMs >= replyDeadlineMs;
+  const sprintDeadlineReached =
+    !opponentReplyClocksPaused &&
+    sprintHasRunDeadline(state.config) &&
+    nowMs >= sprintDeadlineMs;
+  const puzzleDeadlineReached =
+    !opponentReplyClocksPaused &&
+    puzzleDeadlineMs !== null &&
+    nowMs >= puzzleDeadlineMs;
+  return {
+    opponentReplyClocksPaused,
+    sprintDeadlineReached,
+    puzzleDeadlineReached,
+    replyDeadlineReached,
+    anyReached: sprintDeadlineReached || puzzleDeadlineReached || replyDeadlineReached
+  };
+}
+
+export interface SprintClockSnapshot {
+  effectiveSessionNowMs: number;
+  isUntimedRun: boolean;
+  remainingMs: number;
+  sprintElapsedMs: number;
+  untimedRunElapsedMs: number;
+}
+
+/**
+ * Computes the effective session timestamp, remaining countdown, and elapsed
+ * run clocks for a sprint at an explicit `nowMs` timestamp.
+ *
+ * Untimed runs keep counting through Arrow Duel opponent-reply challenges,
+ * which only pause countdowns.
+ */
+export function evaluateSprintClocks(
+  state: SprintState | null,
+  nowMs: number,
+  options: { opponentReplyPauseActive?: boolean } = {}
+): SprintClockSnapshot {
+  const currentPuzzle = state?.currentPuzzle;
+  const opponentReplyPauseStartedAt =
+    options.opponentReplyPauseActive &&
+    currentPuzzle?.kind === "arrow_duel" &&
+    currentPuzzle.phase !== "choice"
+      ? currentPuzzle.replyPauseStartedAt
+      : undefined;
+  const effectiveSessionNowMs = opponentReplyPauseStartedAt
+    ? new Date(opponentReplyPauseStartedAt).getTime()
+    : state?.status === "paused" && state.pausedAt
+      ? new Date(state.pausedAt).getTime()
+      : nowMs;
+  const sprintElapsedMs = state
+    ? Math.max(
+        0,
+        effectiveSessionNowMs -
+          new Date(state.startedAt).getTime() -
+          (state.totalPausedMs ?? 0)
+      )
+    : 0;
+  const remainingMs = state
+    ? Math.max(0, new Date(state.deadlineAt).getTime() - effectiveSessionNowMs)
+    : 0;
+  const isUntimedRun = state?.config.runClock === "untimed";
+  const untimedRunElapsedMs = state && isUntimedRun
+    ? Math.max(
+        0,
+        (state.completedAt
+          ? new Date(state.completedAt).getTime()
+          : state.status === "paused" && state.pausedAt
+            ? new Date(state.pausedAt).getTime()
+            : nowMs) -
+          new Date(state.startedAt).getTime() -
+          (state.totalPausedMs ?? 0)
+      )
+    : 0;
+  return {
+    effectiveSessionNowMs,
+    isUntimedRun,
+    remainingMs,
+    sprintElapsedMs,
+    untimedRunElapsedMs
+  };
+}
