@@ -14,10 +14,21 @@ import {
 import { SQLiteTacticalProfileRepository } from "../../../../packages/storage/src/tactical-profile-repository.ts";
 import { MOBILE_DATABASE_LAYOUT } from "../backend/mobileDatabaseLayout.ts";
 
+function configureWritableSqlitePragmas(nativeDb: DB): void {
+  try {
+    nativeDb.executeSync("PRAGMA journal_mode = WAL");
+    nativeDb.executeSync("PRAGMA synchronous = NORMAL");
+    nativeDb.executeSync("PRAGMA busy_timeout = 5000");
+  } catch {
+    // Ignore on read-only handles or lightweight test mocks without pragma support.
+  }
+}
+
 export class DeviceSQLiteStore extends SyncSQLiteStore {
   private readonly nativeDb: DB;
 
   constructor(nativeDb: DB) {
+    configureWritableSqlitePragmas(nativeDb);
     super(new OPSqliteDatabase(nativeDb), { randomId: createLocalId });
     this.nativeDb = nativeDb;
   }
@@ -30,12 +41,12 @@ export class DeviceSQLiteStore extends SyncSQLiteStore {
     name: string = MOBILE_DATABASE_LAYOUT.tacticalProfileCacheDatabaseName
   ): SQLiteTacticalProfileRepository {
     const location = tacticalProfileCacheLocation();
-    return new SQLiteTacticalProfileRepository(
-      new OPSqliteDatabase(open({
-        name,
-        ...(location === undefined ? {} : { location })
-      }))
-    );
+    const nativeDb = open({
+      name,
+      ...(location === undefined ? {} : { location })
+    });
+    configureWritableSqlitePragmas(nativeDb);
+    return new SQLiteTacticalProfileRepository(new OPSqliteDatabase(nativeDb));
   }
 
   /** Raw synchronous database for small Dev-only state; callers own its schema. */

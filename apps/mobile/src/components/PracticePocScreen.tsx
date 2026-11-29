@@ -805,6 +805,7 @@ export function PracticePocScreen({
     gamesBatchAnalysis,
     gamesHubViewRef,
     gamesImportModalOpen,
+    getMaxActiveBatchWorkers,
     getSharedGameReviewArbiter,
     interactiveEngineActive,
     openGamePracticeSourceGame,
@@ -813,7 +814,8 @@ export function PracticePocScreen({
     releaseOpeningEngines,
     setActiveGameReviewId,
     setGamesImportModalOpen,
-    startMyGamePuzzlesSessionForOptions
+    startMyGamePuzzlesSessionForOptions,
+    subscribeMaxActiveBatchWorkers
   } = useGamesTabController({
     captureLiveNowIso,
     initialGameReview,
@@ -838,6 +840,8 @@ export function PracticePocScreen({
     getEngine: getSharedGameReviewArbiter,
     acquireBatchEngines: acquireOpeningEngines,
     releaseBatchEngines: releaseOpeningEngines,
+    getMaxActiveWorkers: getMaxActiveBatchWorkers,
+    subscribeMaxActiveWorkers: subscribeMaxActiveBatchWorkers,
     onBeforeStartOrResume: () => gamesBatchAnalysis.pause(),
     suspended: interactiveEngineActive || openingInspectorOpen,
     resumeAfterSuspendDelayMs: 350,

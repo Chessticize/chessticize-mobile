@@ -78,6 +78,33 @@ export function useGamesTabController({
   const gameReviewArbiterRef = useRef<UciEngineArbiter | null>(null);
   const batchWorkerArbitersRef = useRef<UciEngineArbiter[]>([]);
   const batchWorkerOwnerRef = useRef<"games" | "openings" | null>(null);
+  const maxActiveBatchWorkersRef = useRef<number>(4);
+  const maxActiveBatchWorkerListenersRef = useRef<Set<(limit: number) => void>>(new Set());
+  const getMaxActiveBatchWorkers = useCallback((): number => maxActiveBatchWorkersRef.current, []);
+  const subscribeMaxActiveBatchWorkers = useCallback(
+    (listener: (limit: number) => void): (() => void) => {
+      maxActiveBatchWorkerListenersRef.current.add(listener);
+      return () => {
+        maxActiveBatchWorkerListenersRef.current.delete(listener);
+      };
+    },
+    []
+  );
+  useEffect(() => {
+    if (!stockfish.subscribeBatchLimit) {
+      return;
+    }
+    return stockfish.subscribeBatchLimit((limit) => {
+      const clamped = Math.max(1, Math.min(4, Math.floor(limit)));
+      if (maxActiveBatchWorkersRef.current === clamped) {
+        return;
+      }
+      maxActiveBatchWorkersRef.current = clamped;
+      for (const listener of maxActiveBatchWorkerListenersRef.current) {
+        listener(clamped);
+      }
+    });
+  }, [stockfish]);
   const releaseBatchEnginesUnchecked = useCallback((): void => {
     const workers = batchWorkerArbitersRef.current;
     batchWorkerArbitersRef.current = [];
@@ -120,7 +147,8 @@ export function useGamesTabController({
         return single ? [single] : [];
       }
       const recommended = await stockfish.getRecommendedBatchWorkers().catch(() => 1);
-      const workerCount = Math.max(1, Math.min(3, Math.floor(recommended)));
+      const workerCount = Math.max(1, Math.min(4, Math.floor(recommended)));
+      maxActiveBatchWorkersRef.current = workerCount;
       if (workerCount <= 1) {
         const single = getSharedGameReviewArbiter();
         return single ? [single] : [];
@@ -254,6 +282,8 @@ export function useGamesTabController({
     getEngine: getSharedGameReviewArbiter,
     acquireBatchEngines,
     releaseBatchEngines,
+    getMaxActiveWorkers: getMaxActiveBatchWorkers,
+    subscribeMaxActiveWorkers: subscribeMaxActiveBatchWorkers,
     onGameUpdated: () => {
       refreshState();
     },
@@ -304,6 +334,7 @@ export function useGamesTabController({
     gamesBatchAnalysis,
     gamesHubViewRef,
     gamesImportModalOpen,
+    getMaxActiveBatchWorkers,
     getSharedGameReviewArbiter,
     interactiveEngineActive,
     interactiveStockfishActive,
@@ -313,6 +344,7 @@ export function useGamesTabController({
     releaseOpeningEngines,
     setActiveGameReviewId,
     setGamesImportModalOpen,
-    startMyGamePuzzlesSessionForOptions
+    startMyGamePuzzlesSessionForOptions,
+    subscribeMaxActiveBatchWorkers
   };
 }

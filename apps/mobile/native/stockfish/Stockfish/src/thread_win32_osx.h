@@ -48,6 +48,9 @@ class NativeThread {
         pthread_attr_t attr_storage, *attr = &attr_storage;
         pthread_attr_init(attr);
         pthread_attr_setstacksize(attr, TH_STACK_SIZE);
+    #if defined(__APPLE__)
+        pthread_attr_set_qos_class_np(attr, QOS_CLASS_USER_INITIATED, 0);
+    #endif
 
         auto start_routine = [](void* ptr) -> void* {
             auto f = reinterpret_cast<std::function<void()>*>(ptr);

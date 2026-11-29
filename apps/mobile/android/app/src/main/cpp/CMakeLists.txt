@@ -49,10 +49,12 @@ function(configure_stockfish_target TARGET_NAME)
     -fno-exceptions
     -fno-rtti
     -funroll-loops
+    $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-flto=thin>
   )
   target_link_options(${TARGET_NAME} PRIVATE
     "-Wl,-z,max-page-size=16384"
     "-Wl,-z,common-page-size=16384"
+    $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-flto=thin>
   )
   target_link_libraries(${TARGET_NAME} PRIVATE ${android-log-lib})
 endfunction()

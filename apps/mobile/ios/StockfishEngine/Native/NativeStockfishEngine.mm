@@ -1,7 +1,10 @@
 #import "NativeStockfishEngine.h"
 
 #import <UIKit/UIKit.h>
+#import <os/lock.h>
 
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -16,6 +19,46 @@ namespace {
 
 constexpr NSString* StockfishLineEvent = @"StockfishEngineLine";
 constexpr NSString* StockfishWorkerLineEvent = @"StockfishWorkerLine";
+constexpr NSString* StockfishBatchLimitEvent = @"StockfishBatchLimitChanged";
+constexpr uint64_t kFlagshipMinMemoryBytes = 5500ULL * 1024ULL * 1024ULL;
+
+unsigned int recommendedBatchWorkersForCurrentDeviceState() {
+  NSProcessInfo* info = [NSProcessInfo processInfo];
+  const NSUInteger cores = info.processorCount;
+  const unsigned long long ramBytes = info.physicalMemory;
+
+  unsigned int baseWorkers = 1;
+  if (cores >= 6 && ramBytes >= kFlagshipMinMemoryBytes) {
+    baseWorkers = 4;
+  } else if (cores >= 6) {
+    baseWorkers = 3;
+  } else if (cores >= 4) {
+    baseWorkers = 2;
+  }
+
+  if (info.isLowPowerModeEnabled) {
+    return 1;
+  }
+
+  switch (info.thermalState) {
+    case NSProcessInfoThermalStateSerious:
+    case NSProcessInfoThermalStateCritical:
+      return 1;
+    case NSProcessInfoThermalStateFair:
+      return std::min(baseWorkers, 2u);
+    case NSProcessInfoThermalStateNominal:
+    default:
+      return baseWorkers;
+  }
+}
+
+struct LineCoalescer {
+  os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+  NSMutableArray<NSString*>* pending = nil;
+  BOOL flushScheduled = NO;
+
+  LineCoalescer() : pending([[NSMutableArray alloc] initWithCapacity:8]) {}
+};
 
 std::string toStdString(NSString* value) {
   return value == nil ? std::string() : std::string([value UTF8String]);
@@ -100,13 +143,18 @@ bool loadBundledNetworkPaths(
 struct WorkerSlot {
   dispatch_queue_t queue;
   std::shared_ptr<StockfishRunner> runner;
+  std::shared_ptr<LineCoalescer> coalescer;
 };
 
 @implementation NativeStockfishEngine {
   dispatch_queue_t _engineQueue;
   std::unique_ptr<StockfishRunner> _runner;
+  std::shared_ptr<LineCoalescer> _primaryCoalescer;
   std::unordered_map<int, WorkerSlot> _workers;
   id _memoryWarningObserver;
+  id _thermalStateObserver;
+  id _powerStateObserver;
+  std::atomic<unsigned int> _lastEmittedBatchLimit;
 }
 
 RCT_EXPORT_MODULE();
@@ -118,8 +166,11 @@ RCT_EXPORT_MODULE();
 - (instancetype)init {
   if ((self = [super init])) {
     _engineQueue = dispatch_queue_create("app.chessticize.stockfish", DISPATCH_QUEUE_SERIAL);
+    _primaryCoalescer = std::make_shared<LineCoalescer>();
+    _lastEmittedBatchLimit.store(recommendedBatchWorkersForCurrentDeviceState(), std::memory_order_relaxed);
     __weak NativeStockfishEngine* weakSelf = self;
-    _memoryWarningObserver = [[NSNotificationCenter defaultCenter]
+    NSNotificationCenter* center = [NSNotificationCenter defaultCenter];
+    _memoryWarningObserver = [center
         addObserverForName:UIApplicationDidReceiveMemoryWarningNotification
                     object:nil
                      queue:nil
@@ -132,15 +183,101 @@ RCT_EXPORT_MODULE();
                     [strongSelf tearDownAllWorkersLocked];
                   });
                 }];
+    void (^onThermalOrPowerChange)(NSNotification*) = ^(__unused NSNotification* note) {
+      NativeStockfishEngine* strongSelf = weakSelf;
+      if (strongSelf == nil) {
+        return;
+      }
+      [strongSelf emitBatchLimitIfChanged];
+    };
+    _thermalStateObserver = [center
+        addObserverForName:NSProcessInfoThermalStateDidChangeNotification
+                    object:nil
+                     queue:nil
+                usingBlock:onThermalOrPowerChange];
+    _powerStateObserver = [center
+        addObserverForName:NSProcessInfoPowerStateDidChangeNotification
+                    object:nil
+                     queue:nil
+                usingBlock:onThermalOrPowerChange];
   }
   return self;
 }
 
 - (void)dealloc {
+  NSNotificationCenter* center = [NSNotificationCenter defaultCenter];
   if (_memoryWarningObserver != nil) {
-    [[NSNotificationCenter defaultCenter] removeObserver:_memoryWarningObserver];
+    [center removeObserver:_memoryWarningObserver];
     _memoryWarningObserver = nil;
   }
+  if (_thermalStateObserver != nil) {
+    [center removeObserver:_thermalStateObserver];
+    _thermalStateObserver = nil;
+  }
+  if (_powerStateObserver != nil) {
+    [center removeObserver:_powerStateObserver];
+    _powerStateObserver = nil;
+  }
+}
+
+- (void)emitBatchLimitIfChanged {
+  const unsigned int nextLimit = recommendedBatchWorkersForCurrentDeviceState();
+  const unsigned int prevLimit =
+      _lastEmittedBatchLimit.exchange(nextLimit, std::memory_order_relaxed);
+  if (prevLimit == nextLimit) {
+    return;
+  }
+  __weak NativeStockfishEngine* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NativeStockfishEngine* strongSelf = weakSelf;
+    if (strongSelf == nil) {
+      return;
+    }
+    [strongSelf sendEventWithName:StockfishBatchLimitEvent
+                             body:@{ @"recommendedWorkers": @(nextLimit) }];
+  });
+}
+
+- (void)enqueueCoalescedLine:(NSString*)nativeLine
+                   coalescer:(const std::shared_ptr<LineCoalescer>&)coalescer
+                   eventName:(NSString*)eventName
+                    workerId:(int)workerId {
+  if (nativeLine == nil || !coalescer) {
+    return;
+  }
+  BOOL shouldSchedule = NO;
+  os_unfair_lock_lock(&coalescer->lock);
+  [coalescer->pending addObject:nativeLine];
+  if (!coalescer->flushScheduled) {
+    coalescer->flushScheduled = YES;
+    shouldSchedule = YES;
+  }
+  os_unfair_lock_unlock(&coalescer->lock);
+
+  if (!shouldSchedule) {
+    return;
+  }
+  __weak NativeStockfishEngine* weakSelf = self;
+  std::shared_ptr<LineCoalescer> captured = coalescer;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NativeStockfishEngine* strongSelf = weakSelf;
+    NSArray<NSString*>* batch = nil;
+    os_unfair_lock_lock(&captured->lock);
+    if (captured->pending.count > 0) {
+      batch = [captured->pending copy];
+      [captured->pending removeAllObjects];
+    }
+    captured->flushScheduled = NO;
+    os_unfair_lock_unlock(&captured->lock);
+
+    if (strongSelf == nil || batch == nil || batch.count == 0) {
+      return;
+    }
+    NSDictionary* body = workerId > 0
+        ? @{ @"workerId": @(workerId), @"lines": batch }
+        : @{ @"lines": batch };
+    [strongSelf sendEventWithName:eventName body:body];
+  });
 }
 
 - (void)tearDownAllWorkersLocked {
@@ -170,16 +307,17 @@ RCT_EXPORT_MODULE();
     return NO;
   }
   __weak NativeStockfishEngine* weakSelf = self;
+  std::shared_ptr<LineCoalescer> coalescer = self->_primaryCoalescer;
   self->_runner = std::make_unique<StockfishRunner>(
-      [weakSelf](std::string line) {
+      [weakSelf, coalescer](std::string line) {
         NativeStockfishEngine* strongSelf = weakSelf;
         if (strongSelf == nil) {
           return;
         }
-        NSString* nativeLine = toNSString(line);
-        dispatch_async(dispatch_get_main_queue(), ^{
-          [strongSelf sendEventWithName:StockfishLineEvent body:@{ @"line": nativeLine }];
-        });
+        [strongSelf enqueueCoalescedLine:toNSString(line)
+                               coalescer:coalescer
+                               eventName:StockfishLineEvent
+                                workerId:0];
       },
       networkPaths[0],
       networkPaths[1]);
@@ -187,7 +325,7 @@ RCT_EXPORT_MODULE();
 }
 
 - (NSArray<NSString*>*)supportedEvents {
-  return @[ StockfishLineEvent, StockfishWorkerLineEvent ];
+  return @[ StockfishLineEvent, StockfishWorkerLineEvent, StockfishBatchLimitEvent ];
 }
 
 RCT_REMAP_METHOD(start,
@@ -211,7 +349,9 @@ RCT_REMAP_METHOD(start,
 RCT_REMAP_METHOD(getRecommendedBatchWorkers,
                  getRecommendedBatchWorkersWithResolver:(RCTPromiseResolveBlock)resolve
                  rejecter:(__unused RCTPromiseRejectBlock)reject) {
-  resolve(@(StockfishRunner::recommendedBatchWorkers()));
+  const unsigned int limit = recommendedBatchWorkersForCurrentDeviceState();
+  _lastEmittedBatchLimit.store(limit, std::memory_order_relaxed);
+  resolve(@(limit));
 }
 
 RCT_REMAP_METHOD(startWorker,
@@ -243,23 +383,24 @@ RCT_REMAP_METHOD(startWorker,
       std::string queueLabel = "app.chessticize.stockfish.worker." + std::to_string(workerId);
       dispatch_queue_t workerQueue =
           dispatch_queue_create(queueLabel.c_str(), DISPATCH_QUEUE_SERIAL);
+      std::shared_ptr<LineCoalescer> coalescer = std::make_shared<LineCoalescer>();
       __weak NativeStockfishEngine* weakSelf = self;
       auto worker = self->_runner->spawnSharedWorker(
-          [weakSelf, workerId](std::string line) {
+          [weakSelf, workerId, coalescer](std::string line) {
             NativeStockfishEngine* strongSelf = weakSelf;
             if (strongSelf == nil) {
               return;
             }
-            NSString* nativeLine = toNSString(line);
-            dispatch_async(dispatch_get_main_queue(), ^{
-              [strongSelf sendEventWithName:StockfishWorkerLineEvent
-                                       body:@{ @"workerId": @(workerId), @"line": nativeLine }];
-            });
+            [strongSelf enqueueCoalescedLine:toNSString(line)
+                                   coalescer:coalescer
+                                   eventName:StockfishWorkerLineEvent
+                                    workerId:workerId];
           },
           threads,
           hashMb);
       std::shared_ptr<StockfishRunner> sharedWorker(worker.release());
-      self->_workers.emplace(workerId, WorkerSlot{ workerQueue, std::move(sharedWorker) });
+      self->_workers.emplace(
+          workerId, WorkerSlot{ workerQueue, std::move(sharedWorker), std::move(coalescer) });
       resolve(@YES);
     } @catch (NSException* exception) {
       reject(@"stockfish_worker_start_failed", exception.reason, nil);

@@ -155,9 +155,11 @@ class AffineTransform {
              + i / PaddedInputDimensions * 4 + i % 4;
     }
 
-    static constexpr IndexType get_weight_index(IndexType i) {
+    static IndexType get_weight_index(IndexType i) {
 #ifdef ENABLE_SEQ_OPT
         return get_weight_index_scrambled(i);
+#elif defined(USE_NEON_DOTPROD_RUNTIME) && defined(__APPLE__) && defined(__aarch64__)
+        return SIMD::has_runtime_neon_dotprod() ? get_weight_index_scrambled(i) : i;
 #else
         return i;
 #endif
@@ -189,6 +191,55 @@ class AffineTransform {
         hash_combine(h, get_hash_value(0));
         return h;
     }
+
+#if defined(USE_NEON_DOTPROD_RUNTIME) && defined(__APPLE__) && defined(__aarch64__) && !defined(ENABLE_SEQ_OPT)
+    __attribute__((noinline, target("dotprod"))) void
+    propagate_neon_dotprod(const InputType* input, OutputType* output) const {
+        if constexpr (OutputDimensions > 1)
+        {
+            using vec_t                         = int32x4_t;
+            static constexpr IndexType OutputSimdWidth = sizeof(vec_t) / sizeof(OutputType);
+            static_assert(OutputDimensions % OutputSimdWidth == 0);
+            constexpr IndexType NumChunks = ceil_to_multiple<IndexType>(InputDimensions, 8) / 4;
+            constexpr IndexType NumRegs   = OutputDimensions / OutputSimdWidth;
+
+            const auto   input32 = reinterpret_cast<const std::int32_t*>(input);
+            const vec_t* biasvec = reinterpret_cast<const vec_t*>(biases);
+            vec_t        acc[NumRegs];
+            for (IndexType k = 0; k < NumRegs; ++k)
+                acc[k] = biasvec[k];
+
+            for (IndexType i = 0; i < NumChunks; ++i)
+            {
+                const int8x16_t in0 = vreinterpretq_s8_s32(vdupq_n_s32(input32[i]));
+                const auto      col0 =
+                  reinterpret_cast<const vec_t*>(&weights[i * OutputDimensions * 4]);
+                for (IndexType k = 0; k < NumRegs; ++k)
+                    acc[k] = vdotq_s32(acc[k], in0, vreinterpretq_s8_s32(col0[k]));
+            }
+
+            vec_t* outptr = reinterpret_cast<vec_t*>(output);
+            for (IndexType k = 0; k < NumRegs; ++k)
+                outptr[k] = acc[k];
+        }
+        else if constexpr (OutputDimensions == 1)
+        {
+            using vec_t                          = int32x4_t;
+            const auto                 inputVector = reinterpret_cast<const vec_t*>(input);
+            static constexpr IndexType InputSimdWidth = sizeof(vec_t) / sizeof(InputType);
+            static_assert(PaddedInputDimensions % InputSimdWidth == 0);
+            constexpr IndexType NumChunks = PaddedInputDimensions / InputSimdWidth;
+            vec_t               sum0      = vdupq_n_s32(0);
+            const auto          row0      = reinterpret_cast<const vec_t*>(&weights[0]);
+            for (int j = 0; j < int(NumChunks); ++j)
+            {
+                const int8x16_t in = vreinterpretq_s8_s32(inputVector[j]);
+                sum0               = vdotq_s32(sum0, in, vreinterpretq_s8_s32(row0[j]));
+            }
+            output[0] = SIMD::neon_m128_hadd(sum0, biases[0]);
+        }
+    }
+#endif
 
     // Forward propagation
     void propagate(const InputType* input, OutputType* output) const {
@@ -291,6 +342,15 @@ class AffineTransform {
     #undef vec_add_dpbusd_32
     #undef vec_hadd
         }
+#elif defined(USE_NEON_DOTPROD_RUNTIME) && defined(__APPLE__) && defined(__aarch64__)
+        if (SIMD::has_runtime_neon_dotprod())
+        {
+            propagate_neon_dotprod(input, output);
+            return;
+        }
+        // Use old implementation for older ARMv8.0 devices without FEAT_DotProd.
+        affine_transform_non_ssse3<InputDimensions, PaddedInputDimensions, OutputDimensions>(
+          output, weights, biases, input);
 #else
         // Use old implementation for the other architectures.
         affine_transform_non_ssse3<InputDimensions, PaddedInputDimensions, OutputDimensions>(

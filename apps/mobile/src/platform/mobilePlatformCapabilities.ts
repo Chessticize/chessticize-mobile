@@ -49,6 +49,7 @@ export interface MobileStockfishCapabilities {
     options?: { threads?: number; hashMb?: number },
   ) => UciEngineTransport | null;
   getRecommendedBatchWorkers?: () => Promise<number>;
+  subscribeBatchLimit?: (listener: (recommendedWorkers: number) => void) => () => void;
 }
 
 export interface MobileReminderCapabilities {

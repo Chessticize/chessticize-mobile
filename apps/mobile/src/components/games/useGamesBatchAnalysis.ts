@@ -69,6 +69,10 @@ export interface UseGamesBatchAnalysisOptions {
   acquireBatchEngines?: () => Promise<readonly (GameReviewEngine & PuzzleExtractionEngine)[]>;
   /** Optional cleanup hook called when batch pauses, cancels, finishes, or unmounts. */
   releaseBatchEngines?: () => void;
+  /** Optional live thermal/low-power concurrency limit (1..4). */
+  getMaxActiveWorkers?: () => number;
+  /** Optional live subscription for thermal/low-power concurrency changes. */
+  subscribeMaxActiveWorkers?: (listener: (limit: number) => void) => () => void;
   humanPolicy?: ManagedHumanPolicyModel | null;
   onGameUpdated?: () => void;
   pass1Options?: Omit<EvaluateGamePass1Options, "initialEvaluations" | "onPlyEvaluated" | "signal">;
@@ -134,6 +138,8 @@ export function useGamesBatchAnalysis({
   getEngine,
   acquireBatchEngines,
   releaseBatchEngines,
+  getMaxActiveWorkers,
+  subscribeMaxActiveWorkers,
   humanPolicy,
   onGameUpdated,
   pass1Options,
@@ -168,6 +174,10 @@ export function useGamesBatchAnalysis({
   const defaultHumanPolicyRef = useRef<ManagedHumanPolicyModel | null | undefined>(undefined);
   const humanPolicyPropRef = useRef(humanPolicy);
   humanPolicyPropRef.current = humanPolicy;
+  const getMaxActiveWorkersRef = useRef(getMaxActiveWorkers);
+  getMaxActiveWorkersRef.current = getMaxActiveWorkers;
+  const subscribeMaxActiveWorkersRef = useRef(subscribeMaxActiveWorkers);
+  subscribeMaxActiveWorkersRef.current = subscribeMaxActiveWorkers;
   const defaultBackgroundBridgeRef = useRef<BackgroundBatchAnalysisBridge | null | undefined>(
     undefined
   );
@@ -461,6 +471,45 @@ export function useGamesBatchAnalysis({
       return null;
     };
 
+    const budgetWaiters = new Set<() => void>();
+    const wakeBudgetWaiters = (): void => {
+      for (const wake of [...budgetWaiters]) {
+        wake();
+      }
+    };
+    const unsubscribeBudget = subscribeMaxActiveWorkersRef.current?.(() => {
+      wakeBudgetWaiters();
+    });
+    const waitForWorkerBudget = async (workerSlot: number): Promise<boolean> => {
+      if (workerSlot === 0) {
+        return true;
+      }
+      while (true) {
+        if (
+          !mountedRef.current ||
+          generation !== runGenerationRef.current ||
+          pauseReasonRef.current !== "none" ||
+          fatalErrorBox.value !== null ||
+          nextClaimIndexRef.current >= queueRef.current.length
+        ) {
+          return false;
+        }
+        const maxActive = Math.max(1, getMaxActiveWorkersRef.current?.() ?? workers.length);
+        if (workerSlot < maxActive) {
+          return true;
+        }
+        await new Promise<void>((resolve) => {
+          const onWake = () => {
+            clearTimeout(timer);
+            budgetWaiters.delete(onWake);
+            resolve();
+          };
+          const timer = setTimeout(onWake, 250);
+          budgetWaiters.add(onWake);
+        });
+      }
+    };
+
     const runWorker = async (
       engine: GameReviewEngine & PuzzleExtractionEngine,
       workerSlot: number
@@ -472,9 +521,13 @@ export function useGamesBatchAnalysis({
         if (pauseReasonRef.current !== "none" || fatalErrorBox.value !== null) {
           return;
         }
+        if (!(await waitForWorkerBudget(workerSlot))) {
+          return;
+        }
 
         const claimed = claimNextGame();
         if (!claimed) {
+          wakeBudgetWaiters();
           return;
         }
 
@@ -532,6 +585,7 @@ export function useGamesBatchAnalysis({
             benchmarkRating !== undefined && Number.isFinite(benchmarkRating)
               ? benchmarkRating
               : singleGameRating;
+          let pass1Persisted = false;
           const result = await runFullGameReviewPipeline({
             gameId: latestGame.id,
             pgn: latestGame.pgn,
@@ -607,6 +661,7 @@ export function useGamesBatchAnalysis({
                     : {})
                 }
               );
+              pass1Persisted = true;
               onGameUpdatedRef.current?.();
             }
           });
@@ -631,18 +686,21 @@ export function useGamesBatchAnalysis({
           }
 
           const puzzlePlySet = new Set(result.puzzles.map((puzzle) => puzzle.ply));
-          store.saveGamePlyEvaluations(
-            latestGame.id,
-            result.report.plies.map((item) =>
-              storedGamePlyEvalFromEvaluation(latestGame.id, item, puzzlePlySet.has(item.ply))
-            ),
-            {
-              analysisStatus: "complete",
-              analysisCheckpointPly: result.report.checkpointPly,
-              whiteAccuracy: result.report.whiteAccuracy,
-              blackAccuracy: result.report.blackAccuracy
-            }
-          );
+          // Pass 1 already persisted all plies with `deepVerified = false`; only upsert the
+          // 0-3 puzzle plies whose `deepVerified` flag flipped to true when finalizing.
+          const finalPliesToUpsert = pass1Persisted
+            ? result.report.plies
+                .filter((item) => puzzlePlySet.has(item.ply))
+                .map((item) => storedGamePlyEvalFromEvaluation(latestGame.id, item, true))
+            : result.report.plies.map((item) =>
+                storedGamePlyEvalFromEvaluation(latestGame.id, item, puzzlePlySet.has(item.ply))
+              );
+          store.saveGamePlyEvaluations(latestGame.id, finalPliesToUpsert, {
+            analysisStatus: "complete",
+            analysisCheckpointPly: result.report.checkpointPly,
+            whiteAccuracy: result.report.whiteAccuracy,
+            blackAccuracy: result.report.blackAccuracy
+          });
 
           const storedPuzzles = store.replaceGameUserPuzzles(
             latestGame.id,
@@ -719,9 +777,14 @@ export function useGamesBatchAnalysis({
       0
     );
     const activeWorkerCount = Math.max(1, Math.min(workers.length, remainingCount));
-    await Promise.all(
-      workers.slice(0, activeWorkerCount).map((engine, slot) => runWorker(engine, slot))
-    );
+    try {
+      await Promise.all(
+        workers.slice(0, activeWorkerCount).map((engine, slot) => runWorker(engine, slot))
+      );
+    } finally {
+      unsubscribeBudget?.();
+      wakeBudgetWaiters();
+    }
 
     if (!mountedRef.current || generation !== runGenerationRef.current) {
       releaseBatchEnginesRef.current?.();

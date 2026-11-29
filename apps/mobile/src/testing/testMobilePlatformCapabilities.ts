@@ -89,6 +89,9 @@ export function createTestMobilePlatformCapabilities(
       ...(overrides.stockfish?.getRecommendedBatchWorkers
         ? { getRecommendedBatchWorkers: overrides.stockfish.getRecommendedBatchWorkers }
         : {}),
+      ...(overrides.stockfish?.subscribeBatchLimit
+        ? { subscribeBatchLimit: overrides.stockfish.subscribeBatchLimit }
+        : {}),
     },
     reminders: {
       platform: overrides.reminderPlatform ?? 'ios',
