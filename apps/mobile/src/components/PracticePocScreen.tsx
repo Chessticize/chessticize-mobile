@@ -725,6 +725,7 @@ export function PracticePocScreen({
     setError,
     stateRef
   });
+  const openingAnalysisRunningRef = useRef(false);
   const {
     activeOpeningAnalysis,
     activeOpeningNode,
@@ -742,6 +743,7 @@ export function PracticePocScreen({
     openingLoadProgress,
     openingSnapshot,
     openingSnapshotLoading,
+    persistOpeningSnapshotNow,
     resolveOpeningSourceGame,
     savePuzzlesForActiveNode,
     setGamesHubView,
@@ -752,7 +754,8 @@ export function PracticePocScreen({
     service,
     isGamesTab: tab === "games",
     currentTimeMs,
-    onReviewMutated: refreshState
+    onReviewMutated: refreshState,
+    deferPersistentSnapshotRef: openingAnalysisRunningRef
   });
 
   // Preserve vertical scroll offset & loaded-games page size across OpeningNodeScreen / GameReviewScreen Back navigation
@@ -834,6 +837,15 @@ export function PracticePocScreen({
     onNodeEvaluated: bumpOpeningRevision
   });
   pauseOpeningAnalysisRef.current = openingNodeAnalysis.pause;
+  const openingAnalysisRunning = openingNodeAnalysis.state.status === "running";
+  openingAnalysisRunningRef.current = openingAnalysisRunning;
+  const prevOpeningAnalysisRunningRef = useRef(false);
+  useEffect(() => {
+    if (prevOpeningAnalysisRunningRef.current && !openingAnalysisRunning) {
+      persistOpeningSnapshotNow();
+    }
+    prevOpeningAnalysisRunningRef.current = openingAnalysisRunning;
+  }, [openingAnalysisRunning, persistOpeningSnapshotNow]);
 
   const handleOpenOpeningNodeWithScroll = useCallback(
     (selection: Parameters<typeof openOpeningNode>[0]) => {

@@ -2,13 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, NativeModules, type AppStateStatus } from "react-native";
 import { Chess } from "chess.js";
 import {
+  shouldUpgradeOpeningChildMultiPv,
   type GameReviewEngine,
   type HumanPolicyModel,
   type ManagedHumanPolicyModel,
   type RepertoireColor,
   type RepertoireEngineLine,
-  type RepertoireEvalTarget
+  type RepertoireEvalTarget,
+  type RepertoireNodeEvalInput
 } from "../../../../../packages/core/src/index.ts";
+import type {
+  OpeningNodeEvalPatch,
+  StoredOpeningNodeEval
+} from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import type { PracticeService } from "../../../../../packages/storage/src/practice-service.ts";
 import { getActiveLocale, translate } from "../../i18n/index.ts";
 import {
@@ -74,9 +80,90 @@ export const DEFAULT_OPENING_NODE_DEPTH = 13;
 const DEFAULT_OPENING_NODE_MULTIPV = 3;
 const DEFAULT_REFRESH_THROTTLE_MS = 6000;
 const REFRESH_BATCH_SIZE = 15;
+const WRITE_BATCH_SIZE = 8;
+const WRITE_BATCH_MAX_AGE_MS = 1500;
+const MAIA_BATCH_SIZE = 4;
 const PROGRESS_UI_THROTTLE_MS = 500;
 const INTER_NODE_YIELD_SINGLE_MS = 16;
 const INTER_NODE_YIELD_MULTI_MS = 4;
+
+function effectiveCachedMultiPv(cached: StoredOpeningNodeEval | undefined): number {
+  if (!cached) return 0;
+  if (cached.requestedMultiPv !== undefined && cached.requestedMultiPv > 0) {
+    return cached.requestedMultiPv;
+  }
+  return cached.lines.length > 0 ? DEFAULT_OPENING_NODE_MULTIPV : 0;
+}
+
+function toEvalInput(record: StoredOpeningNodeEval | undefined): RepertoireNodeEvalInput | undefined {
+  if (!record || record.lines.length === 0) {
+    return undefined;
+  }
+  return {
+    fenKey: record.fenKey,
+    lines: record.lines
+  };
+}
+
+function mergeParentFenKeys(
+  a?: readonly string[],
+  b?: readonly string[]
+): readonly string[] | undefined {
+  if (!a && !b) return undefined;
+  const merged = Array.from(new Set([...(a ?? []), ...(b ?? [])]));
+  return merged.length > 0 ? merged : undefined;
+}
+
+/**
+ * Group pending targets into parent-first bundles so a single Stockfish worker evaluates
+ * `(user-turn parent, its opponent-turn children)` back-to-back on a warm private TT.
+ * Standalone targets (already-cached parent or ad-hoc targets without `parentFenKeys`)
+ * become single-item bundles so multi-worker fanout stays saturated.
+ */
+function buildAffineTargetBundles(
+  targets: readonly RepertoireEvalTarget[],
+  completedFens: ReadonlySet<string>
+): RepertoireEvalTarget[][] {
+  const pendingTargets = targets.filter((t) => !completedFens.has(t.fenKey));
+  const pendingByFen = new Map<string, RepertoireEvalTarget>();
+  for (const t of pendingTargets) {
+    pendingByFen.set(t.fenKey, t);
+  }
+
+  const childrenByParent = new Map<string, RepertoireEvalTarget[]>();
+  const claimedChildFens = new Set<string>();
+  for (const t of pendingTargets) {
+    if (t.isUserTurn || !t.parentFenKeys || t.parentFenKeys.length === 0) {
+      continue;
+    }
+    const primaryParent = t.parentFenKeys.find((pk) => {
+      const p = pendingByFen.get(pk);
+      return Boolean(p && p.isUserTurn);
+    });
+    if (primaryParent) {
+      const list = childrenByParent.get(primaryParent) ?? [];
+      list.push(t);
+      childrenByParent.set(primaryParent, list);
+      claimedChildFens.add(t.fenKey);
+    }
+  }
+
+  const bundles: RepertoireEvalTarget[][] = [];
+  for (const t of pendingTargets) {
+    if (claimedChildFens.has(t.fenKey)) {
+      continue;
+    }
+    if (t.isUserTurn) {
+      const children = childrenByParent.get(t.fenKey);
+      if (children && children.length > 0) {
+        bundles.push([t, ...children]);
+        continue;
+      }
+    }
+    bundles.push([t]);
+  }
+  return bundles;
+}
 
 function clampMaiaRatingBand(rating: number): number {
   return Math.max(800, Math.min(2000, Math.round(rating / 100) * 100));
@@ -139,7 +226,8 @@ export function useOpeningNodeAnalysis({
 
   const queueRef = useRef<RepertoireEvalTarget[]>([]);
   const completedFensRef = useRef<Set<string>>(new Set());
-  const nextClaimIndexRef = useRef(0);
+  const terminalCacheRef = useRef<Map<string, boolean>>(new Map());
+  const flushPendingWritesRef = useRef<(() => void) | null>(null);
   const ratingRef = useRef(1400);
   const targetColorRef = useRef<OpeningNodeAnalysisTargetColor | undefined>(
     initialState?.targetColor
@@ -430,18 +518,91 @@ export function useOpeningNodeAnalysis({
       return;
     }
 
+    const isTerminalCached = (fullFen: string): boolean => {
+      const hit = terminalCacheRef.current.get(fullFen);
+      if (hit !== undefined) return hit;
+      const val = isTerminalFen(fullFen);
+      terminalCacheRef.current.set(fullFen, val);
+      return val;
+    };
+
     const totalTargets = queueRef.current.length;
-    const remainingTargets = Math.max(0, totalTargets - completedFensRef.current.size);
-    const activeWorkers = workerEngines.slice(0, Math.max(1, Math.min(workerEngines.length, remainingTargets)));
+    const bundles = buildAffineTargetBundles(queueRef.current, completedFensRef.current);
+    const activeWorkers = workerEngines.slice(
+      0,
+      Math.max(1, Math.min(workerEngines.length, Math.max(1, bundles.length)))
+    );
     const yieldMs = activeWorkers.length > 1 ? INTER_NODE_YIELD_MULTI_MS : INTER_NODE_YIELD_SINGLE_MS;
 
     if (!backgroundSessionActiveRef.current) {
       startBackgroundSession(completedFensRef.current.size, totalTargets, myGeneration);
     }
 
+    // Write-behind patch buffer committed in batched SQLite transactions via field-level merge
+    // so Stockfish workers and the independent Maia-2 lane never clobber each other.
+    const pendingPatchByFen = new Map<string, OpeningNodeEvalPatch>();
+    const latestEvalByFen = new Map<string, StoredOpeningNodeEval>();
     let dirtySinceRefresh = 0;
+    let lastWriteMs = Date.now();
     let lastRefreshMs = Date.now();
     let lastProgressUiMs = 0;
+
+    const getLatestEval = (fenKey: string): StoredOpeningNodeEval | undefined =>
+      latestEvalByFen.get(fenKey) ?? service.getOpeningNodeEval(fenKey);
+
+    const flushPendingWrites = (force: boolean): void => {
+      if (pendingPatchByFen.size === 0) return;
+      const now = Date.now();
+      if (!force && pendingPatchByFen.size < WRITE_BATCH_SIZE && now - lastWriteMs < WRITE_BATCH_MAX_AGE_MS) {
+        return;
+      }
+      const batch = [...pendingPatchByFen.values()];
+      pendingPatchByFen.clear();
+      lastWriteMs = now;
+      const persisted = service.mergeOpeningNodeEvalPatches(batch);
+      for (const record of persisted) {
+        latestEvalByFen.set(record.fenKey, record);
+      }
+    };
+    flushPendingWritesRef.current = () => flushPendingWrites(true);
+
+    const enqueuePatch = (patch: OpeningNodeEvalPatch): void => {
+      const prev = pendingPatchByFen.get(patch.fenKey);
+      const combined: OpeningNodeEvalPatch = prev
+        ? {
+            fenKey: patch.fenKey,
+            ...(patch.stockfish ?? prev.stockfish ? { stockfish: patch.stockfish ?? prev.stockfish } : {}),
+            ...(patch.maia ?? prev.maia ? { maia: patch.maia ?? prev.maia } : {}),
+            updatedAt: patch.updatedAt
+          }
+        : patch;
+      pendingPatchByFen.set(patch.fenKey, combined);
+
+      // Keep in-memory latestEvalByFen immediately visible for parent->child guard-band checks.
+      const existing = getLatestEval(patch.fenKey);
+      const nextDepth = patch.stockfish
+        ? Math.max(existing?.depth ?? 0, patch.stockfish.depth)
+        : (existing?.depth ?? 0);
+      const nextWidth = patch.stockfish?.requestedMultiPv ?? existing?.requestedMultiPv;
+      const nextLines = patch.stockfish?.lines ?? existing?.lines ?? [];
+      const nextMaiaBand = patch.maia?.ratingBand ?? existing?.maiaRatingBand;
+      const nextMaiaProbs = patch.maia?.moveProbabilities ?? existing?.maiaMoveProbabilities;
+      const nextMaiaFullLegal = patch.maia?.fullLegal ?? existing?.maiaFullLegal;
+      latestEvalByFen.set(patch.fenKey, {
+        fenKey: patch.fenKey,
+        depth: nextDepth,
+        ...(nextWidth !== undefined ? { requestedMultiPv: nextWidth } : {}),
+        lines: nextLines,
+        ...(nextMaiaBand !== undefined ? { maiaRatingBand: nextMaiaBand } : {}),
+        ...(nextMaiaProbs !== undefined ? { maiaMoveProbabilities: nextMaiaProbs } : {}),
+        ...(nextMaiaFullLegal ? { maiaFullLegal: true } : {}),
+        updatedAt: patch.updatedAt
+      });
+
+      dirtySinceRefresh += 1;
+      flushPendingWrites(false);
+    };
+
     const publishRunningProgress = (force: boolean) => {
       const now = Date.now();
       const completed = completedFensRef.current.size;
@@ -461,179 +622,378 @@ export function useOpeningNodeAnalysis({
       pushBackgroundProgress(completed, total, force || finished);
     };
     const flushRefresh = (force: boolean) => {
-      if (dirtySinceRefresh === 0) return;
+      if (dirtySinceRefresh === 0 && pendingPatchByFen.size === 0) return;
       const now = Date.now();
       if (force || dirtySinceRefresh >= REFRESH_BATCH_SIZE || now - lastRefreshMs >= refreshThrottleMs) {
-        dirtySinceRefresh = 0;
-        lastRefreshMs = now;
-        onNodeEvaluatedRef.current?.();
-      }
-    };
-
-    nextClaimIndexRef.current = 0;
-    const claimNextTarget = (): RepertoireEvalTarget | null => {
-      while (nextClaimIndexRef.current < queueRef.current.length) {
-        const idx = nextClaimIndexRef.current;
-        nextClaimIndexRef.current += 1;
-        const candidate = queueRef.current[idx];
-        if (!candidate || completedFensRef.current.has(candidate.fenKey)) {
-          continue;
+        flushPendingWrites(true);
+        if (dirtySinceRefresh > 0) {
+          dirtySinceRefresh = 0;
+          lastRefreshMs = now;
+          onNodeEvaluatedRef.current?.();
         }
-        return candidate;
       }
-      return null;
-    };
-
-    let maiaQueue: Promise<void> = Promise.resolve();
-    const runSerializedMaia = <T,>(task: () => Promise<T>): Promise<T> => {
-      const next = maiaQueue.then(task, task);
-      maiaQueue = next.then(
-        () => undefined,
-        () => undefined
-      );
-      return next;
     };
 
     const fatalErrorBox: { value: unknown } = { value: null };
     const targetBand = clampMaiaRatingBand(ratingRef.current);
+    const activePolicyAtStart = policyUnavailableRef.current ? null : resolvePolicyModel();
 
-    const runWorker = async (workerEngine: GameReviewEngine): Promise<void> => {
+    // Track per-lane completion so a target counts as complete only once BOTH its required
+    // Stockfish search and its required Maia-2 inference (if policy is available) finish.
+    const sfDoneFens = new Set<string>();
+    const maiaDoneFens = new Set<string>();
+    const maiaTargets: RepertoireEvalTarget[] = [];
+
+    for (const target of queueRef.current) {
+      if (completedFensRef.current.has(target.fenKey)) {
+        sfDoneFens.add(target.fenKey);
+        maiaDoneFens.add(target.fenKey);
+        continue;
+      }
+      const cached = getLatestEval(target.fenKey);
+      const terminal = isTerminalCached(target.fullFen);
+      const needsMaia = Boolean(
+        activePolicyAtStart &&
+          !target.isUserTurn &&
+          !terminal &&
+          (!cached?.maiaMoveProbabilities ||
+            Object.keys(cached.maiaMoveProbabilities).length === 0 ||
+            cached.maiaRatingBand !== targetBand)
+      );
+      if (needsMaia) {
+        maiaTargets.push(target);
+      } else {
+        maiaDoneFens.add(target.fenKey);
+      }
+    }
+
+    const maybeMarkTargetComplete = (fenKey: string): void => {
+      if (completedFensRef.current.has(fenKey)) return;
+      if (sfDoneFens.has(fenKey) && maiaDoneFens.has(fenKey)) {
+        completedFensRef.current.add(fenKey);
+        publishRunningProgress(false);
+      }
+    };
+
+    const runStockfishSearch = async (
+      workerEngine: GameReviewEngine,
+      fen: string,
+      requestedWidth: number
+    ): Promise<RepertoireEngineLine[] | null> => {
+      const controller = new AbortController();
+      activeAbortControllersRef.current.add(controller);
+      try {
+        const analyzedLines = await workerEngine.analyze({
+          fen,
+          depth,
+          multiPv: requestedWidth,
+          priority: "batch",
+          signal: controller.signal
+        });
+        activeAbortControllersRef.current.delete(controller);
+        if (controller.signal.aborted || shouldStop() || fatalErrorBox.value !== null) {
+          return null;
+        }
+        return analyzedLines.map((line) => ({
+          move: line.move,
+          score: line.score,
+          ...(line.pv ? { pv: line.pv } : {})
+        }));
+      } catch (error) {
+        activeAbortControllersRef.current.delete(controller);
+        if (controller.signal.aborted || shouldStop()) {
+          return null;
+        }
+        if (fatalErrorBox.value === null) {
+          fatalErrorBox.value = error;
+          abortAllActiveWorkers();
+        }
+        return null;
+      }
+    };
+
+    const collectAvailableParentEvals = (
+      parentFenKeys: readonly string[] | undefined
+    ): { evals: RepertoireNodeEvalInput[]; missingAny: boolean } => {
+      const evals: RepertoireNodeEvalInput[] = [];
+      let missingAny = false;
+      for (const pk of parentFenKeys ?? []) {
+        const pEval = toEvalInput(getLatestEval(pk));
+        if (pEval) {
+          evals.push(pEval);
+        } else {
+          missingAny = true;
+        }
+      }
+      return { evals, missingAny };
+    };
+
+    let nextBundleIndex = 0;
+    const claimNextBundle = (): RepertoireEvalTarget[] | null => {
+      if (nextBundleIndex >= bundles.length) {
+        return null;
+      }
+      const bundle = bundles[nextBundleIndex]!;
+      nextBundleIndex += 1;
+      return bundle;
+    };
+
+    const deferredTranspositionTargets: RepertoireEvalTarget[] = [];
+
+    const runStockfishWorker = async (workerEngine: GameReviewEngine): Promise<void> => {
       let skippedInBurst = 0;
 
       while (!shouldStop() && fatalErrorBox.value === null) {
-        const target = claimNextTarget();
-        if (!target) {
+        const bundle = claimNextBundle();
+        if (!bundle) {
           return;
         }
 
-        const activePolicy = policyUnavailableRef.current ? null : resolvePolicyModel();
-        const cached = service.getOpeningNodeEval(target.fenKey);
-        const terminal = isTerminalFen(target.fullFen);
-        const hasFreshStockfish = Boolean(
-          cached && cached.depth >= depth && (cached.lines.length > 0 || terminal)
-        );
-        const needsMaiaBackfill = Boolean(
-          activePolicy &&
-            !target.isUserTurn &&
-            !terminal &&
-            (!cached?.maiaMoveProbabilities ||
-              Object.keys(cached.maiaMoveProbabilities).length === 0 ||
-              cached.maiaRatingBand !== targetBand)
-        );
-
-        if (hasFreshStockfish && !needsMaiaBackfill) {
-          completedFensRef.current.add(target.fenKey);
-          skippedInBurst += 1;
-          publishRunningProgress(false);
-          if (skippedInBurst >= 10) {
-            skippedInBurst = 0;
-            await new Promise<void>((resolve) => setTimeout(resolve, 0));
-          }
-          continue;
-        }
-        skippedInBurst = 0;
-        const nodeStartedAtMs = Date.now();
-
-        let lines: RepertoireEngineLine[] = hasFreshStockfish && cached ? [...cached.lines] : [];
-        if (!hasFreshStockfish) {
-          const controller = new AbortController();
-          activeAbortControllersRef.current.add(controller);
-          try {
-            const analyzedLines = await workerEngine.analyze({
-              fen: target.fullFen,
-              depth,
-              multiPv,
-              priority: "batch",
-              signal: controller.signal
-            });
-            activeAbortControllersRef.current.delete(controller);
-            if (controller.signal.aborted || shouldStop() || fatalErrorBox.value !== null) {
-              return;
-            }
-            lines = analyzedLines.map((line) => ({
-              move: line.move,
-              score: line.score,
-              ...(line.pv ? { pv: line.pv } : {})
-            }));
-          } catch (error) {
-            activeAbortControllersRef.current.delete(controller);
-            if (controller.signal.aborted || shouldStop()) {
-              return;
-            }
-            if (fatalErrorBox.value === null) {
-              fatalErrorBox.value = error;
-              abortAllActiveWorkers();
-            }
+        for (const target of bundle) {
+          if (shouldStop() || fatalErrorBox.value !== null) {
             return;
           }
-        }
+          if (completedFensRef.current.has(target.fenKey) || sfDoneFens.has(target.fenKey)) {
+            continue;
+          }
 
-        let maiaMoveProbabilities: Record<string, number> | undefined = cached?.maiaMoveProbabilities
-          ? { ...cached.maiaMoveProbabilities }
-          : undefined;
-        let maiaRatingBand: number | undefined = cached?.maiaRatingBand;
+          const cached = getLatestEval(target.fenKey);
+          const terminal = isTerminalCached(target.fullFen);
+          const cachedWidth = effectiveCachedMultiPv(cached);
+          const hasParentLinks = Boolean(target.parentFenKeys && target.parentFenKeys.length > 0);
+          const hasDepthFreshSf = Boolean(
+            cached && cached.depth >= depth && (cached.lines.length > 0 || terminal)
+          );
 
-        if (activePolicy && !target.isUserTurn && lines.length > 0 && needsMaiaBackfill) {
-          try {
-            const candidateMoves = Array.from(
-              new Set([...lines.map((l) => l.move), ...(target.observedReplyUcis ?? [])])
-            );
-            const [policy] = await runSerializedMaia(() =>
-              activePolicy.scoreMoves([
-                { fen: target.fullFen, moves: candidateMoves, elos: [targetBand] }
-              ])
-            );
-            if (shouldStop() || fatalErrorBox.value !== null) {
-              return;
-            }
-            const eloStats = policy?.byElo[targetBand];
-            if (eloStats && Object.keys(eloStats.probs).length > 0) {
-              maiaRatingBand = targetBand;
-              maiaMoveProbabilities = {};
-              for (const [uci, prob] of Object.entries(eloStats.probs)) {
-                maiaMoveProbabilities[uci] = Math.round(prob * 1000) / 1000;
+          // Determine if an already-depth-fresh MultiPV=1 child still needs a MultiPV=3 upgrade.
+          let needsOnlyUpgrade = false;
+          if (hasDepthFreshSf && !target.isUserTurn && !terminal && multiPv > 1 && cachedWidth < multiPv) {
+            if (!hasParentLinks) {
+              needsOnlyUpgrade = true;
+            } else {
+              const { evals: parentEvals, missingAny } = collectAvailableParentEvals(target.parentFenKeys);
+              if (shouldUpgradeOpeningChildMultiPv(parentEvals, toEvalInput(cached), target.color)) {
+                needsOnlyUpgrade = true;
+              } else if (missingAny) {
+                deferredTranspositionTargets.push(target);
               }
             }
-          } catch {
-            policyUnavailableRef.current = true;
-            setPolicyAvailable(false);
+          }
+
+          if (hasDepthFreshSf && !needsOnlyUpgrade) {
+            sfDoneFens.add(target.fenKey);
+            maybeMarkTargetComplete(target.fenKey);
+            skippedInBurst += 1;
+            if (skippedInBurst >= 10) {
+              skippedInBurst = 0;
+              await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            }
+            continue;
+          }
+
+          skippedInBurst = 0;
+          const nodeStartedAtMs = Date.now();
+          let lines: RepertoireEngineLine[] = hasDepthFreshSf && cached ? [...cached.lines] : [];
+          let achievedWidth = hasDepthFreshSf ? cachedWidth : 0;
+
+          if (!hasDepthFreshSf) {
+            // Role-aware MultiPV:
+            // - User-turn parents only need lines[0] -> search at MultiPV=1.
+            // - Opponent-turn children with known parent(s) screen at MultiPV=1 first, then
+            //   immediately upgrade to MultiPV=3 on the same worker's warm TT if within the
+            //   mistake guard band.
+            // - Standalone opponent-turn children without parent links search at full `multiPv`.
+            const initialWidth =
+              multiPv <= 1 ? 1 : target.isUserTurn || hasParentLinks ? 1 : multiPv;
+            const analyzed = await runStockfishSearch(workerEngine, target.fullFen, initialWidth);
+            if (!analyzed) {
+              return;
+            }
+            lines = analyzed;
+            achievedWidth = initialWidth;
+          }
+
+          // Selective warm-TT upgrade for opponent-turn children inside the mistake guard band.
+          if (!target.isUserTurn && !terminal && multiPv > 1 && achievedWidth < multiPv && lines.length > 0) {
+            const childEvalInput: RepertoireNodeEvalInput = {
+              fenKey: target.fenKey,
+              lines
+            };
+            let shouldUpgrade = needsOnlyUpgrade || !hasParentLinks;
+            if (!shouldUpgrade) {
+              const { evals: parentEvals, missingAny } = collectAvailableParentEvals(target.parentFenKeys);
+              if (shouldUpgradeOpeningChildMultiPv(parentEvals, childEvalInput, target.color)) {
+                shouldUpgrade = true;
+              } else if (missingAny) {
+                deferredTranspositionTargets.push(target);
+              }
+            }
+            if (shouldUpgrade) {
+              const upgraded = await runStockfishSearch(workerEngine, target.fullFen, multiPv);
+              if (!upgraded) {
+                return;
+              }
+              lines = upgraded;
+              achievedWidth = multiPv;
+            }
+          }
+
+          if (shouldStop() || fatalErrorBox.value !== null) {
+            return;
+          }
+
+          if (lines.length > 0 || terminal) {
+            enqueuePatch({
+              fenKey: target.fenKey,
+              stockfish: {
+                depth: hasDepthFreshSf && cached ? Math.max(cached.depth, depth) : depth,
+                requestedMultiPv: Math.max(1, achievedWidth || 1),
+                lines
+              },
+              updatedAt: new Date().toISOString()
+            });
+            flushRefresh(false);
+          }
+
+          sfDoneFens.add(target.fenKey);
+          maybeMarkTargetComplete(target.fenKey);
+          if (
+            yieldMs > 0 &&
+            Date.now() - nodeStartedAtMs >= 10 &&
+            completedFensRef.current.size < queueRef.current.length &&
+            !shouldStop() &&
+            fatalErrorBox.value === null
+          ) {
+            await new Promise<void>((resolve) => setTimeout(resolve, yieldMs));
           }
         }
+      }
+    };
 
-        if (shouldStop() || fatalErrorBox.value !== null) {
-          return;
+    const runTranspositionSweep = async (): Promise<void> => {
+      if (
+        deferredTranspositionTargets.length === 0 ||
+        multiPv <= 1 ||
+        shouldStop() ||
+        fatalErrorBox.value !== null
+      ) {
+        return;
+      }
+      const upgradeQueue: RepertoireEvalTarget[] = [];
+      const seenUpgrade = new Set<string>();
+      for (const target of deferredTranspositionTargets) {
+        if (seenUpgrade.has(target.fenKey)) continue;
+        seenUpgrade.add(target.fenKey);
+        const current = getLatestEval(target.fenKey);
+        if (!current || effectiveCachedMultiPv(current) >= multiPv) continue;
+        const { evals: parentEvals } = collectAvailableParentEvals(target.parentFenKeys);
+        if (shouldUpgradeOpeningChildMultiPv(parentEvals, toEvalInput(current), target.color)) {
+          upgradeQueue.push(target);
         }
-
-        if (lines.length > 0 || terminal) {
-          service.saveOpeningNodeEval({
+      }
+      if (upgradeQueue.length === 0) {
+        return;
+      }
+      let nextUpgradeIdx = 0;
+      const sweepWorker = async (workerEngine: GameReviewEngine): Promise<void> => {
+        while (!shouldStop() && fatalErrorBox.value === null) {
+          if (nextUpgradeIdx >= upgradeQueue.length) return;
+          const target = upgradeQueue[nextUpgradeIdx]!;
+          nextUpgradeIdx += 1;
+          const upgraded = await runStockfishSearch(workerEngine, target.fullFen, multiPv);
+          if (!upgraded) return;
+          const current = getLatestEval(target.fenKey);
+          enqueuePatch({
             fenKey: target.fenKey,
-            depth: hasFreshStockfish && cached ? Math.max(cached.depth, depth) : depth,
-            lines,
-            ...(maiaRatingBand !== undefined ? { maiaRatingBand } : {}),
-            ...(maiaMoveProbabilities ? { maiaMoveProbabilities } : {}),
+            stockfish: {
+              depth: Math.max(current?.depth ?? depth, depth),
+              requestedMultiPv: multiPv,
+              lines: upgraded
+            },
             updatedAt: new Date().toISOString()
           });
-          dirtySinceRefresh += 1;
           flushRefresh(false);
         }
+      };
+      const sweepWorkers = activeWorkers.slice(0, Math.min(activeWorkers.length, upgradeQueue.length));
+      await Promise.all(sweepWorkers.map((w) => sweepWorker(w)));
+    };
 
-        completedFensRef.current.add(target.fenKey);
-        publishRunningProgress(false);
-        if (
-          yieldMs > 0 &&
-          Date.now() - nodeStartedAtMs >= 10 &&
-          completedFensRef.current.size < queueRef.current.length &&
-          !shouldStop() &&
-          fatalErrorBox.value === null
-        ) {
-          await new Promise<void>((resolve) => setTimeout(resolve, yieldMs));
+    // Independent batched Maia-2 lane: runs concurrently with Stockfish workers, fills iOS
+    // CoreML batch=2 pairs / Android ORT batches cleanly, and stores the full legal-move
+    // distribution so Maia never waits on Stockfish and never needs rerunning after upgrades.
+    const runMaiaLane = async (): Promise<void> => {
+      if (!activePolicyAtStart || maiaTargets.length === 0) {
+        return;
+      }
+      for (let i = 0; i < maiaTargets.length; i += MAIA_BATCH_SIZE) {
+        if (shouldStop() || fatalErrorBox.value !== null || policyUnavailableRef.current) {
+          return;
+        }
+        const batch = maiaTargets.slice(i, i + MAIA_BATCH_SIZE);
+        try {
+          const policyResults = await activePolicyAtStart.scoreMoves(
+            batch.map((target) => ({
+              fen: target.fullFen,
+              moves: target.observedReplyUcis ?? [],
+              elos: [targetBand],
+              includeAllLegalMoves: true
+            }))
+          );
+          if (shouldStop() || fatalErrorBox.value !== null) {
+            return;
+          }
+          const nowIso = new Date().toISOString();
+          for (let j = 0; j < batch.length; j += 1) {
+            const target = batch[j]!;
+            const eloStats = policyResults[j]?.byElo[targetBand];
+            if (eloStats && Object.keys(eloStats.probs).length > 0) {
+              const roundedProbs: Record<string, number> = {};
+              for (const [uci, prob] of Object.entries(eloStats.probs)) {
+                const rounded = Math.round(prob * 1000) / 1000;
+                if (rounded > 0) {
+                  roundedProbs[uci] = rounded;
+                }
+              }
+              if (Object.keys(roundedProbs).length > 0) {
+                enqueuePatch({
+                  fenKey: target.fenKey,
+                  maia: {
+                    ratingBand: targetBand,
+                    moveProbabilities: roundedProbs,
+                    fullLegal: true
+                  },
+                  updatedAt: nowIso
+                });
+              }
+            }
+            maiaDoneFens.add(target.fenKey);
+            maybeMarkTargetComplete(target.fenKey);
+          }
+          flushRefresh(false);
+        } catch {
+          policyUnavailableRef.current = true;
+          setPolicyAvailable(false);
+          // Waive Maia on remaining targets so Stockfish-completed targets still finish cleanly.
+          for (let k = i; k < maiaTargets.length; k += 1) {
+            const waived = maiaTargets[k]!;
+            maiaDoneFens.add(waived.fenKey);
+            maybeMarkTargetComplete(waived.fenKey);
+          }
+          return;
         }
       }
     };
 
     try {
-      await Promise.all(activeWorkers.map((workerEngine) => runWorker(workerEngine)));
+      await Promise.all([
+        Promise.all(activeWorkers.map((workerEngine) => runStockfishWorker(workerEngine))).then(
+          () => runTranspositionSweep()
+        ),
+        runMaiaLane()
+      ]);
 
+      flushPendingWrites(true);
       flushRefresh(true);
       if (myGeneration !== runGenerationRef.current) {
         return;
@@ -689,6 +1049,8 @@ export function useOpeningNodeAnalysis({
         stopBackgroundSession();
       }
     } finally {
+      flushPendingWrites(true);
+      flushPendingWritesRef.current = null;
       runningRef.current = false;
       activeAbortControllersRef.current.clear();
       if (acquiredPool && !pendingRestartRef.current) {
@@ -729,6 +1091,7 @@ export function useOpeningNodeAnalysis({
     pausedByBackgroundRef.current = false;
     pausedByLockRef.current = false;
     pendingRestartRef.current = false;
+    flushPendingWritesRef.current?.();
     abortAllActiveWorkers();
     stopBackgroundSession();
     setState((prev) =>
@@ -761,19 +1124,41 @@ export function useOpeningNodeAnalysis({
                   new Set([...(existing.observedReplyUcis ?? []), ...(t.observedReplyUcis ?? [])])
                 )
               : undefined;
+          const mergedParents = mergeParentFenKeys(existing.parentFenKeys, t.parentFenKeys);
           mergedByFen.set(t.fenKey, {
             ...existing,
             isUserTurn: existing.isUserTurn && t.isUserTurn,
             priority: Math.max(existing.priority, t.priority),
-            ...(mergedReplies && mergedReplies.length > 0 ? { observedReplyUcis: mergedReplies } : {})
+            ...(mergedReplies && mergedReplies.length > 0 ? { observedReplyUcis: mergedReplies } : {}),
+            ...(mergedParents ? { parentFenKeys: mergedParents } : {})
           });
         }
       }
+      // Single map lookup instead of N+1 cold SQL reads + memoized terminal checks.
+      const evalsMap = service.getOpeningNodeEvalsMap();
       const pending: RepertoireEvalTarget[] = [];
       for (const t of mergedByFen.values()) {
-        const cached = service.getOpeningNodeEval(t.fenKey);
-        const terminal = isTerminalFen(t.fullFen);
-        const needsSf = !cached || cached.depth < depth || (cached.lines.length === 0 && !terminal);
+        const cached = evalsMap.get(t.fenKey);
+        let terminal = terminalCacheRef.current.get(t.fullFen);
+        if (terminal === undefined) {
+          terminal = isTerminalFen(t.fullFen);
+          terminalCacheRef.current.set(t.fullFen, terminal);
+        }
+        let needsSf = !cached || cached.depth < depth || (cached.lines.length === 0 && !terminal);
+        if (!needsSf && cached && !t.isUserTurn && !terminal && multiPv > 1 && effectiveCachedMultiPv(cached) < multiPv) {
+          if (!t.parentFenKeys || t.parentFenKeys.length === 0) {
+            needsSf = true;
+          } else {
+            const parentEvals: RepertoireNodeEvalInput[] = [];
+            for (const pk of t.parentFenKeys) {
+              const pEval = toEvalInput(evalsMap.get(pk));
+              if (pEval) parentEvals.push(pEval);
+            }
+            if (shouldUpgradeOpeningChildMultiPv(parentEvals, toEvalInput(cached), t.color)) {
+              needsSf = true;
+            }
+          }
+        }
         const needsMaia = Boolean(
           activePolicy &&
             !t.isUserTurn &&
@@ -804,11 +1189,11 @@ export function useOpeningNodeAnalysis({
       if (runningRef.current) {
         runGenerationRef.current += 1;
         pendingRestartRef.current = true;
+        flushPendingWritesRef.current?.();
         abortAllActiveWorkers();
       }
       queueRef.current = pending;
       completedFensRef.current.clear();
-      nextClaimIndexRef.current = 0;
       ratingRef.current = userRating;
       targetColorRef.current = resolvedColor;
       pausedRef.current = false;
@@ -823,7 +1208,7 @@ export function useOpeningNodeAnalysis({
       });
       void runLoop();
     },
-    [abortAllActiveWorkers, depth, resolveEngine, resolvePolicyModel, runLoop, service, stopBackgroundSession]
+    [abortAllActiveWorkers, depth, multiPv, resolveEngine, resolvePolicyModel, runLoop, service, stopBackgroundSession]
   );
 
   const resumeInternal = useCallback(
@@ -938,6 +1323,7 @@ export function useOpeningNodeAnalysis({
       } else if (event.type === "lock_paused") {
         pausedByLockRef.current = true;
         pausedByBackgroundRef.current = true;
+        flushPendingWritesRef.current?.();
         abortAllActiveWorkers();
       } else if (event.type === "unlock_resumed") {
         pausedByLockRef.current = false;
@@ -951,6 +1337,7 @@ export function useOpeningNodeAnalysis({
         }
       } else if (event.type === "expiration_warning") {
         pausedByLockRef.current = false;
+        flushPendingWritesRef.current?.();
         if (runningRef.current) {
           pausedByBackgroundRef.current = true;
           abortAllActiveWorkers();
@@ -994,6 +1381,7 @@ export function useOpeningNodeAnalysis({
       mountedRef.current = false;
       pausedRef.current = true;
       pendingRestartRef.current = false;
+      flushPendingWritesRef.current?.();
       abortAllActiveWorkers();
       releaseBatchEnginesRef.current?.();
       stopBackgroundSession();

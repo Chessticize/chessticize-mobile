@@ -205,7 +205,8 @@ export function decodeMaia2MaskedProbabilities(
  */
 export function summarizeMaia2EloStats(
   allLegalProbs: Readonly<Record<string, number>>,
-  requestedMoves: readonly string[]
+  requestedMoves: readonly string[],
+  includeAllLegalMoves = false
 ): HumanPolicyEloStats {
   const entries = Object.entries(allLegalProbs).sort((a, b) => b[1] - a[1]);
   const rankByMove = new Map<string, number>();
@@ -223,6 +224,12 @@ export function summarizeMaia2EloStats(
   const probs: Record<string, number> = {};
   const ranks: Record<string, number> = {};
   const fallbackRank = entries.length + 1;
+  if (includeAllLegalMoves) {
+    for (const [move, p] of entries) {
+      probs[move] = p;
+      ranks[move] = rankByMove.get(move) ?? fallbackRank;
+    }
+  }
   for (const rawMove of requestedMoves) {
     const key = rawMove.trim().toLowerCase();
     probs[key] = allLegalProbs[key] ?? 0;
@@ -321,7 +328,11 @@ export function createMaia2HumanPolicyModel(runner: Maia2TensorRunner): ManagedH
           item.legal.vocabIndices,
           j * MAIA2_VOCAB_SIZE
         );
-        results[job.reqIndex]![job.elo] = summarizeMaia2EloStats(allProbs, item.request.moves);
+        results[job.reqIndex]![job.elo] = summarizeMaia2EloStats(
+          allProbs,
+          item.request.moves,
+          Boolean(item.request.includeAllLegalMoves)
+        );
       }
 
       return results.map((byElo) => ({ byElo }));

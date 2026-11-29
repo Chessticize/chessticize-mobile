@@ -44,6 +44,9 @@ export const DEFAULT_MAX_REINFORCEMENT_ACTIONS = 8;
 export const DEFAULT_ACTIVE_PUNISH_THRESHOLD = 0.35;
 export const DEFAULT_WORKING_TRAP_MAX_PUNISH_PROB = 0.25;
 export const DEFAULT_MAX_EVAL_TARGETS_PER_COLOR = 200;
+export const OPENING_MULTIPV_UPGRADE_WIN_LOSS_GUARD = 3.5;
+export const OPENING_MULTIPV_UPGRADE_CP_LOSS_GUARD = 70;
+export const OPENING_MULTIPV_UPGRADE_CP_WIN_LOSS_FLOOR = 2.5;
 
 const MAIA_PUNISH_PRIOR_GAMES = 4;
 const UNINFORMATIVE_PUNISH_PRIOR_GAMES = 1.5;
@@ -81,6 +84,42 @@ function userCentipawns(evalInput: RepertoireNodeEvalInput | undefined, color: R
   const best = bestEngineLine(evalInput);
   if (!best) return undefined;
   return scoreToCentipawns(best.score, povForColor(color), 1500);
+}
+
+/**
+ * Decide whether an opponent-turn child evaluated at MultiPV=1 sits within the mistake
+ * guard band of any known user-turn parent and therefore requires a MultiPV=3 upgrade so
+ * `estimatePunishment` has exact alternative refutation lines.
+ */
+export function shouldUpgradeOpeningChildMultiPv(
+  parentEvals: readonly RepertoireNodeEvalInput[],
+  childEval: RepertoireNodeEvalInput | undefined,
+  color: RepertoireColor
+): boolean {
+  if (!childEval || childEval.lines.length === 0) {
+    return false;
+  }
+  const afterWinPct = userWinPercent(childEval, color);
+  const afterCp = userCentipawns(childEval, color);
+  if (afterWinPct === undefined || afterCp === undefined) {
+    return false;
+  }
+  for (const parentEval of parentEvals) {
+    const beforeWinPct = userWinPercent(parentEval, color);
+    const beforeCp = userCentipawns(parentEval, color);
+    if (beforeWinPct === undefined || beforeCp === undefined) continue;
+    if (beforeWinPct < 10 || beforeWinPct > 99) continue;
+    const winLoss = round1(beforeWinPct - afterWinPct);
+    const cpLoss = Math.round(beforeCp - afterCp);
+    if (
+      winLoss >= OPENING_MULTIPV_UPGRADE_WIN_LOSS_GUARD ||
+      (cpLoss >= OPENING_MULTIPV_UPGRADE_CP_LOSS_GUARD &&
+        winLoss >= OPENING_MULTIPV_UPGRADE_CP_WIN_LOSS_FLOOR)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

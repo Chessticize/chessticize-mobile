@@ -444,7 +444,7 @@ test("SQLiteStore repairs an existing Round-1 v37 database missing opening_puzzl
     // Simulate a database previously opened on Round 1 (b1c14a4): user_version = 37 with
     // opening_node_evals present, but WITHOUT opening_puzzles!
     const rawDb = new DatabaseSync(dbPath);
-    rawDb.exec("DROP TABLE opening_puzzles;");
+    rawDb.exec("DROP TABLE opening_puzzles; PRAGMA user_version = 37;");
     const version = (rawDb.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
     assert.equal(version, 37);
     rawDb.close();
@@ -1167,6 +1167,90 @@ test("SQLiteStore persists incremental opening_game_moves + opening_repertoire_c
     assert.ok(deepTargets.length > 0, "deep scan must return uncovered candidate positions");
     assert.ok(!deepTargets.some((t) => t.fenKey === evalFen), "deep scan must skip already-cached nodes");
     store4.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("PracticeService mergeOpeningNodeEvalPatches merges SF + Maia lanes transactionally and supports deferred snapshot persistence", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "chessticize-opening-batch-merge-"));
+  const dbPath = join(dir, "practice.sqlite");
+  try {
+    const store = new SQLiteStore(dbPath);
+    store.migrate();
+    const service = new PracticeService(store);
+    const fenKey = fenKeyAfter(["e4", "e5", "Nf3"]);
+
+    // 1. Stockfish lane writes MultiPV=1 first
+    service.mergeOpeningNodeEvalPatches([
+      {
+        fenKey,
+        stockfish: {
+          depth: 13,
+          requestedMultiPv: 1,
+          lines: [{ move: "b8c6", score: createRepertoireCpScore(25, "w"), pv: ["b8c6"] }]
+        },
+        updatedAt: "2026-11-29T10:00:00.000Z"
+      }
+    ]);
+
+    // 2. Independent Maia lane writes full legal-move distribution without clobbering Stockfish
+    service.mergeOpeningNodeEvalPatches([
+      {
+        fenKey,
+        maia: {
+          ratingBand: 1400,
+          moveProbabilities: { b8c6: 0.62, g8f6: 0.25, d7d6: 0.13 },
+          fullLegal: true
+        },
+        updatedAt: "2026-11-29T10:00:01.000Z"
+      }
+    ]);
+
+    // 3. Selective MultiPV=3 upgrade preserves Maia distribution
+    service.mergeOpeningNodeEvalPatches([
+      {
+        fenKey,
+        stockfish: {
+          depth: 13,
+          requestedMultiPv: 3,
+          lines: [
+            { move: "b8c6", score: createRepertoireCpScore(25, "w") },
+            { move: "g8f6", score: createRepertoireCpScore(35, "w") },
+            { move: "d7d6", score: createRepertoireCpScore(65, "w") }
+          ]
+        },
+        updatedAt: "2026-11-29T10:00:02.000Z"
+      }
+    ]);
+
+    // Reopen to verify v38 persistence of requested_multipv & maia_full_legal
+    store.close();
+    const store2 = new SQLiteStore(dbPath);
+    store2.migrate();
+    const loaded = store2.getOpeningNodeEval(fenKey);
+    assert.ok(loaded);
+    assert.equal(loaded.requestedMultiPv, 3);
+    assert.equal(loaded.lines.length, 3);
+    assert.equal(loaded.maiaRatingBand, 1400);
+    assert.equal(loaded.maiaFullLegal, true);
+    assert.equal(loaded.maiaMoveProbabilities?.b8c6, 0.62);
+
+    // 4. Deferred snapshot persistence skips SQLite write when persistSnapshot = false,
+    // then persists on persistCachedOpeningRepertoireSnapshot()
+    const service2 = new PracticeService(store2);
+    await service2.getOpeningRepertoireSnapshotAsync(undefined, undefined, 13, undefined, undefined, false);
+    const cacheRowsBefore = (
+      store2.db.prepare("SELECT COUNT(*) AS c FROM opening_repertoire_cache").get() as { c: number }
+    ).c;
+    assert.equal(cacheRowsBefore, 0, "persistSnapshot=false must skip SQLite snapshot write");
+
+    assert.equal(service2.persistCachedOpeningRepertoireSnapshot(), true);
+    const cacheRowsAfter = (
+      store2.db.prepare("SELECT COUNT(*) AS c FROM opening_repertoire_cache").get() as { c: number }
+    ).c;
+    assert.equal(cacheRowsAfter, 1, "explicit persistCachedOpeningRepertoireSnapshot must write snapshot");
+    store2.close();
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

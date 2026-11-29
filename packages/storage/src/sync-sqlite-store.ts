@@ -562,7 +562,7 @@ export interface SyncSQLiteStoreOptions {
   randomId: () => string;
 }
 
-export const CURRENT_SCHEMA_VERSION = 37;
+export const CURRENT_SCHEMA_VERSION = 38;
 const MAX_SQL_ID_FILTER_VALUES = 400;
 
 interface SQLiteMigration {
@@ -608,7 +608,8 @@ const SQLITE_MIGRATIONS: readonly SQLiteMigration[] = [
   { from: 33, to: 34, apply: migrateV33ToV34 },
   { from: 34, to: 35, apply: migrateV34ToV35 },
   { from: 35, to: 36, apply: migrateV35ToV36 },
-  { from: 36, to: 37, apply: migrateV36ToV37 }
+  { from: 36, to: 37, apply: migrateV36ToV37 },
+  { from: 37, to: 38, apply: migrateV37ToV38 }
 ];
 
 export class SyncSQLiteStore implements PracticeStore {
@@ -3964,7 +3965,7 @@ export class SyncSQLiteStore implements PracticeStore {
   getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined {
     const row = this.db
       .prepare(
-        `SELECT fen_key, depth, lines_json, maia_rating_band, maia_move_probs_json, updated_at
+        `SELECT fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, updated_at
          FROM opening_node_evals
          WHERE fen_key = ?`
       )
@@ -3976,7 +3977,7 @@ export class SyncSQLiteStore implements PracticeStore {
     if (fenKeys === undefined) {
       const rows = this.db
         .prepare(
-          `SELECT fen_key, depth, lines_json, maia_rating_band, maia_move_probs_json, updated_at
+          `SELECT fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, updated_at
            FROM opening_node_evals
            ORDER BY fen_key ASC`
         )
@@ -3998,7 +3999,7 @@ export class SyncSQLiteStore implements PracticeStore {
       const placeholders = chunk.map(() => "?").join(", ");
       const rows = this.db
         .prepare(
-          `SELECT fen_key, depth, lines_json, maia_rating_band, maia_move_probs_json, updated_at
+          `SELECT fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, updated_at
            FROM opening_node_evals
            WHERE fen_key IN (${placeholders})
            ORDER BY fen_key ASC`
@@ -4013,21 +4014,33 @@ export class SyncSQLiteStore implements PracticeStore {
   }
 
   upsertOpeningNodeEval(record: StoredOpeningNodeEval): void {
-    this.db
-      .prepare(
+    this.upsertOpeningNodeEvals([record]);
+  }
+
+  upsertOpeningNodeEvals(records: readonly StoredOpeningNodeEval[]): void {
+    if (records.length === 0) {
+      return;
+    }
+    this.transaction(() => {
+      const stmt = this.db.prepare(
         `INSERT OR REPLACE INTO opening_node_evals (
-           fen_key, depth, lines_json, maia_rating_band, maia_move_probs_json, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        record.fenKey,
-        Math.max(0, Math.round(record.depth)),
-        JSON.stringify(record.lines),
-        record.maiaRatingBand ?? null,
-        record.maiaMoveProbabilities ? JSON.stringify(record.maiaMoveProbabilities) : null,
-        record.updatedAt
+           fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       );
-    this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+      for (const record of records) {
+        stmt.run(
+          record.fenKey,
+          Math.max(0, Math.round(record.depth)),
+          record.requestedMultiPv !== undefined ? Math.max(1, Math.round(record.requestedMultiPv)) : null,
+          JSON.stringify(record.lines),
+          record.maiaRatingBand ?? null,
+          record.maiaMoveProbabilities ? JSON.stringify(record.maiaMoveProbabilities) : null,
+          record.maiaFullLegal ? 1 : 0,
+          record.updatedAt
+        );
+      }
+      this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+    });
   }
 
   deleteOpeningNodeEvals(): void {
@@ -5432,12 +5445,15 @@ function repairKnownSchemaDrift(db: SyncSqliteDatabase): void {
   migrateV34ToV35(db);
   migrateV35ToV36(db);
   migrateV36ToV37(db);
+  migrateV37ToV38(db);
   repairLegacyOpeningPuzzles(db);
 }
 
 function hasOpeningRepertoireSchema(db: SyncSqliteDatabase): boolean {
   return (
     hasTable(db, "opening_node_evals") &&
+    hasColumn(db, "opening_node_evals", "requested_multipv") &&
+    hasColumn(db, "opening_node_evals", "maia_full_legal") &&
     hasIndex(db, "opening_node_evals_updated_at_idx") &&
     hasTable(db, "opening_puzzles") &&
     hasIndex(db, "opening_puzzles_fen_key_idx") &&
@@ -7043,6 +7059,21 @@ function migrateV36ToV37(db: SyncSqliteDatabase): void {
   `);
 }
 
+function migrateV37ToV38(db: SyncSqliteDatabase): void {
+  ensureColumn(
+    db,
+    "opening_node_evals",
+    "requested_multipv",
+    "ALTER TABLE opening_node_evals ADD COLUMN requested_multipv INTEGER"
+  );
+  ensureColumn(
+    db,
+    "opening_node_evals",
+    "maia_full_legal",
+    "ALTER TABLE opening_node_evals ADD COLUMN maia_full_legal INTEGER NOT NULL DEFAULT 0 CHECK (maia_full_legal IN (0, 1))"
+  );
+}
+
 function decodeOpeningGameMovesRow(
   row: Record<string, unknown>
 ): StoredOpeningGameMoves | undefined {
@@ -7139,9 +7170,13 @@ function decodeOpeningNodeEvalRow(row: Record<string, unknown>): StoredOpeningNo
     return {
       fenKey: row.fen_key,
       depth: typeof row.depth === "number" ? row.depth : 0,
+      ...(typeof row.requested_multipv === "number" && row.requested_multipv > 0
+        ? { requestedMultiPv: row.requested_multipv }
+        : {}),
       lines,
       ...(typeof row.maia_rating_band === "number" ? { maiaRatingBand: row.maia_rating_band } : {}),
       ...(maiaMoveProbabilities ? { maiaMoveProbabilities } : {}),
+      ...(Boolean(row.maia_full_legal) ? { maiaFullLegal: true } : {}),
       updatedAt: typeof row.updated_at === "string" ? row.updated_at : new Date(0).toISOString()
     };
   } catch {

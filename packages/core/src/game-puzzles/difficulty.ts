@@ -54,6 +54,12 @@ export interface HumanPolicyMoveRequest {
   fen: string;
   moves: readonly string[];
   elos: readonly number[];
+  /**
+   * When true, `probs` includes the full legal-move probability distribution instead of
+   * filtering down to `moves`. Used by Openings so Maia-2 runs independently of Stockfish
+   * and preserves exact multi-move punishment probability sums.
+   */
+  includeAllLegalMoves?: boolean;
 }
 
 export interface HumanPolicyEloStats {
