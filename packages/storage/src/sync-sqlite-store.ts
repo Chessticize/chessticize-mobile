@@ -4591,6 +4591,30 @@ export class SyncSQLiteStore implements PracticeStore {
     return decoded;
   }
 
+  countOpeningPuzzles(filter?: OpeningPuzzleFilter): number {
+    if (filter?.themes && filter.themes.length > 0) {
+      return this.listOpeningPuzzles(filter).length;
+    }
+    const clauses: string[] = [];
+    const params: SyncSqliteValue[] = [];
+    if (!filter?.includeArchived) {
+      clauses.push("archived = 0");
+    }
+    if (filter?.puzzleKind) {
+      clauses.push("puzzle_kind = ?");
+      params.push(filter.puzzleKind);
+    }
+    if (filter?.fenKey) {
+      clauses.push("fen_key = ?");
+      params.push(filter.fenKey);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS count FROM opening_puzzles ${whereSql}`)
+      .get(...params) as { count: number } | undefined;
+    return row?.count ?? 0;
+  }
+
   archiveOpeningPuzzle(puzzleId: string, archived = true): void {
     const updatedAt = new Date().toISOString();
     this.db
