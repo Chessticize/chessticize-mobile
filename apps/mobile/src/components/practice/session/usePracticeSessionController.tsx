@@ -1,9 +1,199 @@
+import { useEffect, useRef, useState } from "react";
+import type { Dispatch, MutableRefObject, SetStateAction } from "react";
+import {
+  evaluateActiveSprintDeadlines,
+  sprintSessionGuidePlanFor
+} from "../../../../../../packages/core/src/index.ts";
+import type {
+  CurrentPuzzleState,
+  PracticeRunRecord,
+  SessionReplayItem,
+  SprintMode,
+  SprintState,
+  TacticalProfileTaskFamily
+} from "../../../../../../packages/core/src/index.ts";
+import {
+  ActiveSprintConflictError,
+  FocusedRunUnavailableError,
+  type PracticeService
+} from "../../../../../../packages/storage/src/practice-service.ts";
+import type { SimulatedHistoryScenarioId } from "../../../../../../packages/storage/src/simulation/scenarios.ts";
+import type { BoardInputLockMode } from "../../../backend/premove.ts";
+import type { MobileBackTab } from "../../../navigation/mobileBackContract.ts";
+import {
+  getBundledCorePackManifest,
+  shouldRandomizePuzzleSelection,
+  type MobilePuzzleSource
+} from "../../../platform/mobilePractice.ts";
+import type { MobilePlatformCapabilities } from "../../../platform/mobilePlatformCapabilities.ts";
+import type { TranslateFn } from "../../../i18n/translate.ts";
+import { SIMULATED_HISTORY_SCENARIOS } from "../home/TestPuzzleSourceControl.tsx";
+import type { ArrowDuelReplyChallengeDesignPreview } from "../../arrowDuelReplyChallengePreview.ts";
+import type { BoardMove } from "../shared/boardMove.ts";
+import {
+  errorMessage,
+  formatDuration,
+  formatSprintDurationLabel,
+  sprintConfigFor,
+  type SessionFeedback
+} from "../shared/practiceUtils.ts";
+import type {
+  PendingGuidedStart,
+  useSessionGuideController
+} from "./useSessionGuideController.tsx";
+import {
+  incompleteUnclearPromptFor,
+  previousAttemptNoticeFor,
+  shouldShowTimeoutSnapshot,
+  type PreviousAttemptNoticeState,
+  type UnclearPromptState
+} from "./useSessionBoardEngine.tsx";
+
 type StartingFocusedRun = {
   taskFamily: TacticalProfileTaskFamily;
   onUnavailable: (error: unknown) => void;
 };
 
-const SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID = "sprint-rules-preview-final-attempt";
+export const SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID = "sprint-rules-preview-final-attempt";
+
+interface UsePracticeSessionControllerInput {
+  arrowDuelReplyChallengeDesign?: ArrowDuelReplyChallengeDesignPreview;
+  arrowDuelReplySeconds: number;
+  arrowDuelTargetCorrect?: number;
+  beginFirstUseSessionGuides: ReturnType<typeof useSessionGuideController>["beginFirstUseSessionGuides"];
+  cancelDeferredBackTransition: (key: string) => void;
+  cancelPendingBoardOperations: () => void;
+  captureLiveNowIso: () => string;
+  clearFeedbackSnapshot: () => void;
+  commitBoardFen: (fen: string | null) => void;
+  commitBoardInputLocked: (
+    nextLocked: boolean,
+    reason: string,
+    puzzleId?: string | null,
+    mode?: BoardInputLockMode
+  ) => number;
+  commitState: (nextState: SprintState | null) => void;
+  configurePuzzleSource: MobilePlatformCapabilities["storage"]["configurePuzzleSource"];
+  currentTimeMs: () => number;
+  customDurationSeconds: number;
+  customInitialRating: number;
+  customPerPuzzleSeconds: number;
+  customTargetCorrect?: number;
+  deferBackRelevantTransition: (key: string, resumeAfterCancel: () => void) => boolean;
+  getCurrentBoardFen: () => string | null;
+  injectMateIn2FocusedRun?: NonNullable<MobilePlatformCapabilities["testControls"]>["injectMateIn2FocusedRun"];
+  isActive: boolean;
+  isBoardSyncInProgress: () => boolean;
+  isPuzzleTimeoutInFlight: (puzzleId: string) => boolean;
+  markPuzzleTimeoutInFlight: (puzzleId: string) => void;
+  clearPuzzleTimeoutInFlight: () => void;
+  mode: SprintMode;
+  navigateToTab: (nextTab: MobileBackTab) => void;
+  nowIso: () => string;
+  nowMs: number;
+  practiceExitConfirmationVisible: boolean;
+  puzzleSelectionId?: string;
+  puzzleSelectionSeed?: string;
+  puzzleSource: MobilePuzzleSource;
+  refreshRunManagement: () => void;
+  refreshState: () => void;
+  seedTacticalHistory?: NonNullable<MobilePlatformCapabilities["testControls"]>["seedTacticalHistory"];
+  selectedSprintThemes: string[];
+  service: PracticeService;
+  setError: Dispatch<SetStateAction<string | null>>;
+  setFeedback: Dispatch<SetStateAction<SessionFeedback>>;
+  setFeedbackPuzzleId: Dispatch<SetStateAction<string | null>>;
+  setICloudSyncEnabled: Dispatch<SetStateAction<boolean>>;
+  setICloudSyncStatus: Dispatch<SetStateAction<string>>;
+  setLastBoardMove: Dispatch<SetStateAction<BoardMove | null>>;
+  setMode: Dispatch<SetStateAction<SprintMode>>;
+  setNowMs: Dispatch<SetStateAction<number>>;
+  setPreviousAttemptNotice: Dispatch<SetStateAction<PreviousAttemptNoticeState | null>>;
+  setPuzzleSource: Dispatch<SetStateAction<MobilePuzzleSource>>;
+  setResumableSprint: Dispatch<SetStateAction<SprintState | null>>;
+  setSessionReplayItems: Dispatch<SetStateAction<SessionReplayItem[]>>;
+  setUnclearPrompt: Dispatch<SetStateAction<UnclearPromptState | null>>;
+  showTimeoutSnapshot: (
+    nextState: SprintState,
+    puzzle: CurrentPuzzleState,
+    boardFen: string,
+    elapsedSeconds: number
+  ) => void;
+  simulationProfile?: NonNullable<MobilePlatformCapabilities["testControls"]>["simulationProfile"];
+  sprintGuidanceEnabled: boolean;
+  sprintStartDelayMs: number;
+  standardTargetCorrect?: number;
+  state: SprintState | null;
+  stateRef: MutableRefObject<SprintState | null>;
+  t: TranslateFn;
+  unclearPrompt: UnclearPromptState | null;
+}
+
+// Owns live sprint lifecycle: start/delayed-start, unfinished-run conflict
+// handling, active tick & deadline expiry, pause/resume/abandon/reset, unclear
+// prompt toggling, and test puzzle-source/history-seeding helpers.
+export function usePracticeSessionController({
+  arrowDuelReplyChallengeDesign,
+  arrowDuelReplySeconds,
+  arrowDuelTargetCorrect,
+  beginFirstUseSessionGuides,
+  cancelDeferredBackTransition,
+  cancelPendingBoardOperations,
+  captureLiveNowIso,
+  clearFeedbackSnapshot,
+  clearPuzzleTimeoutInFlight,
+  commitBoardFen,
+  commitBoardInputLocked,
+  commitState,
+  configurePuzzleSource,
+  currentTimeMs,
+  customDurationSeconds,
+  customInitialRating,
+  customPerPuzzleSeconds,
+  customTargetCorrect,
+  deferBackRelevantTransition,
+  getCurrentBoardFen,
+  injectMateIn2FocusedRun,
+  isActive,
+  isBoardSyncInProgress,
+  isPuzzleTimeoutInFlight,
+  markPuzzleTimeoutInFlight,
+  mode,
+  navigateToTab,
+  nowIso,
+  nowMs,
+  practiceExitConfirmationVisible,
+  puzzleSelectionId,
+  puzzleSelectionSeed,
+  puzzleSource,
+  refreshRunManagement,
+  refreshState,
+  seedTacticalHistory,
+  selectedSprintThemes,
+  service,
+  setError,
+  setFeedback,
+  setFeedbackPuzzleId,
+  setICloudSyncEnabled,
+  setICloudSyncStatus,
+  setLastBoardMove,
+  setMode,
+  setNowMs,
+  setPreviousAttemptNotice,
+  setPuzzleSource,
+  setResumableSprint,
+  setSessionReplayItems,
+  setUnclearPrompt,
+  showTimeoutSnapshot,
+  simulationProfile,
+  sprintGuidanceEnabled,
+  sprintStartDelayMs,
+  standardTargetCorrect,
+  state,
+  stateRef,
+  t,
+  unclearPrompt
+}: UsePracticeSessionControllerInput) {
   const sprintStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startingModeRef = useRef<SprintMode | null>(null);
   const startingPracticeRunIdRef = useRef<string | null>(null);
@@ -28,7 +218,7 @@ const SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID = "sprint-rules-preview-final-atte
     return () => {
       clearInterval(timer);
     };
-  }, [currentTimeMs, isActive]);
+  }, [currentTimeMs, isActive, setNowMs]);
 
   useEffect(() => {
     if (!state) {
@@ -133,7 +323,7 @@ const SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID = "sprint-rules-preview-final-atte
       run = service.getActivePracticeRun(runId);
     } catch {
       setError(t("practiceHome.runNotAvailableError"));
-      internalRunManagement.refresh();
+      refreshRunManagement();
       return;
     }
     startSprint(run.mode, run.kind === "custom", run.id);
@@ -357,7 +547,7 @@ const SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID = "sprint-rules-preview-final-atte
       clearTimeout(sprintStartTimerRef.current);
       sprintStartTimerRef.current = null;
     }
-    deferredBackTransitionsRef.current.delete("delayed-sprint-start");
+    cancelDeferredBackTransition("delayed-sprint-start");
     startingModeRef.current = null;
     startingPracticeRunIdRef.current = null;
     startingFocusedRunRef.current = null;
@@ -465,7 +655,7 @@ const SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID = "sprint-rules-preview-final-atte
     // Starting a run changes the managed-run presentation but not History or
     // Review aggregates. Avoid pulling every persisted attempt/session back
     // into the UI at this latency-sensitive boundary.
-    internalRunManagement.refresh();
+    refreshRunManagement();
   }
 
   function injectTestMateIn2FocusedRun(): void {
@@ -684,7 +874,45 @@ const SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID = "sprint-rules-preview-final-atte
       setError(errorMessage(caught));
     }
   }
-function bundledCoreCustomEligiblePuzzleCount(theme: string | undefined): number {
+
+  useEffect(() => {
+    return () => {
+      if (sprintStartTimerRef.current) {
+        clearTimeout(sprintStartTimerRef.current);
+        sprintStartTimerRef.current = null;
+      }
+      startingModeRef.current = null;
+      startingPracticeRunIdRef.current = null;
+      startingFocusedRunRef.current = null;
+    };
+  }, []);
+
+  return {
+    abandonSprint,
+    adoptStartedSprint,
+    cancelStartingSprint,
+    changePuzzleSource,
+    discardUnfinishedRunAndStart,
+    holdStartForUnfinishedRun,
+    injectTestMateIn2FocusedRun,
+    pauseActiveSprint,
+    requestFocusedRunStart,
+    resetToIdle,
+    resumeSprint,
+    resumeUnfinishedRun,
+    runSimulationProfileAction,
+    seedTestTacticalHistory,
+    seededHistoryStatus,
+    setStartConflict,
+    startConflict,
+    startPracticeRun,
+    startSprint,
+    startingMode,
+    toggleUnclearPrompt
+  };
+}
+
+export function bundledCoreCustomEligiblePuzzleCount(theme: string | undefined): number {
   const manifest = getBundledCorePackManifest();
   if (!theme) {
     return manifest.puzzleCount;

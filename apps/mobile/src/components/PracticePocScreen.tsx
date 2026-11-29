@@ -26,7 +26,6 @@ import {
   DEFAULT_OPPONENT_REPLY_SECONDS,
   defaultOnboardingGuideProgress,
   defaultSprintConfig,
-  evaluateActiveSprintDeadlines,
   evaluateSprintClocks,
   isReviewOverdue,
   OPPONENT_REPLY_MAX_SECONDS,
@@ -34,11 +33,9 @@ import {
   resetContextualOnboardingGuides,
   resetSprintGuideProgress,
   resolvePuzzleTimingPolicy,
-  SERVER_CURATED_THEME_PRESENTATION,
-  sprintSessionGuidePlanFor
+  SERVER_CURATED_THEME_PRESENTATION
 } from "../../../../packages/core/src/index.ts";
 import type {
-  PracticeRunRecord,
   PremoveMode,
   PuzzleFeedback,
   SessionReplayItem,
@@ -49,18 +46,14 @@ import type {
 } from "../../../../packages/core/src/index.ts";
 import {
   ActiveSprintConflictError,
-  FocusedRunUnavailableError,
   type PracticeService
 } from "../../../../packages/storage/src/practice-service.ts";
 import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES,
   type GameReviewAutoSyncCooldownMinutes
 } from "../../../../packages/storage/src/practice-store.ts";
-import type { SimulatedHistoryScenarioId } from "../../../../packages/storage/src/simulation/scenarios.ts";
 import {
-  getBundledCorePackManifest,
   seededPuzzleCount,
-  shouldRandomizePuzzleSelection,
   type MobilePuzzleSource
 } from "../platform/mobilePractice.ts";
 import type {
@@ -203,7 +196,6 @@ import {
 } from "../i18n/index.ts";
 import {
   CUSTOM_INITIAL_RATING_MIN,
-  errorMessage,
   FABRIC_SAFE_HIDDEN_TEXT_STYLE,
   formatDuration,
   formatSprintDurationLabel,
@@ -241,7 +233,7 @@ import {
   type SprintRulesGuidePresentation,
   StartConflictPrompt
 } from "./practice/home/PracticeHome.tsx";
-import { SIMULATED_HISTORY_SCENARIOS, TestPuzzleSourceControl } from "./practice/home/TestPuzzleSourceControl.tsx";
+import { TestPuzzleSourceControl } from "./practice/home/TestPuzzleSourceControl.tsx";
 import {
   moveSideDisplayName,
   sideToMoveAccessibilityLabel
@@ -276,17 +268,18 @@ import {
   type SprintSessionGuideDesignPreview
 } from "./practice/session/sessionGuideStage.tsx";
 import {
-  useSessionGuideController,
-  type PendingGuidedStart
+  useSessionGuideController
 } from "./practice/session/useSessionGuideController.tsx";
 import {
-  incompleteUnclearPromptFor,
-  previousAttemptNoticeFor,
-  shouldShowTimeoutSnapshot,
   useSessionBoardEngine,
   type PreviousAttemptNoticeState,
   type UnclearPromptState
 } from "./practice/session/useSessionBoardEngine.tsx";
+import {
+  bundledCoreCustomEligiblePuzzleCount,
+  SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID,
+  usePracticeSessionController
+} from "./practice/session/usePracticeSessionController.tsx";
 import { CHESSBOARD_DURATIONS } from "./practice/shared/sessionTiming.ts";
 import { chessboardColorsFor } from "./practice/shared/chessboardColors.ts";
 import {
@@ -543,6 +536,16 @@ export function PracticePocScreen({
       return appliedDeltaY;
     }
   }), [practiceScrollGestureRef]);
+  const sessionActionsRef = useRef<{
+    pauseActiveSprint: (reason: string) => void;
+    requestFocusedRunStart: (
+      taskFamily: TacticalProfileTaskFamily,
+      onUnavailable: (error: unknown) => void
+    ) => void;
+    resetToIdle: () => void;
+    startPracticeRun: (runId: string) => void;
+    startSprint: (nextMode?: SprintMode, useCustomTiming?: boolean, practiceRunId?: string) => void;
+  } | null>(null);
   const deferredBackTransitionsRef = useRef(new Map<string, () => void>());
   const resumeDeferredBackTransitionsRef = useRef<(() => void) | null>(null);
   const predictiveBackIntentRef = useRef<MobileBackIntent | null>(null);
@@ -751,12 +754,12 @@ export function PracticePocScreen({
     isBoardSyncInProgress,
     locale,
     nowMs,
-    pauseActiveSprint,
+    pauseActiveSprint: (reason) => sessionActionsRef.current?.pauseActiveSprint(reason),
     personalBestChallengeDesignPreview,
     practiceMainScrollMetricsRef,
     practiceMainScrollRef,
     refreshState,
-    resetToIdle,
+    resetToIdle: () => sessionActionsRef.current?.resetToIdle(),
     service,
     setError,
     setFeedback,
@@ -810,7 +813,7 @@ export function PracticePocScreen({
     nowIso,
     refreshReviewReminder: (reason, force) => refreshReviewReminder(reason, force),
     refreshState,
-    resetToIdle,
+    resetToIdle: () => sessionActionsRef.current?.resetToIdle(),
     service,
     setError,
     stateRef
@@ -852,7 +855,7 @@ export function PracticePocScreen({
   const [, setSettingsRevision] = useState(0);
   const internalRunManagement = usePracticeRunManagement({
     enabled: runManagementEnabled && runManagementPresentation === undefined,
-    onStartRun: startPracticeRun,
+    onStartRun: (runId) => sessionActionsRef.current?.startPracticeRun(runId),
     service
   });
   const activeRunManagementPresentation = runManagementPresentation ?? internalRunManagement.presentation;
@@ -882,14 +885,16 @@ export function PracticePocScreen({
     customPerPuzzleSeconds,
     customTargetCorrect,
     navigateToTab,
-    requestFocusedRunStart,
+    requestFocusedRunStart: (taskFamily, onUnavailable) =>
+      sessionActionsRef.current?.requestFocusedRunStart(taskFamily, onUnavailable),
     selectedSprintThemes: customThemeChoices.namedThemes,
     service,
     setSettingsRevision,
     sprintGuidanceEnabled,
     sprintRulesDesignPreview,
     standardTargetCorrect,
-    startSprint,
+    startSprint: (nextMode, useCustomTiming, practiceRunId) =>
+      sessionActionsRef.current?.startSprint(nextMode, useCustomTiming, practiceRunId),
     state
   });
   const resolvedHistoryProgressPresentation = useHistoryProgressPresentation({
@@ -905,7 +910,8 @@ export function PracticePocScreen({
     ...(tacticalProfilePresentation === undefined
       ? {}
       : { injectedPresentation: tacticalProfilePresentation }),
-    onStartRequested: requestFocusedRunStart,
+    onStartRequested: (taskFamily, onUnavailable) =>
+      sessionActionsRef.current?.requestFocusedRunStart(taskFamily, onUnavailable),
     refreshKey: aggregateRevision
   });
 
@@ -1179,7 +1185,7 @@ export function PracticePocScreen({
     }
     const subscription = appState.addEventListener("change", (nextState) => {
       if ((nextState === "background" || nextState === "inactive") && stateRef.current?.status === "active") {
-        pauseActiveSprint("app-state");
+        sessionActionsRef.current?.pauseActiveSprint("app-state");
       }
       if (nextState === "background" || nextState === "inactive") {
         const currentSession = stateRef.current;
@@ -1210,6 +1216,100 @@ export function PracticePocScreen({
   }, [iCloudSyncClient, notificationClient, service]);
 
 
+  const {
+    abandonSprint,
+    adoptStartedSprint,
+    cancelStartingSprint,
+    changePuzzleSource,
+    discardUnfinishedRunAndStart,
+    holdStartForUnfinishedRun,
+    injectTestMateIn2FocusedRun,
+    pauseActiveSprint,
+    requestFocusedRunStart,
+    resetToIdle,
+    resumeSprint,
+    resumeUnfinishedRun,
+    runSimulationProfileAction,
+    seedTestTacticalHistory,
+    seededHistoryStatus,
+    setStartConflict,
+    startConflict,
+    startPracticeRun,
+    startSprint,
+    startingMode,
+    toggleUnclearPrompt
+  } = usePracticeSessionController({
+    arrowDuelReplyChallengeDesign,
+    arrowDuelReplySeconds,
+    arrowDuelTargetCorrect,
+    beginFirstUseSessionGuides,
+    cancelDeferredBackTransition: (key) => {
+      deferredBackTransitionsRef.current.delete(key);
+    },
+    cancelPendingBoardOperations,
+    captureLiveNowIso,
+    clearFeedbackSnapshot,
+    clearPuzzleTimeoutInFlight,
+    commitBoardFen,
+    commitBoardInputLocked,
+    commitState,
+    configurePuzzleSource,
+    currentTimeMs,
+    customDurationSeconds,
+    customInitialRating,
+    customPerPuzzleSeconds,
+    customTargetCorrect,
+    deferBackRelevantTransition,
+    getCurrentBoardFen,
+    injectMateIn2FocusedRun,
+    isActive,
+    isBoardSyncInProgress,
+    isPuzzleTimeoutInFlight,
+    markPuzzleTimeoutInFlight,
+    mode,
+    navigateToTab,
+    nowIso,
+    nowMs,
+    practiceExitConfirmationVisible,
+    puzzleSelectionId,
+    puzzleSelectionSeed,
+    puzzleSource,
+    refreshRunManagement: internalRunManagement.refresh,
+    refreshState,
+    seedTacticalHistory,
+    selectedSprintThemes,
+    service,
+    setError,
+    setFeedback,
+    setFeedbackPuzzleId,
+    setICloudSyncEnabled,
+    setICloudSyncStatus,
+    setLastBoardMove,
+    setMode,
+    setNowMs,
+    setPreviousAttemptNotice,
+    setPuzzleSource,
+    setResumableSprint,
+    setSessionReplayItems,
+    setUnclearPrompt,
+    showTimeoutSnapshot,
+    simulationProfile,
+    sprintGuidanceEnabled,
+    sprintStartDelayMs,
+    standardTargetCorrect,
+    state,
+    stateRef,
+    t,
+    unclearPrompt
+  });
+  sessionActionsRef.current = {
+    pauseActiveSprint,
+    requestFocusedRunStart,
+    resetToIdle,
+    startPracticeRun,
+    startSprint
+  };
+
   useEffect(() => {
     const globals = globalThis as unknown as {
       __CHESSTICIZE_CHESSBOARD_DEBUG__?: boolean;
@@ -1222,13 +1322,6 @@ export function PracticePocScreen({
       setChessboardDebugEvents((events) => [...events.slice(-7), message]);
     };
     return () => {
-      if (sprintStartTimerRef.current) {
-        clearTimeout(sprintStartTimerRef.current);
-        sprintStartTimerRef.current = null;
-      }
-      startingModeRef.current = null;
-      startingPracticeRunIdRef.current = null;
-      startingFocusedRunRef.current = null;
       deferredBackTransitions.clear();
       globals.__CHESSTICIZE_CHESSBOARD_DEBUG__ = undefined;
       globals.__CHESSTICIZE_CHESSBOARD_DEBUG_SINK__ = undefined;
