@@ -2,13 +2,12 @@ import React from "react";
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
 import {
   Pressable,
-  StyleSheet,
   Text,
   View,
   type ImageSourcePropType,
   type ScrollView
 } from "react-native";
-import Chessboard, { type ChessboardRef, type MoveResult } from "react-native-chessboard";
+import type { ChessboardRef, MoveResult } from "react-native-chessboard";
 import type { Square } from "chess.js";
 import {
   resolvePuzzleTimingPolicy,
@@ -31,19 +30,17 @@ import type { SprintRulesDesignPreview } from "../../PracticePocScreen.tsx";
 import { PausedSessionPanel } from "../home/PracticeHome.tsx";
 import { AdaptiveBoardStageLayout } from "../shared/AdaptiveBoardStageLayout.tsx";
 import type { BoardMove } from "../shared/boardMove.ts";
-import { chessboardColorsFor } from "../shared/chessboardColors.ts";
+import {
+  boardSurfaceFrameStyle,
+  InteractiveBoardSurface
+} from "../shared/InteractiveBoardSurface.tsx";
 import { moveSideDisplayName, type MoveSide } from "../shared/moveSide.ts";
 import { pickPracticeStyles } from "../shared/practiceStyles.tsx";
 import type { SessionFeedback } from "../shared/practiceUtils.ts";
 import { CHESSBOARD_DURATIONS } from "../shared/sessionTiming.ts";
 import {
   ArrowCandidateOverlay,
-  ArrowDuelWhatIfOverlay,
-  BoardCoordinateOverlay,
-  BoardInputBlocker,
   kingGlyphSizeForBoard,
-  LastMoveOverlay,
-  MoveFeedbackOverlay,
   sessionBoardAccessibilityLabel
 } from "./boardOverlays.tsx";
 import {
@@ -331,120 +328,91 @@ export function PracticeSessionStage({
         accessibilityLabel={sessionBoardAccessibilityLabel(displayedSideToMove, displayedLastBoardMove)}
         accessibilityRole="image"
         testID="session-board"
-        style={[styles.boardSurface, { width: boardSize, height: boardSize }]}
+        style={boardSurfaceFrameStyle(appTheme, boardSize)}
       >
-        {displayedBoardFen ? (
-          <Chessboard
-            key={state?.id ?? "idle"}
-            ref={boardRef}
-            fen={displayedBoardFen}
-            onMove={sessionBoardCallbacks.onMove}
-            onIllegalMove={sessionBoardCallbacks.onIllegalMove}
-            // Keep the native gesture/worklet graph mounted for the whole
-            // session. Reconfiguring it on every feedback lock retained large
-            // native graphs until a late GC and made long sprints laggy. The
-            // blocker below claims locked touches, onBoardMove rechecks the JS
-            // lock for races, and null keeps the board's own turn restriction.
-            gestureEnabled
-            draggableColor={null}
-            boardSize={boardSize}
-            flipped={boardFlipped}
-            withLetters={false}
-            withNumbers={false}
-            durations={CHESSBOARD_DURATIONS}
-            spriteSource={pieceSprite}
-            colors={chessboardColorsFor(appTheme)}
-            squareHighlights={sessionBoardSquareTints}
-            onReady={arrowDuelBoardRenderKey ? markArrowDuelBoardReady : undefined}
-          />
-        ) : (
-          <View style={[styles.emptyBoard, { width: boardSize, height: boardSize }]}>
-            <Text style={styles.emptyBoardText}>{t("common.ready")}</Text>
-          </View>
-        )}
-
-        {displayedBoardFen ? (
-          <BoardCoordinateOverlay
-            boardSize={boardSize}
-            flipped={boardFlipped}
-          />
-        ) : null}
-
-        {!boardGestureEnabled || feedbackSnapshot?.kind === "timed_out" ? (
-          <BoardInputBlocker />
-        ) : null}
-
-        {feedbackSnapshot?.kind === "timed_out" ? (
-          <View
-            accessibilityLiveRegion="assertive"
-            accessibilityRole="alert"
-            style={styles.puzzleTimeoutOverlay}
-            testID="session-puzzle-timeout-overlay"
-          >
-            <Text style={styles.puzzleTimeoutOverlayTitle}>{t("session.timedOut")}</Text>
-            {(sprintGuidanceEnabled || sprintRulesDesignPreview?.timeoutCountsAsMistake === true) && !(
-              feedbackSnapshot.currentPuzzle.kind === "arrow_duel" &&
-              feedbackSnapshot.currentPuzzle.phase === "reply"
-            ) ? (
-              <Text style={styles.puzzleTimeoutOverlayDetail}>{t("session.addedToReview")}</Text>
-            ) : null}
-          </View>
-        ) : null}
-
-        {arrowDuelWhatIfVisible ? (
-          <ArrowDuelWhatIfOverlay
-            actionLabel={(sprintRulesDesignPreview?.arrowDuelReplyChallenge
-              ?.preparationConfirmationRequired === true
-              || productionReplyCueConfirmationRequired)
-              && !arrowDuelReplyPreparationAcknowledged
-              ? t("common.gotIt")
-              : undefined}
-            compactTitle={boardSize < 300}
-            detail={arrowDuelWhatIfDetail}
-            optionalSettingsHint={opponentReplySettingsHint}
-            onAction={onAcknowledgeArrowDuelReplyPreparation}
-            testIDPrefix="arrow-duel"
-            title={explicitReplySideCopy && arrowDuelPromptSide
-              ? t("session.prompt.arrowDuelReplyTitle", {
-                  side: moveSideDisplayName(arrowDuelPromptSide, locale)
-                })
-              : undefined}
-            titleSide={explicitReplySideCopy && arrowDuelPromptSide
-              ? arrowDuelPromptSide
-              : undefined}
-            veryCompactTitle={boardSize < 250}
-          />
-        ) : null}
-
-        {displayedLastBoardMove ? (
-          <LastMoveOverlay
-            boardSize={boardSize}
-            move={displayedLastBoardMove}
-            overlayTestID="session-last-move-overlay"
-          />
-        ) : null}
-
-        {submittedMoveForCurrentPuzzle ? (
-          <MoveFeedbackOverlay boardSize={boardSize} />
-        ) : null}
-
-        {displayedPuzzle?.kind === "arrow_duel"
-          && !boardFeedback
-          && (!arrowDuelReplyChallengeVisible || (
-            arrowDuelReplyChallengeDisplayPhase === "choice" &&
-            (
-              arrowDuelReplyChallengePreviewVisible ||
-              displayedPuzzle.phase === "choice"
-            )
-          ))
-          && readyArrowDuelBoardKey === arrowDuelBoardRenderKey ? (
-          <ArrowCandidateOverlay
-            boardSize={boardSize}
-            flipped={boardFlipped}
-            candidates={displayedPuzzle.candidates}
-            testID="arrow-duel-candidate-overlay"
-          />
-        ) : null}
+        <InteractiveBoardSurface
+          arrowDuelWhatIf={arrowDuelWhatIfVisible
+            ? {
+                actionLabel: (sprintRulesDesignPreview?.arrowDuelReplyChallenge
+                  ?.preparationConfirmationRequired === true
+                  || productionReplyCueConfirmationRequired)
+                  && !arrowDuelReplyPreparationAcknowledged
+                  ? t("common.gotIt")
+                  : undefined,
+                detail: arrowDuelWhatIfDetail,
+                onAction: onAcknowledgeArrowDuelReplyPreparation,
+                optionalSettingsHint: opponentReplySettingsHint,
+                testIDPrefix: "arrow-duel",
+                title: explicitReplySideCopy && arrowDuelPromptSide
+                  ? t("session.prompt.arrowDuelReplyTitle", {
+                      side: moveSideDisplayName(arrowDuelPromptSide, locale)
+                    })
+                  : undefined,
+                titleSide: explicitReplySideCopy && arrowDuelPromptSide
+                  ? arrowDuelPromptSide
+                  : undefined
+              }
+            : undefined}
+          boardRef={boardRef}
+          boardSize={boardSize}
+          chessboardKey={state?.id ?? "idle"}
+          // Keep the native gesture/worklet graph mounted for the whole session.
+          // Reconfiguring it on every feedback lock retained large native graphs
+          // until a late GC and made long sprints laggy. The blocker claims
+          // locked touches, onBoardMove rechecks the JS lock for races, and null
+          // keeps the board's own turn restriction.
+          draggableColor={null}
+          durations={CHESSBOARD_DURATIONS}
+          emptyLabel={t("common.ready")}
+          fen={displayedBoardFen}
+          flipped={boardFlipped}
+          gestureEnabled
+          inputBlocked={!boardGestureEnabled || feedbackSnapshot?.kind === "timed_out"}
+          lastMove={displayedLastBoardMove
+            ? {
+                move: displayedLastBoardMove,
+                testID: "session-last-move-overlay"
+              }
+            : undefined}
+          onIllegalMove={sessionBoardCallbacks.onIllegalMove}
+          onMove={sessionBoardCallbacks.onMove}
+          onReady={arrowDuelBoardRenderKey ? markArrowDuelBoardReady : undefined}
+          showMoveFeedback={Boolean(submittedMoveForCurrentPuzzle)}
+          spriteSource={pieceSprite}
+          squareHighlights={sessionBoardSquareTints}
+          timeoutOverlay={feedbackSnapshot?.kind === "timed_out"
+            ? {
+                detail: (sprintGuidanceEnabled || sprintRulesDesignPreview?.timeoutCountsAsMistake === true) && !(
+                  feedbackSnapshot.currentPuzzle.kind === "arrow_duel" &&
+                  feedbackSnapshot.currentPuzzle.phase === "reply"
+                )
+                  ? t("session.addedToReview")
+                  : undefined,
+                testID: "session-puzzle-timeout-overlay",
+                title: t("session.timedOut"),
+                titleVariant: "practice"
+              }
+            : undefined}
+          whatIfAboveTimeout
+        >
+          {displayedPuzzle?.kind === "arrow_duel"
+            && !boardFeedback
+            && (!arrowDuelReplyChallengeVisible || (
+              arrowDuelReplyChallengeDisplayPhase === "choice" &&
+              (
+                arrowDuelReplyChallengePreviewVisible ||
+                displayedPuzzle.phase === "choice"
+              )
+            ))
+            && readyArrowDuelBoardKey === arrowDuelBoardRenderKey ? (
+            <ArrowCandidateOverlay
+              boardSize={boardSize}
+              flipped={boardFlipped}
+              candidates={displayedPuzzle.candidates}
+              testID="arrow-duel-candidate-overlay"
+            />
+          ) : null}
+        </InteractiveBoardSurface>
       </View>
       {!sessionUsesRail && (sessionPuzzleTimingNode || sessionScoreNode) ? (
         <View
@@ -691,24 +659,6 @@ const useStyles = makeStyles((theme) => ({
   activeSessionRailBottomFeedback: {
     marginTop: "auto"
   },
-  puzzleTimeoutOverlay: {
-    ...StyleSheet.absoluteFill,
-    alignItems: "center",
-    backgroundColor: theme.colors.scrimStrong,
-    justifyContent: "center",
-    zIndex: 60
-  },
-  puzzleTimeoutOverlayTitle: {
-    color: theme.colors.text.onAccent,
-    fontSize: 22,
-    fontWeight: "900"
-  },
-  puzzleTimeoutOverlayDetail: {
-    color: theme.colors.text.inverse,
-    fontSize: 12,
-    fontWeight: "700",
-    marginTop: 4
-  },
   boardWrapper: {
     alignItems: "center",
     gap: 3,
@@ -717,26 +667,9 @@ const useStyles = makeStyles((theme) => ({
   sessionBoardDetails: {
     gap: 3
   },
-  boardSurface: {
-    borderColor: theme.colors.border.default,
-    borderRadius: 8,
-    borderWidth: 1,
-    overflow: "hidden",
-    position: "relative"
-  },
   practicePromptStack: {
     alignSelf: "center",
     gap: 6
-  },
-  emptyBoard: {
-    alignItems: "center",
-    backgroundColor: theme.colors.board.lightSquare,
-    justifyContent: "center"
-  },
-  emptyBoardText: {
-    color: theme.colors.text.tertiary,
-    fontSize: 18,
-    fontWeight: "700"
   },
   debugLog: {
     color: theme.colors.text.strong,

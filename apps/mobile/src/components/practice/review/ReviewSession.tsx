@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import type { GestureType } from "react-native-gesture-handler";
-import Chessboard, { type ChessboardRef, type MoveResult } from "react-native-chessboard";
+import type { ChessboardRef, MoveResult } from "react-native-chessboard";
 import { Chess, type PieceSymbol, type Square } from "chess.js";
 import {
   analyzeFenWithUciEngine,
@@ -55,6 +55,10 @@ import { typography as baseTypography } from "../../../theme/scales.ts";
 import { usePracticeViewport } from "../../PracticeViewport.tsx";
 import { AdaptiveBoardStageLayout } from "../shared/AdaptiveBoardStageLayout.tsx";
 import {
+  boardSurfaceFrameStyle,
+  InteractiveBoardSurface
+} from "../shared/InteractiveBoardSurface.tsx";
+import {
   arrowFromTo,
   type BoardMove,
   formatUci,
@@ -71,13 +75,8 @@ import {
 } from "../shared/moveSide.ts";
 import {
   ArrowCandidateOverlay,
-  ArrowDuelWhatIfOverlay,
   ArrowHint,
-  BoardCoordinateOverlay,
-  BoardInputBlocker,
   kingGlyphSizeForBoard,
-  LastMoveOverlay,
-  MoveFeedbackOverlay,
   moveFeedbackTint,
   sessionBoardAccessibilityLabel,
   useBoardMoveSquareTints
@@ -112,7 +111,6 @@ import {
   FEEDBACK_SNAPSHOT_MS,
   USER_FEEDBACK_BEFORE_AUTO_MS
 } from "../shared/sessionTiming.ts";
-import { chessboardColorsFor } from "../shared/chessboardColors.ts";
 import {
   AppText,
   Badge,
@@ -1663,97 +1661,83 @@ export function ReviewSession({
             onTouchEnd={() => onBoardTouchActiveChange?.(false)}
             onTouchStart={() => onBoardTouchActiveChange?.(true)}
             testID="review-board"
-            style={[styles.boardSurface, { width: boardSize, height: boardSize }]}
+            style={boardSurfaceFrameStyle(appTheme, boardSize)}
           >
-            <Chessboard
-              key={`${currentEntry.puzzle.id}-${entryIndex}`}
-              ref={boardRef}
+            <InteractiveBoardSurface
+              arrowDuelWhatIf={reviewWhatIfVisible
+                ? {
+                    detail: reviewWhatIfDetail,
+                    optionalSettingsHint: opponentReplySettingsHint,
+                    testIDPrefix: "review-arrow-duel",
+                    title: explicitReplySideCopy
+                      ? t("session.prompt.arrowDuelReplyTitle", { side: moveSideDisplayName(reviewPromptSide, locale) })
+                      : undefined,
+                    titleSide: explicitReplySideCopy ? reviewPromptSide : undefined
+                  }
+                : undefined}
               blocksExternalGesture={boardBlocksExternalGesture}
+              boardRef={boardRef}
+              boardSize={boardSize}
+              chessboardKey={`${currentEntry.puzzle.id}-${entryIndex}`}
+              draggableColor={boardDraggableColor}
+              durations={{ move: BOARD_MOVE_ANIMATION_MS }}
               fen={displayFen}
-              onMove={(result) => {
-                void onReviewBoardMove(result);
-              }}
+              flipped={boardFlipped}
+              gestureEnabled={boardGestureEnabled}
+              inputBlocked={!boardGestureEnabled}
+              lastMove={lastMove && !feedback
+                ? {
+                    move: lastMove,
+                    testID: "review-last-move-overlay"
+                  }
+                : undefined}
               onIllegalMove={() => {
                 boardRef.current?.resetBoard(displayFen);
               }}
-              gestureEnabled={boardGestureEnabled}
-              draggableColor={boardDraggableColor}
-              boardSize={boardSize}
-              flipped={boardFlipped}
-              withLetters={false}
-              withNumbers={false}
-              durations={{ move: BOARD_MOVE_ANIMATION_MS }}
+              onMove={(result) => {
+                void onReviewBoardMove(result);
+              }}
+              showMoveFeedback={Boolean(feedbackMove)}
               spriteSource={pieceSprite}
-              colors={chessboardColorsFor(appTheme)}
               squareHighlights={reviewBoardSquareTints}
-            />
-            <BoardCoordinateOverlay
-              boardSize={boardSize}
-              flipped={boardFlipped}
-            />
-            {!boardGestureEnabled ? <BoardInputBlocker /> : null}
-            {lastMove && !feedback ? (
-              <LastMoveOverlay
-                boardSize={boardSize}
-                move={lastMove}
-                overlayTestID="review-last-move-overlay"
-              />
-            ) : null}
-            {feedbackMove ? (
-              <MoveFeedbackOverlay boardSize={boardSize} />
-            ) : null}
-            {reviewWhatIfVisible ? (
-              <ArrowDuelWhatIfOverlay
-                compactTitle={boardSize < 300}
-                detail={reviewWhatIfDetail}
-                optionalSettingsHint={opponentReplySettingsHint}
-                testIDPrefix="review-arrow-duel"
-                title={explicitReplySideCopy
-                  ? t("session.prompt.arrowDuelReplyTitle", { side: moveSideDisplayName(reviewPromptSide, locale) })
-                  : undefined}
-                titleSide={explicitReplySideCopy ? reviewPromptSide : undefined}
-                veryCompactTitle={boardSize < 250}
-              />
-            ) : null}
-            {reviewTimedOut ? (
-              <View
-                accessible
-                accessibilityLabel={t("session.timedOut")}
-                accessibilityLiveRegion="assertive"
-                accessibilityRole="alert"
-                style={styles.puzzleTimeoutOverlay}
-                testID="review-puzzle-timeout-overlay"
-              >
-                <Text style={styles.puzzleTimeoutOverlayTitle}>{t("session.timedOut")}</Text>
-              </View>
-            ) : null}
-            {reviewState.kind === "arrow_duel"
-              && reviewState.duel.phase === "choice"
-              && reviewReplyPromptPhase === "choice"
-              && !feedback
-              && !analysisEnabled ? (
-              <ArrowCandidateOverlay
-                boardSize={boardSize}
-                flipped={boardFlipped}
-                candidates={reviewState.duel.candidates}
-                testID="review-arrow-duel-candidate-overlay"
-              />
-            ) : null}
-            {analysisEnabled ? (
-              <AnalysisArrowOverlay
-                boardSize={boardSize}
-                flipped={boardFlipped}
-                lines={analysisLines}
-                blunderMove={analysisBlunderMove}
-              />
-            ) : null}
-            {guidedReviewMove ? (
-              <GuidedMoveOverlay
-                boardSize={boardSize}
-                flipped={boardFlipped}
-                move={guidedReviewMove}
-              />
-            ) : null}
+              timeoutOverlay={reviewTimedOut
+                ? {
+                    accessible: true,
+                    accessibilityLabel: t("session.timedOut"),
+                    testID: "review-puzzle-timeout-overlay",
+                    title: t("session.timedOut"),
+                    titleVariant: "review"
+                  }
+                : undefined}
+            >
+              {reviewState.kind === "arrow_duel"
+                && reviewState.duel.phase === "choice"
+                && reviewReplyPromptPhase === "choice"
+                && !feedback
+                && !analysisEnabled ? (
+                <ArrowCandidateOverlay
+                  boardSize={boardSize}
+                  flipped={boardFlipped}
+                  candidates={reviewState.duel.candidates}
+                  testID="review-arrow-duel-candidate-overlay"
+                />
+              ) : null}
+              {analysisEnabled ? (
+                <AnalysisArrowOverlay
+                  boardSize={boardSize}
+                  flipped={boardFlipped}
+                  lines={analysisLines}
+                  blunderMove={analysisBlunderMove}
+                />
+              ) : null}
+              {guidedReviewMove ? (
+                <GuidedMoveOverlay
+                  boardSize={boardSize}
+                  flipped={boardFlipped}
+                  move={guidedReviewMove}
+                />
+              ) : null}
+            </InteractiveBoardSurface>
           </View>
         )}
         boardSize={boardSize}
@@ -2401,25 +2385,6 @@ const useStyles = makeStyles((theme) => ({
     position: "absolute",
     top: 0,
     width: 1
-  },
-  puzzleTimeoutOverlay: {
-    ...StyleSheet.absoluteFill,
-    alignItems: "center",
-    backgroundColor: theme.colors.scrimStrong,
-    justifyContent: "center",
-    zIndex: 60
-  },
-  puzzleTimeoutOverlayTitle: {
-    ...theme.typography.title,
-    color: theme.colors.text.onAccent,
-    fontWeight: "700"
-  },
-  boardSurface: {
-    borderColor: theme.colors.border.default,
-    borderRadius: 8,
-    borderWidth: 1,
-    overflow: "hidden",
-    position: "relative"
   },
   practicePromptStack: {
     alignSelf: "center",
