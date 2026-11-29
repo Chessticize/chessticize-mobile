@@ -165,9 +165,13 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
 
   const colorLabel =
     activeColor === "w" ? t("openings.color.white") : t("openings.color.black");
-  const isPhase2Running = analysisState?.status === "running";
-  const isPhase2Paused = analysisState?.status === "paused";
-  const isPhase2Error = analysisState?.status === "error";
+  const analysisMatchesActiveColor =
+    analysisState?.targetColor === undefined ||
+    analysisState.targetColor === "both" ||
+    analysisState.targetColor === activeColor;
+  const isPhase2Running = analysisState?.status === "running" && analysisMatchesActiveColor;
+  const isPhase2Paused = analysisState?.status === "paused" && analysisMatchesActiveColor;
+  const isPhase2Error = analysisState?.status === "error" && analysisMatchesActiveColor;
   const showPhase2Trigger =
     canRunPhase2 &&
     !isPhase2Running &&

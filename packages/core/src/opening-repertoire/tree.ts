@@ -891,7 +891,8 @@ export function selectRepertoireEvalTargetsWithMeta(
 ): RepertoireEvalTargetSelection {
   interface CandidateBundle {
     parent: RepertoireEvalTarget;
-    children: RepertoireEvalTarget[];
+    primaryChildren: RepertoireEvalTarget[];
+    overflowChildren: RepertoireEvalTarget[];
     bundlePriority: number;
     isSharpCliff: boolean;
   }
@@ -979,7 +980,8 @@ export function selectRepertoireEvalTargetsWithMeta(
     const maxChildPriority = children[0]?.priority ?? 0;
     bundles.push({
       parent: parentTarget,
-      children: children.slice(0, 3),
+      primaryChildren: children.slice(0, 3),
+      overflowChildren: children.slice(3),
       bundlePriority: Math.max(parentPriority, maxChildPriority),
       isSharpCliff: isNodeSharpCliff || hasSharpCliffEdge
     });
@@ -993,10 +995,26 @@ export function selectRepertoireEvalTargetsWithMeta(
   );
 
   const selected = new Map<string, RepertoireEvalTarget>();
+  const addChildTarget = (child: RepertoireEvalTarget, budgetCap: number): void => {
+    if (selected.size >= budgetCap) return;
+    const existing = selected.get(child.fenKey);
+    if (!existing) {
+      selected.set(child.fenKey, child);
+    } else if (child.observedReplyUcis && child.observedReplyUcis.length > 0) {
+      const mergedReplies = Array.from(
+        new Set([...(existing.observedReplyUcis ?? []), ...child.observedReplyUcis])
+      );
+      selected.set(child.fenKey, {
+        ...existing,
+        priority: Math.max(existing.priority, child.priority),
+        observedReplyUcis: mergedReplies
+      });
+    }
+  };
   const addBundleToSelected = (bundle: CandidateBundle, budgetCap: number): void => {
     if (selected.size >= budgetCap) return;
     const needParent = !selected.has(bundle.parent.fenKey);
-    const firstChild = bundle.children[0];
+    const firstChild = bundle.primaryChildren[0];
     const needFirstChild = firstChild ? !selected.has(firstChild.fenKey) : false;
     const minPairCost = (needParent ? 1 : 0) + (needFirstChild ? 1 : 0);
 
@@ -1008,21 +1026,9 @@ export function selectRepertoireEvalTargetsWithMeta(
     if (needParent && selected.size < budgetCap) {
       selected.set(bundle.parent.fenKey, bundle.parent);
     }
-    for (const child of bundle.children) {
+    for (const child of bundle.primaryChildren) {
       if (selected.size >= budgetCap) break;
-      const existing = selected.get(child.fenKey);
-      if (!existing) {
-        selected.set(child.fenKey, child);
-      } else if (child.observedReplyUcis && child.observedReplyUcis.length > 0) {
-        const mergedReplies = Array.from(
-          new Set([...(existing.observedReplyUcis ?? []), ...child.observedReplyUcis])
-        );
-        selected.set(child.fenKey, {
-          ...existing,
-          priority: Math.max(existing.priority, child.priority),
-          observedReplyUcis: mergedReplies
-        });
-      }
+      addChildTarget(child, budgetCap);
     }
   };
 
@@ -1038,6 +1044,17 @@ export function selectRepertoireEvalTargetsWithMeta(
   for (const bundle of bundles) {
     if (selected.size >= maxTargets) break;
     addBundleToSelected(bundle, maxTargets);
+  }
+  // Fill any remaining budget (e.g. Deep Scan) with 4th+ children so 100% of `totalCandidates`
+  // are reachable and coverage can always reach N / N cleanly.
+  if (selected.size < maxTargets) {
+    for (const bundle of bundles) {
+      if (selected.size >= maxTargets) break;
+      for (const child of bundle.overflowChildren) {
+        if (selected.size >= maxTargets) break;
+        addChildTarget(child, maxTargets);
+      }
+    }
   }
 
   return {

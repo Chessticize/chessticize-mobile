@@ -902,4 +902,53 @@ describe("Openings Repertoire UI (#807)", () => {
       renderer.unmount();
     });
   });
+
+  test("OpeningsHubView hides another color's running Deep Scan progress bar when viewing the opposite color", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningsHubView
+          analysisState={{ status: "running", completed: 25, total: 300, targetColor: "b" }}
+          blackAnalysis={snapshot.analysis.black}
+          blackTree={snapshot.trees.black}
+          cachedEvalCount={snapshot.cachedEvalCount}
+          canRunPhase2
+          evalCoverage={{
+            white: {
+              ...snapshot.evalCoverage.white,
+              covered: snapshot.evalCoverage.white.total,
+              coveredAllCandidates: 120,
+              totalCandidates: 480,
+              pendingTargets: [],
+              missingMaiaTargets: []
+            },
+            black: {
+              ...snapshot.evalCoverage.black,
+              covered: snapshot.evalCoverage.black.total,
+              coveredAllCandidates: 100,
+              totalCandidates: 420,
+              pendingTargets: [],
+              missingMaiaTargets: []
+            }
+          }}
+          initialColor="w"
+          whiteAnalysis={snapshot.analysis.white}
+          whiteTree={snapshot.trees.white}
+          onSelectNode={jest.fn()}
+          onStartDeepScan={jest.fn()}
+        />
+      );
+    });
+
+    // Black is scanning, so White must NOT show Black's progress bar — it shows White's own Deep Scan card!
+    expect(renderer.root.findAllByProps({ testID: "openings-phase2-progress" }).length).toBe(0);
+    expect(renderer.root.findByProps({ testID: "openings-deep-scan-card" })).toBeTruthy();
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
 });

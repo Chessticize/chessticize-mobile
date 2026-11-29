@@ -12,6 +12,7 @@ import {
   repertoireGameFromPgn,
   repertoireGameFromSans,
   selectRepertoireEvalTargets,
+  selectRepertoireEvalTargetsWithMeta,
   type RepertoireColor,
   type RepertoireGameInput,
   type RepertoireGameOutcome,
@@ -695,5 +696,23 @@ test("sharp opponent trap (Black vs Alien Gambit, 5 games, 0-20% score) gets pri
   assert.ok(
     result.black.practicalBlindSpots.some((b) => b.fenKey === alienFenKey),
     "objectively winning 5-game Alien Gambit collapse must surface in practicalBlindSpots"
+  );
+});
+
+test("selectRepertoireEvalTargetsWithMeta includes 4th+ children when maxTargets is unbounded so Deep Scan reaches 100% coverage", () => {
+  // White plays 5 different 2nd moves after 1. d4 d5 (each >= 2 times)
+  const games: RepertoireGameInput[] = [
+    ...makeGames("m1", "w", ["d4", "d5", "Nc3", "Nf6"], { win: 2, loss: 2 }, 10),
+    ...makeGames("m2", "w", ["d4", "d5", "Bf4", "Nf6"], { win: 2, loss: 2 }, 10),
+    ...makeGames("m3", "w", ["d4", "d5", "c4", "e6"], { win: 2, loss: 2 }, 10),
+    ...makeGames("m4", "w", ["d4", "d5", "Nf3", "Nf6"], { win: 2, loss: 2 }, 10),
+    ...makeGames("m5", "w", ["d4", "d5", "e3", "Nf6"], { win: 2, loss: 2 }, 10)
+  ];
+  const tree = buildOpeningRepertoireTree(games, "w", { referenceTimestampMs: BASE_NOW_MS });
+  const full = selectRepertoireEvalTargetsWithMeta(tree, Number.MAX_SAFE_INTEGER);
+  assert.equal(
+    full.targets.length,
+    full.totalCandidates,
+    "unbounded Deep Scan target selection must cover 100% of totalCandidates including 4th+ child moves"
   );
 });

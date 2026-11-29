@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, NativeModules, type AppStateStatus } from "react-native";
+import { Chess } from "chess.js";
 import {
   type GameReviewEngine,
   type HumanPolicyModel,
   type ManagedHumanPolicyModel,
+  type RepertoireColor,
   type RepertoireEngineLine,
   type RepertoireEvalTarget
 } from "../../../../../packages/core/src/index.ts";
@@ -16,17 +18,24 @@ import {
 } from "../../platform/backgroundBatchAnalysis.ts";
 import { createNativeHumanPolicyModel } from "../../platform/nativeHumanPolicy.ts";
 
+export type OpeningNodeAnalysisTargetColor = RepertoireColor | "both";
+
 export interface OpeningNodeAnalysisState {
   status: "idle" | "running" | "paused" | "done" | "error";
   completed: number;
   total: number;
+  targetColor?: OpeningNodeAnalysisTargetColor;
   errorMessage?: string;
 }
 
 export interface OpeningNodeAnalysisController {
   state: OpeningNodeAnalysisState;
   hasPolicyModel: boolean;
-  start: (targets: readonly RepertoireEvalTarget[], userRating?: number) => void;
+  start: (
+    targets: readonly RepertoireEvalTarget[],
+    userRating?: number,
+    targetColor?: OpeningNodeAnalysisTargetColor
+  ) => void;
   pause: () => void;
   resume: () => void;
   retry: () => void;
@@ -66,6 +75,31 @@ function clampMaiaRatingBand(rating: number): number {
   return Math.max(800, Math.min(2000, Math.round(rating / 100) * 100));
 }
 
+function inferTargetColor(
+  targets: readonly RepertoireEvalTarget[],
+  explicit?: OpeningNodeAnalysisTargetColor
+): OpeningNodeAnalysisTargetColor | undefined {
+  if (explicit) return explicit;
+  let hasW = false;
+  let hasB = false;
+  for (const t of targets) {
+    if (t.color === "w") hasW = true;
+    else if (t.color === "b") hasB = true;
+    if (hasW && hasB) return "both";
+  }
+  if (hasW) return "w";
+  if (hasB) return "b";
+  return undefined;
+}
+
+function isTerminalFen(fullFen: string): boolean {
+  try {
+    return new Chess(fullFen).isGameOver();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Progressive Phase-2 & Deep Scan background evaluation loop for deduplicated opening FEN
  * targets. Shares the singleton UciEngineArbiter, runs across tabs and out-of-app via the
@@ -96,6 +130,9 @@ export function useOpeningNodeAnalysis({
   const queueRef = useRef<RepertoireEvalTarget[]>([]);
   const cursorRef = useRef(0);
   const ratingRef = useRef(1400);
+  const targetColorRef = useRef<OpeningNodeAnalysisTargetColor | undefined>(
+    initialState?.targetColor
+  );
   const pausedRef = useRef(false);
   const pausedByInteractiveRef = useRef(false);
   const pausedByBackgroundRef = useRef(false);
@@ -345,7 +382,8 @@ export function useOpeningNodeAnalysis({
           setState({
             status: finished ? "done" : "running",
             completed: cursorRef.current,
-            total: queueRef.current.length
+            total: queueRef.current.length,
+            ...(targetColorRef.current ? { targetColor: targetColorRef.current } : {})
           });
         }
       }
@@ -395,10 +433,13 @@ export function useOpeningNodeAnalysis({
 
         const activePolicy = policyUnavailableRef.current ? null : resolvePolicyModel();
         const cached = service.getOpeningNodeEval(target.fenKey);
-        const hasFreshStockfish = Boolean(cached && cached.depth >= depth && cached.lines.length > 0);
+        const hasFreshStockfish = Boolean(
+          cached && cached.depth >= depth && (cached.lines.length > 0 || isTerminalFen(target.fullFen))
+        );
         const needsMaiaBackfill = Boolean(
           activePolicy &&
             !target.isUserTurn &&
+            !isTerminalFen(target.fullFen) &&
             (!cached?.maiaMoveProbabilities ||
               Object.keys(cached.maiaMoveProbabilities).length === 0 ||
               cached.maiaRatingBand !== targetBand)
@@ -486,7 +527,7 @@ export function useOpeningNodeAnalysis({
           }
         }
 
-        if (lines.length > 0) {
+        if (lines.length > 0 || isTerminalFen(target.fullFen)) {
           service.saveOpeningNodeEval({
             fenKey: target.fenKey,
             depth: hasFreshStockfish && cached ? Math.max(cached.depth, depth) : depth,
@@ -516,13 +557,17 @@ export function useOpeningNodeAnalysis({
       }
 
       flushRefresh(true);
+      if (myGeneration !== runGenerationRef.current) {
+        return;
+      }
       if (queueRef.current.length > 0 && cursorRef.current >= queueRef.current.length) {
         finishBackgroundSession(queueRef.current.length);
         if (mountedRef.current) {
           setState({
             status: "done",
             completed: queueRef.current.length,
-            total: queueRef.current.length
+            total: queueRef.current.length,
+            ...(targetColorRef.current ? { targetColor: targetColorRef.current } : {})
           });
         }
       } else {
@@ -530,6 +575,9 @@ export function useOpeningNodeAnalysis({
       }
     } catch (error) {
       flushRefresh(true);
+      if (myGeneration !== runGenerationRef.current) {
+        return;
+      }
       if (!pausedByLockRef.current) {
         stopBackgroundSession();
       }
@@ -544,7 +592,12 @@ export function useOpeningNodeAnalysis({
         suspendedRef.current ||
         !resolveEngine()
       ) {
-        setState((prev) => ({ ...prev, status: "paused", completed: cursorRef.current }));
+        setState((prev) => ({
+          ...prev,
+          status: "paused",
+          completed: cursorRef.current,
+          ...(targetColorRef.current ? { targetColor: targetColorRef.current } : {})
+        }));
       } else {
         setState((prev) => ({
           ...prev,
@@ -599,7 +652,11 @@ export function useOpeningNodeAnalysis({
   }, [stopBackgroundSession]);
 
   const start = useCallback(
-    (targets: readonly RepertoireEvalTarget[], userRating = 1400) => {
+    (
+      targets: readonly RepertoireEvalTarget[],
+      userRating = 1400,
+      explicitTargetColor?: OpeningNodeAnalysisTargetColor
+    ) => {
       const activeEngine = resolveEngine();
       if (!activeEngine || targets.length === 0) return;
       onBeforeStartOrResumeRef.current?.();
@@ -628,10 +685,12 @@ export function useOpeningNodeAnalysis({
       const pending: RepertoireEvalTarget[] = [];
       for (const t of mergedByFen.values()) {
         const cached = service.getOpeningNodeEval(t.fenKey);
-        const needsSf = !cached || cached.depth < depth || cached.lines.length === 0;
+        const terminal = isTerminalFen(t.fullFen);
+        const needsSf = !cached || cached.depth < depth || (cached.lines.length === 0 && !terminal);
         const needsMaia = Boolean(
           activePolicy &&
             !t.isUserTurn &&
+            !terminal &&
             (!cached?.maiaMoveProbabilities ||
               Object.keys(cached.maiaMoveProbabilities).length === 0 ||
               cached.maiaRatingBand !== targetBand)
@@ -640,19 +699,40 @@ export function useOpeningNodeAnalysis({
           pending.push(t);
         }
       }
+      const resolvedColor = inferTargetColor(
+        pending.length > 0 ? pending : targets,
+        explicitTargetColor
+      );
       if (pending.length === 0) {
+        targetColorRef.current = resolvedColor;
         stopBackgroundSession();
-        setState({ status: "done", completed: targets.length, total: targets.length });
+        setState({
+          status: "done",
+          completed: targets.length,
+          total: targets.length,
+          ...(resolvedColor ? { targetColor: resolvedColor } : {})
+        });
         return;
+      }
+      if (runningRef.current) {
+        runGenerationRef.current += 1;
+        pendingRestartRef.current = true;
+        abortRef.current?.abort();
       }
       queueRef.current = pending;
       cursorRef.current = 0;
       ratingRef.current = userRating;
+      targetColorRef.current = resolvedColor;
       pausedRef.current = false;
       pausedByInteractiveRef.current = false;
       pausedByBackgroundRef.current = false;
       pausedByLockRef.current = false;
-      setState({ status: "running", completed: 0, total: pending.length });
+      setState({
+        status: "running",
+        completed: 0,
+        total: pending.length,
+        ...(resolvedColor ? { targetColor: resolvedColor } : {})
+      });
       void runLoop();
     },
     [depth, resolveEngine, resolvePolicyModel, runLoop, service, stopBackgroundSession]

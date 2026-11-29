@@ -1266,7 +1266,7 @@ export function GamesHubScreen({
       const targetTree = color === "w" ? openingSnapshot.trees.white : openingSnapshot.trees.black;
       const targets = service.listUncoveredDeepOpeningTargets(targetTree, 13, 300);
       if (targets.length > 0) {
-        startOpeningNodeAnalysisFn(targets, openingSnapshot.estimatedUserRating);
+        startOpeningNodeAnalysisFn(targets, openingSnapshot.estimatedUserRating, color);
       }
     },
     [openingSnapshot, service, startOpeningNodeAnalysisFn]
