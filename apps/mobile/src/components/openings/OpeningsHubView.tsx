@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   computeSubtreeFindingSummary,
   type ColorRepertoireAnalysis,
@@ -12,7 +13,8 @@ import {
 import type { OpeningColorEvalCoverage } from "../../../../../packages/storage/src/practice-service.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import { makeStyles, useTheme } from "../../theme/index.ts";
-import type { AdaptiveLayout } from "../adaptivePracticeLayout.ts";
+import { buildPracticeAdaptiveLayout, type AdaptiveLayout } from "../adaptivePracticeLayout.ts";
+import { usePracticeViewport } from "../PracticeViewport.tsx";
 import { CollapsibleRegion } from "../practice/shared/CollapsibleRegion.tsx";
 import { AppText, Badge, Button, Icon, Section, SegmentedControl } from "../ui/index.tsx";
 import { OpeningWinRateBar } from "./OpeningWinRateBar.tsx";
@@ -95,6 +97,25 @@ export function OpeningsHubView({
   const styles = useStyles();
   const theme = useTheme();
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const viewport = usePracticeViewport();
+
+  const resolvedLayout = useMemo(
+    () =>
+      adaptiveLayout ??
+      buildPracticeAdaptiveLayout({
+        fontScale: viewport.fontScale ?? 1,
+        height: viewport.height,
+        width: viewport.width,
+        insets: {
+          top: insets.top,
+          right: insets.right,
+          bottom: insets.bottom,
+          left: insets.left
+        }
+      }),
+    [adaptiveLayout, insets.bottom, insets.left, insets.right, insets.top, viewport.fontScale, viewport.height, viewport.width]
+  );
 
   const [internalColor, setInternalColor] = useState<RepertoireColor>(initialColor);
   const [watchlistOpen, setWatchlistOpen] = useState(false);
@@ -122,7 +143,7 @@ export function OpeningsHubView({
       ? evalCoverage.black
       : evalCoverage.white
     : undefined;
-  const useTwoColumns = Boolean(adaptiveLayout?.usesHomeColumns);
+  const useTwoColumns = resolvedLayout.usesHomeColumns;
 
   const subtreeSummary = useMemo(
     () => computeSubtreeFindingSummary(tree, analysis),
@@ -401,11 +422,13 @@ export function OpeningsHubView({
         <Section
           header={t("openings.section.activeLeaks")}
           headerAccessory={
-            <Badge
-              label={String(analysis.activeLeaks.length)}
-              testID="openings-active-leaks-count"
-              tone="negative"
-            />
+            <View style={styles.accessoryCenter}>
+              <Badge
+                label={String(analysis.activeLeaks.length)}
+                testID="openings-active-leaks-count"
+                tone="negative"
+              />
+            </View>
           }
           rows
           testID="openings-active-leaks-section"
@@ -430,11 +453,13 @@ export function OpeningsHubView({
         <Section
           header={t("openings.section.blindSpots")}
           headerAccessory={
-            <Badge
-              label={String(analysis.practicalBlindSpots.length)}
-              testID="openings-blind-spots-count"
-              tone="warning"
-            />
+            <View style={styles.accessoryCenter}>
+              <Badge
+                label={String(analysis.practicalBlindSpots.length)}
+                testID="openings-blind-spots-count"
+                tone="warning"
+              />
+            </View>
           }
           rows
           testID="openings-blind-spots-section"
@@ -465,7 +490,9 @@ export function OpeningsHubView({
         <Section
           header={t("openings.section.strengths")}
           headerAccessory={
-            <Badge label={String(analysis.coreStrengths.length)} tone="positive" />
+            <View style={styles.accessoryCenter}>
+              <Badge label={String(analysis.coreStrengths.length)} tone="positive" />
+            </View>
           }
           rows
           testID="openings-strengths-section"
@@ -683,7 +710,7 @@ const useStyles = makeStyles((theme) => ({
   },
   errorText: {
     flex: 1,
-    color: theme.colors.danger.s500
+    color: theme.colors.danger.s600
   },
   singleColumn: {
     gap: 16
@@ -766,7 +793,7 @@ const useStyles = makeStyles((theme) => ({
     minHeight: 44
   },
   expandText: {
-    color: theme.colors.accent.s500,
+    color: theme.colors.accent.s600,
     fontWeight: "600"
   },
   watchlistHeader: {
@@ -780,6 +807,10 @@ const useStyles = makeStyles((theme) => ({
   emptyBox: {
     gap: 8,
     alignItems: "flex-start"
+  },
+  accessoryCenter: {
+    justifyContent: "center",
+    alignItems: "center"
   },
   emptyBody: {
     color: theme.colors.text.secondary

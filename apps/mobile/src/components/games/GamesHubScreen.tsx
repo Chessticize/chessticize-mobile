@@ -1595,7 +1595,8 @@ export function GamesHubScreen({
             ) : null}
           </CollapsibleRegion>
 
-          {service.getSettings().onboarding?.gamesGuideSeen !== true ? (
+          {effectiveHubView === "games" &&
+          service.getSettings().onboarding?.gamesGuideSeen !== true ? (
             <ContextualGuideCard
               body={t("onboarding.gamesTip.body")}
               dismissLabel={t("onboarding.gotIt")}

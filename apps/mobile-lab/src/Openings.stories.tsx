@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import { ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Meta, StoryObj } from "@storybook/react-native-web-vite";
 import { Chess } from "chess.js";
 import {
@@ -246,26 +247,51 @@ const LabBoardAdapter: OpeningNodeBoardComponent = ({ boardSize, fen, flipped, o
 const STORY_STUDY_ENGINE: GameReviewEngine = {
   async analyze({ fen }) {
     const turn = fen.split(" ")[1] === "b" ? "b" : "w";
+    if (turn === "b") {
+      return [
+        {
+          multipv: 1,
+          move: "g8f6",
+          depth: 15,
+          score: createRepertoireCpScore(22, "b"),
+          pv: ["g8f6", "b1c3", "d7d5", "c1f4"]
+        },
+        {
+          multipv: 2,
+          move: "d7d5",
+          depth: 15,
+          score: createRepertoireCpScore(28, "b"),
+          pv: ["d7d5", "b1c3", "g8f6", "c1f4"]
+        },
+        {
+          multipv: 3,
+          move: "c7c6",
+          depth: 15,
+          score: createRepertoireCpScore(35, "b"),
+          pv: ["c7c6", "b1c3", "d7d5", "c1f4"]
+        }
+      ];
+    }
     return [
       {
         multipv: 1,
         move: "e2e4",
         depth: 15,
-        score: createRepertoireCpScore(58, turn),
+        score: createRepertoireCpScore(58, "w"),
         pv: ["e2e4", "f5g6", "e4d5", "e6d5"]
       },
       {
         multipv: 2,
         move: "h2h4",
         depth: 15,
-        score: createRepertoireCpScore(32, turn),
+        score: createRepertoireCpScore(32, "w"),
         pv: ["h2h4", "h7h5", "e2e4"]
       },
       {
         multipv: 3,
         move: "g2g4",
         depth: 15,
-        score: createRepertoireCpScore(-48, turn),
+        score: createRepertoireCpScore(-48, "w"),
         pv: ["g2g4", "f5g6", "h2h4", "h7h5"]
       }
     ];
@@ -282,6 +308,7 @@ function OpeningsHubStoryShell({
   analysisStateOverride?: OpeningNodeAnalysisState;
 }): React.JSX.Element {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const service = useMemo(() => {
     if (lowSample) {
       const s = new PracticeService(new MemoryStore());
@@ -296,7 +323,11 @@ function OpeningsHubStoryShell({
 
   return (
     <ScrollView
-      contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+      contentContainerStyle={{
+        paddingHorizontal: 16,
+        paddingTop: Math.max(insets.top, 16),
+        paddingBottom: Math.max(insets.bottom, 40)
+      }}
       style={{ flex: 1, backgroundColor: theme.colors.surface }}
     >
       <GamesHubScreen

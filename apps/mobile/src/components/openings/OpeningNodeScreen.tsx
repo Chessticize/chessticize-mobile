@@ -450,14 +450,16 @@ export function OpeningNodeScreen({
   const boardStage = (
     <View style={styles.boardStage}>
       {topScore && useHorizontalEvalBar ? (
-        <EvalBar
-          flipped={flipped}
-          length={boardSize}
-          orientation="horizontal"
-          score={topScore}
-          testID="opening-node-eval-bar"
-          whiteWinPercent={whiteWinPct}
-        />
+        <View style={{ width: boardSize }}>
+          <EvalBar
+            flipped={flipped}
+            length={boardSize}
+            orientation="horizontal"
+            score={topScore}
+            testID="opening-node-eval-bar"
+            whiteWinPercent={whiteWinPct}
+          />
+        </View>
       ) : null}
 
       <View style={styles.boardRow}>
@@ -699,11 +701,50 @@ export function OpeningNodeScreen({
       ) : null}
 
       {canArrowDuel || canToggleReview || canSparMaia ? (
-        <View
-          style={layout.isLargeText ? styles.actionBarStacked : styles.actionBar}
-          testID="opening-reinforcement-bar"
-        >
-          {canArrowDuel ? (
+        layout.isLargeText ? (
+          <View style={styles.actionBarStacked} testID="opening-reinforcement-bar">
+            {canArrowDuel ? (
+              <Button
+                icon="arrowDuel"
+                label={t("openings.action.arrowDuel")}
+                size="compact"
+                stretch
+                testID="opening-action-arrow-duel"
+                variant="primary"
+                onPress={() => onLaunchArrowDuel!(resolvedNodeFinding!)}
+              />
+            ) : null}
+            {canToggleReview ? (
+              <Button
+                icon="review"
+                label={currentInReview ? t("openings.action.inReview") : t("openings.action.addToReview")}
+                size="compact"
+                stretch
+                testID="opening-action-review"
+                variant={currentInReview ? "plain" : "secondary"}
+                onPress={() => onToggleReview!(resolvedNodeFinding!)}
+              />
+            ) : null}
+            {canSparMaia ? (
+              <Button
+                icon="play"
+                label={t("openings.action.sparMaia")}
+                size="compact"
+                stretch
+                testID="opening-action-spar-maia"
+                variant="secondary"
+                onPress={() =>
+                  onSparWithMaia!({
+                    initialFen: displayFen,
+                    userColor: color,
+                    openingLabel: headerTitle
+                  })
+                }
+              />
+            ) : null}
+          </View>
+        ) : !layout.usesSessionRail && canArrowDuel && (canToggleReview || canSparMaia) ? (
+          <View style={styles.actionBarStacked} testID="opening-reinforcement-bar">
             <Button
               icon="arrowDuel"
               label={t("openings.action.arrowDuel")}
@@ -713,36 +754,90 @@ export function OpeningNodeScreen({
               variant="primary"
               onPress={() => onLaunchArrowDuel!(resolvedNodeFinding!)}
             />
-          ) : null}
-          {canToggleReview ? (
-            <Button
-              icon="review"
-              label={currentInReview ? t("openings.action.inReview") : t("openings.action.addToReview")}
-              size="compact"
-              stretch
-              testID="opening-action-review"
-              variant={currentInReview ? "plain" : "secondary"}
-              onPress={() => onToggleReview!(resolvedNodeFinding!)}
-            />
-          ) : null}
-          {canSparMaia ? (
-            <Button
-              icon="play"
-              label={t("openings.action.sparMaia")}
-              size="compact"
-              stretch
-              testID="opening-action-spar-maia"
-              variant="secondary"
-              onPress={() =>
-                onSparWithMaia!({
-                  initialFen: displayFen,
-                  userColor: color,
-                  openingLabel: headerTitle
-                })
-              }
-            />
-          ) : null}
-        </View>
+            <View style={styles.actionBarRow}>
+              {canToggleReview ? (
+                <View style={styles.actionFlex}>
+                  <Button
+                    icon="review"
+                    label={currentInReview ? t("openings.action.inReview") : t("openings.action.addToReview")}
+                    size="compact"
+                    stretch
+                    testID="opening-action-review"
+                    variant={currentInReview ? "plain" : "secondary"}
+                    onPress={() => onToggleReview!(resolvedNodeFinding!)}
+                  />
+                </View>
+              ) : null}
+              {canSparMaia ? (
+                <View style={styles.actionFlex}>
+                  <Button
+                    icon="play"
+                    label={t("openings.action.sparMaia")}
+                    size="compact"
+                    stretch
+                    testID="opening-action-spar-maia"
+                    variant="secondary"
+                    onPress={() =>
+                      onSparWithMaia!({
+                        initialFen: displayFen,
+                        userColor: color,
+                        openingLabel: headerTitle
+                      })
+                    }
+                  />
+                </View>
+              ) : null}
+            </View>
+          </View>
+        ) : (
+          <View style={styles.actionBarRow} testID="opening-reinforcement-bar">
+            {canArrowDuel ? (
+              <View style={styles.actionFlex}>
+                <Button
+                  icon="arrowDuel"
+                  label={t("openings.action.arrowDuel")}
+                  size="compact"
+                  stretch
+                  testID="opening-action-arrow-duel"
+                  variant="primary"
+                  onPress={() => onLaunchArrowDuel!(resolvedNodeFinding!)}
+                />
+              </View>
+            ) : null}
+            {canToggleReview ? (
+              <View style={styles.actionFlex}>
+                <Button
+                  icon="review"
+                  label={currentInReview ? t("openings.action.inReview") : t("openings.action.addToReview")}
+                  size="compact"
+                  stretch
+                  testID="opening-action-review"
+                  variant={currentInReview ? "plain" : "secondary"}
+                  onPress={() => onToggleReview!(resolvedNodeFinding!)}
+                />
+              </View>
+            ) : null}
+            {canSparMaia ? (
+              <View style={styles.actionFlex}>
+                <Button
+                  icon="play"
+                  label={t("openings.action.sparMaia")}
+                  size="compact"
+                  stretch
+                  testID="opening-action-spar-maia"
+                  variant="secondary"
+                  onPress={() =>
+                    onSparWithMaia!({
+                      initialFen: displayFen,
+                      userColor: color,
+                      openingLabel: headerTitle
+                    })
+                  }
+                />
+              </View>
+            ) : null}
+          </View>
+        )
       ) : null}
 
       {/* Live Stockfish MultiPV Study Panel */}
@@ -913,17 +1008,33 @@ export function OpeningNodeScreen({
       testID="opening-node-screen"
     >
       <View style={styles.header}>
-        <Button
-          icon="chevronLeft"
-          label={t("openings.back")}
-          size="compact"
-          testID="opening-node-back"
-          variant="plain"
-          onPress={onBack}
-        />
-        <AppText numberOfLines={1} style={styles.headerTitle} variant="headline">
-          {headerTitle}
-        </AppText>
+        {layout.isLargeText ? (
+          <Pressable
+            accessibilityLabel={t("openings.back")}
+            accessibilityRole="button"
+            style={styles.flipBtn}
+            testID="opening-node-back"
+            onPress={onBack}
+          >
+            <Icon color={theme.colors.accent.s600} name="chevronLeft" size={22} />
+          </Pressable>
+        ) : (
+          <Button
+            icon="chevronLeft"
+            label={t("openings.back")}
+            size="compact"
+            testID="opening-node-back"
+            variant="plain"
+            onPress={onBack}
+          />
+        )}
+        {!layout.isLargeText ? (
+          <AppText numberOfLines={1} style={styles.headerTitle} variant="headline">
+            {headerTitle}
+          </AppText>
+        ) : (
+          <View style={styles.headerSpacer} />
+        )}
         <View style={styles.headerActions}>
           {engine ? (
             <Button
@@ -945,6 +1056,11 @@ export function OpeningNodeScreen({
           </Pressable>
         </View>
       </View>
+      {layout.isLargeText ? (
+        <AppText numberOfLines={2} style={styles.largeTextHeaderTitle} variant="headline">
+          {headerTitle}
+        </AppText>
+      ) : null}
 
       {layout.usesSessionRail ? (
         <View style={styles.landscapeBody}>
@@ -982,6 +1098,14 @@ const useStyles = makeStyles((theme) => ({
   headerTitle: {
     flex: 1,
     textAlign: "center",
+    color: theme.colors.text.primary
+  },
+  headerSpacer: {
+    flex: 1
+  },
+  largeTextHeaderTitle: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
     color: theme.colors.text.primary
   },
   headerActions: {
@@ -1077,10 +1201,13 @@ const useStyles = makeStyles((theme) => ({
   refutationLine: {
     color: theme.colors.text.secondary
   },
-  actionBar: {
+  actionBarRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
+    alignItems: "center",
     gap: 8
+  },
+  actionFlex: {
+    flex: 1
   },
   actionBarStacked: {
     flexDirection: "column",
@@ -1158,7 +1285,7 @@ const useStyles = makeStyles((theme) => ({
     minHeight: 44
   },
   expandText: {
-    color: theme.colors.accent.s500,
+    color: theme.colors.accent.s600,
     fontWeight: "600"
   },
   emptyStudyHint: {
