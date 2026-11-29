@@ -45,9 +45,10 @@ export interface UseOpeningNodeAnalysisParams {
 
 export const DEFAULT_OPENING_NODE_DEPTH = 13;
 const DEFAULT_OPENING_NODE_MULTIPV = 3;
-const DEFAULT_REFRESH_THROTTLE_MS = 2500;
-const REFRESH_BATCH_SIZE = 8;
-const PROGRESS_UI_THROTTLE_MS = 250;
+const DEFAULT_REFRESH_THROTTLE_MS = 6000;
+const REFRESH_BATCH_SIZE = 15;
+const PROGRESS_UI_THROTTLE_MS = 800;
+const INTER_NODE_YIELD_MS = 20;
 
 function clampMaiaRatingBand(rating: number): number {
   return Math.max(800, Math.min(2000, Math.round(rating / 100) * 100));
@@ -200,6 +201,7 @@ export function useOpeningNodeAnalysis({
 
     try {
       const targetBand = clampMaiaRatingBand(ratingRef.current);
+      let skippedInBurst = 0;
 
       while (cursorRef.current < queueRef.current.length) {
         if (pausedRef.current || suspendedRef.current || !engineRef.current) {
@@ -226,9 +228,16 @@ export function useOpeningNodeAnalysis({
 
         if (hasFreshStockfish && !needsMaiaBackfill) {
           cursorRef.current += 1;
+          skippedInBurst += 1;
           publishRunningProgress(false);
+          if (skippedInBurst >= 25) {
+            skippedInBurst = 0;
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          }
           continue;
         }
+        skippedInBurst = 0;
+        const nodeStartedAtMs = Date.now();
 
         let lines: RepertoireEngineLine[] = hasFreshStockfish && cached ? [...cached.lines] : [];
         if (!hasFreshStockfish) {
@@ -314,6 +323,15 @@ export function useOpeningNodeAnalysis({
 
         cursorRef.current += 1;
         publishRunningProgress(false);
+        if (
+          INTER_NODE_YIELD_MS > 0 &&
+          Date.now() - nodeStartedAtMs >= 10 &&
+          cursorRef.current < queueRef.current.length &&
+          !pausedRef.current &&
+          !suspendedRef.current
+        ) {
+          await new Promise<void>((resolve) => setTimeout(resolve, INTER_NODE_YIELD_MS));
+        }
       }
 
       flushRefresh(true);

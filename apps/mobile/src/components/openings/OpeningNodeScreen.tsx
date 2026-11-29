@@ -177,12 +177,9 @@ export function OpeningNodeScreen({
   const boardColors = useMemo(() => chessboardColorsFor(theme), [theme]);
   const pieceSprite = useMemo(() => chessPieceSpriteFor(pieceSet), [pieceSet]);
 
-  const initialBreadcrumbs = useMemo(
-    () => buildRepertoireBreadcrumbs(tree, initialFenKey, finding?.canonicalLine),
-    [finding?.canonicalLine, initialFenKey, tree]
+  const [breadcrumbs, setBreadcrumbs] = useState<RepertoireBreadcrumbStep[]>(() =>
+    buildRepertoireBreadcrumbs(tree, initialFenKey, finding?.canonicalLine)
   );
-
-  const [breadcrumbs, setBreadcrumbs] = useState<RepertoireBreadcrumbStep[]>(initialBreadcrumbs);
   const [exploreSteps, setExploreSteps] = useState<ExploreMoveStep[]>([]);
   const [flipped, setFlipped] = useState<boolean>(color === "b");
   const [siblingMode, setSiblingMode] = useState<"current" | "sibling">("current");
@@ -198,7 +195,7 @@ export function OpeningNodeScreen({
     [analysis, tree]
   );
 
-  const currentTreeStep = breadcrumbs[breadcrumbs.length - 1] ?? initialBreadcrumbs[0]!;
+  const currentTreeStep = breadcrumbs[breadcrumbs.length - 1] ?? breadcrumbs[0]!;
   const currentTreeFenKey = currentTreeStep.fenKey;
   const isExploring = exploreSteps.length > 0;
   const currentExploreStep = isExploring ? exploreSteps[exploreSteps.length - 1] : undefined;
@@ -494,6 +491,13 @@ export function OpeningNodeScreen({
       ? node.moves
       : node.moves.slice(0, 8)
     : [];
+  const hasVisibleLeakDot = visibleContinuations.some(
+    (edge) => (subtreeSummary[edge.toFenKey]?.activeLeaks ?? 0) > 0
+  );
+  const hasVisibleBlindSpotDot = visibleContinuations.some((edge) => {
+    const summary = subtreeSummary[edge.toFenKey];
+    return Boolean(summary && summary.activeLeaks === 0 && summary.blindSpots > 0);
+  });
 
   const boardStage = (
     <View style={styles.boardStage}>
@@ -947,15 +951,41 @@ export function OpeningNodeScreen({
             rows
             testID="opening-continuations"
           >
-            <View style={styles.contColumnHeaderRow} testID="opening-continuations-column-header">
-              <AppText numberOfLines={1} style={styles.contColumnHeaderLeft} variant="caption">
-                {t("openings.column.move")}
-              </AppText>
-              <AppText numberOfLines={1} style={styles.contColumnHeaderRight} variant="caption">
-                {visibleContinuations.some((edge) => Boolean(evalByFen?.get(edge.toFenKey)?.lines[0]?.score))
-                  ? t("openings.column.scoreEval")
-                  : t("openings.column.score")}
-              </AppText>
+            <View style={styles.contHeaderBand} testID="opening-continuations-column-header">
+              <View style={styles.contColumnHeaderRow}>
+                <AppText numberOfLines={1} style={styles.contColumnHeaderLeft} variant="caption">
+                  {t("openings.column.move")}
+                </AppText>
+                <AppText numberOfLines={1} style={styles.contColumnHeaderRight} variant="caption">
+                  {visibleContinuations.some((edge) => Boolean(evalByFen?.get(edge.toFenKey)?.lines[0]?.score))
+                    ? t("openings.column.scoreEval")
+                    : t("openings.column.score")}
+                </AppText>
+              </View>
+              {hasVisibleLeakDot || hasVisibleBlindSpotDot ? (
+                <View style={styles.dotLegendRow} testID="opening-continuations-dot-legend">
+                  {hasVisibleLeakDot ? (
+                    <View style={styles.dotLegendItem}>
+                      <View
+                        style={[styles.dotIndicator, { backgroundColor: theme.colors.danger.s500 }]}
+                      />
+                      <AppText style={styles.dotLegendLabel} variant="caption">
+                        {t("openings.quadrant.activeLeak")}
+                      </AppText>
+                    </View>
+                  ) : null}
+                  {hasVisibleBlindSpotDot ? (
+                    <View style={styles.dotLegendItem}>
+                      <View
+                        style={[styles.dotIndicator, { backgroundColor: theme.colors.warning.s500 }]}
+                      />
+                      <AppText style={styles.dotLegendLabel} variant="caption">
+                        {t("openings.quadrant.blindSpot")}
+                      </AppText>
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
             </View>
             {visibleContinuations.map((edge) => {
               const sharePct =
@@ -1336,12 +1366,15 @@ const useStyles = makeStyles((theme) => ({
     minHeight: 52,
     gap: 10
   },
+  contHeaderBand: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    gap: 5
+  },
   contColumnHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
     gap: 10
   },
   contColumnHeaderLeft: {
@@ -1392,6 +1425,20 @@ const useStyles = makeStyles((theme) => ({
     width: 7,
     height: 7,
     borderRadius: 4
+  },
+  dotLegendRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 12
+  },
+  dotLegendItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6
+  },
+  dotLegendLabel: {
+    color: theme.colors.text.tertiary
   },
   contScore: {
     minWidth: 34,

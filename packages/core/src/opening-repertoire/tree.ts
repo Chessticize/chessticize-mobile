@@ -70,6 +70,11 @@ export interface RepertoireGameFromPgnParams {
 
 const PGN_HEADER_RE = /^\s*\[([A-Za-z0-9_]+)\s+"((?:\\.|[^"\\])*)"\]\s*$/;
 const PGN_RESULT_TOKENS = new Set(["1-0", "0-1", "1/2-1/2", "*"]);
+const MAX_OPENING_TRANSITION_CACHE = 25_000;
+const openingTransitionCache = new Map<
+  string,
+  { san: string; uci: string; fenAfter: string }
+>();
 
 /**
  * Fast ply-capped SAN extractor from PGN movetext.
@@ -220,18 +225,41 @@ export function repertoireGameFromPgn(
       return undefined;
     }
 
-    const chess = new Chess();
+    let chess: Chess | null = null;
+    let fenBefore = STANDARD_START_FEN;
     const moves: RepertoireMoveInput[] = [];
     for (const san of sans) {
-      const fenBefore = chess.fen();
+      const cacheKey = `${fenBefore}|${san}`;
+      const cached = openingTransitionCache.get(cacheKey);
+      if (cached) {
+        moves.push({
+          san: cached.san,
+          uci: cached.uci,
+          fenBefore,
+          fenAfter: cached.fenAfter
+        });
+        fenBefore = cached.fenAfter;
+        chess = null;
+        continue;
+      }
+      if (!chess) {
+        chess = new Chess(fenBefore);
+      }
       const mv = chess.move(san);
       if (!mv) break;
+      const uci = `${mv.from}${mv.to}${mv.promotion ?? ""}`;
+      const fenAfter = chess.fen();
+      if (openingTransitionCache.size >= MAX_OPENING_TRANSITION_CACHE) {
+        openingTransitionCache.clear();
+      }
+      openingTransitionCache.set(cacheKey, { san: mv.san, uci, fenAfter });
       moves.push({
         san: mv.san,
-        uci: `${mv.from}${mv.to}${mv.promotion ?? ""}`,
+        uci,
         fenBefore,
-        fenAfter: chess.fen()
+        fenAfter
       });
+      fenBefore = fenAfter;
     }
     if (moves.length === 0) {
       return undefined;
@@ -1064,6 +1092,11 @@ export function buildRepertoireBreadcrumbs(
   return steps;
 }
 
+const subtreeFindingSummaryCache = new WeakMap<
+  OpeningRepertoireTree,
+  WeakMap<object, Record<string, RepertoireSubtreeSummary>>
+>();
+
 /**
  * Compute per-node finding summaries across the opening DAG, propagating
  * unique finding IDs upward to ancestors so browsing from move 1 highlights
@@ -1076,15 +1109,43 @@ export function computeSubtreeFindingSummary(
     "activeLeaks" | "practicalBlindSpots" | "workingTraps" | "coreStrengths"
   >
 ): Record<string, RepertoireSubtreeSummary> {
-  const parentsByChild = new Map<string, Set<string>>();
-  for (const node of Object.values(tree.nodes)) {
-    for (const edge of node.moves) {
-      let set = parentsByChild.get(edge.toFenKey);
-      if (!set) {
-        set = new Set<string>();
-        parentsByChild.set(edge.toFenKey, set);
+  const byAnalysis = subtreeFindingSummaryCache.get(tree);
+  const cached = byAnalysis?.get(analysis);
+  if (cached) {
+    return cached;
+  }
+
+  const hasAnyFindings =
+    analysis.activeLeaks.length > 0 ||
+    analysis.practicalBlindSpots.length > 0 ||
+    analysis.workingTraps.length > 0 ||
+    analysis.coreStrengths.length > 0;
+  if (!hasAnyFindings) {
+    const empty: Record<string, RepertoireSubtreeSummary> = {};
+    let treeMap = byAnalysis;
+    if (!treeMap) {
+      treeMap = new WeakMap();
+      subtreeFindingSummaryCache.set(tree, treeMap);
+    }
+    treeMap.set(analysis, empty);
+    return empty;
+  }
+
+  const parentsByChild = new Map<string, string[]>();
+  const needsPropagation =
+    analysis.activeLeaks.length > 0 ||
+    analysis.practicalBlindSpots.length > 0 ||
+    analysis.workingTraps.length > 0;
+  if (needsPropagation) {
+    for (const node of Object.values(tree.nodes)) {
+      for (const edge of node.moves) {
+        let list = parentsByChild.get(edge.toFenKey);
+        if (!list) {
+          list = [];
+          parentsByChild.set(edge.toFenKey, list);
+        }
+        list.push(node.fenKey);
       }
-      set.add(node.fenKey);
     }
   }
 
@@ -1092,8 +1153,10 @@ export function computeSubtreeFindingSummary(
   const blindSpotIdsByFen = new Map<string, Set<string>>();
   const trapIdsByFen = new Map<string, Set<string>>();
   const directFindingByFen = new Map<string, RepertoireFinding>();
+  const touchedFens = new Set<string>();
 
   const registerDirect = (finding: RepertoireFinding) => {
+    touchedFens.add(finding.fenKey);
     const existing = directFindingByFen.get(finding.fenKey);
     const rank = (q: RepertoireFinding["quadrant"]) =>
       q === "active_leak"
@@ -1117,8 +1180,10 @@ export function computeSubtreeFindingSummary(
   const propagateUp = (startFen: string, id: string, bucket: Map<string, Set<string>>) => {
     const visited = new Set<string>([startFen]);
     const queue = [startFen];
-    while (queue.length > 0) {
-      const current = queue.shift()!;
+    let head = 0;
+    while (head < queue.length) {
+      const current = queue[head++]!;
+      touchedFens.add(current);
       let ids = bucket.get(current);
       if (!ids) {
         ids = new Set<string>();
@@ -1153,7 +1218,8 @@ export function computeSubtreeFindingSummary(
   }
 
   const result: Record<string, RepertoireSubtreeSummary> = {};
-  for (const fenKey of Object.keys(tree.nodes)) {
+  for (const fenKey of touchedFens) {
+    if (!tree.nodes[fenKey]) continue;
     const activeLeaks = leakIdsByFen.get(fenKey)?.size ?? 0;
     const blindSpots = blindSpotIdsByFen.get(fenKey)?.size ?? 0;
     const workingTraps = trapIdsByFen.get(fenKey)?.size ?? 0;
@@ -1167,5 +1233,11 @@ export function computeSubtreeFindingSummary(
       };
     }
   }
+  let treeMap = byAnalysis;
+  if (!treeMap) {
+    treeMap = new WeakMap();
+    subtreeFindingSummaryCache.set(tree, treeMap);
+  }
+  treeMap.set(analysis, result);
   return result;
 }

@@ -1782,6 +1782,9 @@ export const jaMessages = {
   "openings.column.score": "勝率",
   "openings.column.eval": "評価",
   "openings.column.scoreEval": "勝率 · 評価",
+  "openings.summary.overall": "全体（{{color}}）",
+  "openings.summary.leaks": {"other":"弱点 {{count}}"},
+  "openings.summary.blindSpots": {"other":"盲点 {{count}}"},
   "openings.action.stepBack": "1手戻る",
   "openings.badge.transposed": "+{{count}}局 手順前後",
   "openings.loading": "定跡レパートリーを読み込み中…"

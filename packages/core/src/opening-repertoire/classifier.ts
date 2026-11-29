@@ -965,9 +965,23 @@ export function analyzeColorRepertoire(
     const beforeCp = userCentipawns(beforeEval, tree.color);
     const bestLine = bestEngineLine(beforeEval);
     const bestUci = bestLine?.move;
-    const bestSan = uciToSanSafe(node.fullFen, bestUci);
     const bestPvUci = bestLine?.pv && bestLine.pv.length > 0 ? [...bestLine.pv] : undefined;
-    const bestPvSan = pvToSanSafe(node.fullFen, bestLine?.pv, 5);
+    // Lazily convert UCI -> SAN only for nodes that actually emit a finding (~5-15 nodes)
+    // instead of constructing 2x Chess(fen) instances for every evaluated node in the tree.
+    let cachedBestSan: string | undefined | null = null;
+    let cachedBestPvSan: string | undefined | null = null;
+    const resolveBestSan = (): string | undefined => {
+      if (cachedBestSan === null) {
+        cachedBestSan = uciToSanSafe(node.fullFen, bestUci);
+      }
+      return cachedBestSan;
+    };
+    const resolveBestPvSan = (): string | undefined => {
+      if (cachedBestPvSan === null) {
+        cachedBestPvSan = pvToSanSafe(node.fullFen, bestLine?.pv, 5);
+      }
+      return cachedBestPvSan;
+    };
 
     // 1. Evaluate recurring user moves for Active Leak vs Working Trap vs Resolved Habit
     // Allow minPly >= 1 so Black's 1st-move mistakes (e.g. 1. d4 e5?!) are covered too.
@@ -1062,6 +1076,8 @@ export function analyzeColorRepertoire(
         const dormancyMultiplier = isAbandoned ? 0.05 : isDormant ? 0.2 : 1.0;
         const effectiveWeight = round3(edge.weightedCount * dormancyMultiplier);
 
+        const bestSan = resolveBestSan();
+        const bestPvSan = resolveBestPvSan();
         const baseFindingFields = {
           color: tree.color,
           fenKey: node.fenKey,
@@ -1238,6 +1254,8 @@ export function analyzeColorRepertoire(
               winningEvalBonus
           );
           const sampleGameIds = node.moves[0]?.sampleGameIds ?? [];
+          const bestSan = resolveBestSan();
+          const bestPvSan = resolveBestPvSan();
 
           rawPracticalBlindSpots.push({
             id: `${tree.color}:blindspot:${node.fenKey}`,

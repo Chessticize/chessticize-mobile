@@ -309,6 +309,12 @@ export interface OpeningColorEvalCoverage {
   missingMaiaTargets: readonly RepertoireEvalTarget[];
 }
 
+export interface OpeningRepertoireBuildProgress {
+  completed: number;
+  total: number;
+  stage: "parsing" | "building";
+}
+
 export interface OpeningRepertoireSnapshot {
   analysis: OpeningRepertoireAnalysisResult;
   trees: { white: OpeningRepertoireTree; black: OpeningRepertoireTree };
@@ -909,6 +915,36 @@ export class PracticeService {
 
     const white = analyzeColorRepertoire(treeEntry.whiteTree, evalByFen, maiaByFen, resolvedOptions);
     const black = analyzeColorRepertoire(treeEntry.blackTree, evalByFen, maiaByFen, resolvedOptions);
+    return this.assembleRepertoireSnapshot(
+      treeEntry,
+      white,
+      black,
+      cachedByFen,
+      cachedRecords.length,
+      targetBand,
+      minEvalDepth,
+      resolvedOptions.referenceTimestampMs ?? 0
+    );
+  }
+
+  private assembleRepertoireSnapshot(
+    treeEntry: {
+      whiteTree: OpeningRepertoireTree;
+      blackTree: OpeningRepertoireTree;
+      totalGames: number;
+      referenceTimestampMs: number;
+      totalMatchingGames: number;
+      truncatedGamesCount: number;
+      estimatedUserRating: number;
+    },
+    white: OpeningRepertoireAnalysisResult["white"],
+    black: OpeningRepertoireAnalysisResult["black"],
+    cachedByFen: ReadonlyMap<string, StoredOpeningNodeEval>,
+    cachedEvalCount: number,
+    targetBand: number,
+    minEvalDepth: number,
+    referenceTimestampMs: number
+  ): OpeningRepertoireSnapshot {
     const analysis: OpeningRepertoireAnalysisResult = {
       white,
       black,
@@ -917,7 +953,7 @@ export class PracticeService {
         black: treeEntry.blackTree
       },
       totalGames: treeEntry.totalGames,
-      referenceTimestampMs: resolvedOptions.referenceTimestampMs ?? 0
+      referenceTimestampMs
     };
 
     const computeCoverage = (
@@ -955,7 +991,7 @@ export class PracticeService {
     return {
       analysis,
       trees: analysis.trees,
-      cachedEvalCount: cachedRecords.length,
+      cachedEvalCount,
       evalCoverage: {
         white: computeCoverage(analysis.white.evalTargets, analysis.white.totalEvalCandidates),
         black: computeCoverage(analysis.black.evalTargets, analysis.black.totalEvalCandidates)
@@ -1052,7 +1088,8 @@ export class PracticeService {
     filter?: OpeningRepertoireCohortFilter,
     options?: RepertoireAnalysisOptions,
     minEvalDepth = 13,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onProgress?: (progress: OpeningRepertoireBuildProgress) => void
   ): Promise<OpeningRepertoireSnapshot> {
     const yieldFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
     const treeKey = this.repertoireFilterCacheKey(filter, options);
@@ -1064,13 +1101,21 @@ export class PracticeService {
 
     let treeEntry = this.repertoireTreeCache.get(treeKey);
     if (!treeEntry) {
+      // Yield one frame before reading/parsing so the loading state renders immediately
+      // and any active Batch Analysis engine can yield cleanly first.
+      await yieldFrame();
+      if (signal?.aborted) {
+        throw new Error("aborted");
+      }
       const { capped, totalMatchingGames, truncatedGamesCount } =
         this.collectMatchingImportedGames(filter);
+      const total = capped.length;
+      onProgress?.({ completed: 0, total, stage: "parsing" });
       const out: RepertoireGameInput[] = [];
       const recentRatings: number[] = [];
       let referenceTimestampMs = options?.referenceTimestampMs ?? 0;
-      const CHUNK_SIZE = 25;
-      for (let i = 0; i < capped.length; i += 1) {
+      const CHUNK_SIZE = 50;
+      for (let i = 0; i < total; i += 1) {
         if (signal?.aborted) {
           throw new Error("aborted");
         }
@@ -1085,13 +1130,15 @@ export class PracticeService {
             recentRatings.push(parsed.userRating);
           }
         }
-        if ((i + 1) % CHUNK_SIZE === 0 && i + 1 < capped.length) {
+        if ((i + 1) % CHUNK_SIZE === 0 && i + 1 < total) {
+          onProgress?.({ completed: i + 1, total, stage: "parsing" });
           await yieldFrame();
         }
       }
       if (signal?.aborted) {
         throw new Error("aborted");
       }
+      onProgress?.({ completed: total, total, stage: "building" });
       let estimatedUserRating = 1400;
       if (recentRatings.length > 0) {
         const sorted = [...recentRatings].sort((a, b) => a - b);
@@ -1124,7 +1171,44 @@ export class PracticeService {
 
     await yieldFrame();
     if (signal?.aborted) throw new Error("aborted");
-    const snapshot = this.finishRepertoireSnapshotFromTrees(treeEntry, options, minEvalDepth);
+    const targetBand = Math.max(
+      800,
+      Math.min(2000, Math.round(treeEntry.estimatedUserRating / 100) * 100)
+    );
+    const cachedRecords = this.store.listOpeningNodeEvals();
+    const cachedByFen = new Map<string, StoredOpeningNodeEval>();
+    const evalByFen = new Map<string, RepertoireNodeEvalInput>();
+    const maiaByFen = new Map<string, RepertoireNodeMaiaInput>();
+    for (const record of cachedRecords) {
+      cachedByFen.set(record.fenKey, record);
+      evalByFen.set(record.fenKey, toRepertoireNodeEvalInput(record));
+      const maia = toRepertoireNodeMaiaInput(record);
+      if (
+        maia &&
+        record.maiaRatingBand !== undefined &&
+        Math.abs(record.maiaRatingBand - targetBand) <= 100
+      ) {
+        maiaByFen.set(record.fenKey, maia);
+      }
+    }
+    const resolvedOptions: RepertoireAnalysisOptions = {
+      ...(options ?? {}),
+      referenceTimestampMs: options?.referenceTimestampMs ?? treeEntry.referenceTimestampMs
+    };
+    const white = analyzeColorRepertoire(treeEntry.whiteTree, evalByFen, maiaByFen, resolvedOptions);
+    await yieldFrame();
+    if (signal?.aborted) throw new Error("aborted");
+    const black = analyzeColorRepertoire(treeEntry.blackTree, evalByFen, maiaByFen, resolvedOptions);
+    const snapshot = this.assembleRepertoireSnapshot(
+      treeEntry,
+      white,
+      black,
+      cachedByFen,
+      cachedRecords.length,
+      targetBand,
+      minEvalDepth,
+      resolvedOptions.referenceTimestampMs ?? 0
+    );
     if (this.repertoireSnapshotCache.size >= 6) {
       this.repertoireSnapshotCache.clear();
     }

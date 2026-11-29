@@ -26,12 +26,14 @@ import {
   type GameReviewEngine,
   type PuzzleExtractionEngine,
   type RepertoireColor,
+  type RepertoireEvalTarget,
   type TacticalProfileTaskFamily
 } from "../../../../../packages/core/src/index.ts";
 import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES
 } from "../../../../../packages/storage/src/practice-store.ts";
 import type {
+  OpeningRepertoireBuildProgress,
   OpeningRepertoireCohortFilter,
   OpeningRepertoireSnapshot,
   PracticeService
@@ -159,6 +161,7 @@ export interface GamesHubScreenProps {
   initialOpeningColor?: RepertoireColor;
   onOpeningColorChange?: (color: RepertoireColor) => void;
   openingController?: OpeningNodeAnalysisController;
+  openingLoadProgress?: OpeningRepertoireBuildProgress | null;
   openingSnapshot?: OpeningRepertoireSnapshot | null;
   onOpeningCohortFilterChange?: (filter: OpeningRepertoireCohortFilter) => void;
   openingAnalysisStateOverride?: OpeningNodeAnalysisState;
@@ -194,6 +197,7 @@ export function GamesHubScreen({
   initialOpeningColor = "w",
   onOpeningColorChange,
   openingController,
+  openingLoadProgress = null,
   openingSnapshot: externalOpeningSnapshot,
   onOpeningCohortFilterChange,
   openingAnalysisStateOverride,
@@ -274,6 +278,10 @@ export function GamesHubScreen({
     [onImportModalVisibleChange]
   );
 
+  const refreshPuzzlesOnly = useCallback((): void => {
+    setRevision((current) => current + 1);
+  }, []);
+
   const refreshHub = useCallback((): void => {
     setRevision((current) => current + 1);
     onStoreMutated?.();
@@ -322,10 +330,11 @@ export function GamesHubScreen({
   });
   const batch = batchController ?? localBatch;
 
+  const batchCompleted = batch.state.status === "completed";
   const snapshot = useMemo(() => {
     void revision;
     void batch.state.completedGames;
-    void batch.state.status;
+    void batchCompleted;
     const allGames = service.listImportedGames();
     const linkedAccounts = service.listLinkedAccounts();
     const userPuzzles = [
@@ -371,7 +380,7 @@ export function GamesHubScreen({
       effectiveBenchmarkRating,
       userPuzzleCount
     };
-  }, [batch.state.completedGames, batch.state.status, revision, service]);
+  }, [batch.state.completedGames, batchCompleted, revision, service]);
 
   const availableAccountFilters = useMemo(() => {
     const byKey = new Map<string, { key: string; label: string }>();
@@ -621,7 +630,17 @@ export function GamesHubScreen({
     ]
   );
 
+  const effectiveHubView: GamesHubView =
+    hubView === "puzzles" && snapshot.userPuzzleCount === 0
+      ? "games"
+      : snapshot.allGames.length === 0
+        ? "games"
+        : hubView;
+
   const filteredDiagnosis = useMemo(() => {
+    if (effectiveHubView === "openings") {
+      return null;
+    }
     const gamesInScope = snapshot.allGames.filter(
       (game) =>
         matchesAccountFilter(game) &&
@@ -635,6 +654,7 @@ export function GamesHubScreen({
         : {})
     });
   }, [
+    effectiveHubView,
     effectiveTimeClassFilter,
     matchesAccountFilter,
     puzzlesInGameScope,
@@ -1064,15 +1084,9 @@ export function GamesHubScreen({
     practiceService: service,
     puzzles: snapshot.orderedUserPuzzles,
     getEngine: resolveAnalysisEngine,
-    paused: batchBusy || openingAnalysisBusy,
-    onPuzzleRated: refreshHub
+    paused: batchBusy || openingAnalysisBusy || effectiveHubView === "openings",
+    onPuzzleRated: refreshPuzzlesOnly
   });
-  const effectiveHubView: GamesHubView =
-    hubView === "puzzles" && snapshot.userPuzzleCount === 0
-      ? "games"
-      : snapshot.allGames.length === 0
-        ? "games"
-        : hubView;
 
   const openingCohortFilter = useMemo<OpeningRepertoireCohortFilter>(() => {
     const filter: OpeningRepertoireCohortFilter = { excludeBotGames: true };
@@ -1119,6 +1133,21 @@ export function GamesHubScreen({
     service,
     snapshot.allGames.length
   ]);
+
+  const handleSelectOpeningNode = useCallback(
+    (selection: Parameters<NonNullable<typeof onOpenOpeningNode>>[0]) => {
+      onOpenOpeningNode?.(selection);
+    },
+    [onOpenOpeningNode]
+  );
+  const openingEstimatedRating = openingSnapshot?.estimatedUserRating;
+  const startOpeningNodeAnalysisFn = openingNodeAnalysis.start;
+  const handleStartOpeningPhase2 = useCallback(
+    (targets: readonly RepertoireEvalTarget[]) => {
+      startOpeningNodeAnalysisFn(targets, openingEstimatedRating);
+    },
+    [openingEstimatedRating, startOpeningNodeAnalysisFn]
+  );
 
   // Gently auto-start Phase 2 background analysis once when user enters Openings tab with pending targets
   const autoStartedOpeningKeyRef = useRef<string | null>(null);
@@ -1673,18 +1702,40 @@ export function GamesHubScreen({
                 onPausePhase2={openingNodeAnalysis.pause}
                 onResumePhase2={openingNodeAnalysis.resume}
                 onRetryPhase2={openingNodeAnalysis.retry}
-                onSelectNode={(selection) => onOpenOpeningNode?.(selection)}
-                onStartPhase2={(targets) =>
-                  openingNodeAnalysis.start(targets, openingSnapshot.estimatedUserRating)
-                }
+                onSelectNode={handleSelectOpeningNode}
+                onStartPhase2={handleStartOpeningPhase2}
               />
             ) : (
               <Section testID="openings-loading-card">
                 <View style={styles.openingsLoadingBox}>
-                  <ActivityIndicator color={theme.colors.accent.s600} size="small" />
-                  <AppText tone="secondary" variant="caption">
-                    {t("openings.loading")}
-                  </AppText>
+                  <View style={styles.openingsLoadingHeader}>
+                    <ActivityIndicator color={theme.colors.accent.s600} size="small" />
+                    <AppText style={styles.openingsLoadingTitle} variant="caption">
+                      {openingLoadProgress && openingLoadProgress.total > 0
+                        ? `${t("openings.loading")} (${openingLoadProgress.completed}/${openingLoadProgress.total})`
+                        : t("openings.loading")}
+                    </AppText>
+                  </View>
+                  {openingLoadProgress && openingLoadProgress.total > 0 ? (
+                    <View style={styles.openingsLoadingTrack} testID="openings-loading-bar">
+                      <View
+                        style={[
+                          styles.openingsLoadingFill,
+                          {
+                            width: `${Math.max(
+                              4,
+                              Math.min(
+                                100,
+                                Math.round(
+                                  (openingLoadProgress.completed / openingLoadProgress.total) * 100
+                                )
+                              )
+                            )}%`
+                          }
+                        ]}
+                      />
+                    </View>
+                  ) : null}
                 </View>
               </Section>
             )
@@ -1964,8 +2015,9 @@ export function GamesHubScreen({
             </View>
           ) : (
             <>
-              <InGameDiagnosisCard
-                diagnosis={filteredDiagnosis}
+              {filteredDiagnosis ? (
+                <InGameDiagnosisCard
+                  diagnosis={filteredDiagnosis}
                 onPracticeBlindspotTheme={
                   onPracticeBlindspotFocusedRun || onPracticeMyGamePuzzles
                     ? (theme, blindspot) => {
@@ -2007,7 +2059,8 @@ export function GamesHubScreen({
                       }
                     : undefined
                 }
-              />
+                />
+              ) : null}
 
               <BatchAnalysisBanner
                 state={batch.state}
@@ -2841,10 +2894,26 @@ const useStyles = makeStyles((theme) => ({
     padding: 12
   },
   openingsLoadingBox: {
+    gap: 10,
+    paddingVertical: 8
+  },
+  openingsLoadingHeader: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 10,
-    justifyContent: "center",
-    paddingVertical: 12
+    gap: 10
+  },
+  openingsLoadingTitle: {
+    color: theme.colors.text.secondary,
+    flex: 1
+  },
+  openingsLoadingTrack: {
+    backgroundColor: theme.colors.surfaceSunken,
+    borderRadius: theme.shape.capsule,
+    height: 6,
+    overflow: "hidden"
+  },
+  openingsLoadingFill: {
+    backgroundColor: theme.colors.accent.s500,
+    height: "100%"
   }
 }));

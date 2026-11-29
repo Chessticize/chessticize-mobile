@@ -410,6 +410,7 @@ export function useGamesBatchAnalysis({
           benchmarkRating !== undefined && Number.isFinite(benchmarkRating)
             ? benchmarkRating
             : singleGameRating;
+        let lastPlyUiStateAtMs = 0;
         const result = await runFullGameReviewPipeline({
           gameId: latestGame.id,
           pgn: latestGame.pgn,
@@ -427,11 +428,17 @@ export function useGamesBatchAnalysis({
             onPlyEvaluated: (plyEval, progress) => {
               evaluatedByPly.set(plyEval.ply, plyEval);
               if (mountedRef.current && generation === runGenerationRef.current) {
-                setState((current) => ({
-                  ...current,
-                  currentPly: progress.completedPlies,
-                  totalPlies: progress.totalPlies
-                }));
+                const nowMs = Date.now();
+                const isBoundaryPly =
+                  progress.completedPlies <= 1 || progress.completedPlies >= progress.totalPlies;
+                if (isBoundaryPly || nowMs - lastPlyUiStateAtMs >= 180) {
+                  lastPlyUiStateAtMs = nowMs;
+                  setState((current) => ({
+                    ...current,
+                    currentPly: progress.completedPlies,
+                    totalPlies: progress.totalPlies
+                  }));
+                }
                 pushBackgroundProgress(
                   index + 1,
                   queueRef.current.length,

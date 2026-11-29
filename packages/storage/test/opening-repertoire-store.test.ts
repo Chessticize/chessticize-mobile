@@ -939,9 +939,21 @@ test("PracticeService caches opening repertoire trees and snapshots across unrel
     return origListImported(filter);
   };
 
-  // Cold async build produces identical result and warms cache
-  const snap1 = await service.getOpeningRepertoireSnapshotAsync();
+  // Cold async build produces identical result, reports monotonic progress, and warms cache
+  const progressEvents: Array<{ completed: number; total: number; stage: string }> = [];
+  const snap1 = await service.getOpeningRepertoireSnapshotAsync(
+    undefined,
+    undefined,
+    13,
+    undefined,
+    (progress) => progressEvents.push(progress)
+  );
   assert.equal(snap1.analyzedGames, 12);
+  assert.ok(progressEvents.length >= 2, "cold async build must emit parsing and building progress");
+  assert.equal(progressEvents[0]?.stage, "parsing");
+  assert.equal(progressEvents[0]?.total, 12);
+  assert.equal(progressEvents[progressEvents.length - 1]?.stage, "building");
+  assert.equal(progressEvents[progressEvents.length - 1]?.completed, 12);
   const callsAfterCold = listImportedCalls;
   assert.ok(callsAfterCold >= 1);
 

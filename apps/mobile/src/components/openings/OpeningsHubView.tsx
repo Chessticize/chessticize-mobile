@@ -2,13 +2,11 @@ import React, { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  computeSubtreeFindingSummary,
   type ColorRepertoireAnalysis,
   type OpeningRepertoireTree,
   type RepertoireColor,
   type RepertoireEvalTarget,
-  type RepertoireFinding,
-  type RepertoireMainLineSummary
+  type RepertoireFinding
 } from "../../../../../packages/core/src/index.ts";
 import type { OpeningColorEvalCoverage } from "../../../../../packages/storage/src/practice-service.ts";
 import { useTranslation } from "../../i18n/index.ts";
@@ -61,13 +59,6 @@ function formatLineTitle(finding: RepertoireFinding): string {
   return finding.playedSan ? `${finding.canonicalLine} · ${finding.playedSan}` : finding.canonicalLine;
 }
 
-function formatMainLineTitle(line: RepertoireMainLineSummary): string {
-  if (line.openingName) {
-    return line.openingName.split(":")[0]?.trim() || line.openingName;
-  }
-  return line.canonicalLine;
-}
-
 function formatEvalDrop(finding: RepertoireFinding): string | null {
   if (finding.evalBeforeUserCp === undefined || finding.evalAfterUserCp === undefined) {
     return null;
@@ -76,7 +67,7 @@ function formatEvalDrop(finding: RepertoireFinding): string | null {
   return `${delta >= 0 ? "+" : ""}${delta.toFixed(1)}`;
 }
 
-export function OpeningsHubView({
+export const OpeningsHubView = React.memo(function OpeningsHubView({
   whiteAnalysis,
   blackAnalysis,
   whiteTree,
@@ -146,11 +137,7 @@ export function OpeningsHubView({
       : evalCoverage.white
     : undefined;
   const useTwoColumns = resolvedLayout.usesHomeColumns;
-
-  const subtreeSummary = useMemo(
-    () => computeSubtreeFindingSummary(tree, analysis),
-    [analysis, tree]
-  );
+  const rootNode = tree.nodes[tree.startFenKey];
 
   // Combine active color's pending targets first, then the other color's pending targets + Maia backfills
   const combinedPendingTargets = useMemo<RepertoireEvalTarget[]>(() => {
@@ -188,76 +175,6 @@ export function OpeningsHubView({
     analysis.practicalBlindSpots.length > 0 ||
     analysis.workingTraps.length > 0 ||
     (analysis.resolvedHabits?.length ?? 0) > 0;
-
-  const renderMainLineRow = (line: RepertoireMainLineSummary) => {
-    const summary = subtreeSummary[line.fenKey];
-    const gamesText = t("openings.metric.games", { count: line.visits });
-    const shareText = `${Math.round(line.sharePct)}%`;
-    const scoreText = `${Math.round(line.scorePct)}%`;
-    const scoreTone: "positive" | "negative" | "neutral" =
-      line.scorePct >= analysis.baselineScorePct + 4
-        ? "positive"
-        : line.scorePct <= analysis.baselineScorePct - 6
-          ? "negative"
-          : "neutral";
-
-    return (
-      <Pressable
-        key={line.fenKey}
-        accessibilityRole="button"
-        style={({ pressed }) => [
-          styles.row,
-          line.isAbandoned ? styles.rowMuted : null,
-          pressed ? styles.rowPressed : null
-        ]}
-        testID={`opening-mainline-${line.fenKey}`}
-        onPress={() =>
-          onSelectNode({
-            color: activeColor,
-            fenKey: line.fenKey,
-            ...(summary?.directFinding ? { finding: summary.directFinding } : {})
-          })
-        }
-      >
-        <View style={styles.rowBody}>
-          <View style={styles.titleLine}>
-            <AppText numberOfLines={1} style={styles.rowTitle} variant="headline">
-              {formatMainLineTitle(line)}
-            </AppText>
-            {line.isAbandoned ? (
-              <Badge label={t("openings.badge.historical")} tone="neutral" />
-            ) : null}
-          </View>
-          <AppText numberOfLines={1} style={styles.rowSubtitle} variant="caption">
-            {line.canonicalLine}
-          </AppText>
-          <View style={styles.rowMeta}>
-            <AppText style={styles.metaText} variant="caption">
-              {`${shareText} · ${gamesText}`}
-            </AppText>
-            <OpeningWinRateBar draws={line.draws} losses={line.losses} wins={line.wins} />
-          </View>
-          <View style={styles.shareTrack}>
-            <View
-              style={[
-                styles.shareFill,
-                { width: `${Math.max(4, Math.min(100, Math.round(line.sharePct)))}%` }
-              ]}
-            />
-          </View>
-        </View>
-        <View style={styles.rowTrailing}>
-          {summary && summary.activeLeaks > 0 ? (
-            <View style={[styles.dotIndicator, { backgroundColor: theme.colors.danger.s500 }]} />
-          ) : summary && summary.blindSpots > 0 ? (
-            <View style={[styles.dotIndicator, { backgroundColor: theme.colors.warning.s500 }]} />
-          ) : null}
-          <Badge label={scoreText} tone={scoreTone} />
-          <Icon color={theme.colors.text.tertiary} name="chevronRight" size={16} />
-        </View>
-      </Pressable>
-    );
-  };
 
   const renderFindingRow = (
     finding: RepertoireFinding,
@@ -379,42 +296,50 @@ export function OpeningsHubView({
     ? t("openings.column.eval")
     : t("openings.column.score");
 
-  const repertoireSection = (
-    <Section
-      header={t("openings.section.repertoire")}
-      headerAccessory={
-        <Button
-          label={t("openings.action.browseTree")}
-          size="compact"
-          testID="openings-browse-tree"
-          variant="plain"
-          onPress={() =>
-            onSelectNode({
-              color: activeColor,
-              fenKey: tree.startFenKey
-            })
-          }
-        />
-      }
-      rows={analysis.mainLines.length > 0}
-      testID="openings-repertoire-section"
-    >
-      {analysis.mainLines.length > 0 ? (
-        [
-          renderColumnHeader(
-            t("openings.column.line"),
-            t("openings.column.score"),
-            "openings-repertoire-column-header"
-          ),
-          ...analysis.mainLines.slice(0, 6).map((line) => renderMainLineRow(line))
-        ]
-      ) : (
-        <View style={styles.emptyBox}>
-          <AppText style={styles.emptyBody} variant="caption">
-            {t("openings.metric.games", { count: analysis.totalGames })}
+  const overallWinRateText = `${Math.round(analysis.baselineScorePct)}%`;
+  const overallSummaryCard = (
+    <Section rows testID="openings-repertoire-section">
+      <Pressable
+        accessibilityRole="button"
+        style={({ pressed }) => [styles.row, pressed ? styles.rowPressed : null]}
+        testID="openings-browse-tree"
+        onPress={() =>
+          onSelectNode({
+            color: activeColor,
+            fenKey: tree.startFenKey
+          })
+        }
+      >
+        <View style={styles.rowBody}>
+          <AppText numberOfLines={1} style={styles.rowTitle} variant="headline">
+            {t("openings.summary.overall", { color: colorLabel })}
+          </AppText>
+          <View style={styles.rowMeta}>
+            <AppText style={styles.metaText} variant="caption">
+              {t("openings.metric.games", { count: analysis.totalGames })}
+            </AppText>
+            {rootNode ? (
+              <OpeningWinRateBar
+                draws={rootNode.draws}
+                losses={rootNode.losses}
+                wins={rootNode.wins}
+              />
+            ) : null}
+          </View>
+          <AppText style={styles.browseTreeHint} variant="caption">
+            {t("openings.action.browseTree")}
           </AppText>
         </View>
-      )}
+        <View style={styles.overallTrailing}>
+          <View style={styles.overallWinRateGroup}>
+            <AppText style={styles.overallWinRateLabel} variant="caption">
+              {t("openings.column.score")}
+            </AppText>
+            <Badge label={overallWinRateText} tone="neutral" />
+          </View>
+          <Icon color={theme.colors.text.tertiary} name="chevronRight" size={16} />
+        </View>
+      </Pressable>
     </Section>
   );
 
@@ -439,7 +364,6 @@ export function OpeningsHubView({
 
   const leftColumn = (
     <View style={styles.column}>
-      {!useTwoColumns ? repertoireSection : null}
       {needsAnalysisCard}
 
       {analysis.activeLeaks.length > 0 ? (
@@ -518,8 +442,6 @@ export function OpeningsHubView({
 
   const rightColumn = (
     <View style={styles.column}>
-      {useTwoColumns ? repertoireSection : null}
-
       {analysis.coreStrengths.length > 0 ? (
         <Section
           header={t("openings.section.strengths")}
@@ -705,6 +627,8 @@ export function OpeningsHubView({
             onPress={() => onStartPhase2(combinedPendingTargets)}
           />
         ) : null}
+
+        {overallSummaryCard}
       </View>
 
       <View style={useTwoColumns ? styles.twoColumnGrid : styles.singleColumn}>
@@ -713,7 +637,7 @@ export function OpeningsHubView({
       </View>
     </View>
   );
-}
+});
 
 const useStyles = makeStyles((theme) => ({
   root: {
@@ -832,6 +756,23 @@ const useStyles = makeStyles((theme) => ({
   shareFill: {
     height: "100%",
     backgroundColor: theme.colors.accent.s400
+  },
+  browseTreeHint: {
+    color: theme.colors.accent.s600,
+    fontWeight: "600",
+    marginTop: 2
+  },
+  overallTrailing: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  overallWinRateGroup: {
+    alignItems: "flex-end",
+    gap: 3
+  },
+  overallWinRateLabel: {
+    color: theme.colors.text.tertiary
   },
   rowTrailing: {
     flexDirection: "row",

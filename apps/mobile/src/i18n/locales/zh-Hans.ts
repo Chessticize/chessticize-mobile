@@ -1781,6 +1781,9 @@ export const zhHansMessages = {
   "openings.column.score": "胜率",
   "openings.column.eval": "评估",
   "openings.column.scoreEval": "胜率 · 评估",
+  "openings.summary.overall": "总计（{{color}}）",
+  "openings.summary.leaks": {"other":"{{count}} 个漏洞"},
+  "openings.summary.blindSpots": {"other":"{{count}} 个盲区"},
   "openings.action.stepBack": "回退一步",
   "openings.badge.transposed": "+{{count}} 局易位转入",
   "openings.loading": "正在整理开局库…"

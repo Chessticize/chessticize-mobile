@@ -52,6 +52,7 @@ import type {
 import {
   ActiveSprintConflictError,
   FocusedRunUnavailableError,
+  type OpeningRepertoireBuildProgress,
   type OpeningRepertoireCohortFilter,
   type OpeningRepertoireSnapshot,
   type PracticeService
@@ -875,6 +876,25 @@ export function PracticePocScreen({
     stateRef
   });
   const openingInspectorOpen = activeOpeningNode !== null;
+  const openingsActive = tab === "games" && (gamesHubView === "openings" || openingInspectorOpen);
+  const [asyncOpeningSnapshot, setAsyncOpeningSnapshot] = useState<OpeningRepertoireSnapshot | null>(
+    null
+  );
+  const [openingLoadProgress, setOpeningLoadProgress] =
+    useState<OpeningRepertoireBuildProgress | null>(null);
+  // Instant O(1) cache hit when warm; non-blocking chunked async build on cold first open or eval
+  // update. Intentionally decoupled from `aggregateRevision` so Batch Game Analysis checkpoints
+  // never trigger synchronous repertoire rebuilds on the UI thread.
+  const cachedOpeningSnapshot = useMemo(() => {
+    void openingRevision;
+    if (!openingsActive) {
+      return null;
+    }
+    return service.peekCachedOpeningRepertoireSnapshot(openingCohortFilter);
+  }, [openingCohortFilter, openingRevision, openingsActive, service]);
+  const openingSnapshot = openingsActive ? (cachedOpeningSnapshot ?? asyncOpeningSnapshot) : null;
+  const openingSnapshotLoading = openingsActive && openingSnapshot === null;
+
   const {
     activeGameReviewId,
     activeGameReviewInitialPly,
@@ -899,6 +919,7 @@ export function PracticePocScreen({
     captureLiveNowIso,
     initialGameReview,
     openingInspectorOpen,
+    openingSnapshotLoading,
     refreshState,
     reviewAnalysisOpen,
     service,
@@ -921,35 +942,35 @@ export function PracticePocScreen({
       openingInspectorOpen,
     onNodeEvaluated: handleOpeningNodeEvaluated
   });
-  const openingsActive = tab === "games" && (gamesHubView === "openings" || openingInspectorOpen);
-  const [asyncOpeningSnapshot, setAsyncOpeningSnapshot] = useState<OpeningRepertoireSnapshot | null>(
-    null
-  );
-  // Instant O(1) cache hit when warm; non-blocking chunked async build on cold first open or eval
-  // update. Intentionally decoupled from `aggregateRevision` so Batch Game Analysis checkpoints
-  // never trigger synchronous repertoire rebuilds on the UI thread.
-  const cachedOpeningSnapshot = useMemo(() => {
-    void openingRevision;
-    if (!openingsActive) {
-      return null;
-    }
-    return service.peekCachedOpeningRepertoireSnapshot(openingCohortFilter);
-  }, [openingCohortFilter, openingRevision, openingsActive, service]);
 
   useEffect(() => {
     if (!openingsActive) {
+      setAsyncOpeningSnapshot(null);
+      setOpeningLoadProgress(null);
       return;
     }
     if (cachedOpeningSnapshot) {
       setAsyncOpeningSnapshot(cachedOpeningSnapshot);
+      setOpeningLoadProgress(null);
       return;
     }
     const controller = new AbortController();
     void service
-      .getOpeningRepertoireSnapshotAsync(openingCohortFilter, undefined, 13, controller.signal)
+      .getOpeningRepertoireSnapshotAsync(
+        openingCohortFilter,
+        undefined,
+        13,
+        controller.signal,
+        (progress) => {
+          if (!controller.signal.aborted) {
+            setOpeningLoadProgress(progress);
+          }
+        }
+      )
       .then((built) => {
         if (!controller.signal.aborted) {
           setAsyncOpeningSnapshot(built);
+          setOpeningLoadProgress(null);
         }
       })
       .catch(() => {
@@ -959,8 +980,6 @@ export function PracticePocScreen({
       controller.abort();
     };
   }, [cachedOpeningSnapshot, openingCohortFilter, openingRevision, openingsActive, service]);
-
-  const openingSnapshot = openingsActive ? (cachedOpeningSnapshot ?? asyncOpeningSnapshot) : null;
   const openingCachedEvals = useMemo(() => {
     void openingRevision;
     if (!openingInspectorOpen) {
@@ -4110,6 +4129,7 @@ export function PracticePocScreen({
                   nowMs={nowMs}
                   openingColor={openingColor}
                   openingController={openingNodeAnalysis}
+                  openingLoadProgress={openingLoadProgress}
                   openingSnapshot={openingSnapshot}
                   service={service}
                   stockfish={stockfish}

@@ -31,6 +31,7 @@ interface UseGamesTabControllerInput {
     initialPly?: number;
   };
   openingInspectorOpen?: boolean;
+  openingSnapshotLoading?: boolean;
   refreshState: () => void;
   reviewAnalysisOpen: boolean;
   service: PracticeService;
@@ -48,6 +49,7 @@ export function useGamesTabController({
   captureLiveNowIso,
   initialGameReview,
   openingInspectorOpen = false,
+  openingSnapshotLoading = false,
   refreshState,
   reviewAnalysisOpen,
   service,
@@ -162,7 +164,7 @@ export function useGamesTabController({
     reviewAnalysisOpen ||
     (tab === "games" &&
       gamePracticeEntries.length === 0 &&
-      (activeReviewGame !== null || openingInspectorOpen)) ||
+      (activeReviewGame !== null || openingInspectorOpen || openingSnapshotLoading)) ||
     tab === "analysis";
   const gamesBatchAnalysis = useGamesBatchAnalysis({
     store: service.gameReviewStore,

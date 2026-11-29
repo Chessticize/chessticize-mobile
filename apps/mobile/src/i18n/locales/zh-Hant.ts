@@ -1781,6 +1781,9 @@ export const zhHantMessages = {
   "openings.column.score": "勝率",
   "openings.column.eval": "評估",
   "openings.column.scoreEval": "勝率 · 評估",
+  "openings.summary.overall": "總計（{{color}}）",
+  "openings.summary.leaks": {"other":"{{count}} 個漏洞"},
+  "openings.summary.blindSpots": {"other":"{{count}} 個盲區"},
   "openings.action.stepBack": "退回一步",
   "openings.badge.transposed": "+{{count}} 局易位轉入",
   "openings.loading": "正在整理開局庫…"
