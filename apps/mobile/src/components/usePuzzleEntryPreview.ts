@@ -59,7 +59,8 @@ export function usePuzzleEntryPreview({
           return undefined;
         }
         const suppressedMove = boardMoveToUci(move);
-        suppressedMovesRef.current.push(suppressedMove);
+        const suppressedMoves = suppressedMovesRef.current;
+        suppressedMoves.push(suppressedMove);
         const played = board.move({
           from: move.from as Square,
           to: move.to as Square,
@@ -68,13 +69,16 @@ export function usePuzzleEntryPreview({
         if (isPromiseLike(played)) {
           return played.then((resolvedMove) => {
             if (!resolvedMove) {
-              consumeSuppressedBoardMove(suppressedMove, suppressedMovesRef.current);
+              consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
             }
             return resolvedMove;
+          }, (caught) => {
+            consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
+            throw caught;
           });
         }
         if (!played) {
-          consumeSuppressedBoardMove(suppressedMove, suppressedMovesRef.current);
+          consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
         }
         return played;
       },

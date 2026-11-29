@@ -71,6 +71,15 @@ test("evaluateActiveSprintDeadlines checks exact boundary timestamps for puzzle 
     anyReached: true
   });
 
+  // 1 ms before sprint deadline: puzzle deadline reached, sprint deadline not yet reached
+  assert.deepEqual(evaluateActiveSprintDeadlines(sprint, sprintDeadlineMs - 1), {
+    opponentReplyClocksPaused: false,
+    sprintDeadlineReached: false,
+    puzzleDeadlineReached: true,
+    replyDeadlineReached: false,
+    anyReached: true
+  });
+
   // Exactly at sprint deadline: both puzzle and sprint deadlines reached
   assert.deepEqual(evaluateActiveSprintDeadlines(sprint, sprintDeadlineMs), {
     opponentReplyClocksPaused: false,
