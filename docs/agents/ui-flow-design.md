@@ -49,8 +49,12 @@ the manifest format and reset check; do not rewrite it merely for an iteration.
 ## Validate And Hand Off
 
 Run focused component tests and headless `pnpm mobile:lab:validate` when Lab
-inputs change. Native checks are selected by `docs/TESTING_ARCHITECTURE.md`, not
-by whether the UI has received final user acceptance.
+inputs change. Before handing user-visible UI changes to the user or merging,
+run [UI design review](../../.codex/skills/chessticize-ui-design-review/SKILL.md)
+to inspect rendered pixels across affected viewports, themes, text scales,
+locales, and required native surfaces, and loop fixes until it passes. Native
+checks are selected by `docs/TESTING_ARCHITECTURE.md`, not by whether the UI
+has received final user acceptance.
 
 For refactors that must not change the UI, run `pnpm mobile:lab:visual`
 (see the Lab README) against a baseline from `main` and attach its summary to
