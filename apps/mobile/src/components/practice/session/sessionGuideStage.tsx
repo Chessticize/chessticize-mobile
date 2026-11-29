@@ -1,6 +1,5 @@
 import React from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
-import Chessboard from "react-native-chessboard";
 import {
   DEFAULT_OPPONENT_REPLY_SECONDS,
   defaultSprintConfig,
@@ -17,15 +16,15 @@ import type { AdaptiveLayout } from "../../adaptivePracticeLayout.ts";
 import type { SprintRulesGuidePresentation } from "../home/PracticeHome.tsx";
 import type { BoardMove } from "../shared/boardMove.ts";
 import { chessPieceSpriteFor } from "../shared/chessPieceSprite.ts";
-import { chessboardColorsFor } from "../shared/chessboardColors.ts";
+import {
+  boardSurfaceFrameStyle,
+  InteractiveBoardSurface
+} from "../shared/InteractiveBoardSurface.tsx";
 import { CHESSBOARD_DURATIONS } from "../shared/sessionTiming.ts";
 import {
   ArrowCandidateOverlay,
-  BoardCoordinateOverlay,
-  BoardInputBlocker,
   boardMoveSquareTints,
-  kingGlyphSizeForBoard,
-  LastMoveOverlay
+  kingGlyphSizeForBoard
 } from "./boardOverlays.tsx";
 import {
   ArrowDuelReplyChallengePrompt,
@@ -71,7 +70,6 @@ export type SessionLayoutNodes = {
 export type SessionGuideStageStyles = {
   activeSessionBottomFeedback: StyleProp<ViewStyle>;
   activeSessionRailBottomFeedback: StyleProp<ViewStyle>;
-  boardSurface: StyleProp<ViewStyle>;
   boardWrapper: StyleProp<ViewStyle>;
   practicePromptStack: StyleProp<ViewStyle>;
   sessionBoardDetails: StyleProp<ViewStyle>;
@@ -239,43 +237,39 @@ export function buildSessionGuideStageNodes({
         accessibilityRole="image"
         collapsable={false}
         ref={targetsBoard ? targetRef : undefined}
-        style={[styles.boardSurface, { height: boardSize, width: boardSize }]}
+        style={boardSurfaceFrameStyle(appTheme, boardSize)}
         testID="practice-session-guide-board"
         onLayout={targetsBoard ? onTargetLayout : undefined}
       >
-        <Chessboard
-          key={currentPuzzle.currentFen}
-          fen={currentPuzzle.currentFen}
-          gestureEnabled={false}
-          draggableColor={null}
+        <InteractiveBoardSurface
           boardSize={boardSize}
-          flipped={false}
-          withLetters={false}
-          withNumbers={false}
+          chessboardKey={currentPuzzle.currentFen}
+          draggableColor={null}
           durations={CHESSBOARD_DURATIONS}
+          fen={currentPuzzle.currentFen}
+          flipped={false}
+          gestureEnabled={false}
+          inputBlocked
+          lastMove={isReplyStep
+            ? {
+                move: ARROW_DUEL_REPLY_GUIDE_LAST_MOVE,
+                testID: "practice-arrow-duel-guide-reply-last-move"
+              }
+            : undefined}
           spriteSource={pieceSprite}
-          colors={chessboardColorsFor(appTheme)}
           squareHighlights={isReplyStep
             ? boardMoveSquareTints(ARROW_DUEL_REPLY_GUIDE_LAST_MOVE, appTheme.colors.board.lastMoveSquare)
             : undefined}
-        />
-        <BoardCoordinateOverlay boardSize={boardSize} flipped={false} />
-        <BoardInputBlocker />
-        {isArrowDuel && !isReplyStep && currentPuzzle.kind === "arrow_duel" ? (
-          <ArrowCandidateOverlay
-            boardSize={boardSize}
-            candidates={currentPuzzle.candidates}
-            flipped={false}
-            testID="practice-arrow-duel-guide-candidates"
-          />
-        ) : null}
-        {isReplyStep ? (
-          <LastMoveOverlay
-            boardSize={boardSize}
-            move={ARROW_DUEL_REPLY_GUIDE_LAST_MOVE}
-            overlayTestID="practice-arrow-duel-guide-reply-last-move"
-          />
-        ) : null}
+        >
+          {isArrowDuel && !isReplyStep && currentPuzzle.kind === "arrow_duel" ? (
+            <ArrowCandidateOverlay
+              boardSize={boardSize}
+              candidates={currentPuzzle.candidates}
+              flipped={false}
+              testID="practice-arrow-duel-guide-candidates"
+            />
+          ) : null}
+        </InteractiveBoardSurface>
       </View>
       {!usesRail ? (
         <View
