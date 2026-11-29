@@ -746,3 +746,29 @@ test("hydrates Lichess PGN where terminal checkmate ply omits [%eval] and compar
   assert.equal(report.summaryBySide.w.totalMoves, 4);
   assert.equal(report.summaryBySide.b.totalMoves, 3);
 });
+
+test("reuses shared fenEvalCache across games for repeated opening positions", async () => {
+  const game1 = "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6";
+  const game2 = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5";
+  const cache = new Map();
+
+  const run1 = createFakeEngine(new Map());
+  const report1 = await evaluateGamePass1({
+    pgn: game1,
+    engine: run1.engine,
+    options: { depth: 10, nodes: 40_000, fenEvalCache: cache }
+  });
+  assert.equal(report1.isComplete, true);
+  // startpos + 6 plies = 7 engine calls
+  assert.equal(run1.requests.length, 7);
+
+  const run2 = createFakeEngine(new Map());
+  const report2 = await evaluateGamePass1({
+    pgn: game2,
+    engine: run2.engine,
+    options: { depth: 10, nodes: 40_000, fenEvalCache: cache }
+  });
+  assert.equal(report2.isComplete, true);
+  // startpos + first 4 plies (1. e4 e5 2. Nf3 Nc6) hit cache; only 3. Bc4 and 3... Bc5 call engine!
+  assert.equal(run2.requests.length, 2);
+});

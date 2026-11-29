@@ -83,6 +83,12 @@ export function createTestMobilePlatformCapabilities(
     stockfish: {
       createTransport: overrides.stockfish?.createTransport ?? (() => null),
       prewarm: overrides.stockfish?.prewarm ?? (() => Promise.resolve(false)),
+      ...(overrides.stockfish?.createWorkerTransport
+        ? { createWorkerTransport: overrides.stockfish.createWorkerTransport }
+        : {}),
+      ...(overrides.stockfish?.getRecommendedBatchWorkers
+        ? { getRecommendedBatchWorkers: overrides.stockfish.getRecommendedBatchWorkers }
+        : {}),
     },
     reminders: {
       platform: overrides.reminderPlatform ?? 'ios',

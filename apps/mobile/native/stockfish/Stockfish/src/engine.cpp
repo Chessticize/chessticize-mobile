@@ -58,18 +58,39 @@ int            MaxThreads = std::max(1024, 4 * int(get_hardware_concurrency()));
 // PR#6526). The user can always explicitly override this behavior.
 constexpr NumaAutoPolicy DefaultNumaPolicy = BundledL3Policy{32};
 
-Engine::Engine(std::optional<std::string> path) :
-    binaryDirectory(path ? CommandLine::get_binary_directory(*path) : ""),
+Engine::SharedNetworks::SharedNetworks() :
     numaContext(NumaConfig::from_system(DefaultNumaPolicy)),
-    states(new std::deque<StateInfo>(1)),
-    threads(),
     networks(numaContext,
              // Heap-allocate because sizeof(NN::Networks) is large
              std::make_unique<NN::Networks>(NN::EvalFile{EvalFileDefaultNameBig, "None", ""},
-                                            NN::EvalFile{EvalFileDefaultNameSmall, "None", ""})) {
+                                            NN::EvalFile{EvalFileDefaultNameSmall, "None", ""})) {}
+
+Engine::Engine(std::optional<std::string> path) :
+    binaryDirectory(path ? CommandLine::get_binary_directory(*path) : ""),
+    sharedNetworks(std::make_shared<SharedNetworks>()),
+    states(new std::deque<StateInfo>(1)),
+    threads() {
 
     pos.set(StartFEN, false, &states->back());
+    init_options(EvalFileDefaultNameBig, EvalFileDefaultNameSmall);
+    load_networks();
+    resize_threads();
+}
 
+Engine::Engine(std::shared_ptr<SharedNetworks> shared,
+               const std::string&              bigNetworkPath,
+               const std::string&              smallNetworkPath) :
+    binaryDirectory(""),
+    sharedNetworks(std::move(shared)),
+    states(new std::deque<StateInfo>(1)),
+    threads() {
+
+    pos.set(StartFEN, false, &states->back());
+    init_options(bigNetworkPath, smallNetworkPath);
+    resize_threads();
+}
+
+void Engine::init_options(const std::string& defaultBigNet, const std::string& defaultSmallNet) {
     options.add(  //
       "Debug Log File", Option("", [](const Option& o) {
           start_logger(o);
@@ -136,19 +157,16 @@ Engine::Engine(std::optional<std::string> path) :
     options.add("SyzygyProbeLimit", Option(7, 0, 7));
 
     options.add(  //
-      "EvalFile", Option(EvalFileDefaultNameBig, [this](const Option& o) {
+      "EvalFile", Option(defaultBigNet.c_str(), [this](const Option& o) {
           load_big_network(o);
           return std::nullopt;
       }));
 
     options.add(  //
-      "EvalFileSmall", Option(EvalFileDefaultNameSmall, [this](const Option& o) {
+      "EvalFileSmall", Option(defaultSmallNet.c_str(), [this](const Option& o) {
           load_small_network(o);
           return std::nullopt;
       }));
-
-    load_networks();
-    resize_threads();
 }
 
 std::uint64_t Engine::perft(const std::string& fen, Depth depth, bool isChess960) {
@@ -171,8 +189,8 @@ void Engine::search_clear() {
     tt.clear(threads);
     threads.clear();
 
-    // @TODO wont work with multiple instances
-    Tablebases::init(options["SyzygyPath"]);  // Free mapped files
+    if (!std::string(options["SyzygyPath"]).empty())
+        Tablebases::init(options["SyzygyPath"]);  // Free mapped files
 }
 
 void Engine::set_on_update_no_moves(std::function<void(const Engine::InfoShort&)>&& f) {
@@ -219,20 +237,20 @@ void Engine::set_position(const std::string& fen, const std::vector<std::string>
 void Engine::set_numa_config_from_option(const std::string& o) {
     if (o == "auto" || o == "system")
     {
-        numaContext.set_numa_config(NumaConfig::from_system(DefaultNumaPolicy));
+        sharedNetworks->numaContext.set_numa_config(NumaConfig::from_system(DefaultNumaPolicy));
     }
     else if (o == "hardware")
     {
         // Don't respect affinity set in the system.
-        numaContext.set_numa_config(NumaConfig::from_system(DefaultNumaPolicy, false));
+        sharedNetworks->numaContext.set_numa_config(NumaConfig::from_system(DefaultNumaPolicy, false));
     }
     else if (o == "none")
     {
-        numaContext.set_numa_config(NumaConfig{});
+        sharedNetworks->numaContext.set_numa_config(NumaConfig{});
     }
     else
     {
-        numaContext.set_numa_config(NumaConfig::from_string(o));
+        sharedNetworks->numaContext.set_numa_config(NumaConfig::from_string(o));
     }
 
     // Force reallocation of threads in case affinities need to change.
@@ -242,7 +260,8 @@ void Engine::set_numa_config_from_option(const std::string& o) {
 
 void Engine::resize_threads() {
     threads.wait_for_search_finished();
-    threads.set(numaContext.get_numa_config(), {options, threads, tt, sharedHists, networks},
+    threads.set(sharedNetworks->numaContext.get_numa_config(),
+                {options, threads, tt, sharedHists, sharedNetworks->networks},
                 updateContext);
 
     // Reallocate the hash with the new threadpool size
@@ -260,10 +279,10 @@ void Engine::set_ponderhit(bool b) { threads.main_manager()->ponder = b; }
 // network related
 
 void Engine::verify_networks() const {
-    networks->big.verify(options["EvalFile"], onVerifyNetworks);
-    networks->small.verify(options["EvalFileSmall"], onVerifyNetworks);
+    sharedNetworks->networks->big.verify(options["EvalFile"], onVerifyNetworks);
+    sharedNetworks->networks->small.verify(options["EvalFileSmall"], onVerifyNetworks);
 
-    auto statuses = networks.get_status_and_errors();
+    auto statuses = sharedNetworks->networks.get_status_and_errors();
     for (size_t i = 0; i < statuses.size(); ++i)
     {
         const auto [status, error] = statuses[i];
@@ -295,7 +314,7 @@ void Engine::verify_networks() const {
 }
 
 void Engine::load_networks() {
-    networks.modify_and_replicate([this](NN::Networks& networks_) {
+    sharedNetworks->networks.modify_and_replicate([this](NN::Networks& networks_) {
         networks_.big.load(binaryDirectory, options["EvalFile"]);
         networks_.small.load(binaryDirectory, options["EvalFileSmall"]);
     });
@@ -304,21 +323,21 @@ void Engine::load_networks() {
 }
 
 void Engine::load_big_network(const std::string& file) {
-    networks.modify_and_replicate(
+    sharedNetworks->networks.modify_and_replicate(
       [this, &file](NN::Networks& networks_) { networks_.big.load(binaryDirectory, file); });
     threads.clear();
     threads.ensure_network_replicated();
 }
 
 void Engine::load_small_network(const std::string& file) {
-    networks.modify_and_replicate(
+    sharedNetworks->networks.modify_and_replicate(
       [this, &file](NN::Networks& networks_) { networks_.small.load(binaryDirectory, file); });
     threads.clear();
     threads.ensure_network_replicated();
 }
 
 void Engine::save_network(const std::pair<std::optional<std::string>, std::string> files[2]) {
-    networks.modify_and_replicate([&files](NN::Networks& networks_) {
+    sharedNetworks->networks.modify_and_replicate([&files](NN::Networks& networks_) {
         networks_.big.save(files[0].first);
         networks_.small.save(files[1].first);
     });
@@ -333,7 +352,7 @@ void Engine::trace_eval() const {
 
     verify_networks();
 
-    sync_cout << "\n" << Eval::trace(p, *networks) << sync_endl;
+    sync_cout << "\n" << Eval::trace(p, *sharedNetworks->networks) << sync_endl;
 }
 
 const OptionsMap& Engine::get_options() const { return options; }
@@ -353,7 +372,7 @@ int Engine::get_hashfull(int maxAge) const { return tt.hashfull(maxAge); }
 
 std::vector<std::pair<size_t, size_t>> Engine::get_bound_thread_count_by_numa_node() const {
     auto                                   counts = threads.get_bound_thread_count_by_numa_node();
-    const NumaConfig&                      cfg    = numaContext.get_numa_config();
+    const NumaConfig&                      cfg    = sharedNetworks->numaContext.get_numa_config();
     std::vector<std::pair<size_t, size_t>> ratios;
     NumaIndex                              n = 0;
     for (; n < counts.size(); ++n)
@@ -365,7 +384,7 @@ std::vector<std::pair<size_t, size_t>> Engine::get_bound_thread_count_by_numa_no
 }
 
 std::string Engine::get_numa_config_as_string() const {
-    return numaContext.get_numa_config().to_string();
+    return sharedNetworks->numaContext.get_numa_config().to_string();
 }
 
 std::string Engine::numa_config_information_as_string() const {

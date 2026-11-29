@@ -68,12 +68,21 @@ export function useGamesTabController({
   const [gamePracticeInitialIndex, setGamePracticeInitialIndex] = useState<number>(0);
   const gamePracticeReturnTabRef = useRef<MobileBackTab>("games");
   const gameReviewArbiterRef = useRef<UciEngineArbiter | null>(null);
+  const batchWorkerArbitersRef = useRef<UciEngineArbiter[]>([]);
+  const releaseBatchEngines = useCallback((): void => {
+    const workers = batchWorkerArbitersRef.current;
+    batchWorkerArbitersRef.current = [];
+    for (const worker of workers) {
+      worker.terminate();
+    }
+  }, []);
   useEffect(() => {
     return () => {
+      releaseBatchEngines();
       gameReviewArbiterRef.current?.terminate();
       gameReviewArbiterRef.current = null;
     };
-  }, []);
+  }, [releaseBatchEngines]);
   const getSharedGameReviewArbiter = useCallback((): UciEngineArbiter | null => {
     if (gameReviewArbiterRef.current) {
       return gameReviewArbiterRef.current;
@@ -85,6 +94,44 @@ export function useGamesTabController({
     gameReviewArbiterRef.current = new UciEngineArbiter(transport);
     return gameReviewArbiterRef.current;
   }, [stockfish]);
+  const acquireBatchEngines = useCallback(async (): Promise<readonly UciEngineArbiter[]> => {
+    if (!stockfish.createWorkerTransport || !stockfish.getRecommendedBatchWorkers) {
+      const single = getSharedGameReviewArbiter();
+      return single ? [single] : [];
+    }
+    const recommended = await stockfish.getRecommendedBatchWorkers().catch(() => 1);
+    const workerCount = Math.max(1, Math.min(3, Math.floor(recommended)));
+    if (workerCount <= 1) {
+      const single = getSharedGameReviewArbiter();
+      return single ? [single] : [];
+    }
+    if (batchWorkerArbitersRef.current.length === workerCount) {
+      return batchWorkerArbitersRef.current;
+    }
+    releaseBatchEngines();
+    const created: UciEngineArbiter[] = [];
+    for (let workerId = 1; workerId <= workerCount; workerId += 1) {
+      const workerTransport = stockfish.createWorkerTransport(workerId, {
+        threads: 1,
+        hashMb: 16
+      });
+      if (!workerTransport) {
+        break;
+      }
+      created.push(
+        new UciEngineArbiter(workerTransport, {
+          defaultThreads: 1,
+          initialThreads: 1
+        })
+      );
+    }
+    if (created.length === 0) {
+      const single = getSharedGameReviewArbiter();
+      return single ? [single] : [];
+    }
+    batchWorkerArbitersRef.current = created;
+    return created;
+  }, [getSharedGameReviewArbiter, releaseBatchEngines, stockfish]);
   const activeReviewGame = useMemo(
     () => (tab === "games" && activeGameReviewId !== null
       ? service.getImportedGame(activeGameReviewId) ?? null
@@ -156,6 +203,8 @@ export function useGamesTabController({
     store: service.gameReviewStore,
     practiceService: service,
     getEngine: getSharedGameReviewArbiter,
+    acquireBatchEngines,
+    releaseBatchEngines,
     onGameUpdated: () => {
       refreshState();
     },

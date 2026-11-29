@@ -19,8 +19,16 @@ class StockfishRunner {
 
   void handle(const std::string& command);
 
+  std::unique_ptr<StockfishRunner> spawnSharedWorker(
+      std::function<void(std::string)> emitLine,
+      unsigned int threads = 1,
+      unsigned int hashMb = 16) const;
+
+  static unsigned int recommendedBatchWorkers();
+
  private:
   class Impl;
+  explicit StockfishRunner(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;
 };
 

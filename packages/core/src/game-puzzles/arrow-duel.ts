@@ -50,6 +50,10 @@ export interface VerifyArrowDuelPairParams {
   expectedUserColor?: "w" | "b";
   limit?: SearchLimitConfig;
   maxPunishmentPlies?: number;
+  /** Optional already-computed top line on `decisionFen` at `limit` to avoid redundant deep search. */
+  precomputedBestLine?: EngineAnalysisLine;
+  /** Optional already-computed refutation PV on `fenAfterBlunder` at `limit` to avoid redundant TT-clearing search. */
+  precomputedAfterBlunderPv?: readonly string[];
   signal?: AbortSignal;
 }
 
@@ -96,14 +100,17 @@ export async function verifyArrowDuelPair(
     return null;
   }
 
-  const bestLines = await engine.analyze({
-    fen: decisionFen,
-    ...limit,
-    multiPv: 1,
-    priority: "batch",
-    ...(signal !== undefined ? { signal } : {})
-  });
-  const bestLine = pickTopLine(bestLines);
+  const bestLine =
+    params.precomputedBestLine ??
+    pickTopLine(
+      await engine.analyze({
+        fen: decisionFen,
+        ...limit,
+        multiPv: 1,
+        priority: "batch",
+        ...(signal !== undefined ? { signal } : {})
+      })
+    );
   if (!bestLine) {
     return null;
   }
@@ -239,6 +246,22 @@ export async function verifyArrowDuelPair(
     verifiedBlunderLine.pv,
     maxPunishmentPlies
   );
+  if (
+    punishmentLine.length < 5 &&
+    params.precomputedAfterBlunderPv &&
+    params.precomputedAfterBlunderPv.length > 0 &&
+    !blunderCheckBoard.isGameOver()
+  ) {
+    const precomputedLine = extractLegalPunishmentLine(
+      blunderCheckBoard.fen(),
+      "",
+      params.precomputedAfterBlunderPv,
+      maxPunishmentPlies
+    );
+    if (precomputedLine.length > punishmentLine.length) {
+      punishmentLine = precomputedLine;
+    }
+  }
   // If `searchMoves` from `decisionFen` returned a TT-truncated short PV (< 5 plies)
   // while the game continues after the blunder, search directly from `blunderCheckBoard`
   // with a fresh hash so Stockfish produces the full forcing refutation PV instead of a TT cutoff.

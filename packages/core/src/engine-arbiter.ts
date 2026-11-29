@@ -38,6 +38,8 @@ export interface UciEngineArbiterOptions {
   defaultDepth?: number;
   defaultMultiPv?: number;
   defaultThreads?: number;
+  /** Optional known initial engine thread count (avoids redundant `setoption name Threads`). */
+  initialThreads?: number;
   defaultTimeoutMs?: number;
 }
 
@@ -122,6 +124,9 @@ export class UciEngineArbiter {
 
   private appliedMultiPv: number | null = null;
   private appliedThreads: number | null = null;
+  private supportsSilentInfo = false;
+  private appliedSilentInfo: boolean | null = null;
+  private readonly initialThreads: number | null;
   private nextGeneration = 0;
   private activeWork: ActiveWork | null = null;
   private pendingInteractive: PendingWork | null = null;
@@ -135,6 +140,8 @@ export class UciEngineArbiter {
     this.defaultDepth = positiveInt(options.defaultDepth) ?? DEFAULT_DEPTH;
     this.defaultMultiPv = positiveInt(options.defaultMultiPv) ?? DEFAULT_MULTI_PV;
     this.defaultThreads = positiveInt(options.defaultThreads) ?? 2;
+    this.initialThreads = positiveInt(options.initialThreads) ?? null;
+    this.appliedThreads = this.initialThreads;
     this.defaultTimeoutMs = positiveInt(options.defaultTimeoutMs);
   }
 
@@ -255,7 +262,9 @@ export class UciEngineArbiter {
     this.paused = false;
     this.pumpScheduled = false;
     this.appliedMultiPv = null;
-    this.appliedThreads = null;
+    this.appliedThreads = this.initialThreads;
+    this.supportsSilentInfo = false;
+    this.appliedSilentInfo = null;
 
     this.rejectPendingQueues(terminatedError);
 
@@ -412,6 +421,9 @@ export class UciEngineArbiter {
     const rejectInit = this.rejectInit;
     this.detachLineListener();
     this.appliedMultiPv = null;
+    this.appliedThreads = this.initialThreads;
+    this.supportsSilentInfo = false;
+    this.appliedSilentInfo = null;
     this.clearInitState();
     rejectInit?.(error);
   }
@@ -442,6 +454,10 @@ export class UciEngineArbiter {
     }
 
     if (this.initState === "awaiting_uciok") {
+      if (line.toLowerCase().startsWith("option name silentinfo ")) {
+        this.supportsSilentInfo = true;
+        return;
+      }
       if (line === "uciok") {
         this.initState = "awaiting_readyok";
         try {
@@ -618,6 +634,13 @@ export class UciEngineArbiter {
         this.transport.send(`setoption name MultiPV value ${item.multiPv}`);
         this.appliedMultiPv = item.multiPv;
       }
+      if (this.supportsSilentInfo) {
+        const wantSilent = item.request.onUpdate === undefined;
+        if (this.appliedSilentInfo !== wantSilent) {
+          this.transport.send(`setoption name SilentInfo value ${wantSilent ? "true" : "false"}`);
+          this.appliedSilentInfo = wantSilent;
+        }
+      }
       if (item.request.newGame === true) {
         this.transport.send("ucinewgame");
       }
@@ -628,7 +651,8 @@ export class UciEngineArbiter {
         this.clearWorkTimeout(work);
         this.activeWork = null;
         this.appliedMultiPv = null;
-        this.appliedThreads = null;
+        this.appliedThreads = this.initialThreads;
+        this.appliedSilentInfo = null;
         this.notifyIdleWaiters();
       }
       this.rejectWork(item, error);

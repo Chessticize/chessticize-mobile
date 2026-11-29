@@ -726,3 +726,57 @@ test("pins Threads=1 for requests specifying threads and restores defaultThreads
   transport.emit("bestmove e2e4");
   await third;
 });
+
+test("toggles SilentInfo when advertised by UCI handshake and honors initialThreads", async () => {
+  const transport = new ControlledUciTransport();
+  const arbiter = new UciEngineArbiter(transport, {
+    defaultThreads: 1,
+    initialThreads: 1
+  });
+
+  // Batch search (no onUpdate) enables SilentInfo and skips redundant Threads=1
+  const batchPromise = arbiter.analyze({
+    fen: START_FEN,
+    depth: 10,
+    threads: 1,
+    priority: "batch"
+  });
+  await flushMicrotasks();
+  transport.emit("id name Chessticize Stockfish 18");
+  transport.emit("option name SilentInfo type check default false");
+  transport.emit("uciok");
+  await flushMicrotasks();
+  transport.emit("readyok");
+  await flushMicrotasks();
+
+  assert.deepEqual(transport.commands, [
+    "uci",
+    "isready",
+    "setoption name MultiPV value 1",
+    "setoption name SilentInfo value true",
+    `position fen ${START_FEN}`,
+    "go depth 10"
+  ]);
+  transport.emit("info depth 10 multipv 1 score cp 20 pv e2e4");
+  transport.emit("bestmove e2e4");
+  await batchPromise;
+
+  // Interactive search with onUpdate disables SilentInfo so live streaming works
+  const beforeInteractive = transport.commands.length;
+  const updates: number[] = [];
+  const interactivePromise = arbiter.analyze({
+    fen: START_FEN,
+    depth: 12,
+    onUpdate: (lines) => updates.push(lines.length)
+  });
+  await flushMicrotasks();
+  assert.deepEqual(transport.commands.slice(beforeInteractive), [
+    "setoption name SilentInfo value false",
+    `position fen ${START_FEN}`,
+    "go depth 12"
+  ]);
+  transport.emit("info depth 8 multipv 1 score cp 22 pv e2e4");
+  transport.emit("bestmove e2e4");
+  await interactivePromise;
+  assert.deepEqual(updates, [1]);
+});
