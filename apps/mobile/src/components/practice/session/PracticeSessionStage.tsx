@@ -16,6 +16,7 @@ import {
   type SprintSessionGuideStep,
   type SprintState
 } from "../../../../../../packages/core/src/index.ts";
+import { isOpeningPuzzleId } from "../../../../../../packages/storage/src/opening-repertoire-store.ts";
 import { useTranslation } from "../../../i18n/index.ts";
 import { isStoreAssetCaptureEnabled } from "../../../platform/testLaunchConfig.ts";
 import { arePracticeTestControlsEnabled, isPracticeDebugEnabled } from "../../../releaseConfig.ts";
@@ -480,14 +481,22 @@ export function PracticeSessionStage({
           onPress={() => openUserGameSourceInReview(displayedPuzzle.puzzle.userGameMeta!.gameId)}
         >
           <Text style={{ color: appTheme.colors.text.secondary, fontSize: 12, fontWeight: "600" }}>
-            {displayedPuzzle.puzzle.userGameMeta.opponentName
-              ? t("games.puzzles.vsMove", {
-                  opponent: displayedPuzzle.puzzle.userGameMeta.opponentName,
-                  move: displayedPuzzle.puzzle.userGameMeta.gameMoveNumber
-                })
-              : t("games.puzzles.fromGameMove", {
-                  move: displayedPuzzle.puzzle.userGameMeta.gameMoveNumber
-                })}
+            {isOpeningPuzzleId(displayedPuzzle.puzzle.id)
+              ? displayedPuzzle.puzzle.userGameMeta.opponentName
+                ? `${displayedPuzzle.puzzle.userGameMeta.opponentName} · ${t("games.puzzles.moveOnly", {
+                    move: displayedPuzzle.puzzle.userGameMeta.gameMoveNumber
+                  })}`
+                : t("games.puzzles.moveOnly", {
+                    move: displayedPuzzle.puzzle.userGameMeta.gameMoveNumber
+                  })
+              : displayedPuzzle.puzzle.userGameMeta.opponentName
+                ? t("games.puzzles.vsMove", {
+                    opponent: displayedPuzzle.puzzle.userGameMeta.opponentName,
+                    move: displayedPuzzle.puzzle.userGameMeta.gameMoveNumber
+                  })
+                : t("games.puzzles.fromGameMove", {
+                    move: displayedPuzzle.puzzle.userGameMeta.gameMoveNumber
+                  })}
           </Text>
         </Pressable>
       ) : null}

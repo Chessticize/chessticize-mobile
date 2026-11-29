@@ -40,6 +40,7 @@ import {
   translate,
   useTranslation
 } from "../../../i18n/index.ts";
+import { isOpeningPuzzleId } from "../../../../../../packages/storage/src/opening-repertoire-store.ts";
 import type { PracticeService } from "../../../../../../packages/storage/src/practice-service.ts";
 import { buildReviewEntry, type ReviewEntry } from "../../../backend/reviewEntry.ts";
 import { type AdaptiveLayout, PRACTICE_UI_PADDING as UI_PADDING } from "../../adaptivePracticeLayout.ts";
@@ -1410,23 +1411,39 @@ export function ReviewSession({
             testID="review-open-source-game"
           >
             <AppText tone="accent" variant="caption">
-              {currentEntry.puzzle.userGameMeta.opponentName
-                ? onOpenSourceGame
-                  ? t("games.puzzles.provenanceWithOpponent", {
-                      opponent: currentEntry.puzzle.userGameMeta.opponentName,
-                      move: currentEntry.puzzle.userGameMeta.gameMoveNumber
-                    })
-                  : t("games.puzzles.vsMove", {
-                      opponent: currentEntry.puzzle.userGameMeta.opponentName,
-                      move: currentEntry.puzzle.userGameMeta.gameMoveNumber
-                    })
-                : onOpenSourceGame
-                  ? t("games.puzzles.provenanceMoveOnly", {
-                      move: currentEntry.puzzle.userGameMeta.gameMoveNumber
-                    })
-                  : t("games.puzzles.moveOnly", {
-                      move: currentEntry.puzzle.userGameMeta.gameMoveNumber
-                    })}
+              {isOpeningPuzzleId(currentEntry.puzzle.id)
+                ? currentEntry.puzzle.userGameMeta.opponentName
+                  ? onOpenSourceGame
+                    ? `${currentEntry.puzzle.userGameMeta.opponentName} · ${t("games.puzzles.provenanceMoveOnly", {
+                        move: currentEntry.puzzle.userGameMeta.gameMoveNumber
+                      })}`
+                    : `${currentEntry.puzzle.userGameMeta.opponentName} · ${t("games.puzzles.moveOnly", {
+                        move: currentEntry.puzzle.userGameMeta.gameMoveNumber
+                      })}`
+                  : onOpenSourceGame
+                    ? t("games.puzzles.provenanceMoveOnly", {
+                        move: currentEntry.puzzle.userGameMeta.gameMoveNumber
+                      })
+                    : t("games.puzzles.moveOnly", {
+                        move: currentEntry.puzzle.userGameMeta.gameMoveNumber
+                      })
+                : currentEntry.puzzle.userGameMeta.opponentName
+                  ? onOpenSourceGame
+                    ? t("games.puzzles.provenanceWithOpponent", {
+                        opponent: currentEntry.puzzle.userGameMeta.opponentName,
+                        move: currentEntry.puzzle.userGameMeta.gameMoveNumber
+                      })
+                    : t("games.puzzles.vsMove", {
+                        opponent: currentEntry.puzzle.userGameMeta.opponentName,
+                        move: currentEntry.puzzle.userGameMeta.gameMoveNumber
+                      })
+                  : onOpenSourceGame
+                    ? t("games.puzzles.provenanceMoveOnly", {
+                        move: currentEntry.puzzle.userGameMeta.gameMoveNumber
+                      })
+                    : t("games.puzzles.moveOnly", {
+                        move: currentEntry.puzzle.userGameMeta.gameMoveNumber
+                      })}
             </AppText>
           </Pressable>
         ) : null}

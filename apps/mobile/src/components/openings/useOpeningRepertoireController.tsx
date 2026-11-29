@@ -341,7 +341,14 @@ export function useOpeningRepertoireController({
     return () => {
       controller.abort();
     };
-  }, [cachedOpeningSnapshot, openingCohortFilter, openingRevision, openingsActive, service]);
+  }, [
+    cachedOpeningSnapshot,
+    deferPersistentSnapshotRef,
+    openingCohortFilter,
+    openingRevision,
+    openingsActive,
+    service
+  ]);
 
   const openingCachedEvals = useMemo<ReadonlyMap<string, StoredOpeningNodeEval>>(() => {
     void openingRevision;
