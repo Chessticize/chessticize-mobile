@@ -572,8 +572,55 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
 
         {helpOpen ? (
           <View style={styles.helpCard} testID="openings-how-it-works-card">
-            <AppText variant="footnote">{t("openings.help.title")}</AppText>
-            <AppText tone="secondary" variant="caption">
+            <AppText style={styles.helpTitle} variant="footnote">
+              {t("openings.help.title")}
+            </AppText>
+            <View style={styles.helpGroupList}>
+              {[
+                {
+                  key: "activeLeaks",
+                  dotColor: theme.colors.danger.s500,
+                  label: t("openings.section.activeLeaks"),
+                  desc: t("openings.help.desc.activeLeaks")
+                },
+                {
+                  key: "blindSpots",
+                  dotColor: theme.colors.warning.s500,
+                  label: t("openings.section.blindSpots"),
+                  desc: t("openings.help.desc.blindSpots")
+                },
+                {
+                  key: "strengths",
+                  dotColor: theme.colors.positive.s600,
+                  label: t("openings.section.strengths"),
+                  desc: t("openings.help.desc.strengths")
+                },
+                {
+                  key: "watchlist",
+                  dotColor: theme.colors.text.tertiary,
+                  label: t("openings.help.label.watchlist"),
+                  desc: t("openings.help.desc.watchlist")
+                },
+                {
+                  key: "fixedHabits",
+                  dotColor: theme.colors.border.strong,
+                  label: t("openings.help.label.fixedHabits"),
+                  desc: t("openings.help.desc.fixedHabits")
+                }
+              ].map((item) => (
+                <View key={item.key} style={styles.helpGroupRow}>
+                  <View style={[styles.helpGroupDot, { backgroundColor: item.dotColor }]} />
+                  <AppText style={styles.helpGroupText} tone="secondary" variant="caption">
+                    <AppText style={styles.helpGroupLabel} variant="caption">
+                      {item.label}
+                    </AppText>
+                    {" — "}
+                    {item.desc}
+                  </AppText>
+                </View>
+              ))}
+            </View>
+            <AppText style={styles.helpFooter} variant="caption">
               {t("openings.help.body")}
             </AppText>
           </View>
@@ -769,9 +816,37 @@ const useStyles = makeStyles((theme) => ({
     borderColor: theme.colors.border.default,
     borderRadius: theme.shape.control,
     borderWidth: 1,
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 10
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12
+  },
+  helpTitle: {
+    fontWeight: theme.fontWeight.semibold
+  },
+  helpGroupList: {
+    gap: 6
+  },
+  helpGroupRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8
+  },
+  helpGroupDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    marginTop: 5
+  },
+  helpGroupText: {
+    flex: 1
+  },
+  helpGroupLabel: {
+    color: theme.colors.text.primary,
+    fontWeight: theme.fontWeight.semibold
+  },
+  helpFooter: {
+    color: theme.colors.text.tertiary,
+    paddingTop: 2
   },
   driftRow: {
     flexDirection: "row",

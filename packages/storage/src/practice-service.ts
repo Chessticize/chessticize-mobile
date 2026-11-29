@@ -360,6 +360,7 @@ export class PracticeService {
     }
   >();
   private repertoireSnapshotCache = new Map<string, OpeningRepertoireSnapshot>();
+  private openingNodeEvalsCache: Map<string, StoredOpeningNodeEval> | null = null;
   private readonly store: PracticeStore;
   private readonly tacticalProfile: TacticalProfileService | undefined;
   private readonly options: Required<PracticeServiceOptions>;
@@ -749,22 +750,49 @@ export class PracticeService {
     });
   }
 
+  getOpeningNodeEvalsMap(): ReadonlyMap<string, StoredOpeningNodeEval> {
+    if (!this.openingNodeEvalsCache) {
+      const map = new Map<string, StoredOpeningNodeEval>();
+      for (const record of this.store.listOpeningNodeEvals()) {
+        map.set(record.fenKey, record);
+      }
+      this.openingNodeEvalsCache = map;
+    }
+    return this.openingNodeEvalsCache;
+  }
+
   getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined {
+    if (this.openingNodeEvalsCache) {
+      return this.openingNodeEvalsCache.get(fenKey);
+    }
     return this.store.getOpeningNodeEval(fenKey);
   }
 
   listOpeningNodeEvals(fenKeys?: readonly string[]): StoredOpeningNodeEval[] {
+    if (!fenKeys) {
+      return [...this.getOpeningNodeEvalsMap().values()];
+    }
+    if (this.openingNodeEvalsCache) {
+      const out: StoredOpeningNodeEval[] = [];
+      for (const key of fenKeys) {
+        const hit = this.openingNodeEvalsCache.get(key);
+        if (hit) out.push(hit);
+      }
+      return out;
+    }
     return this.store.listOpeningNodeEvals(fenKeys);
   }
 
   saveOpeningNodeEval(record: StoredOpeningNodeEval): void {
     this.store.upsertOpeningNodeEval(record);
+    this.openingNodeEvalsCache?.set(record.fenKey, record);
     this.repertoireEvalsRevision += 1;
     this.repertoireSnapshotCache.clear();
   }
 
   clearOpeningNodeEvals(): void {
     this.store.deleteOpeningNodeEvals();
+    this.openingNodeEvalsCache = null;
     this.repertoireEvalsRevision += 1;
     this.repertoireSnapshotCache.clear();
   }
@@ -822,9 +850,7 @@ export class PracticeService {
     if (targets.length === 0) {
       return [];
     }
-    const cachedByFen = new Map(
-      this.store.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec])
-    );
+    const cachedByFen = this.getOpeningNodeEvalsMap();
     const uncovered: RepertoireEvalTarget[] = [];
     for (const target of targets) {
       const cached = cachedByFen.get(target.fenKey);
@@ -1141,12 +1167,10 @@ export class PracticeService {
       800,
       Math.min(2000, Math.round(treeEntry.estimatedUserRating / 100) * 100)
     );
-    const cachedRecords = this.store.listOpeningNodeEvals();
-    const cachedByFen = new Map<string, StoredOpeningNodeEval>();
+    const cachedByFen = this.getOpeningNodeEvalsMap();
     const evalByFen = new Map<string, RepertoireNodeEvalInput>();
     const maiaByFen = new Map<string, RepertoireNodeMaiaInput>();
-    for (const record of cachedRecords) {
-      cachedByFen.set(record.fenKey, record);
+    for (const record of cachedByFen.values()) {
       evalByFen.set(record.fenKey, toRepertoireNodeEvalInput(record));
       const maia = toRepertoireNodeMaiaInput(record);
       if (
@@ -1170,7 +1194,7 @@ export class PracticeService {
       white,
       black,
       cachedByFen,
-      cachedRecords.length,
+      cachedByFen.size,
       targetBand,
       minEvalDepth,
       resolvedOptions.referenceTimestampMs ?? 0
@@ -1517,12 +1541,10 @@ export class PracticeService {
       800,
       Math.min(2000, Math.round(treeEntry.estimatedUserRating / 100) * 100)
     );
-    const cachedRecords = this.store.listOpeningNodeEvals();
-    const cachedByFen = new Map<string, StoredOpeningNodeEval>();
+    const cachedByFen = this.getOpeningNodeEvalsMap();
     const evalByFen = new Map<string, RepertoireNodeEvalInput>();
     const maiaByFen = new Map<string, RepertoireNodeMaiaInput>();
-    for (const record of cachedRecords) {
-      cachedByFen.set(record.fenKey, record);
+    for (const record of cachedByFen.values()) {
       evalByFen.set(record.fenKey, toRepertoireNodeEvalInput(record));
       const maia = toRepertoireNodeMaiaInput(record);
       if (
@@ -1546,7 +1568,7 @@ export class PracticeService {
       white,
       black,
       cachedByFen,
-      cachedRecords.length,
+      cachedByFen.size,
       targetBand,
       minEvalDepth,
       resolvedOptions.referenceTimestampMs ?? 0

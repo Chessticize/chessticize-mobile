@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type {
-  ColorRepertoireAnalysis,
-  OpeningRepertoireTree,
-  RepertoireColor,
-  RepertoireFinding
+import {
+  computeSubtreeFindingSummary,
+  type ColorRepertoireAnalysis,
+  type OpeningRepertoireTree,
+  type RepertoireColor,
+  type RepertoireFinding
 } from "../../../../../packages/core/src/index.ts";
 import { userPuzzleReviewContextFor } from "../../../../../packages/storage/src/game-review-store.ts";
 import {
@@ -260,19 +261,36 @@ export function useOpeningRepertoireController({
   const openingSnapshot = openingsActive ? (cachedOpeningSnapshot ?? asyncOpeningSnapshot) : null;
   const openingSnapshotLoading = openingsActive && openingSnapshot === null;
 
-  // Quietly pre-hydrate the persistent SQLite snapshot cache into RAM shortly after entering
-  // the Games tab so tapping Openings feels instantaneous (0ms JSON.parse on tap).
+  // Quietly pre-hydrate the persistent SQLite snapshot + eval cache into RAM shortly after
+  // entering the Games tab so tapping Openings or any Blind Spot / Leak feels instantaneous.
   useEffect(() => {
     if (!isGamesTab || openingsActive) {
       return;
     }
     const timer = setTimeout(() => {
       service.peekCachedOpeningRepertoireSnapshot(openingCohortFilter);
+      service.getOpeningNodeEvalsMap();
     }, 180);
     return () => {
       clearTimeout(timer);
     };
   }, [isGamesTab, openingCohortFilter, openingRevision, openingsActive, service]);
+
+  // Warm the WeakMap subtree summary + eval map shortly after the Openings hub renders so
+  // tapping a Blind Spot / Active Leak / Overall row opens OpeningNodeScreen with zero hitch.
+  useEffect(() => {
+    if (!openingsActive || !openingSnapshot || openingInspectorOpen) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      service.getOpeningNodeEvalsMap();
+      computeSubtreeFindingSummary(openingSnapshot.trees.white, openingSnapshot.analysis.white);
+      computeSubtreeFindingSummary(openingSnapshot.trees.black, openingSnapshot.analysis.black);
+    }, 100);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [openingInspectorOpen, openingSnapshot, openingsActive, service]);
 
   useEffect(() => {
     if (!openingsActive) {
@@ -317,7 +335,7 @@ export function useOpeningRepertoireController({
     if (!openingInspectorOpen) {
       return new Map();
     }
-    return new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
+    return service.getOpeningNodeEvalsMap();
   }, [openingInspectorOpen, openingRevision, service]);
 
   const bumpOpeningRevision = useCallback(() => {

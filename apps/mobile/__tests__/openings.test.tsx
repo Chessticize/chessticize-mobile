@@ -653,7 +653,17 @@ describe("Openings Repertoire UI (#807)", () => {
     await act(async () => {
       findByTestId(renderer.root, "openings-how-it-works-toggle").props.onPress();
     });
-    expect(queryByTestId(renderer.root, "openings-how-it-works-card")).not.toBeNull();
+    const helpCard = findByTestId(renderer.root, "openings-how-it-works-card");
+    expect(helpCard).not.toBeNull();
+    const helpTexts = helpCard
+      .findAll((node) => node.children.some((c) => typeof c === "string"))
+      .map((node) => node.children.filter((c) => typeof c === "string").join(""))
+      .join(" ");
+    expect(helpTexts).toContain("Active Leaks");
+    expect(helpTexts).toContain("Blind Spots");
+    expect(helpTexts).toContain("Core Strengths");
+    expect(helpTexts).toContain("Watchlist");
+    expect(helpTexts).toContain("Fixed Habits");
     await act(async () => {
       findByTestId(renderer.root, "openings-how-it-works-toggle").props.onPress();
     });
@@ -1037,6 +1047,44 @@ describe("Openings Repertoire UI (#807)", () => {
 
     await act(async () => {
       renderer2.unmount();
+    });
+  });
+
+  test("OpeningNodeScreen defers resolveSourceGame SQLite reads until Recent Games accordion is expanded", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const leak = snapshot.analysis.white.activeLeaks[0]!;
+    const resolveSourceGame = jest.fn((gameId: string) => ({ label: `vs ${gameId}`, result: "Win" }));
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningNodeScreen
+          analysis={snapshot.analysis.white}
+          BoardComponent={() => React.createElement(View, { testID: "stub-board" })}
+          color="w"
+          evalByFen={service.getOpeningNodeEvalsMap()}
+          finding={leak}
+          initialFenKey={leak.fenKey}
+          resolveSourceGame={resolveSourceGame}
+          tree={snapshot.trees.white}
+          onBack={() => undefined}
+          onOpenGameReview={() => undefined}
+        />
+      );
+    });
+
+    // Collapsed on mount: zero synchronous SQLite game reads!
+    expect(resolveSourceGame).not.toHaveBeenCalled();
+
+    // Expanding Recent Games resolves source game metadata lazily
+    await act(async () => {
+      findByTestId(renderer.root, "opening-source-games-toggle").props.onPress();
+    });
+    expect(resolveSourceGame).toHaveBeenCalled();
+
+    await act(async () => {
+      renderer.unmount();
     });
   });
 });

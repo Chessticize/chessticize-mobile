@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { Pressable, View } from "react-native";
 import type {
   OpeningTreeMoveEdge,
@@ -69,6 +69,18 @@ export function OpeningNodeContinuationsSection({
     const summary = subtreeSummary[edge.toFenKey];
     return Boolean(summary && summary.activeLeaks === 0 && summary.blindSpots > 0);
   });
+
+  // Defer SQLite `getImportedGame` lookups until the user actually opens the Recent Games
+  // accordion — avoids reading 6 full PGN + analysis_json rows synchronously on node tap.
+  const resolvedSourceGames = useMemo(() => {
+    if (!sourceGamesOpen) {
+      return [];
+    }
+    return sampleGameIds.map((gameId) => ({
+      gameId,
+      meta: resolveSourceGame?.(gameId)
+    }));
+  }, [resolveSourceGame, sampleGameIds, sourceGamesOpen]);
 
   return (
     <>
@@ -219,26 +231,23 @@ export function OpeningNodeContinuationsSection({
             />
           </Pressable>
           <CollapsibleRegion contentTestID="opening-source-games-content" expanded={sourceGamesOpen}>
-            {sampleGameIds.map((gameId, idx) => {
-              const meta = resolveSourceGame?.(gameId);
-              return (
-                <Pressable
-                  key={gameId}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [styles.contRow, pressed ? styles.contRowPressed : null]}
-                  testID={`opening-source-game-${idx}`}
-                  onPress={() => onOpenGameReview(gameId, targetPly)}
-                >
-                  <AppText numberOfLines={1} style={styles.sourceId} variant="caption">
-                    {meta?.label ?? gameId}
-                  </AppText>
-                  <View style={styles.contRight}>
-                    {meta?.result ? <Badge label={meta.result} tone="neutral" /> : null}
-                    <Icon color={theme.colors.text.tertiary} name="chevronRight" size={16} />
-                  </View>
-                </Pressable>
-              );
-            })}
+            {resolvedSourceGames.map(({ gameId, meta }, idx) => (
+              <Pressable
+                key={gameId}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.contRow, pressed ? styles.contRowPressed : null]}
+                testID={`opening-source-game-${idx}`}
+                onPress={() => onOpenGameReview(gameId, targetPly)}
+              >
+                <AppText numberOfLines={1} style={styles.sourceId} variant="caption">
+                  {meta?.label ?? gameId}
+                </AppText>
+                <View style={styles.contRight}>
+                  {meta?.result ? <Badge label={meta.result} tone="neutral" /> : null}
+                  <Icon color={theme.colors.text.tertiary} name="chevronRight" size={16} />
+                </View>
+              </Pressable>
+            ))}
           </CollapsibleRegion>
         </Section>
       ) : null}

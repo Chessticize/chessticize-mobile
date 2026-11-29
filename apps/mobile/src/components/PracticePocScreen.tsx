@@ -2592,7 +2592,8 @@ export function PracticePocScreen({
                 <GamesHubScreen
                   adaptiveLayout={adaptiveLayout}
                   analysisEngine={tab === "games" ? getSharedGameReviewArbiter() : null}
-                  autoSyncOnMount
+                  // Handled quietly at app launch & foreground resume by useBackgroundGamesAutoSync
+                  autoSyncOnMount={false}
                   batchController={gamesBatchAnalysis}
                   getNowMs={currentTimeMs}
                   initialHubView={gamesHubViewRef.current}
