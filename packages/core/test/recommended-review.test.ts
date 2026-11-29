@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  DEFAULT_MAX_RECOMMENDED_PUZZLES_PER_GAME,
   computeEffectiveReviewBenchmarkRating,
   isEligibleForRecommendedGamePuzzleReview,
   normalizeGameRatingToPuzzleScale,
@@ -119,34 +118,37 @@ test("enforces +300 difficulty upper bound with no lower bound, and respects req
   );
 });
 
-test("selects at most top 2 highest-caliber eligible puzzles per game", () => {
-  assert.equal(DEFAULT_MAX_RECOMMENDED_PUZZLES_PER_GAME, 2);
-  const selected = selectRecommendedGamePuzzleIds(
-    [
-      makeCandidate({ id: "g1-a", gameId: "g1", gamePly: 10, caliberScore: 70 }),
-      makeCandidate({ id: "g1-b", gameId: "g1", gamePly: 14, caliberScore: 95 }),
-      makeCandidate({ id: "g1-c", gameId: "g1", gamePly: 18, caliberScore: 85 }),
-      makeCandidate({
-        id: "g1-time",
-        gameId: "g1",
-        gamePly: 22,
-        caliberScore: 99,
-        clockRemainingSec: 5
-      }),
-      makeCandidate({ id: "g2-a", gameId: "g2", gamePly: 12, caliberScore: 60 }),
-      makeCandidate({
-        id: "g2-stretch",
-        gameId: "g2",
-        gamePly: 16,
-        caliberScore: 99,
-        rating: 1950
-      })
-    ],
-    {
-      getUserRating: () => 1500
-    }
-  );
-  assert.deepEqual([...selected].sort(), ["g1-b", "g1-c", "g2-a"]);
+test("selects all eligible puzzles per game by default and honors explicit maxPerGame", () => {
+  const candidates = [
+    makeCandidate({ id: "g1-a", gameId: "g1", gamePly: 10, caliberScore: 70 }),
+    makeCandidate({ id: "g1-b", gameId: "g1", gamePly: 14, caliberScore: 95 }),
+    makeCandidate({ id: "g1-c", gameId: "g1", gamePly: 18, caliberScore: 85 }),
+    makeCandidate({
+      id: "g1-time",
+      gameId: "g1",
+      gamePly: 22,
+      caliberScore: 99,
+      clockRemainingSec: 5
+    }),
+    makeCandidate({ id: "g2-a", gameId: "g2", gamePly: 12, caliberScore: 60 }),
+    makeCandidate({
+      id: "g2-stretch",
+      gameId: "g2",
+      gamePly: 16,
+      caliberScore: 99,
+      rating: 1950
+    })
+  ];
+  const selectedAll = selectRecommendedGamePuzzleIds(candidates, {
+    getUserRating: () => 1500
+  });
+  assert.deepEqual([...selectedAll].sort(), ["g1-a", "g1-b", "g1-c", "g2-a"]);
+
+  const selectedCapped = selectRecommendedGamePuzzleIds(candidates, {
+    getUserRating: () => 1500,
+    maxPerGame: 2
+  });
+  assert.deepEqual([...selectedCapped].sort(), ["g1-b", "g1-c", "g2-a"]);
 });
 
 test("normalizeGameRatingToPuzzleScale calibrates Chess.com onto Lichess/Maia scale while preserving Lichess/Maia", () => {

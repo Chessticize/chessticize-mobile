@@ -151,7 +151,6 @@ export type {
 export { MAIA2_MOVE_TO_INDEX, MAIA2_MOVE_VOCAB } from "./maia2-vocab.ts";
 
 export {
-  DEFAULT_MAX_RECOMMENDED_PUZZLES_PER_GAME,
   computeEffectiveReviewBenchmarkRating,
   isEligibleForRecommendedGamePuzzleReview,
   selectRecommendedGamePuzzleIds

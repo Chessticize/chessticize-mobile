@@ -1557,7 +1557,7 @@ export const zhHansMessages = {
   "games.puzzles.recommendedInReview": "推荐题已全部加入",
   "games.puzzles.recommendedInfoA11y": "推荐题筛选标准",
   "games.puzzles.recommendedCriteriaTitle": "推荐复习题的筛选标准",
-  "games.puzzles.recommendedCriteriaBody": "排除读秒（剩余 ≤15 秒，超快棋 ≤10 秒）和随手快走（≤2 秒）失误；题目难度采用 Lichess 尺度，按跨平台校准后的当前最高水平 +300 为参考上限（并对估值误差留出少量缓冲）；已移出复习的题不再重推；每盘精选最多 2 题。",
+  "games.puzzles.recommendedCriteriaBody": "排除读秒（剩余 ≤15 秒，超快棋 ≤10 秒）和随手快走（≤2 秒）失误；按跨平台校准后的当前最高水平（Lichess 尺度 +300）以保守难度估值筛选，避免误过滤可学好题（因此显示的预估分可能高于上限）；已移出复习的题不再重推。",
   "games.puzzles.recommendedCriteriaCurrentCap": "当前基准分：{{level}} · 推荐参考上限：~{{maxRating}}（+300）",
   "games.action.select": "选择",
   "games.selection.selectAllFiltered": "全选当前筛选 ({{count}})",

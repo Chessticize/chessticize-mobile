@@ -1587,7 +1587,7 @@ export const ptBRMessages = {
   "games.puzzles.recommendedInReview": "Recomendados na Revisão",
   "games.puzzles.recommendedInfoA11y": "Critérios dos recomendados",
   "games.puzzles.recommendedCriteriaTitle": "Como os recomendados são escolhidos",
-  "games.puzzles.recommendedCriteriaBody": "Exclui erros em apuro de tempo (≤15 s; Bullet ≤10 s) e impulsivos (≤2 s), calibra para a escala Lichess usando seu maior nível atual (+300), ignora os já removidos da Revisão e escolhe até os 2 melhores por partida.",
+  "games.puzzles.recommendedCriteriaBody": "Exclui erros em apuro de tempo (≤15 s; Bullet ≤10 s) e impulsivos (≤2 s), usa uma estimativa conservadora de dificuldade em relação ao seu maior nível calibrado na escala Lichess (+300) para não descartar problemas úteis (a pontuação exibida pode parecer maior) e ignora os já removidos da Revisão.",
   "games.puzzles.recommendedCriteriaCurrentCap": "Nível de referência: {{level}} · Limite alvo: ~{{maxRating}} (+300)",
   "games.action.select": "Selecionar",
   "games.selection.selectAllFiltered": "Selecionar tudo ({{count}})",
