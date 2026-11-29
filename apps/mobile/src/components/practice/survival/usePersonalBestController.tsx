@@ -43,8 +43,12 @@ export interface UsePersonalBestControllerInput {
     puzzleId?: string | null,
     mode?: BoardInputLockMode
   ) => number;
+  commitResumeBoardLock: (
+    resumed: SprintState,
+    awaitingHandoff: boolean,
+    unlockedReason: string
+  ) => number;
   commitState: (nextState: SprintState | null) => void;
-  isBoardSyncInProgress: () => boolean;
   locale: SupportedLocale;
   nowMs: number;
   pauseActiveSprint: (reason: string) => void;
@@ -53,6 +57,10 @@ export interface UsePersonalBestControllerInput {
   practiceMainScrollRef: RefObject<ScrollView | null>;
   refreshState: () => void;
   resetToIdle: () => void;
+  resolveResumedArrowDuelReplyState: (
+    resumed: SprintState,
+    options: { allowInFlightHandoff: boolean; serviceBacked: boolean }
+  ) => { awaitingHandoff: boolean; state: SprintState };
   service: PracticeService;
   setError: Dispatch<SetStateAction<string | null>>;
   setFeedback: Dispatch<SetStateAction<SessionFeedback>>;
@@ -73,8 +81,8 @@ export function usePersonalBestController({
   clearFeedbackSnapshot,
   commitBoardFen,
   commitBoardInputLocked,
+  commitResumeBoardLock,
   commitState,
-  isBoardSyncInProgress,
   locale,
   nowMs,
   pauseActiveSprint,
@@ -83,6 +91,7 @@ export function usePersonalBestController({
   practiceMainScrollRef,
   refreshState,
   resetToIdle,
+  resolveResumedArrowDuelReplyState,
   service,
   setError,
   setFeedback,
@@ -231,33 +240,19 @@ export function usePersonalBestController({
       return;
     }
     try {
-      let resumed = nextSprint.config.survival && !personalBestChallengeDesignPreview
+      const serviceBacked = Boolean(
+        nextSprint.config.survival && !personalBestChallengeDesignPreview
+      );
+      const rawResumed = serviceBacked
         ? service.resumeSprint(captureLiveNowIso())
         : resumeSprintState(nextSprint, captureLiveNowIso());
-      const arrowDuelReplyHandoffStillAnimating =
-        resumed.status === "active" &&
-        resumed.currentPuzzle?.kind === "arrow_duel" &&
-        resumed.currentPuzzle.phase === "reply_handoff" &&
-        isBoardSyncInProgress();
-      if (
-        nextSprint.config.survival &&
-        !personalBestChallengeDesignPreview &&
-        resumed.status === "active" &&
-        resumed.currentPuzzle?.kind === "arrow_duel" &&
-        resumed.currentPuzzle.phase === "reply_handoff" &&
-        !arrowDuelReplyHandoffStillAnimating
-      ) {
-        resumed = service.beginArrowDuelReply(captureLiveNowIso());
-      }
+      const { awaitingHandoff, state: resumed } = resolveResumedArrowDuelReplyState(rawResumed, {
+        allowInFlightHandoff: true,
+        serviceBacked
+      });
       commitState(resumed);
       commitBoardFen(resumed.currentPuzzle?.currentFen ?? null);
-      commitBoardInputLocked(
-        arrowDuelReplyHandoffStillAnimating,
-        arrowDuelReplyHandoffStillAnimating
-          ? "resume-awaiting-arrow-duel-reply-handoff"
-          : "resume-survival",
-        resumed.currentPuzzle?.puzzle.id ?? null
-      );
+      commitResumeBoardLock(resumed, awaitingHandoff, "resume-survival");
       setPracticeExitConfirmationVisible(false);
       refreshState();
     } catch (caught) {
@@ -297,20 +292,16 @@ export function usePersonalBestController({
 
   function continuePersonalBestRun(run: PersonalBestPausedRunPresentation): void {
     try {
-      let nextState = run.resumeState
+      const rawNextState = run.resumeState
         ?? service.resumeSurvival(run.id, captureLiveNowIso());
       selectPersonalBestPausedRun(run);
       setPersonalBestSourcePickerVisible(false);
       setPersonalBestHubVisible(false);
       cancelPendingBoardOperations();
-      if (
-        !run.resumeState &&
-        nextState.status === "active" &&
-        nextState.currentPuzzle?.kind === "arrow_duel" &&
-        nextState.currentPuzzle.phase === "reply_handoff"
-      ) {
-        nextState = service.beginArrowDuelReply(captureLiveNowIso());
-      }
+      const { state: nextState } = resolveResumedArrowDuelReplyState(rawNextState, {
+        allowInFlightHandoff: false,
+        serviceBacked: !run.resumeState
+      });
       setMode(nextState.config.mode);
       commitState(nextState);
       commitBoardFen(nextState.currentPuzzle?.currentFen ?? null);
@@ -350,7 +341,7 @@ export function usePersonalBestController({
       if (!personalBestChallengeDesignPreview) {
         service.markSurvivalGuideSeen();
       }
-      let startState = personalBestChallengeDesignPreview
+      const rawStartState = personalBestChallengeDesignPreview
         ? basePersonalBestPresentation.startStates?.[effectiveSelection.challengeType]
           ?? basePersonalBestPresentation.startState
         : service.startSurvival({
@@ -358,7 +349,7 @@ export function usePersonalBestController({
             level: survivalSelectionLevel(effectiveSelection),
             ratingSourceRunId: effectiveSelection.sourceId
           }, captureLiveNowIso());
-      if (!startState) {
+      if (!rawStartState) {
         return;
       }
       setPersonalBestSelectedSetup(effectiveSelection);
@@ -366,14 +357,10 @@ export function usePersonalBestController({
       setPersonalBestGuideOpponentReplyEnabled(null);
       setPersonalBestHubVisible(false);
       cancelPendingBoardOperations();
-      if (
-        !personalBestChallengeDesignPreview &&
-        startState.status === "active" &&
-        startState.currentPuzzle?.kind === "arrow_duel" &&
-        startState.currentPuzzle.phase === "reply_handoff"
-      ) {
-        startState = service.beginArrowDuelReply(captureLiveNowIso());
-      }
+      const { state: startState } = resolveResumedArrowDuelReplyState(rawStartState, {
+        allowInFlightHandoff: false,
+        serviceBacked: !personalBestChallengeDesignPreview
+      });
       setMode(startState.config.mode);
       commitState(startState);
       commitBoardFen(startState.currentPuzzle?.currentFen ?? null);

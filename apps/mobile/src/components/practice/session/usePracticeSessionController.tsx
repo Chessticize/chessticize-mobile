@@ -72,6 +72,11 @@ interface UsePracticeSessionControllerInput {
     puzzleId?: string | null,
     mode?: BoardInputLockMode
   ) => number;
+  commitResumeBoardLock: (
+    resumed: SprintState,
+    awaitingHandoff: boolean,
+    unlockedReason: string
+  ) => number;
   commitState: (nextState: SprintState | null) => void;
   configurePuzzleSource: MobilePlatformCapabilities["storage"]["configurePuzzleSource"];
   currentTimeMs: () => number;
@@ -83,7 +88,6 @@ interface UsePracticeSessionControllerInput {
   getCurrentBoardFen: () => string | null;
   injectMateIn2FocusedRun?: NonNullable<MobilePlatformCapabilities["testControls"]>["injectMateIn2FocusedRun"];
   isActive: boolean;
-  isBoardSyncInProgress: () => boolean;
   isPuzzleTimeoutInFlight: (puzzleId: string) => boolean;
   markPuzzleTimeoutInFlight: (puzzleId: string) => void;
   clearPuzzleTimeoutInFlight: () => void;
@@ -97,6 +101,10 @@ interface UsePracticeSessionControllerInput {
   puzzleSource: MobilePuzzleSource;
   refreshRunManagement: () => void;
   refreshState: () => void;
+  resolveResumedArrowDuelReplyState: (
+    resumed: SprintState,
+    options: { allowInFlightHandoff: boolean; serviceBacked: boolean }
+  ) => { awaitingHandoff: boolean; state: SprintState };
   seedTacticalHistory?: NonNullable<MobilePlatformCapabilities["testControls"]>["seedTacticalHistory"];
   selectedSprintThemes: string[];
   service: PracticeService;
@@ -144,6 +152,7 @@ export function usePracticeSessionController({
   clearPuzzleTimeoutInFlight,
   commitBoardFen,
   commitBoardInputLocked,
+  commitResumeBoardLock,
   commitState,
   configurePuzzleSource,
   currentTimeMs,
@@ -155,7 +164,6 @@ export function usePracticeSessionController({
   getCurrentBoardFen,
   injectMateIn2FocusedRun,
   isActive,
-  isBoardSyncInProgress,
   isPuzzleTimeoutInFlight,
   markPuzzleTimeoutInFlight,
   mode,
@@ -168,6 +176,7 @@ export function usePracticeSessionController({
   puzzleSource,
   refreshRunManagement,
   refreshState,
+  resolveResumedArrowDuelReplyState,
   seedTacticalHistory,
   selectedSprintThemes,
   service,
@@ -809,22 +818,13 @@ export function usePracticeSessionController({
   function resumeSprint(nextSprint: SprintState): void {
     setError(null);
     try {
-      let resumed = nextSprint.status === "paused" && service.getActiveSprint()?.id === nextSprint.id
+      const rawResumed = nextSprint.status === "paused" && service.getActiveSprint()?.id === nextSprint.id
         ? service.resumeSprint(captureLiveNowIso())
         : nextSprint;
-      const arrowDuelReplyHandoffStillAnimating =
-        resumed.status === "active" &&
-        resumed.currentPuzzle?.kind === "arrow_duel" &&
-        resumed.currentPuzzle.phase === "reply_handoff" &&
-        isBoardSyncInProgress();
-      if (
-        resumed.status === "active" &&
-        resumed.currentPuzzle?.kind === "arrow_duel" &&
-        resumed.currentPuzzle.phase === "reply_handoff" &&
-        !arrowDuelReplyHandoffStillAnimating
-      ) {
-        resumed = service.beginArrowDuelReply(captureLiveNowIso());
-      }
+      const { awaitingHandoff, state: resumed } = resolveResumedArrowDuelReplyState(rawResumed, {
+        allowInFlightHandoff: true,
+        serviceBacked: true
+      });
       setMode(resumed.config.mode);
       setSessionReplayItems([]);
       commitState(resumed);
@@ -835,13 +835,7 @@ export function usePracticeSessionController({
       setFeedbackPuzzleId(null);
       setPreviousAttemptNotice(null);
       clearFeedbackSnapshot();
-      commitBoardInputLocked(
-        arrowDuelReplyHandoffStillAnimating,
-        arrowDuelReplyHandoffStillAnimating
-          ? "resume-awaiting-arrow-duel-reply-handoff"
-          : "resume",
-        resumed.currentPuzzle?.puzzle.id ?? null
-      );
+      commitResumeBoardLock(resumed, awaitingHandoff, "resume");
       navigateToTab("practice");
       refreshState();
     } catch (caught) {
