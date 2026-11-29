@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -47,7 +48,19 @@ class Engine {
     using InfoFull  = Search::InfoFull;
     using InfoIter  = Search::InfoIteration;
 
+    struct SharedNetworks {
+        NumaReplicationContext                             numaContext;
+        LazyNumaReplicatedSystemWide<Eval::NNUE::Networks> networks;
+
+        SharedNetworks();
+    };
+
     Engine(std::optional<std::string> path = std::nullopt);
+    Engine(std::shared_ptr<SharedNetworks> sharedNetworks,
+           const std::string&              bigNetworkPath,
+           const std::string&              smallNetworkPath);
+
+    std::shared_ptr<SharedNetworks> get_shared_networks() const { return sharedNetworks; }
 
     // Cannot be movable due to components holding backreferences to fields
     Engine(const Engine&)            = delete;
@@ -110,17 +123,18 @@ class Engine {
     std::string                            thread_binding_information_as_string() const;
 
    private:
+    void init_options(const std::string& defaultBigNet, const std::string& defaultSmallNet);
+
     const std::string binaryDirectory;
 
-    NumaReplicationContext numaContext;
+    std::shared_ptr<SharedNetworks> sharedNetworks;
 
     Position     pos;
     StateListPtr states;
 
-    OptionsMap                                         options;
-    ThreadPool                                         threads;
-    TranspositionTable                                 tt;
-    LazyNumaReplicatedSystemWide<Eval::NNUE::Networks> networks;
+    OptionsMap         options;
+    ThreadPool         threads;
+    TranspositionTable tt;
 
     Search::SearchManager::UpdateContext  updateContext;
     std::function<void(std::string_view)> onVerifyNetworks;

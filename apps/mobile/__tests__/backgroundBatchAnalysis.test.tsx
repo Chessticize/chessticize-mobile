@@ -575,4 +575,69 @@ describe("useGamesBatchAnalysis out-of-app background execution", () => {
 
     mounted.unmount();
   });
+
+  it("runs multiple games concurrently via acquireBatchEngines, shares fenEvalCache, and releases workers on completion", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    store.upsertImportedGames([
+      makeSampleGame("lichess:par-1"),
+      {
+        ...makeSampleGame("lichess:par-2"),
+        pgn: "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. O-O Nf6"
+      },
+      {
+        ...makeSampleGame("lichess:par-3"),
+        pgn: "1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7"
+      }
+    ]);
+    const games = store.listImportedGames();
+
+    const makeFastEngine = () => ({
+      analyze: jest.fn(async () => [
+        {
+          multipv: 1,
+          depth: 10,
+          move: "e2e4",
+          score: { kind: "cp" as const, sideToMoveCentipawns: 25, whiteCentipawns: 25 },
+          pv: ["e2e4"]
+        }
+      ])
+    });
+    const worker1 = makeFastEngine();
+    const worker2 = makeFastEngine();
+    const releaseBatchEngines = jest.fn();
+
+    let controller!: ReturnType<typeof useGamesBatchAnalysis>;
+    function Harness() {
+      controller = useGamesBatchAnalysis({
+        store,
+        practiceService: service,
+        getEngine: () => worker1,
+        acquireBatchEngines: async () => [worker1, worker2],
+        releaseBatchEngines,
+        humanPolicy: null
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+
+    await act(async () => {
+      controller.startBatch(games);
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(controller.state.status).toBe("completed");
+    expect(controller.state.completedGames).toBe(3);
+    expect(worker1.analyze.mock.calls.length).toBeGreaterThan(0);
+    expect(worker2.analyze.mock.calls.length).toBeGreaterThan(0);
+    expect(releaseBatchEngines).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      renderer.unmount();
+    });
+  });
 });

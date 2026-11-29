@@ -44,6 +44,11 @@ export type MobileProgressProtectionCapabilities =
 export interface MobileStockfishCapabilities {
   createTransport: () => UciEngineTransport | null;
   prewarm: () => Promise<boolean>;
+  createWorkerTransport?: (
+    workerId: number,
+    options?: { threads?: number; hashMb?: number },
+  ) => UciEngineTransport | null;
+  getRecommendedBatchWorkers?: () => Promise<number>;
 }
 
 export interface MobileReminderCapabilities {

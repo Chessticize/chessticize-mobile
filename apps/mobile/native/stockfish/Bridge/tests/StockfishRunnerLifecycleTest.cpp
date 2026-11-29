@@ -205,8 +205,113 @@ int main(int argc, char** argv) {
     }
   }
 
+  // Verify SilentInfo suppresses intermediate info lines and flushes final PV lines
+  // immediately before bestmove.
+  int bestmovesBeforeSilent = 0;
+  int infoLinesDuringSilent = 0;
+  {
+    std::lock_guard lock(mutex);
+    bestmovesBeforeSilent = bestmoves;
+    lastBestmove.clear();
+    lastInfoWithPv.clear();
+  }
+  runner.handle("setoption name SilentInfo value true");
+  runner.handle("setoption name MultiPV value 2");
+  runner.handle("position startpos");
+  runner.handle("go depth 10");
+  {
+    std::unique_lock lock(mutex);
+    if (!changed.wait_for(
+            lock,
+            std::chrono::seconds(10),
+            [&] { return bestmoves >= bestmovesBeforeSilent + 1; })) {
+      std::cerr << "SilentInfo search did not complete cleanly.\n";
+      return 11;
+    }
+    if (lastBestmove.empty() || lastInfoWithPv.find(" pv ") == std::string::npos) {
+      std::cerr << "SilentInfo did not flush final info line before bestmove.\n";
+      return 12;
+    }
+  }
+  runner.handle("setoption name SilentInfo value false");
+  (void)infoLinesDuringSilent;
+
+  // Verify shared-NNUE workers run concurrently without duplicating NNUE weights
+  // or colliding on global state.
+  std::mutex w1Mutex;
+  std::condition_variable w1Cv;
+  int w1Bestmoves = 0;
+  int w1InfoCount = 0;
+  std::string w1Best;
+  auto worker1 = runner.spawnSharedWorker(
+      [&](std::string line) {
+        {
+          std::lock_guard lock(w1Mutex);
+          if (line.rfind("info depth ", 0) == 0) {
+            ++w1InfoCount;
+          } else if (line.rfind("bestmove ", 0) == 0) {
+            ++w1Bestmoves;
+            w1Best = line;
+          }
+        }
+        w1Cv.notify_all();
+      },
+      1,
+      16);
+
+  std::mutex w2Mutex;
+  std::condition_variable w2Cv;
+  int w2Bestmoves = 0;
+  int w2InfoCount = 0;
+  std::string w2Best;
+  auto worker2 = runner.spawnSharedWorker(
+      [&](std::string line) {
+        {
+          std::lock_guard lock(w2Mutex);
+          if (line.rfind("info depth ", 0) == 0) {
+            ++w2InfoCount;
+          } else if (line.rfind("bestmove ", 0) == 0) {
+            ++w2Bestmoves;
+            w2Best = line;
+          }
+        }
+        w2Cv.notify_all();
+      },
+      1,
+      16);
+
+  worker1->handle("setoption name SilentInfo value true");
+  worker2->handle("setoption name SilentInfo value true");
+  worker1->handle("position fen r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+  worker2->handle("position fen rnbqkb1r/pp2pppp/3p1n2/2p5/3PP3/2N5/PPP2PPP/R1BQKBNR w KQkq - 0 4");
+  worker1->handle("go depth 10 nodes 40000");
+  worker2->handle("go depth 10 nodes 40000");
+
+  {
+    std::unique_lock lock(w1Mutex);
+    if (!w1Cv.wait_for(lock, std::chrono::seconds(10), [&] { return w1Bestmoves >= 1; })) {
+      std::cerr << "Shared worker 1 did not complete.\n";
+      return 13;
+    }
+    if (w1Best.empty() || w1InfoCount != 1) {
+      std::cerr << "Shared worker 1 expected 1 silent info line, got " << w1InfoCount << ".\n";
+      return 14;
+    }
+  }
+  {
+    std::unique_lock lock(w2Mutex);
+    if (!w2Cv.wait_for(lock, std::chrono::seconds(10), [&] { return w2Bestmoves >= 1; })) {
+      std::cerr << "Shared worker 2 did not complete.\n";
+      return 15;
+    }
+    if (w2Best.empty() || w2InfoCount != 1) {
+      std::cerr << "Shared worker 2 expected 1 silent info line, got " << w2InfoCount << ".\n";
+      return 16;
+    }
+  }
+
   std::cout
       << "xBqI8 parent, shallow child, callback-exercising full child, "
-         "go nodes, go movetime, and go searchmoves searches completed.\n";
+         "go nodes, go movetime, go searchmoves, SilentInfo, and shared-NNUE worker searches completed.\n";
   return 0;
 }

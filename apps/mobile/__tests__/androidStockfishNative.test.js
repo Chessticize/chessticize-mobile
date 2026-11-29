@@ -88,4 +88,23 @@ describe('Android Stockfish native contract', () => {
     expect(verifier).toContain('llvm-readelf');
     expect(verifier).toContain('0x4000');
   });
+
+  it('builds runtime-dispatched arm64 dotprod Stockfish, shared workers, and persistent JNI attachment', () => {
+    const cmake = read('android/app/src/main/cpp/CMakeLists.txt');
+    const module = read('android/app/src/main/java/com/chessticize/mobile/NativeStockfishEngineModule.kt');
+    const nativeAdapter = read('android/app/src/main/cpp/stockfish/NativeStockfishEngine.cpp');
+    const cpuCaps = read('android/app/src/main/cpp/stockfish/StockfishCpuCaps.cpp');
+
+    expect(cmake).toContain('stockfish_caps');
+    expect(cmake).toContain('stockfish_dotprod');
+    expect(cmake).toContain('USE_NEON_DOTPROD');
+    expect(cmake).toContain('-march=armv8.2-a+dotprod');
+    expect(cpuCaps).toContain('HWCAP_ASIMDDP');
+    expect(module).toContain('nativeHasNeonDotProd');
+    expect(module).toContain('stockfish_dotprod');
+    expect(module).toContain('fun startWorker(');
+    expect(module).toContain('fun getRecommendedBatchWorkers(');
+    expect(nativeAdapter).toContain('AttachCurrentThreadAsDaemon');
+    expect(nativeAdapter).toContain('nativeSpawnSharedWorker');
+  });
 });

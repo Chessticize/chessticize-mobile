@@ -4,8 +4,10 @@ import {
   EngineSearchAbortedError,
   normalizeGameRatingToPuzzleScale,
   runFullGameReviewPipeline,
+  type CachedFenEval,
   type EvaluateGamePass1Options,
   type ExtractGamePuzzlesOptions,
+  type FenEvalCache,
   type GamePlyEvaluation,
   type GameReviewEngine,
   type ManagedHumanPolicyModel,
@@ -63,6 +65,10 @@ export interface UseGamesBatchAnalysisOptions {
   store: GameReviewStore;
   practiceService?: PracticeService;
   getEngine: () => (GameReviewEngine & PuzzleExtractionEngine) | null;
+  /** Optional shared-NNUE multi-worker pool for parallel batch game analysis. */
+  acquireBatchEngines?: () => Promise<readonly (GameReviewEngine & PuzzleExtractionEngine)[]>;
+  /** Optional cleanup hook called when batch pauses, cancels, finishes, or unmounts. */
+  releaseBatchEngines?: () => void;
   humanPolicy?: ManagedHumanPolicyModel | null;
   onGameUpdated?: () => void;
   pass1Options?: Omit<EvaluateGamePass1Options, "initialEvaluations" | "onPlyEvaluated" | "signal">;
@@ -97,12 +103,30 @@ const DEFAULT_MOBILE_BATCH_PASS2_DEEP_LIMIT = {
   nodes: 250_000
 } as const;
 
+const MAX_BATCH_FEN_CACHE_ENTRIES = 10_000;
+const PROGRESS_UI_THROTTLE_MS = 200;
+
+function createBoundedFenEvalCache(): FenEvalCache {
+  const map = new Map<string, CachedFenEval>();
+  return {
+    get: (key) => map.get(key),
+    set: (key, value) => {
+      if (map.size >= MAX_BATCH_FEN_CACHE_ENTRIES && !map.has(key)) {
+        map.clear();
+      }
+      map.set(key, value);
+    }
+  };
+}
+
 type PauseReason = "none" | "user" | "background" | "lock" | "interactive" | "cancel";
 
 export function useGamesBatchAnalysis({
   store,
   practiceService,
   getEngine,
+  acquireBatchEngines,
+  releaseBatchEngines,
   humanPolicy,
   onGameUpdated,
   pass1Options,
@@ -116,11 +140,14 @@ export function useGamesBatchAnalysis({
   const [state, setState] = useState<GamesBatchAnalysisState>(initialState);
 
   const queueRef = useRef<StoredImportedGame[]>([]);
-  const nextIndexRef = useRef(0);
+  const completedGameIdsRef = useRef<Set<string>>(new Set());
+  const nextClaimIndexRef = useRef(0);
   const completedGamesRef = useRef(0);
   const generatedPuzzlesRef = useRef(0);
   const runningRef = useRef(false);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const abortControllersRef = useRef<Set<AbortController>>(new Set());
+  const batchFenEvalCacheRef = useRef<FenEvalCache>(createBoundedFenEvalCache());
+  const lastUiProgressAtMsRef = useRef(0);
   const pauseReasonRef = useRef<PauseReason>("none");
   const pausedByBackgroundRef = useRef(Boolean(initialState.pausedByBackground));
   const pausedByLockRef = useRef(false);
@@ -307,10 +334,21 @@ export function useGamesBatchAnalysis({
   onBeforeStartOrResumeRef.current = onBeforeStartOrResume;
   const getEngineRef = useRef(getEngine);
   getEngineRef.current = getEngine;
+  const acquireBatchEnginesRef = useRef(acquireBatchEngines);
+  acquireBatchEnginesRef.current = acquireBatchEngines;
+  const releaseBatchEnginesRef = useRef(releaseBatchEngines);
+  releaseBatchEnginesRef.current = releaseBatchEngines;
   const pass1OptionsRef = useRef(pass1Options);
   pass1OptionsRef.current = pass1Options;
   const extractionOptionsRef = useRef(extractionOptions);
   extractionOptionsRef.current = extractionOptions;
+
+  const abortAllActiveWorkers = useCallback((): void => {
+    for (const controller of abortControllersRef.current) {
+      controller.abort();
+    }
+    abortControllersRef.current.clear();
+  }, []);
 
   const persistPartialCheckpoint = useCallback(
     (gameId: string, evaluations: readonly GamePlyEvaluation[]): void => {
@@ -333,8 +371,25 @@ export function useGamesBatchAnalysis({
   );
 
   const runQueue = useCallback(async (generation: number): Promise<void> => {
-    const engine = getEngineRef.current();
-    if (!engine) {
+    let workers: readonly (GameReviewEngine & PuzzleExtractionEngine)[] = [];
+    if (acquireBatchEnginesRef.current) {
+      try {
+        workers = await acquireBatchEnginesRef.current();
+      } catch {
+        workers = [];
+      }
+      if (!mountedRef.current || generation !== runGenerationRef.current) {
+        releaseBatchEnginesRef.current?.();
+        return;
+      }
+    }
+    if (workers.length === 0) {
+      const fallback = getEngineRef.current();
+      if (fallback) {
+        workers = [fallback];
+      }
+    }
+    if (workers.length === 0) {
       runningRef.current = false;
       stopBackgroundSession();
       if (mountedRef.current) {
@@ -347,239 +402,326 @@ export function useGamesBatchAnalysis({
       return;
     }
 
+    if (pauseReasonRef.current !== "none") {
+      runningRef.current = false;
+      releaseBatchEnginesRef.current?.();
+      return;
+    }
+
+    const totalGames = queueRef.current.length;
     if (!backgroundSessionActiveRef.current) {
-      startBackgroundSession(queueRef.current.length, nextIndexRef.current + 1, generation);
-    }
-
-    while (nextIndexRef.current < queueRef.current.length) {
-      if (!mountedRef.current || generation !== runGenerationRef.current) {
-        return;
-      }
-      if (pauseReasonRef.current !== "none") {
-        break;
-      }
-
-      const index = nextIndexRef.current;
-      const queuedGame = queueRef.current[index];
-      if (!queuedGame) {
-        break;
-      }
-      const latestGame = store.getImportedGame(queuedGame.id) ?? queuedGame;
-      const existingStored = store.listGamePlyEvaluations(latestGame.id);
-      const initialEvaluations = existingStored.map(gamePlyEvaluationFromStored);
-
-      const evaluatedByPly = new Map<number, GamePlyEvaluation>();
-      for (const item of initialEvaluations) {
-        evaluatedByPly.set(item.ply, item);
-      }
-
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
-
-      if (mountedRef.current) {
-        setState({
-          status: "running",
-          currentIndex: index + 1,
-          totalGames: queueRef.current.length,
-          currentGameId: latestGame.id,
-          currentPly: initialEvaluations.length,
-          totalPlies: 0,
-          completedGames: completedGamesRef.current,
-          generatedPuzzles: generatedPuzzlesRef.current,
-          errorMessage: null,
-          pausedByBackground: false
-        });
-      }
-      pushBackgroundProgress(
-        index + 1,
-        queueRef.current.length,
-        completedGamesRef.current,
-        initialEvaluations.length,
-        0,
-        true
+      startBackgroundSession(
+        totalGames,
+        Math.min(totalGames, completedGamesRef.current + 1),
+        generation
       );
-
-      try {
-        const rawUserRating =
-          latestGame.userColor === "w" ? latestGame.white.rating : latestGame.black.rating;
-        const singleGameRating =
-          rawUserRating !== undefined && Number.isFinite(rawUserRating)
-            ? normalizeGameRatingToPuzzleScale(
-                rawUserRating,
-                latestGame.platform,
-                latestGame.timeClass
-              )
-            : undefined;
-        const benchmarkRating = practiceService?.getEffectiveReviewBenchmarkRating(latestGame);
-        const userRating =
-          benchmarkRating !== undefined && Number.isFinite(benchmarkRating)
-            ? benchmarkRating
-            : singleGameRating;
-        let lastPlyUiStateAtMs = 0;
-        const result = await runFullGameReviewPipeline({
-          gameId: latestGame.id,
-          pgn: latestGame.pgn,
-          userColor: latestGame.userColor,
-          engine,
-          timeControl: latestGame.timeControl,
-          ...(userRating !== undefined && Number.isFinite(userRating) ? { userRating } : {}),
-          pass1Options: {
-            priority: "batch",
-            depth: DEFAULT_MOBILE_BATCH_PASS1_LIMIT.depth,
-            nodes: DEFAULT_MOBILE_BATCH_PASS1_LIMIT.nodes,
-            ...pass1OptionsRef.current,
-            initialEvaluations,
-            signal: controller.signal,
-            onPlyEvaluated: (plyEval, progress) => {
-              evaluatedByPly.set(plyEval.ply, plyEval);
-              if (mountedRef.current && generation === runGenerationRef.current) {
-                const nowMs = Date.now();
-                const isBoundaryPly =
-                  progress.completedPlies <= 1 || progress.completedPlies >= progress.totalPlies;
-                if (isBoundaryPly || nowMs - lastPlyUiStateAtMs >= 180) {
-                  lastPlyUiStateAtMs = nowMs;
-                  setState((current) => ({
-                    ...current,
-                    currentPly: progress.completedPlies,
-                    totalPlies: progress.totalPlies
-                  }));
-                }
-                pushBackgroundProgress(
-                  index + 1,
-                  queueRef.current.length,
-                  completedGamesRef.current,
-                  progress.completedPlies,
-                  progress.totalPlies,
-                  false
-                );
-              }
-            }
-          },
-          extractionOptions: {
-            deepLimit: DEFAULT_MOBILE_BATCH_PASS2_DEEP_LIMIT,
-            ...extractionOptionsRef.current,
-            ...(extractionOptionsRef.current?.humanPolicy === undefined && resolveHumanPolicy()
-              ? { humanPolicy: resolveHumanPolicy()! }
-              : {}),
-            signal: controller.signal
-          },
-          onPass1Complete: (report) => {
-            if (report.plies.length === 0) {
-              return;
-            }
-            store.saveGamePlyEvaluations(
-              latestGame.id,
-              report.plies.map((item) => storedGamePlyEvalFromEvaluation(latestGame.id, item, false)),
-              {
-                analysisStatus: report.isComplete ? "pass1_done" : "partial",
-                analysisCheckpointPly: report.checkpointPly,
-                ...(report.isComplete
-                  ? {
-                      whiteAccuracy: report.whiteAccuracy,
-                      blackAccuracy: report.blackAccuracy
-                    }
-                  : {})
-              }
-            );
-            onGameUpdatedRef.current?.();
-          }
-        });
-
-        abortControllerRef.current = null;
-
-        if (!mountedRef.current || generation !== runGenerationRef.current) {
-          return;
-        }
-
-        if (pauseReasonRef.current !== "none" || controller.signal.aborted || !result.report.isComplete) {
-          const toSave = result.report.plies.length > 0
-            ? result.report.plies
-            : [...evaluatedByPly.values()];
-          persistPartialCheckpoint(latestGame.id, toSave);
-          break;
-        }
-
-        const puzzlePlySet = new Set(result.puzzles.map((puzzle) => puzzle.ply));
-        store.saveGamePlyEvaluations(
-          latestGame.id,
-          result.report.plies.map((item) =>
-            storedGamePlyEvalFromEvaluation(latestGame.id, item, puzzlePlySet.has(item.ply))
-          ),
-          {
-            analysisStatus: "complete",
-            analysisCheckpointPly: result.report.checkpointPly,
-            whiteAccuracy: result.report.whiteAccuracy,
-            blackAccuracy: result.report.blackAccuracy
-          }
-        );
-
-        const storedPuzzles = store.replaceGameUserPuzzles(
-          latestGame.id,
-          result.puzzles,
-          inferUserGameMetaFromStoredGame(latestGame, {})
-        );
-        autoEnrollRecommendedPuzzlesForGame(practiceService, latestGame.id);
-
-        completedGamesRef.current += 1;
-        generatedPuzzlesRef.current += storedPuzzles.length;
-        nextIndexRef.current = index + 1;
-        pushBackgroundProgress(
-          index + 1,
-          queueRef.current.length,
-          completedGamesRef.current,
-          1,
-          1,
-          true
-        );
-        onGameUpdatedRef.current?.();
-      } catch (error) {
-        abortControllerRef.current = null;
-        if (!mountedRef.current || generation !== runGenerationRef.current) {
-          return;
-        }
-
-        persistPartialCheckpoint(latestGame.id, [...evaluatedByPly.values()]);
-
-        const isAbort =
-          pauseReasonRef.current !== "none" ||
-          controller.signal.aborted ||
-          error instanceof EngineSearchAbortedError ||
-          (error instanceof Error && error.name === "AbortError");
-        if (isAbort) {
-          break;
-        }
-
-        runningRef.current = false;
-        stopBackgroundSession();
-        void resolveHumanPolicy()?.unload();
-        setState({
-          status: "error",
-          currentIndex: index + 1,
-          totalGames: queueRef.current.length,
-          currentGameId: latestGame.id,
-          currentPly: evaluatedByPly.size,
-          totalPlies: 0,
-          completedGames: completedGamesRef.current,
-          generatedPuzzles: generatedPuzzlesRef.current,
-          errorMessage: error instanceof Error ? error.message : "engine_error",
-          pausedByBackground: false
-        });
-        return;
-      }
     }
+
+    nextClaimIndexRef.current = 0;
+    const sharedFenEvalCache = pass1OptionsRef.current?.fenEvalCache ?? batchFenEvalCacheRef.current;
+    const fatalErrorBox: {
+      value: { gameId: string; index: number; ply: number; message: string } | null;
+    } = { value: null };
+
+    const claimNextGame = (): { game: StoredImportedGame; index: number } | null => {
+      while (nextClaimIndexRef.current < queueRef.current.length) {
+        const index = nextClaimIndexRef.current;
+        nextClaimIndexRef.current += 1;
+        const candidate = queueRef.current[index];
+        if (!candidate || completedGameIdsRef.current.has(candidate.id)) {
+          continue;
+        }
+        return { game: candidate, index };
+      }
+      return null;
+    };
+
+    const runWorker = async (
+      engine: GameReviewEngine & PuzzleExtractionEngine,
+      workerSlot: number
+    ): Promise<void> => {
+      while (true) {
+        if (!mountedRef.current || generation !== runGenerationRef.current) {
+          return;
+        }
+        if (pauseReasonRef.current !== "none" || fatalErrorBox.value !== null) {
+          return;
+        }
+
+        const claimed = claimNextGame();
+        if (!claimed) {
+          return;
+        }
+
+        const { game: queuedGame, index } = claimed;
+        const latestGame = store.getImportedGame(queuedGame.id) ?? queuedGame;
+        const existingStored = store.listGamePlyEvaluations(latestGame.id);
+        const initialEvaluations = existingStored.map(gamePlyEvaluationFromStored);
+
+        const evaluatedByPly = new Map<number, GamePlyEvaluation>();
+        for (const item of initialEvaluations) {
+          evaluatedByPly.set(item.ply, item);
+        }
+
+        const controller = new AbortController();
+        abortControllersRef.current.add(controller);
+
+        if (mountedRef.current && (workerSlot === 0 || workers.length === 1)) {
+          const displayIndex = Math.min(totalGames, completedGamesRef.current + 1);
+          lastUiProgressAtMsRef.current = Date.now();
+          setState({
+            status: "running",
+            currentIndex: displayIndex,
+            totalGames,
+            currentGameId: latestGame.id,
+            currentPly: initialEvaluations.length,
+            totalPlies: 0,
+            completedGames: completedGamesRef.current,
+            generatedPuzzles: generatedPuzzlesRef.current,
+            errorMessage: null,
+            pausedByBackground: false
+          });
+          pushBackgroundProgress(
+            displayIndex,
+            totalGames,
+            completedGamesRef.current,
+            initialEvaluations.length,
+            0,
+            true
+          );
+        }
+
+        try {
+          const rawUserRating =
+            latestGame.userColor === "w" ? latestGame.white.rating : latestGame.black.rating;
+          const singleGameRating =
+            rawUserRating !== undefined && Number.isFinite(rawUserRating)
+              ? normalizeGameRatingToPuzzleScale(
+                  rawUserRating,
+                  latestGame.platform,
+                  latestGame.timeClass
+                )
+              : undefined;
+          const benchmarkRating = practiceService?.getEffectiveReviewBenchmarkRating(latestGame);
+          const userRating =
+            benchmarkRating !== undefined && Number.isFinite(benchmarkRating)
+              ? benchmarkRating
+              : singleGameRating;
+          const result = await runFullGameReviewPipeline({
+            gameId: latestGame.id,
+            pgn: latestGame.pgn,
+            userColor: latestGame.userColor,
+            engine,
+            timeControl: latestGame.timeControl,
+            ...(userRating !== undefined && Number.isFinite(userRating) ? { userRating } : {}),
+            pass1Options: {
+              priority: "batch",
+              depth: DEFAULT_MOBILE_BATCH_PASS1_LIMIT.depth,
+              nodes: DEFAULT_MOBILE_BATCH_PASS1_LIMIT.nodes,
+              ...pass1OptionsRef.current,
+              fenEvalCache: sharedFenEvalCache,
+              initialEvaluations,
+              signal: controller.signal,
+              onPlyEvaluated: (plyEval, progress) => {
+                evaluatedByPly.set(plyEval.ply, plyEval);
+                if (
+                  mountedRef.current &&
+                  generation === runGenerationRef.current &&
+                  (workerSlot === 0 || workers.length === 1)
+                ) {
+                  const nowMs = Date.now();
+                  const isEdge =
+                    progress.completedPlies <= 1 || progress.completedPlies >= progress.totalPlies;
+                  if (isEdge || nowMs - lastUiProgressAtMsRef.current >= PROGRESS_UI_THROTTLE_MS) {
+                    lastUiProgressAtMsRef.current = nowMs;
+                    const displayIndex = Math.min(totalGames, completedGamesRef.current + 1);
+                    setState((current) => ({
+                      ...current,
+                      currentIndex: displayIndex,
+                      currentGameId: latestGame.id,
+                      currentPly: progress.completedPlies,
+                      totalPlies: progress.totalPlies,
+                      completedGames: completedGamesRef.current,
+                      generatedPuzzles: generatedPuzzlesRef.current
+                    }));
+                  }
+                  pushBackgroundProgress(
+                    Math.min(totalGames, completedGamesRef.current + 1),
+                    totalGames,
+                    completedGamesRef.current,
+                    progress.completedPlies,
+                    progress.totalPlies,
+                    false
+                  );
+                }
+              }
+            },
+            extractionOptions: {
+              deepLimit: DEFAULT_MOBILE_BATCH_PASS2_DEEP_LIMIT,
+              ...extractionOptionsRef.current,
+              ...(extractionOptionsRef.current?.humanPolicy === undefined && resolveHumanPolicy()
+                ? { humanPolicy: resolveHumanPolicy()! }
+                : {}),
+              signal: controller.signal
+            },
+            onPass1Complete: (report) => {
+              if (report.plies.length === 0) {
+                return;
+              }
+              store.saveGamePlyEvaluations(
+                latestGame.id,
+                report.plies.map((item) => storedGamePlyEvalFromEvaluation(latestGame.id, item, false)),
+                {
+                  analysisStatus: report.isComplete ? "pass1_done" : "partial",
+                  analysisCheckpointPly: report.checkpointPly,
+                  ...(report.isComplete
+                    ? {
+                        whiteAccuracy: report.whiteAccuracy,
+                        blackAccuracy: report.blackAccuracy
+                      }
+                    : {})
+                }
+              );
+              onGameUpdatedRef.current?.();
+            }
+          });
+
+          abortControllersRef.current.delete(controller);
+
+          if (!mountedRef.current || generation !== runGenerationRef.current) {
+            return;
+          }
+
+          if (
+            pauseReasonRef.current !== "none" ||
+            controller.signal.aborted ||
+            !result.report.isComplete
+          ) {
+            const toSave =
+              result.report.plies.length > 0
+                ? result.report.plies
+                : [...evaluatedByPly.values()];
+            persistPartialCheckpoint(latestGame.id, toSave);
+            return;
+          }
+
+          const puzzlePlySet = new Set(result.puzzles.map((puzzle) => puzzle.ply));
+          store.saveGamePlyEvaluations(
+            latestGame.id,
+            result.report.plies.map((item) =>
+              storedGamePlyEvalFromEvaluation(latestGame.id, item, puzzlePlySet.has(item.ply))
+            ),
+            {
+              analysisStatus: "complete",
+              analysisCheckpointPly: result.report.checkpointPly,
+              whiteAccuracy: result.report.whiteAccuracy,
+              blackAccuracy: result.report.blackAccuracy
+            }
+          );
+
+          const storedPuzzles = store.replaceGameUserPuzzles(
+            latestGame.id,
+            result.puzzles,
+            inferUserGameMetaFromStoredGame(latestGame, {})
+          );
+          autoEnrollRecommendedPuzzlesForGame(practiceService, latestGame.id);
+
+          completedGameIdsRef.current.add(latestGame.id);
+          completedGamesRef.current = completedGameIdsRef.current.size;
+          generatedPuzzlesRef.current += storedPuzzles.length;
+          const displayIndex = Math.min(totalGames, completedGamesRef.current + 1);
+          if (mountedRef.current) {
+            lastUiProgressAtMsRef.current = Date.now();
+            setState((current) => ({
+              ...current,
+              currentIndex: displayIndex,
+              completedGames: completedGamesRef.current,
+              generatedPuzzles: generatedPuzzlesRef.current
+            }));
+          }
+          pushBackgroundProgress(
+            displayIndex,
+            totalGames,
+            completedGamesRef.current,
+            1,
+            1,
+            true
+          );
+          onGameUpdatedRef.current?.();
+        } catch (error) {
+          abortControllersRef.current.delete(controller);
+          if (!mountedRef.current || generation !== runGenerationRef.current) {
+            return;
+          }
+
+          persistPartialCheckpoint(latestGame.id, [...evaluatedByPly.values()]);
+
+          const isAbort =
+            pauseReasonRef.current !== "none" ||
+            controller.signal.aborted ||
+            error instanceof EngineSearchAbortedError ||
+            (error instanceof Error && error.name === "AbortError");
+          if (isAbort) {
+            return;
+          }
+
+          if (fatalErrorBox.value === null) {
+            fatalErrorBox.value = {
+              gameId: latestGame.id,
+              index,
+              ply: evaluatedByPly.size,
+              message: error instanceof Error ? error.message : "engine_error"
+            };
+            abortAllActiveWorkers();
+          }
+          return;
+        }
+      }
+    };
+
+    const remainingCount = queueRef.current.reduce(
+      (count, game) => count + (completedGameIdsRef.current.has(game.id) ? 0 : 1),
+      0
+    );
+    const activeWorkerCount = Math.max(1, Math.min(workers.length, remainingCount));
+    await Promise.all(
+      workers.slice(0, activeWorkerCount).map((engine, slot) => runWorker(engine, slot))
+    );
 
     if (!mountedRef.current || generation !== runGenerationRef.current) {
+      releaseBatchEnginesRef.current?.();
       return;
     }
 
     runningRef.current = false;
-    abortControllerRef.current = null;
+    abortControllersRef.current.clear();
+    releaseBatchEnginesRef.current?.();
     void resolveHumanPolicy()?.unload();
 
-    if (pauseReasonRef.current === "cancel") {
+    const fatalError = fatalErrorBox.value;
+    if (fatalError !== null) {
+      stopBackgroundSession();
+      setState({
+        status: "error",
+        currentIndex: fatalError.index + 1,
+        totalGames,
+        currentGameId: fatalError.gameId,
+        currentPly: fatalError.ply,
+        totalPlies: 0,
+        completedGames: completedGamesRef.current,
+        generatedPuzzles: generatedPuzzlesRef.current,
+        errorMessage: fatalError.message,
+        pausedByBackground: false
+      });
+      return;
+    }
+
+    const finalPauseReason = pauseReasonRef.current as PauseReason;
+    if (finalPauseReason === "cancel") {
       stopBackgroundSession();
       queueRef.current = [];
-      nextIndexRef.current = 0;
+      completedGameIdsRef.current.clear();
+      nextClaimIndexRef.current = 0;
       pauseReasonRef.current = "none";
       pausedByBackgroundRef.current = false;
       pausedByInteractiveRef.current = false;
@@ -587,7 +729,7 @@ export function useGamesBatchAnalysis({
       return;
     }
 
-    if (pauseReasonRef.current === "lock") {
+    if (finalPauseReason === "lock") {
       // Keep the native BGContinuedProcessingTask alive (paused, NOT marked Done/failed)
       // so unlocking the device resumes analysis immediately even while staying in background.
       pausedByLockRef.current = true;
@@ -606,13 +748,13 @@ export function useGamesBatchAnalysis({
     }
 
     if (
-      pauseReasonRef.current === "user" ||
-      pauseReasonRef.current === "background" ||
-      pauseReasonRef.current === "interactive"
+      finalPauseReason === "user" ||
+      finalPauseReason === "background" ||
+      finalPauseReason === "interactive"
     ) {
       stopBackgroundSession();
-      const pausedByBackground = pauseReasonRef.current === "background";
-      const pausedByInteractiveEngine = pauseReasonRef.current === "interactive";
+      const pausedByBackground = finalPauseReason === "background";
+      const pausedByInteractiveEngine = finalPauseReason === "interactive";
       pausedByLockRef.current = false;
       pausedByBackgroundRef.current = pausedByBackground;
       pausedByInteractiveRef.current = pausedByInteractiveEngine;
@@ -646,6 +788,7 @@ export function useGamesBatchAnalysis({
       pausedByInteractiveEngine: false
     });
   }, [
+    abortAllActiveWorkers,
     finishBackgroundSession,
     persistPartialCheckpoint,
     practiceService,
@@ -662,9 +805,9 @@ export function useGamesBatchAnalysis({
         return;
       }
       pauseReasonRef.current = reason;
-      abortControllerRef.current?.abort();
+      abortAllActiveWorkers();
     },
-    []
+    [abortAllActiveWorkers]
   );
 
   const startBatch = useCallback(
@@ -674,11 +817,12 @@ export function useGamesBatchAnalysis({
         return;
       }
       onBeforeStartOrResumeRef.current?.();
-      abortControllerRef.current?.abort();
+      abortAllActiveWorkers();
       stopBackgroundSession();
       runGenerationRef.current += 1;
       queueRef.current = [...targets];
-      nextIndexRef.current = 0;
+      completedGameIdsRef.current.clear();
+      nextClaimIndexRef.current = 0;
       completedGamesRef.current = 0;
       generatedPuzzlesRef.current = 0;
       pauseReasonRef.current = "none";
@@ -688,7 +832,7 @@ export function useGamesBatchAnalysis({
       runningRef.current = true;
       void runQueue(runGenerationRef.current);
     },
-    [runQueue, stopBackgroundSession]
+    [abortAllActiveWorkers, runQueue, stopBackgroundSession]
   );
 
   const pause = useCallback((): void => {
@@ -704,7 +848,7 @@ export function useGamesBatchAnalysis({
 
   const resumeInternal = useCallback(
     (notifyPeer: boolean): void => {
-      if (runningRef.current || nextIndexRef.current >= queueRef.current.length) {
+      if (runningRef.current || completedGameIdsRef.current.size >= queueRef.current.length) {
         return;
       }
       if (notifyPeer) {
@@ -731,15 +875,17 @@ export function useGamesBatchAnalysis({
     pausedByInteractiveRef.current = false;
     if (runningRef.current) {
       pauseReasonRef.current = "cancel";
-      abortControllerRef.current?.abort();
+      abortAllActiveWorkers();
       return;
     }
     stopBackgroundSession();
+    releaseBatchEnginesRef.current?.();
     queueRef.current = [];
-    nextIndexRef.current = 0;
+    completedGameIdsRef.current.clear();
+    nextClaimIndexRef.current = 0;
     pauseReasonRef.current = "none";
     setState(INITIAL_GAMES_BATCH_STATE);
-  }, [stopBackgroundSession]);
+  }, [abortAllActiveWorkers, stopBackgroundSession]);
 
   const dismiss = useCallback((): void => {
     if (runningRef.current) {
@@ -747,7 +893,8 @@ export function useGamesBatchAnalysis({
     }
     stopBackgroundSession();
     queueRef.current = [];
-    nextIndexRef.current = 0;
+    completedGameIdsRef.current.clear();
+    nextClaimIndexRef.current = 0;
     pausedByLockRef.current = false;
     pausedByBackgroundRef.current = false;
     pausedByInteractiveRef.current = false;
@@ -841,12 +988,13 @@ export function useGamesBatchAnalysis({
     return () => {
       mountedRef.current = false;
       pauseReasonRef.current = "cancel";
-      abortControllerRef.current?.abort();
+      abortAllActiveWorkers();
       runningRef.current = false;
+      releaseBatchEnginesRef.current?.();
       stopBackgroundSession();
       void defaultHumanPolicyRef.current?.unload();
     };
-  }, [stopBackgroundSession]);
+  }, [abortAllActiveWorkers, stopBackgroundSession]);
 
   return {
     state,

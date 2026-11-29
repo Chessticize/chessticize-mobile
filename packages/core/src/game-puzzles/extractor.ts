@@ -80,6 +80,7 @@ export const ALREADY_WINNING_CP = 300;
 export const MAX_MATE_SOON = 5;
 export const WIN_CHANCE_SWING_THRESHOLD = 0.4;
 export const CHECK_FOUND_LINE_DEPTH = 12;
+export const CHECK_FOUND_LINE_NODES = 60_000;
 export const CHECK_FOUND_LINE_MAX_WIN_CHANCE_DROP = 0.12;
 export const CHECK_FOUND_LINE_THRESHOLD_CP = 100;
 export const DEFAULT_MAX_PUZZLES_PER_GAME = 3;
@@ -138,6 +139,7 @@ export interface EngineMoveCandidate {
   move: string;
   score: RelativeScore;
   pv: string[];
+  rawLine?: EngineAnalysisLine;
 }
 
 export interface NextMovesPair {
@@ -532,8 +534,26 @@ export async function extractGamePuzzles(
   const rankingCaliberByCandidate = new Map<ExtractedGamePuzzle, number>();
   if (options.estimateDifficulty && candidates.length > 0) {
     const maxAbove = options.maxReviewAboveUserRating ?? DEFAULT_MAX_REVIEW_ABOVE_USER_RATING;
+    // Pre-sort by intrinsic caliberScore and cap expensive difficulty probes (~170k-400k nodes
+    // per candidate) to realistic top contenders when a chaotic game emits many candidates.
+    const difficultyEvalCap =
+      maxPuzzlesPerGame > 0 ? Math.max(maxPuzzlesPerGame * 2, 6) : candidates.length;
+    const preSorted =
+      candidates.length > difficultyEvalCap
+        ? [...candidates].sort((a, b) => {
+            if (b.caliberScore !== a.caliberScore) {
+              return b.caliberScore - a.caliberScore;
+            }
+            if (b.winChanceSwing !== a.winChanceSwing) {
+              return b.winChanceSwing - a.winChanceSwing;
+            }
+            return a.ply - b.ply;
+          })
+        : candidates;
+    const toRate = preSorted.slice(0, difficultyEvalCap);
+    const unratedTail = preSorted.slice(difficultyEvalCap);
     const ratedCandidates: ExtractedGamePuzzle[] = [];
-    for (const candidate of candidates) {
+    for (const candidate of toRate) {
       if (signal?.aborted) {
         break;
       }
@@ -565,7 +585,7 @@ export async function extractGamePuzzles(
       rankingCaliberByCandidate.set(ratedCandidate, rankingCaliber);
       ratedCandidates.push(ratedCandidate);
     }
-    candidates = ratedCandidates;
+    candidates = [...ratedCandidates, ...unratedTail];
   }
 
   const ranked = candidates.sort((a, b) => {
@@ -629,6 +649,8 @@ interface RawCandidate {
   winChanceSwing: number;
   isMultiSolutionBlunder: boolean;
   taggingMoves?: string[];
+  afterBestLine?: EngineAnalysisLine;
+  afterBestPv?: string[];
 }
 
 async function analyzePosition(params: {
@@ -824,6 +846,7 @@ async function analyzePosition(params: {
     }
   }
   if (!candidate && (matchesStandardAdvantage || isThrownWinOwnBlunder || mateFallbackOwnBlunder)) {
+    const rootPairOut: { value: NextMovesPair | null } = { value: null };
     const cooked = isThrownWinOwnBlunder || mateFallbackOwnBlunder
       ? null
       : await cookAdvantage({
@@ -833,6 +856,7 @@ async function analyzePosition(params: {
           deepLimit,
           seenPositions: new Set(seenPositions),
           depth: 0,
+          rootPairOut,
           ...(signal !== undefined ? { signal } : {})
         });
 
@@ -848,8 +872,11 @@ async function analyzePosition(params: {
       if (cooked && cooked.length > 0 && winner === input.userColor) {
         return null;
       }
-      // Multi-solution / forced-reply blunder branch: re-verify at deep limit (depth-10 hallucination guard).
-      const moves = await getNextMoves(engine, plyInput.fenAfter, winner, deepLimit, signal);
+      // Multi-solution / forced-reply blunder branch: reuse the depth-0 `getNextMoves` result from
+      // `cookAdvantage` when available instead of paying a duplicate 250k-node MultiPV=3 search.
+      const moves =
+        rootPairOut.value ??
+        (await getNextMoves(engine, plyInput.fenAfter, winner, deepLimit, signal));
       if (!moves) {
         return null;
       }
@@ -894,7 +921,9 @@ async function analyzePosition(params: {
         cp: relativeScoreToCp(moves.best.score, ARROW_DUEL_MATE_SCORE),
         winChanceSwing: Math.max(0, winChances(moves.best.score) - winChances(prevScore)),
         isMultiSolutionBlunder: true,
-        ...(taggingMoves !== undefined ? { taggingMoves } : {})
+        ...(taggingMoves !== undefined ? { taggingMoves } : {}),
+        ...(moves.best.rawLine !== undefined ? { afterBestLine: moves.best.rawLine } : {}),
+        afterBestPv: moves.best.pv
       };
     } else {
       const firstScore = pruned[0]!.best.score;
@@ -936,7 +965,9 @@ async function analyzePosition(params: {
         prevCp,
         cp: relativeScoreToCp(lastScore, ARROW_DUEL_MATE_SCORE),
         winChanceSwing: Math.max(0, winChances(firstScore) - winChances(prevScore)),
-        isMultiSolutionBlunder: false
+        isMultiSolutionBlunder: false,
+        ...(pruned[0]!.best.rawLine !== undefined ? { afterBestLine: pruned[0]!.best.rawLine } : {}),
+        afterBestPv: pruned[0]!.best.pv
       };
     }
   }
@@ -1014,6 +1045,9 @@ async function analyzePosition(params: {
       blunderMove: setupMove,
       expectedUserColor: input.userColor,
       limit: deepLimit,
+      ...(candidate.afterBestPv !== undefined
+        ? { precomputedAfterBlunderPv: candidate.afterBestPv }
+        : {}),
       ...(signal !== undefined ? { signal } : {})
     });
 
@@ -1145,6 +1179,9 @@ async function analyzePosition(params: {
       blunderMove: actualUserPly.uci,
       expectedUserColor: input.userColor,
       limit: deepLimit,
+      ...(candidate.afterBestLine !== undefined
+        ? { precomputedBestLine: candidate.afterBestLine }
+        : {}),
       ...(signal !== undefined ? { signal } : {})
     });
     if (!arrowDuel) {
@@ -1439,9 +1476,10 @@ async function cookAdvantage(params: {
   deepLimit: SearchLimitConfig;
   seenPositions: Set<string>;
   depth: number;
+  rootPairOut?: { value: NextMovesPair | null };
   signal?: AbortSignal;
 }): Promise<NextMovesPair[] | null> {
-  const { engine, fen, winner, deepLimit, seenPositions, depth, signal } = params;
+  const { engine, fen, winner, deepLimit, seenPositions, depth, rootPairOut, signal } = params;
 
   if (depth >= MAX_COOK_ADVANTAGE_PLIES) {
     return [];
@@ -1459,6 +1497,9 @@ async function cookAdvantage(params: {
   }
 
   const pair = await getNextMoves(engine, fen, winner, deepLimit, signal);
+  if (depth === 0 && rootPairOut) {
+    rootPairOut.value = pair;
+  }
   if (!pair) {
     return [];
   }
@@ -1511,6 +1552,7 @@ async function evaluatePositionForPov(
   const lines = await engine.analyze({
     fen: board.fen(),
     depth,
+    nodes: CHECK_FOUND_LINE_NODES,
     multiPv: 1,
     priority: "batch",
     ...(signal !== undefined ? { signal } : {})
@@ -1572,7 +1614,8 @@ function toCandidate(line: EngineAnalysisLine, winner: Color): EngineMoveCandida
   return {
     move,
     score: scoreForPov(line.score, winner),
-    pv
+    pv,
+    rawLine: line
   };
 }
 
