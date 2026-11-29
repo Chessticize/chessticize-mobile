@@ -52,6 +52,9 @@ lowest layer that detects the reported bug.
   Choose Debug, Release or both by the identity and configuration risk.
 - **Android native testing:** [Android validation](../../../docs/ANDROID_VALIDATION.md).
   Emulator and Detox execution stays local.
+- **Automated UI design review:** [UI design review](../chessticize-ui-design-review/SKILL.md).
+  Run automatically before user handoff or PR merge for any user-visible UI
+  addition, layout/chrome edit, guide update, or marketing/web asset change.
 - **Native visual acceptance:** [UI calibration](../chessticize-mobile-ui-calibration/SKILL.md).
   Use affected scenes for focused acceptance; request the full baseline only
   when its coverage is needed. Ordinary copy/layout work does not implicitly

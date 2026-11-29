@@ -40,6 +40,7 @@ than maintain copies. Current user instructions take precedence.
 | Test layers, migrations, native scope and evidence reuse | [Testing architecture](docs/TESTING_ARCHITECTURE.md) |
 | PR completion, authorization and incremental review | [PR workflow](docs/agents/pr-workflow.md) |
 | New UI flows and design approval | [UI flow design](docs/agents/ui-flow-design.md) |
+| Automated pre-handoff UI design review | [UI design review skill](.codex/skills/chessticize-ui-design-review/SKILL.md) |
 | Storybook publication and access | [Storybook deployment](docs/STORYBOOK_DEPLOYMENT.md) |
 | Issues and PRDs | [Issue tracker](docs/agents/issue-tracker.md) |
 | Feedback triage | [Triage skill](.codex/skills/chessticize-issue-triage/SKILL.md), [rubric](docs/agents/issue-triage.md), [labels](docs/agents/triage-labels.md) |
@@ -77,6 +78,11 @@ than maintain copies. Current user instructions take precedence.
 - For UI changes, follow the incremental design contract. Update the existing
   product-clone story when its presentation changes and preserve its stable URL.
   Synchronize Sprint first-use guidance only when the described behavior changes.
+- Before handing user-visible UI changes to the user or merging, run the
+  automated [UI design review skill](.codex/skills/chessticize-ui-design-review/SKILL.md)
+  across affected viewports, themes, text scales, and locales (plus targeted
+  native Simulator captures when native-only boundaries change) and iterate
+  until the visual gate passes.
 - Keep each issue's acceptance and status traceable. Related issues with one
   root cause or implementation boundary may share a PR without another approval.
 
