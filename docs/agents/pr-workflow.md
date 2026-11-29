@@ -10,7 +10,11 @@
   changed the head SHA.
 - A successful review must leave a durable checkpoint in the PR body or a new
   PR comment with `Review-Mode`, `Review-Baseline`, `Reviewed-Through`, and
-  `Review-Result: pass`, using full 40-character commit SHAs. The next reviewer
+  `Review-Result: pass`, using full 40-character commit SHAs. PRs with
+  user-visible UI changes must also record `UI-Design-Review: pass` (or
+  `blocked` with an explicit deferral/blocker reason) and `UI-Review-Coverage`
+  per [UI design review](../../.codex/skills/chessticize-ui-design-review/SKILL.md);
+  non-UI PRs record `UI-Design-Review: skipped-no-ui-delta`. The next reviewer
   uses the latest passing `Reviewed-Through` commit only after verifying that it
   is an ancestor of the current head, then reviews
   `Reviewed-Through..current-head`. For the first full PR review,

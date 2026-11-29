@@ -73,30 +73,34 @@ Follow the repository's Simulator concurrency and cleanup rules in `AGENTS.md`: 
 
 ## 2. Capture Fresh Pixels
 
-### Fast Lab Capture + Automated Contrast Audit
+### One-Command Multi-Viewport Capture + Contrast Audit (Recommended)
 
-Use the existing Interaction Lab tooling documented in [apps/mobile-lab/README.md](../../../apps/mobile-lab/README.md):
+Use the dedicated review runner (built on `apps/mobile-lab/scripts/labBrowser.ts` and `lab-audit-page.js`):
 
 ```sh
-# 1. Validate Lab types, registry, markers, and static bundle
+# Standard tier: phonePortrait, compactPhone, ipad11Landscape, duoInnerLandscape (light + dark + AX5 + WCAG/dark audit)
+pnpm mobile:ui:review --only "<story-id-substring>"
+
+# Full responsive tier (new screens, shared chrome, grid/layout changes): 11 viewports incl. Duo, Split View, Stage Manager, Android
+pnpm mobile:ui:review --tier full --only "<story-id-substring>"
+
+# Localization / copy expansion tier (en, de, ja, zh-Hans across phone, compact, iPad landscape)
+pnpm mobile:ui:review --tier copy --only "<story-id-substring>"
+```
+
+It writes retina PNGs and a `manifest.json` under ignored `scratch/ui-review/<tier>-<timestamp>/`, flags runtime/console errors and dark-mode WCAG AA / pure-white surface findings (exiting non-zero on capture or runtime errors). Pass `--skip-build` to reuse an existing `apps/mobile-lab/storybook-static` build during fast repair rounds.
+
+For zero-visual-change refactors against `origin/main`, use `pnpm mobile:lab:visual` as documented in [apps/mobile-lab/README.md](../../../apps/mobile-lab/README.md):
+
+```sh
 pnpm mobile:lab:validate
-
-# 2. Capture affected stories across viewports and themes with WCAG AA + dark-surface audit
-pnpm mobile:lab:visual baseline --ref origin/main \
-  --only "<story-id-substring>" \
-  --viewports phonePortrait,compactPhone,ipad11Landscape,duoInnerLandscape \
-  --themes light,dark --audit
-
-pnpm mobile:lab:visual compare --skip-build \
-  --only "<story-id-substring>" \
-  --viewports phonePortrait,compactPhone,ipad11Landscape,duoInnerLandscape \
-  --themes light,dark --audit
+pnpm mobile:lab:visual baseline --ref origin/main --only "<story-id-substring>" --themes light,dark --audit
+pnpm mobile:lab:visual compare --skip-build --only "<story-id-substring>" --themes light,dark --audit
 ```
 
 Notes:
 
-- Store captures and before/after comparisons under ignored `scratch/ui-review/<task-slug>/` (never commit raw screenshots or scratch files).
-- For large text (`globals=textSize:largest`), specific locales (`globals=locale:de`), or brand-new stories not yet on `origin/main`, capture current PNGs directly via the Lab Playwright helper (`apps/mobile-lab/scripts/labBrowser.ts`) or `pnpm mobile:lab:visual baseline` on the working tree.
+- Store captures and before/after comparisons under ignored `scratch/ui-review/` (never commit raw screenshots or scratch files).
 - For targeted native Simulator captures, build Release when judging production chrome (Debug exposes developer-only controls) and capture with `xcrun simctl io <exact-UDID> screenshot <path>`. Record exact commit SHA, dirty state, device name, orientation, and capture layer (`Lab` vs `Native Simulator`).
 
 ## 3. Run Independent Pixel-First Critique
@@ -184,7 +188,14 @@ Rule violated | Expected vs Observed (pixels) | Likely component/style cause
 
 ## 5. Handoff To The User
 
-Only present the UI change for user review once the automated loop returns **PASS** (or hits an explicit documented blocker). Keep the handoff concise:
+Only present the UI change for user review once the automated loop returns **PASS** (or hits an explicit documented blocker). Record the durable checkpoint in the PR body (required by the PR template and `PreToolUse` hook):
+
+```text
+UI-Design-Review: pass
+UI-Review-Coverage: <tier/viewports, light+dark, AX5/locales, Lab and/or Native Simulator>
+```
+
+Keep the conversation handoff concise:
 
 - **Verdict**: `PASS` (or `BLOCKED` / `PARTIAL` with exact unverified native or physical-device boundaries).
 - **Coverage**: Viewports, themes, text scales, locales, and capture layers (`Lab` / `Native Simulator`) inspected, plus source commit SHA.

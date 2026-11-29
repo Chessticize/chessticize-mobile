@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - ".codex/skills/**"
+      - ".agents/**"
+      - ".claude/**"
       - "apps/mobile-lab/README.md"
       - ".github/pull_request_template.md"
       - ".github/workflows/**"
@@ -38,12 +40,15 @@ on:
       - "scripts/validate-development-process.mjs"
       - "scripts/lib/guidance-links.mjs"
       - "scripts/guidance-links.test.mjs"
+      - "scripts/hooks/**"
       - "vercel.json"
   push:
     branches:
       - main
     paths:
       - ".codex/skills/**"
+      - ".agents/**"
+      - ".claude/**"
       - "apps/mobile-lab/README.md"
       - ".github/pull_request_template.md"
       - ".github/workflows/**"
@@ -78,6 +83,7 @@ on:
       - "scripts/validate-development-process.mjs"
       - "scripts/lib/guidance-links.mjs"
       - "scripts/guidance-links.test.mjs"
+      - "scripts/hooks/**"
       - "vercel.json"
 
 permissions:
@@ -103,5 +109,5 @@ jobs:
 
       - name: Validate process policy and automation
         run: |
-          node --test scripts/guidance-links.test.mjs
+          node --test scripts/guidance-links.test.mjs scripts/hooks/check-ui-design-review.test.mjs
           node scripts/validate-development-process.mjs
