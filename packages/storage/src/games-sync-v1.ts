@@ -825,8 +825,6 @@ export async function syncGamesV1(
   // reflects pre-upgrade local preference edits; fresh devices pull first so remote state
   // populates syncedHashes before any one-time seed runs.
   if (state.serverChangeToken !== undefined && state.outboxSeededAt === undefined) {
-    await yieldToEventLoop();
-    assertCurrent(options);
     seedGamesV1OutboxIfNeeded(store.gamesV1, now);
     state = store.gamesV1.readState();
   }
@@ -874,7 +872,7 @@ export async function syncGamesV1(
 
   if (pulledAnyPage && token !== undefined) {
     pulledRecordCount = pulledRecords.length + pulledDeletedRecords.length;
-    if (pulledRecordCount > 0) {
+    if (pulledRecordCount >= 25) {
       await yieldToEventLoop();
       assertCurrent(options);
     }
@@ -909,8 +907,6 @@ export async function syncGamesV1(
   }
 
   if (state.outboxSeededAt === undefined) {
-    await yieldToEventLoop();
-    assertCurrent(options);
     seedGamesV1OutboxIfNeeded(store.gamesV1, now);
     state = store.gamesV1.readState();
   }
