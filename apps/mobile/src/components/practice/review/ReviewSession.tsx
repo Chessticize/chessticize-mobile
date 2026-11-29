@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import type { GestureType } from "react-native-gesture-handler";
-import Chessboard, { type ChessboardRef, type MoveResult } from "react-native-chessboard";
+import type { ChessboardRef, MoveResult } from "react-native-chessboard";
 import { Chess, type PieceSymbol, type Square } from "chess.js";
 import {
   analyzeFenWithUciEngine,
@@ -53,6 +53,11 @@ import type { MobileStockfishCapabilities } from "../../../platform/mobilePlatfo
 import { makeStyles, useBoardAppearance, useTheme } from "../../../theme/index.ts";
 import { typography as baseTypography } from "../../../theme/scales.ts";
 import { usePracticeViewport } from "../../PracticeViewport.tsx";
+import { AdaptiveBoardStageLayout } from "../shared/AdaptiveBoardStageLayout.tsx";
+import {
+  boardSurfaceFrameStyle,
+  InteractiveBoardSurface
+} from "../shared/InteractiveBoardSurface.tsx";
 import {
   arrowFromTo,
   type BoardMove,
@@ -70,13 +75,8 @@ import {
 } from "../shared/moveSide.ts";
 import {
   ArrowCandidateOverlay,
-  ArrowDuelWhatIfOverlay,
   ArrowHint,
-  BoardCoordinateOverlay,
-  BoardInputBlocker,
   kingGlyphSizeForBoard,
-  LastMoveOverlay,
-  MoveFeedbackOverlay,
   moveFeedbackTint,
   sessionBoardAccessibilityLabel,
   useBoardMoveSquareTints
@@ -90,7 +90,11 @@ import {
   sleep
 } from "../shared/practiceUtils.ts";
 import { pickPracticeStyles } from "../shared/practiceStyles.tsx";
-import { boardMoveToUci, consumeSuppressedBoardMove } from "../../boardMoveSuppression.ts";
+import {
+  boardMoveToUci,
+  consumeSuppressedBoardMove,
+  runSuppressedBoardMove
+} from "../../boardMoveSuppression.ts";
 import { fenAfterMove, fenAfterMoves, normalizeUci } from "../../../backend/premove.ts";
 import { ArrowDuelReplyChallengePrompt, PracticePrompt } from "../session/PracticePrompt.tsx";
 import { arePracticeTestControlsEnabled } from "../../../releaseConfig.ts";
@@ -107,7 +111,6 @@ import {
   FEEDBACK_SNAPSHOT_MS,
   USER_FEEDBACK_BEFORE_AUTO_MS
 } from "../shared/sessionTiming.ts";
-import { chessboardColorsFor } from "../shared/chessboardColors.ts";
 import {
   AppText,
   Badge,
@@ -826,17 +829,13 @@ export function ReviewSession({
       return;
     }
 
-    if (boardRef.current) {
-      const suppressedMove = boardMoveToUci(parsed);
-      reviewSuppressedBoardMovesRef.current.push(suppressedMove);
-      const playedMove = await boardRef.current.move({
+    const board = boardRef.current;
+    if (board) {
+      await runSuppressedBoardMove(parsed, reviewSuppressedBoardMovesRef, () => board.move({
         from: parsed.from as Square,
         to: parsed.to as Square,
         ...(parsed.promotion ? { promotion: parsed.promotion as PieceSymbol } : {})
-      });
-      if (!playedMove) {
-        consumeSuppressedBoardMove(suppressedMove, reviewSuppressedBoardMovesRef.current);
-      }
+      }));
     }
 
     applyAnalysisMove(move);
@@ -1122,15 +1121,13 @@ export function ReviewSession({
 
     for (const move of parsedMoves) {
       const suppressedMove = boardMoveToUci(move);
-      const preMoveFen = boardRef.current.getState().fen;
-      reviewSuppressedBoardMovesRef.current.push(suppressedMove);
-      const playedMove = await boardRef.current.move({
+      const preMoveFen = boardRef.current!.getState().fen;
+      const playedMove = await runSuppressedBoardMove(move, reviewSuppressedBoardMovesRef, () => boardRef.current!.move({
         from: move.from as Square,
         to: move.to as Square,
         ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
-      });
+      }));
       if (!playedMove) {
-        consumeSuppressedBoardMove(suppressedMove, reviewSuppressedBoardMovesRef.current);
         boardRef.current?.resetBoard(finalFen);
       } else {
         playReviewMoveFeedback("opponent", suppressedMove, preMoveFen);
@@ -1652,31 +1649,9 @@ export function ReviewSession({
       />
       {!adaptiveLayout.usesSessionRail ? reviewHeaderNode : null}
 
-      <View
+      <AdaptiveBoardStageLayout
         key="review-session-layout"
-        style={adaptiveLayout.usesSessionRail
-          ? [
-              styles.activeSessionAdaptiveLayout,
-              {
-                gap: adaptiveLayout.sessionRailGap,
-                width: adaptiveLayout.sessionPackedRowWidth
-              }
-            ]
-          : styles.historyPanel}
-        testID={adaptiveLayout.usesSessionRail
-          ? "review-session-adaptive-layout"
-          : "review-session-stacked-layout"}
-      >
-        <View
-          key="review-session-board-lane"
-          style={adaptiveLayout.usesSessionRail
-            ? [styles.activeSessionBoardLane, { width: boardSize }]
-            : styles.reviewBoardLane}
-          testID={adaptiveLayout.usesSessionRail
-            ? "review-session-board-lane"
-            : "review-board-lane"}
-        >
-          {!adaptiveLayout.usesSessionRail ? reviewPromptNode : null}
+        board={(
           <View
             key="review-board"
             accessible
@@ -1686,159 +1661,131 @@ export function ReviewSession({
             onTouchEnd={() => onBoardTouchActiveChange?.(false)}
             onTouchStart={() => onBoardTouchActiveChange?.(true)}
             testID="review-board"
-            style={[styles.boardSurface, { width: boardSize, height: boardSize }]}
+            style={boardSurfaceFrameStyle(appTheme, boardSize)}
           >
-            <Chessboard
-              key={`${currentEntry.puzzle.id}-${entryIndex}`}
-              ref={boardRef}
+            <InteractiveBoardSurface
+              arrowDuelWhatIf={reviewWhatIfVisible
+                ? {
+                    detail: reviewWhatIfDetail,
+                    optionalSettingsHint: opponentReplySettingsHint,
+                    testIDPrefix: "review-arrow-duel",
+                    title: explicitReplySideCopy
+                      ? t("session.prompt.arrowDuelReplyTitle", { side: moveSideDisplayName(reviewPromptSide, locale) })
+                      : undefined,
+                    titleSide: explicitReplySideCopy ? reviewPromptSide : undefined
+                  }
+                : undefined}
               blocksExternalGesture={boardBlocksExternalGesture}
+              boardRef={boardRef}
+              boardSize={boardSize}
+              chessboardKey={`${currentEntry.puzzle.id}-${entryIndex}`}
+              draggableColor={boardDraggableColor}
+              durations={{ move: BOARD_MOVE_ANIMATION_MS }}
               fen={displayFen}
-              onMove={(result) => {
-                void onReviewBoardMove(result);
-              }}
+              flipped={boardFlipped}
+              gestureEnabled={boardGestureEnabled}
+              inputBlocked={!boardGestureEnabled}
+              lastMove={lastMove && !feedback
+                ? {
+                    move: lastMove,
+                    testID: "review-last-move-overlay"
+                  }
+                : undefined}
               onIllegalMove={() => {
                 boardRef.current?.resetBoard(displayFen);
               }}
-              gestureEnabled={boardGestureEnabled}
-              draggableColor={boardDraggableColor}
-              boardSize={boardSize}
-              flipped={boardFlipped}
-              withLetters={false}
-              withNumbers={false}
-              durations={{ move: BOARD_MOVE_ANIMATION_MS }}
+              onMove={(result) => {
+                void onReviewBoardMove(result);
+              }}
+              showMoveFeedback={Boolean(feedbackMove)}
               spriteSource={pieceSprite}
-              colors={chessboardColorsFor(appTheme)}
               squareHighlights={reviewBoardSquareTints}
-            />
-            <BoardCoordinateOverlay
-              boardSize={boardSize}
-              flipped={boardFlipped}
-            />
-            {!boardGestureEnabled ? <BoardInputBlocker /> : null}
-            {lastMove && !feedback ? (
-              <LastMoveOverlay
-                boardSize={boardSize}
-                move={lastMove}
-                overlayTestID="review-last-move-overlay"
-              />
-            ) : null}
-            {feedbackMove ? (
-              <MoveFeedbackOverlay boardSize={boardSize} />
-            ) : null}
-            {reviewWhatIfVisible ? (
-              <ArrowDuelWhatIfOverlay
-                compactTitle={boardSize < 300}
-                detail={reviewWhatIfDetail}
-                optionalSettingsHint={opponentReplySettingsHint}
-                testIDPrefix="review-arrow-duel"
-                title={explicitReplySideCopy
-                  ? t("session.prompt.arrowDuelReplyTitle", { side: moveSideDisplayName(reviewPromptSide, locale) })
-                  : undefined}
-                titleSide={explicitReplySideCopy ? reviewPromptSide : undefined}
-                veryCompactTitle={boardSize < 250}
-              />
-            ) : null}
-            {reviewTimedOut ? (
+              timeoutOverlay={reviewTimedOut
+                ? {
+                    accessible: true,
+                    accessibilityLabel: t("session.timedOut"),
+                    testID: "review-puzzle-timeout-overlay",
+                    title: t("session.timedOut"),
+                    titleVariant: "review"
+                  }
+                : undefined}
+            >
+              {reviewState.kind === "arrow_duel"
+                && reviewState.duel.phase === "choice"
+                && reviewReplyPromptPhase === "choice"
+                && !feedback
+                && !analysisEnabled ? (
+                <ArrowCandidateOverlay
+                  boardSize={boardSize}
+                  flipped={boardFlipped}
+                  candidates={reviewState.duel.candidates}
+                  testID="review-arrow-duel-candidate-overlay"
+                />
+              ) : null}
+              {analysisEnabled ? (
+                <AnalysisArrowOverlay
+                  boardSize={boardSize}
+                  flipped={boardFlipped}
+                  lines={analysisLines}
+                  blunderMove={analysisBlunderMove}
+                />
+              ) : null}
+              {guidedReviewMove ? (
+                <GuidedMoveOverlay
+                  boardSize={boardSize}
+                  flipped={boardFlipped}
+                  move={guidedReviewMove}
+                />
+              ) : null}
+            </InteractiveBoardSurface>
+          </View>
+        )}
+        boardSize={boardSize}
+        centerRailContent={reviewCentersRow}
+        packedRowWidth={adaptiveLayout.sessionPackedRowWidth}
+        railBoardLaneTestID="review-session-board-lane"
+        railContent={(
+          <>
+            {reviewHeaderNode}
+            {reviewPromptNode}
+            {analysisEnabled && reviewCuratedThemes.length > 0 ? (
               <View
-                accessible
-                accessibilityLabel={t("session.timedOut")}
-                accessibilityLiveRegion="assertive"
-                accessibilityRole="alert"
-                style={styles.puzzleTimeoutOverlay}
-                testID="review-puzzle-timeout-overlay"
+                key="review-theme-catalog"
+                style={[
+                  styles.reviewThemeCatalogRail,
+                  { width: adaptiveLayout.sessionRailWidth }
+                ]}
+                testID="review-theme-catalog"
               >
-                <Text style={styles.puzzleTimeoutOverlayTitle}>{t("session.timedOut")}</Text>
+                <ThemeTagRail centered testID="review-theme-rail" themes={reviewCuratedThemes} />
               </View>
             ) : null}
-            {reviewState.kind === "arrow_duel"
-              && reviewState.duel.phase === "choice"
-              && reviewReplyPromptPhase === "choice"
-              && !feedback
-              && !analysisEnabled ? (
-              <ArrowCandidateOverlay
-                boardSize={boardSize}
-                flipped={boardFlipped}
-                candidates={reviewState.duel.candidates}
-                testID="review-arrow-duel-candidate-overlay"
-              />
-            ) : null}
-            {analysisEnabled ? (
-              <AnalysisArrowOverlay
-                boardSize={boardSize}
-                flipped={boardFlipped}
-                lines={analysisLines}
-                blunderMove={analysisBlunderMove}
-              />
-            ) : null}
-            {guidedReviewMove ? (
-              <GuidedMoveOverlay
-                boardSize={boardSize}
-                flipped={boardFlipped}
-                move={guidedReviewMove}
-              />
-            ) : null}
-          </View>
-          {!adaptiveLayout.usesSessionRail
-            && analysisEnabled
-            && reviewCuratedThemes.length > 0 ? (
-            <View
-              key="review-theme-catalog"
-              style={[styles.reviewThemeCatalogRail, { width: boardSize }]}
-              testID="review-theme-catalog"
-            >
-              <ThemeTagRail centered testID="review-theme-rail" themes={reviewCuratedThemes} />
-            </View>
-          ) : null}
-        </View>
-
-        {adaptiveLayout.usesSessionRail ? (
-          <ScrollView
-            style={[
-              styles.activeSessionControlRailScroll,
-              {
-                height: boardSize,
-                width: adaptiveLayout.sessionRailWidth
-              }
-            ]}
-            contentContainerStyle={[
-              styles.activeSessionControlRailScrollContent,
-              {
-                minHeight: boardSize,
-                width: adaptiveLayout.sessionRailWidth
-              }
-            ]}
-            testID="review-session-control-rail"
+            {reviewAnalysisColumnNode}
+          </>
+        )}
+        railContentCompact
+        railContentTestID="review-session-control-rail-content"
+        railGap={adaptiveLayout.sessionRailGap}
+        railLayoutTestID="review-session-adaptive-layout"
+        railScrollTestID="review-session-control-rail"
+        railWidth={adaptiveLayout.sessionRailWidth}
+        stackedAboveBoard={reviewPromptNode}
+        stackedBelowBoard={analysisEnabled && reviewCuratedThemes.length > 0 ? (
+          <View
+            key="review-theme-catalog"
+            style={[styles.reviewThemeCatalogRail, { width: boardSize }]}
+            testID="review-theme-catalog"
           >
-            <View
-              style={[
-                styles.activeSessionControlRail,
-                reviewCentersRow ? styles.activeSessionControlRailCentered : null,
-                {
-                  minHeight: boardSize,
-                  width: adaptiveLayout.sessionRailWidth
-                }
-              ]}
-              testID="review-session-control-rail-content"
-            >
-              {reviewHeaderNode}
-              {reviewPromptNode}
-              {analysisEnabled && reviewCuratedThemes.length > 0 ? (
-                <View
-                  key="review-theme-catalog"
-                  style={[
-                    styles.reviewThemeCatalogRail,
-                    { width: adaptiveLayout.sessionRailWidth }
-                  ]}
-                  testID="review-theme-catalog"
-                >
-                  <ThemeTagRail centered testID="review-theme-rail" themes={reviewCuratedThemes} />
-                </View>
-              ) : null}
-              {reviewAnalysisColumnNode}
-            </View>
-          </ScrollView>
-        ) : reviewAnalysisColumnNode}
-      </View>
+            <ThemeTagRail centered testID="review-theme-rail" themes={reviewCuratedThemes} />
+          </View>
+        ) : null}
+        stackedBoardLaneStyle={styles.reviewBoardLane}
+        stackedBoardLaneTestID="review-board-lane"
+        stackedLayoutStyle={styles.historyPanel}
+        stackedLayoutTestID="review-session-stacked-layout"
+        stackedSiblingAfterBoardLane={reviewAnalysisColumnNode}
+        usesRail={adaptiveLayout.usesSessionRail}
+      />
       {!adaptiveLayout.usesSessionRail && hasReviewContextActions ? (
         <Section rows testID="review-context-actions-bottom">
           {reviewScheduleControlNode}
@@ -2438,53 +2385,6 @@ const useStyles = makeStyles((theme) => ({
     position: "absolute",
     top: 0,
     width: 1
-  },
-  activeSessionAdaptiveLayout: {
-    alignSelf: "center",
-    alignItems: "center",
-    flexDirection: "row"
-  },
-  activeSessionBoardLane: {
-    alignItems: "center",
-    flexGrow: 0,
-    flexShrink: 0,
-    gap: 12,
-    justifyContent: "center",
-    minWidth: 0
-  },
-  activeSessionControlRailScroll: {
-    flexGrow: 0,
-    flexShrink: 0,
-    maxHeight: "100%"
-  },
-  activeSessionControlRailScrollContent: {
-    paddingBottom: 4
-  },
-  activeSessionControlRail: {
-    flexGrow: 1,
-    gap: 10
-  },
-  activeSessionControlRailCentered: {
-    justifyContent: "center"
-  },
-  puzzleTimeoutOverlay: {
-    ...StyleSheet.absoluteFill,
-    alignItems: "center",
-    backgroundColor: theme.colors.scrimStrong,
-    justifyContent: "center",
-    zIndex: 60
-  },
-  puzzleTimeoutOverlayTitle: {
-    ...theme.typography.title,
-    color: theme.colors.text.onAccent,
-    fontWeight: "700"
-  },
-  boardSurface: {
-    borderColor: theme.colors.border.default,
-    borderRadius: 8,
-    borderWidth: 1,
-    overflow: "hidden",
-    position: "relative"
   },
   practicePromptStack: {
     alignSelf: "center",

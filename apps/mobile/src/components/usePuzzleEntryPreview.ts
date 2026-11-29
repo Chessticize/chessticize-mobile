@@ -7,11 +7,9 @@ import {
   schedulePuzzleEntryPreview
 } from "./puzzleEntryPreview.ts";
 import {
-  boardMoveToUci,
-  consumeSuppressedBoardMove,
+  runSuppressedBoardMove,
   type UciBoardMove
 } from "./boardMoveSuppression.ts";
-import { isPromiseLike } from "./promiseLike.ts";
 
 export function usePuzzleEntryPreview({
   boardRef,
@@ -58,25 +56,11 @@ export function usePuzzleEntryPreview({
         if (!board) {
           return undefined;
         }
-        const suppressedMove = boardMoveToUci(move);
-        suppressedMovesRef.current.push(suppressedMove);
-        const played = board.move({
+        return runSuppressedBoardMove(move, suppressedMovesRef, () => board.move({
           from: move.from as Square,
           to: move.to as Square,
           ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
-        });
-        if (isPromiseLike(played)) {
-          return played.then((resolvedMove) => {
-            if (!resolvedMove) {
-              consumeSuppressedBoardMove(suppressedMove, suppressedMovesRef.current);
-            }
-            return resolvedMove;
-          });
-        }
-        if (!played) {
-          consumeSuppressedBoardMove(suppressedMove, suppressedMovesRef.current);
-        }
-        return played;
+        }));
       },
       onComplete: (played) => {
         if (!played) {

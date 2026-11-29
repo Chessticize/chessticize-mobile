@@ -4,18 +4,14 @@ import {
   AppState,
   Linking,
   Platform,
-  Pressable,
   ScrollView,
   StatusBar,
-  StyleSheet,
   Text,
   View
 } from "react-native";
-import Chessboard from "react-native-chessboard";
 import {
   GestureHandlerRootView,
-  LegacyScrollView,
-  type GestureType
+  LegacyScrollView
 } from "react-native-gesture-handler";
 import {
   canPresentWhatsNew,
@@ -26,19 +22,15 @@ import {
   DEFAULT_OPPONENT_REPLY_SECONDS,
   defaultOnboardingGuideProgress,
   defaultSprintConfig,
-  evaluateActiveSprintDeadlines,
   evaluateSprintClocks,
   isReviewOverdue,
   OPPONENT_REPLY_MAX_SECONDS,
   RATING_FLOOR,
   resetContextualOnboardingGuides,
   resetSprintGuideProgress,
-  resolvePuzzleTimingPolicy,
-  SERVER_CURATED_THEME_PRESENTATION,
-  sprintSessionGuidePlanFor
+  SERVER_CURATED_THEME_PRESENTATION
 } from "../../../../packages/core/src/index.ts";
 import type {
-  PracticeRunRecord,
   PremoveMode,
   PuzzleFeedback,
   RepertoireFinding,
@@ -51,7 +43,6 @@ import type {
 } from "../../../../packages/core/src/index.ts";
 import {
   ActiveSprintConflictError,
-  FocusedRunUnavailableError,
   type OpeningRepertoireBuildProgress,
   type OpeningRepertoireCohortFilter,
   type OpeningRepertoireSnapshot,
@@ -70,11 +61,8 @@ import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES,
   type GameReviewAutoSyncCooldownMinutes
 } from "../../../../packages/storage/src/practice-store.ts";
-import type { SimulatedHistoryScenarioId } from "../../../../packages/storage/src/simulation/scenarios.ts";
 import {
-  getBundledCorePackManifest,
   seededPuzzleCount,
-  shouldRandomizePuzzleSelection,
   type MobilePuzzleSource
 } from "../platform/mobilePractice.ts";
 import type {
@@ -89,19 +77,11 @@ import {
 import type {
   ArrowDuelReplyChallengeDesignPreview
 } from "./arrowDuelReplyChallengePreview.ts";
-import {
-  mobileBackDestination,
-  resolveMobileBackIntent,
-  type MobileBackDestination,
-  type MobileBackDetail,
-  type MobileBackIntent,
-  type MobileBackPrimaryTab,
-  type MobileBackState,
-  type MobileBackTab,
-  type MobileBackTransient
+import type {
+  MobileBackPrimaryTab,
+  MobileBackTab
 } from "../navigation/mobileBackContract.ts";
 import type {
-  MobileSystemBackEdge,
   MobileSystemBackSource
 } from "../navigation/mobileSystemBack.ts";
 import type {
@@ -163,7 +143,6 @@ import {
 import {
   PersonalBestChallengeHub,
   PersonalBestGuide,
-  PersonalBestProgressBanner,
   type PersonalBestChallengeDesignPreview
 } from "./PersonalBestChallengeDesign.tsx";
 import { SprintResultScreen } from "./SprintResultScreen.tsx";
@@ -207,6 +186,11 @@ export type {
 } from "./practice/session/sessionGuideStage.tsx";
 export { isAppReviewRequestSurfaceBlocked } from "./practice/shared/useAppReviewPrompt.ts";
 import { useAppReviewPrompt } from "./practice/shared/useAppReviewPrompt.ts";
+import {
+  PredictiveBackDestinationPreview,
+  useMobileBackController
+} from "./practice/shared/useMobileBackController.tsx";
+import { usePracticeMainScrollController } from "./practice/shared/usePracticeMainScrollController.tsx";
 import { makeStyles, useBoardAppearance, useTheme } from "../theme/index.ts";
 import { LARGE_TITLE_MAX_FONT_SCALE } from "../theme/scales.ts";
 import { chessPieceSpriteFor } from "./practice/shared/chessPieceSprite.ts";
@@ -217,8 +201,6 @@ import {
 } from "../i18n/index.ts";
 import {
   CUSTOM_INITIAL_RATING_MIN,
-  errorMessage,
-  FABRIC_SAFE_HIDDEN_TEXT_STYLE,
   formatDuration,
   formatSprintDurationLabel,
   modeLabel,
@@ -244,10 +226,6 @@ import { useHistoryController } from "./practice/history/useHistoryController.ts
 import { CustomSprintSetup } from "./practice/customSetup/CustomSprintSetup.tsx";
 import { PracticeRunEditor } from "./practice/runEditor/PracticeRunEditor.tsx";
 import {
-  type NativeRunReorderMeasureElement,
-  type NativeRunReorderScrollController,
-  type NativeRunReorderScrollSnapshot,
-  PausedSessionPanel,
   PracticeHome,
   type PracticeModeSummary,
   type RunReorderDesignPreview,
@@ -255,54 +233,33 @@ import {
   type SprintRulesGuidePresentation,
   StartConflictPrompt
 } from "./practice/home/PracticeHome.tsx";
-import { SIMULATED_HISTORY_SCENARIOS, TestPuzzleSourceControl } from "./practice/home/TestPuzzleSourceControl.tsx";
+import { TestPuzzleSourceControl } from "./practice/home/TestPuzzleSourceControl.tsx";
 import {
-  moveSideDisplayName,
   sideToMoveAccessibilityLabel
 } from "./practice/shared/moveSide.ts";
 import {
-  ArrowCandidateOverlay,
-  ArrowDuelWhatIfOverlay,
-  BoardCoordinateOverlay,
-  BoardInputBlocker,
-  kingGlyphSizeForBoard,
-  LastMoveOverlay,
-  MoveFeedbackOverlay,
-  sessionBoardAccessibilityLabel
-} from "./practice/session/boardOverlays.tsx";
-import {
-  PuzzleTimingIndicator,
-  SessionScoreStrip,
-  SessionStatusBar,
-  SessionAbandonConfirmation,
-  type SessionTimingState
+  SessionAbandonConfirmation
 } from "./practice/session/SessionStatusBar.tsx";
 import {
-  ArrowDuelReplyChallengePrompt,
-  ErrorPanel,
-  PracticePrompt,
-  PreviousAttemptNotice,
-  UnclearAttemptPrompt
+  ErrorPanel
 } from "./practice/session/PracticePrompt.tsx";
-import {
-  buildSessionGuideStageNodes,
-  type SessionLayoutNodes,
-  type SprintSessionGuideDesignPreview
+import type {
+  SprintSessionGuideDesignPreview
 } from "./practice/session/sessionGuideStage.tsx";
 import {
-  useSessionGuideController,
-  type PendingGuidedStart
+  useSessionGuideController
 } from "./practice/session/useSessionGuideController.tsx";
 import {
-  incompleteUnclearPromptFor,
-  previousAttemptNoticeFor,
-  shouldShowTimeoutSnapshot,
   useSessionBoardEngine,
   type PreviousAttemptNoticeState,
   type UnclearPromptState
 } from "./practice/session/useSessionBoardEngine.tsx";
-import { CHESSBOARD_DURATIONS } from "./practice/shared/sessionTiming.ts";
-import { chessboardColorsFor } from "./practice/shared/chessboardColors.ts";
+import {
+  bundledCoreCustomEligiblePuzzleCount,
+  SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID,
+  usePracticeSessionController
+} from "./practice/session/usePracticeSessionController.tsx";
+import { PracticeSessionStage } from "./practice/session/PracticeSessionStage.tsx";
 import {
   HistoryAttemptReplayUnavailable,
   ReviewSession
@@ -397,10 +354,6 @@ export type SprintRulesDesignPreview = {
 
 type Tab = MobileBackTab;
 
-type MobileBackPreview = MobileBackDestination & {
-  edge: MobileSystemBackEdge;
-  progress: number;
-};
 
 export type PracticeDebugTraceEvent = {
   type:
@@ -427,12 +380,6 @@ export type PracticeDebugTraceEvent = {
   expectedFen?: string | null;
 };
 
-type StartingFocusedRun = {
-  taskFamily: TacticalProfileTaskFamily;
-  onUnavailable: (error: unknown) => void;
-};
-
-const SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID = "sprint-rules-preview-final-attempt";
 
 const HISTORY_PAGE_LIMIT = 20;
 
@@ -501,86 +448,27 @@ export function PracticePocScreen({
   const appStoreReviewRequestClient = platformCapabilities.appReview.client;
   const progressProtection = platformCapabilities.progressProtection;
   const iCloudSyncClient = platformCapabilities.progressSync.client;
-  const practiceMainScrollRef = useRef<ScrollView | null>(null);
-  const [practiceScrollHandler, setPracticeScrollHandler] = useState<ScrollView | null>(null);
-  const setPracticeMainScrollRef = useCallback((scrollView: ScrollView | null) => {
-    practiceMainScrollRef.current = scrollView;
-    if (scrollView) {
-      setPracticeScrollHandler((current) => current === scrollView ? current : scrollView);
-    }
-  }, []);
-  const practiceScrollGestureRef = useMemo<React.RefObject<GestureType | undefined>>(() => ({
-    current: practiceScrollHandler
-      ? practiceScrollHandler as unknown as GestureType
-      : undefined
-  }), [practiceScrollHandler]);
-  const practiceMainScrollMetricsRef = useRef({
-    contentHeight: 0,
-    offsetY: 0,
-    reorderWindowBottom: 0,
-    reorderWindowTop: 0,
-    viewportHeight: 0,
-    windowBottom: 0,
-    windowTop: 0
-  });
-  const nativeRunReorderScrollController = useMemo<NativeRunReorderScrollController>(() => ({
-    scrollGestureRef: practiceScrollGestureRef,
-    getSnapshot(): NativeRunReorderScrollSnapshot | null {
-      const metrics = practiceMainScrollMetricsRef.current;
-      if (
-        metrics.viewportHeight <= 0
-        || metrics.windowBottom <= metrics.windowTop
-        || metrics.reorderWindowBottom <= metrics.reorderWindowTop
-      ) {
-        return null;
-      }
-      return { ...metrics };
-    },
-    refreshBounds(reorderElement?: NativeRunReorderMeasureElement | null): void {
-      practiceMainScrollRef.current?.getNativeScrollRef()?.measureInWindow((_x, y, _width, height) => {
-        const metrics = practiceMainScrollMetricsRef.current;
-        metrics.windowTop = y;
-        metrics.windowBottom = y + (height > 0 ? height : metrics.viewportHeight);
-      });
-      reorderElement?.measureInWindow((_x, y, _width, height) => {
-        const metrics = practiceMainScrollMetricsRef.current;
-        metrics.reorderWindowTop = y;
-        metrics.reorderWindowBottom = y + height;
-      });
-    },
-    scrollBy(deltaY: number): number {
-      const metrics = practiceMainScrollMetricsRef.current;
-      const maxOffsetY = Math.max(0, metrics.contentHeight - metrics.viewportHeight);
-      const reorderDeltaLimit = deltaY < 0
-        ? Math.min(0, metrics.reorderWindowTop - metrics.windowTop)
-        : Math.max(0, metrics.reorderWindowBottom - metrics.windowBottom);
-      const boundedDeltaY = deltaY < 0
-        ? Math.max(deltaY, reorderDeltaLimit)
-        : Math.min(deltaY, reorderDeltaLimit);
-      const nextOffsetY = Math.max(0, Math.min(maxOffsetY, metrics.offsetY + boundedDeltaY));
-      const appliedDeltaY = nextOffsetY - metrics.offsetY;
-      if (appliedDeltaY === 0 || !practiceMainScrollRef.current) {
-        return 0;
-      }
-      metrics.offsetY = nextOffsetY;
-      metrics.reorderWindowTop -= appliedDeltaY;
-      metrics.reorderWindowBottom -= appliedDeltaY;
-      practiceMainScrollRef.current.scrollTo({ animated: false, y: nextOffsetY });
-      return appliedDeltaY;
-    }
-  }), [practiceScrollGestureRef]);
-  const sprintStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startingModeRef = useRef<SprintMode | null>(null);
-  const startingPracticeRunIdRef = useRef<string | null>(null);
-  const startingFocusedRunRef = useRef<StartingFocusedRun | null>(null);
-  const deferredBackTransitionsRef = useRef(new Map<string, () => void>());
-  const resumeDeferredBackTransitionsRef = useRef<(() => void) | null>(null);
-  const predictiveBackIntentRef = useRef<MobileBackIntent | null>(null);
-  const predictiveBackStateRef = useRef<MobileBackState | null>(null);
-  const mobileBackStateRef = useRef<MobileBackState | null>(null);
-  const executeMobileBackIntentRef = useRef<(
-    (intent: MobileBackIntent, resolvedState: MobileBackState) => boolean
-  ) | null>(null);
+  const {
+    nativeRunReorderScrollController,
+    practiceMainScrollMetricsRef,
+    practiceMainScrollRef,
+    practiceScrollGestureRef,
+    setPracticeMainScrollRef
+  } = usePracticeMainScrollController();
+  const sessionActionsRef = useRef<{
+    pauseActiveSprint: (reason: string) => void;
+    requestFocusedRunStart: (
+      taskFamily: TacticalProfileTaskFamily,
+      onUnavailable: (error: unknown) => void
+    ) => void;
+    resetToIdle: () => void;
+    startPracticeRun: (runId: string) => void;
+    startSprint: (nextMode?: SprintMode, useCustomTiming?: boolean, practiceRunId?: string) => void;
+  } | null>(null);
+  const backTransitionRef = useRef<{
+    cancel: (key: string) => void;
+    defer: (key: string, resumeAfterCancel: () => void) => boolean;
+  } | null>(null);
   // Initialized once the service effect runs. Keeping this out of the useRef
   // argument matters because React evaluates that argument on every render.
   const scheduledReviewAttemptCountRef = useRef<number | null>(null);
@@ -594,7 +482,6 @@ export function PracticePocScreen({
       ?? sprintRulesDesignPreview?.initialActiveState?.config.mode
       ?? "standard"
   );
-  const [startingMode, setStartingMode] = useState<SprintMode | null>(null);
   const [tab, setTab] = useState<Tab>(initialTab);
   const [state, setState] = useState<SprintState | null>(
     () => sprintRulesDesignPreview?.initialResultState
@@ -620,11 +507,6 @@ export function PracticePocScreen({
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => currentTimeMs());
   const [resumableSprint, setResumableSprint] = useState<SprintState | null>(null);
-  // A Run the user asked to start while another Run is waiting to resume.
-  const [startConflict, setStartConflict] = useState<{
-    sprint: SprintState;
-    start: () => void;
-  } | null>(null);
   const [maiaPlayLaunch, setMaiaPlayLaunch] = useState<
     null | { kind: "standard" } | { kind: "opening_spar"; seed: MaiaOpeningSeed }
   >(() => (initialMaiaPlayOpen ? { kind: "standard" } : null));
@@ -733,6 +615,7 @@ export function PracticePocScreen({
     clearPuzzleTimeoutInFlight,
     commitBoardFen,
     commitBoardInputLocked,
+    commitResumeBoardLock,
     displayedArrowDuelPuzzle,
     displayedBoardFen,
     displayedLastBoardMove,
@@ -740,12 +623,12 @@ export function PracticePocScreen({
     displayedSideToMove,
     feedbackSnapshot,
     getCurrentBoardFen,
-    isBoardSyncInProgress,
     isPuzzleTimeoutInFlight,
     isShowingFeedbackSnapshot,
     markArrowDuelBoardReady,
     markPuzzleTimeoutInFlight,
     readyArrowDuelBoardKey,
+    resolveResumedArrowDuelReplyState,
     sessionBoardCallbacks,
     sessionBoardSquareTints,
     setArrowDuelReplyChallengeEnabled,
@@ -807,16 +690,17 @@ export function PracticePocScreen({
     clearFeedbackSnapshot,
     commitBoardFen,
     commitBoardInputLocked,
+    commitResumeBoardLock,
     commitState,
-    isBoardSyncInProgress,
     locale,
     nowMs,
-    pauseActiveSprint,
+    pauseActiveSprint: (reason) => sessionActionsRef.current?.pauseActiveSprint(reason),
     personalBestChallengeDesignPreview,
     practiceMainScrollMetricsRef,
     practiceMainScrollRef,
     refreshState,
-    resetToIdle,
+    resetToIdle: () => sessionActionsRef.current?.resetToIdle(),
+    resolveResumedArrowDuelReplyState,
     service,
     setError,
     setFeedback,
@@ -870,7 +754,7 @@ export function PracticePocScreen({
     nowIso,
     refreshReviewReminder: (reason, force) => refreshReviewReminder(reason, force),
     refreshState,
-    resetToIdle,
+    resetToIdle: () => sessionActionsRef.current?.resetToIdle(),
     service,
     setError,
     stateRef
@@ -1026,16 +910,14 @@ export function PracticePocScreen({
     [service, t]
   );
   const [customRatingEditorOpen, setCustomRatingEditorOpen] = useState(false);
-  const [mobileBackPreview, setMobileBackPreview] = useState<MobileBackPreview | null>(null);
-  const [seededHistoryStatus, setSeededHistoryStatus] = useState<string | null>(null);
-  const seedingHistoryRef = useRef(false);
   const [, setSettingsRevision] = useState(0);
   const internalRunManagement = usePracticeRunManagement({
     enabled: runManagementEnabled && runManagementPresentation === undefined,
-    onStartRun: startPracticeRun,
+    onStartRun: (runId) => sessionActionsRef.current?.startPracticeRun(runId),
     service
   });
   const activeRunManagementPresentation = runManagementPresentation ?? internalRunManagement.presentation;
+  const activeRunManagementScreen = activeRunManagementPresentation?.screen;
   const ratingEditingMovedToHome = runEloEditingMovedToHome || activeRunManagementPresentation !== undefined;
   const customThemeChoices = useThemeChoiceSelection({
     controlledSelection: customThemeSelection?.selectedThemes,
@@ -1062,14 +944,16 @@ export function PracticePocScreen({
     customPerPuzzleSeconds,
     customTargetCorrect,
     navigateToTab,
-    requestFocusedRunStart,
+    requestFocusedRunStart: (taskFamily, onUnavailable) =>
+      sessionActionsRef.current?.requestFocusedRunStart(taskFamily, onUnavailable),
     selectedSprintThemes: customThemeChoices.namedThemes,
     service,
     setSettingsRevision,
     sprintGuidanceEnabled,
     sprintRulesDesignPreview,
     standardTargetCorrect,
-    startSprint,
+    startSprint: (nextMode, useCustomTiming, practiceRunId) =>
+      sessionActionsRef.current?.startSprint(nextMode, useCustomTiming, practiceRunId),
     state
   });
   const resolvedHistoryProgressPresentation = useHistoryProgressPresentation({
@@ -1085,7 +969,8 @@ export function PracticePocScreen({
     ...(tacticalProfilePresentation === undefined
       ? {}
       : { injectedPresentation: tacticalProfilePresentation }),
-    onStartRequested: requestFocusedRunStart,
+    onStartRequested: (taskFamily, onUnavailable) =>
+      sessionActionsRef.current?.requestFocusedRunStart(taskFamily, onUnavailable),
     refreshKey: aggregateRevision
   });
 
@@ -1296,7 +1181,8 @@ export function PracticePocScreen({
     settingsAdvancedRatingsOpen
   } = useSettingsController({
     currentTimeMs,
-    deferBackRelevantTransition,
+    deferBackRelevantTransition: (key, resumeAfterCancel) =>
+      backTransitionRef.current?.defer(key, resumeAfterCancel) ?? false,
     emitTrace,
     iCloudSyncErrorDetails,
     iCloudSyncSupportBundle,
@@ -1360,7 +1246,7 @@ export function PracticePocScreen({
     }
     const subscription = appState.addEventListener("change", (nextState) => {
       if ((nextState === "background" || nextState === "inactive") && stateRef.current?.status === "active") {
-        pauseActiveSprint("app-state");
+        sessionActionsRef.current?.pauseActiveSprint("app-state");
       }
       if (nextState === "background" || nextState === "inactive") {
         const currentSession = stateRef.current;
@@ -1390,138 +1276,114 @@ export function PracticePocScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [iCloudSyncClient, notificationClient, service]);
 
-  useEffect(() => {
-    if (!isActive) {
-      return;
-    }
 
-    const timer = setInterval(() => {
-      setNowMs(currentTimeMs());
-    }, 500);
-
-    return () => {
-      clearInterval(timer);
-    };
-  }, [currentTimeMs, isActive]);
-
-  useEffect(() => {
-    if (!state) {
-      return;
-    }
-
-    const {
-      puzzleDeadlineReached,
-      replyDeadlineReached,
-      sprintDeadlineReached,
-      anyReached
-    } = evaluateActiveSprintDeadlines(state, nowMs);
-    if (!anyReached) {
-      return;
-    }
-
-    const settleExpiredTime = () => {
-      const submittedPuzzle = state.currentPuzzle;
-      const submittedPuzzleId = submittedPuzzle?.puzzle.id ?? null;
-      const submittedFen = submittedPuzzle?.currentFen ?? getCurrentBoardFen() ?? null;
-      if (
-        (puzzleDeadlineReached || replyDeadlineReached) &&
-        !sprintDeadlineReached &&
-        submittedPuzzleId &&
-        isPuzzleTimeoutInFlight(submittedPuzzleId)
-      ) {
-        return;
-      }
-      if ((puzzleDeadlineReached || replyDeadlineReached) && !sprintDeadlineReached && submittedPuzzleId) {
-        markPuzzleTimeoutInFlight(submittedPuzzleId);
-        commitBoardInputLocked(
-          true,
-          replyDeadlineReached ? "arrow-duel-reply-timeout" : "puzzle-timeout",
-          submittedPuzzleId
-        );
-      }
-      try {
-        const advanced = service.advanceSprintTime(new Date(nowMs).toISOString());
-        commitState(advanced.state);
-        setFeedback(null);
-        setFeedbackPuzzleId(null);
-        setUnclearPrompt(incompleteUnclearPromptFor(advanced.attempt));
-        setPreviousAttemptNotice(
-          submittedPuzzle?.kind === "arrow_duel" &&
-          state.config.opponentReply?.enabled
-            ? null
-            : previousAttemptNoticeFor(
-                advanced.attempt,
-                advanced.state.status
-              )
-        );
-        // A terminal timeout has no next active puzzle, but it still owns the
-        // same stable feedback snapshot before Sprint Result replaces the board.
-        if (
-          advanced.attempt?.timingStatus === "timed_out" &&
-          submittedPuzzle &&
-          submittedFen &&
-          shouldShowTimeoutSnapshot(advanced.state, submittedPuzzleId)
-        ) {
-          showTimeoutSnapshot(
-            advanced.state,
-            submittedPuzzle,
-            submittedFen,
-            Math.floor((advanced.attempt.elapsedMs ?? 0) / 1000)
-          );
-        } else {
-          clearPuzzleTimeoutInFlight();
-          clearFeedbackSnapshot();
-          commitBoardInputLocked(
-            false,
-            sprintDeadlineReached
-              ? "sprint-expired"
-              : replyDeadlineReached
-                ? "arrow-duel-reply-timeout-complete"
-                : "puzzle-timeout-complete",
-            advanced.state.currentPuzzle?.puzzle.id ?? null
-          );
-          commitBoardFen(advanced.state.currentPuzzle?.currentFen ?? null);
-        }
-        if (advanced.state.status !== "active") {
-          refreshState();
-        }
-      } catch (caught) {
-        clearPuzzleTimeoutInFlight();
-        commitBoardInputLocked(false, "time-advance-error", submittedPuzzleId);
-        setError(errorMessage(caught));
-      }
-    };
-    if (practiceExitConfirmationVisible) {
-      return;
-    }
-    if (deferBackRelevantTransition("active-sprint-expiry", settleExpiredTime)) {
-      return;
-    }
-    settleExpiredTime();
-    // refreshState is deliberately omitted because its identity changes on each render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nowMs, practiceExitConfirmationVisible, service, state]);
+  const {
+    abandonSprint,
+    adoptStartedSprint,
+    cancelStartingSprint,
+    changePuzzleSource,
+    discardUnfinishedRunAndStart,
+    holdStartForUnfinishedRun,
+    injectTestMateIn2FocusedRun,
+    pauseActiveSprint,
+    requestFocusedRunStart,
+    resetToIdle,
+    resumeSprint,
+    resumeUnfinishedRun,
+    runSimulationProfileAction,
+    seedTestTacticalHistory,
+    seededHistoryStatus,
+    setStartConflict,
+    startConflict,
+    startPracticeRun,
+    startSprint,
+    startingMode,
+    toggleUnclearPrompt
+  } = usePracticeSessionController({
+    arrowDuelReplyChallengeDesign,
+    arrowDuelReplySeconds,
+    arrowDuelTargetCorrect,
+    beginFirstUseSessionGuides,
+    cancelDeferredBackTransition: (key) => {
+      backTransitionRef.current?.cancel(key);
+    },
+    cancelPendingBoardOperations,
+    captureLiveNowIso,
+    clearFeedbackSnapshot,
+    clearPuzzleTimeoutInFlight,
+    commitBoardFen,
+    commitBoardInputLocked,
+    commitResumeBoardLock,
+    commitState,
+    configurePuzzleSource,
+    currentTimeMs,
+    customDurationSeconds,
+    customInitialRating,
+    customPerPuzzleSeconds,
+    customTargetCorrect,
+    deferBackRelevantTransition: (key, resumeAfterCancel) =>
+      backTransitionRef.current?.defer(key, resumeAfterCancel) ?? false,
+    getCurrentBoardFen,
+    injectMateIn2FocusedRun,
+    isActive,
+    isPuzzleTimeoutInFlight,
+    markPuzzleTimeoutInFlight,
+    mode,
+    navigateToTab,
+    nowIso,
+    nowMs,
+    practiceExitConfirmationVisible,
+    puzzleSelectionId,
+    puzzleSelectionSeed,
+    puzzleSource,
+    refreshRunManagement: internalRunManagement.refresh,
+    refreshState,
+    resolveResumedArrowDuelReplyState,
+    seedTacticalHistory,
+    selectedSprintThemes,
+    service,
+    setError,
+    setFeedback,
+    setFeedbackPuzzleId,
+    setICloudSyncEnabled,
+    setICloudSyncStatus,
+    setLastBoardMove,
+    setMode,
+    setNowMs,
+    setPreviousAttemptNotice,
+    setPuzzleSource,
+    setResumableSprint,
+    setSessionReplayItems,
+    setUnclearPrompt,
+    showTimeoutSnapshot,
+    simulationProfile,
+    sprintGuidanceEnabled,
+    sprintStartDelayMs,
+    standardTargetCorrect,
+    state,
+    stateRef,
+    t,
+    unclearPrompt
+  });
+  sessionActionsRef.current = {
+    pauseActiveSprint,
+    requestFocusedRunStart,
+    resetToIdle,
+    startPracticeRun,
+    startSprint
+  };
 
   useEffect(() => {
     const globals = globalThis as unknown as {
       __CHESSTICIZE_CHESSBOARD_DEBUG__?: boolean;
       __CHESSTICIZE_CHESSBOARD_DEBUG_SINK__?: (event: string, details: Record<string, unknown>) => void;
     };
-    const deferredBackTransitions = deferredBackTransitionsRef.current;
     globals.__CHESSTICIZE_CHESSBOARD_DEBUG__ = isPracticeDebugEnabled();
     globals.__CHESSTICIZE_CHESSBOARD_DEBUG_SINK__ = (event, details) => {
       const message = `${event} ${JSON.stringify(details)}`;
       setChessboardDebugEvents((events) => [...events.slice(-7), message]);
     };
     return () => {
-      if (sprintStartTimerRef.current) {
-        clearTimeout(sprintStartTimerRef.current);
-        sprintStartTimerRef.current = null;
-      }
-      startingModeRef.current = null;
-      startingPracticeRunIdRef.current = null;
-      startingFocusedRunRef.current = null;
-      deferredBackTransitions.clear();
       globals.__CHESSTICIZE_CHESSBOARD_DEBUG__ = undefined;
       globals.__CHESSTICIZE_CHESSBOARD_DEBUG_SINK__ = undefined;
     };
@@ -1636,17 +1498,6 @@ export function PracticePocScreen({
     }
   }
 
-  function startPracticeRun(runId: string): void {
-    let run: PracticeRunRecord;
-    try {
-      run = service.getActivePracticeRun(runId);
-    } catch {
-      setError(t("practiceHome.runNotAvailableError"));
-      internalRunManagement.refresh();
-      return;
-    }
-    startSprint(run.mode, run.kind === "custom", run.id);
-  }
 
 
   function saveArrowDuelOpponentReplyGlobalEnabled(enabled: boolean): void {
@@ -1691,574 +1542,8 @@ export function PracticePocScreen({
   }
 
 
-  function startSprint(
-    nextMode: SprintMode = mode,
-    useCustomTiming = nextMode === "custom",
-    practiceRunId?: string
-  ): void {
-    if (startingModeRef.current !== null) {
-      return;
-    }
-    if (holdStartForUnfinishedRun(() => startSprint(nextMode, useCustomTiming, practiceRunId))) {
-      return;
-    }
-    if (beginFirstUseSessionGuides(nextMode, useCustomTiming, practiceRunId)) {
-      return;
-    }
-    if (nextMode === "arrow_duel") {
-      startingModeRef.current = nextMode;
-      startingPracticeRunIdRef.current = practiceRunId ?? null;
-      setStartingMode(nextMode);
-      sprintStartTimerRef.current = setTimeout(() => {
-        finishDelayedSprintStart(nextMode, useCustomTiming, practiceRunId);
-      }, sprintStartDelayMs);
-      return;
-    }
-    performStartSprint(nextMode, useCustomTiming, practiceRunId);
-  }
-
-  function requestFocusedRunStart(
-    taskFamily: TacticalProfileTaskFamily,
-    onUnavailable: (error: unknown) => void
-  ): void {
-    if (startingModeRef.current !== null) {
-      return;
-    }
-    if (holdStartForUnfinishedRun(() => requestFocusedRunStart(taskFamily, onUnavailable))) {
-      return;
-    }
-    const nextMode = taskFamily === "arrow_duel" ? "arrow_duel" : "standard";
-    const pendingStart: PendingGuidedStart = {
-      kind: "focused",
-      taskFamily,
-      onUnavailable
-    };
-    const hasFirstUseGuide = sprintGuidanceEnabled
-      && sprintSessionGuidePlanFor(
-        service.getSettings().sprintGuides,
-        nextMode,
-        { focusedRun: true, opponentReply: true }
-      ).steps.length > 0;
-    if (hasFirstUseGuide) {
-      const prepared = service.prepareFocusedRun(taskFamily, captureLiveNowIso());
-      if (prepared.status !== "ready") {
-        onUnavailable(new FocusedRunUnavailableError(prepared.reason));
-        return;
-      }
-      if (beginFirstUseSessionGuides(
-        nextMode,
-        false,
-        undefined,
-        pendingStart,
-        {
-          // A new Focused Run is untimed; its header clock counts up from zero.
-          durationLabel: prepared.prepared.config.runClock === "untimed"
-            ? formatDuration(0)
-            : formatSprintDurationLabel(prepared.prepared.config.durationSeconds),
-          focusedRun: true,
-          maxAttempts: prepared.prepared.config.maxAttempts,
-          maxMistakes: prepared.prepared.config.maxMistakes,
-          targetCorrect: prepared.prepared.config.targetCorrect,
-          ...(nextMode === "arrow_duel"
-            && prepared.prepared.config.opponentReply?.enabled === true
-            ? {
-                arrowDuelReplyChallenge: true,
-                arrowDuelReplyOnboarding: "choice_then_reply" as const,
-                opponentReplySettingsHint: true
-              }
-            : {})
-        }
-      )) {
-        return;
-      }
-    }
-    if (nextMode === "arrow_duel") {
-      startingModeRef.current = nextMode;
-      startingPracticeRunIdRef.current = null;
-      startingFocusedRunRef.current = { taskFamily, onUnavailable };
-      setStartingMode(nextMode);
-      sprintStartTimerRef.current = setTimeout(() => {
-        finishDelayedFocusedRunStart(taskFamily, onUnavailable);
-      }, sprintStartDelayMs);
-      return;
-    }
-    performStartFocusedRun(taskFamily, onUnavailable);
-  }
-
-  // Starting beside an unfinished Run cannot succeed. Ask what to do with it
-  // instead of letting the service invariant reach the user.
-  function holdStartForUnfinishedRun(start: () => void): boolean {
-    const open = service.getActiveSprint();
-    if (
-      !open
-      || (open.status !== "active" && open.status !== "paused")
-      || stateRef.current?.id === open.id
-    ) {
-      return false;
-    }
-    setError(null);
-    setStartConflict({ sprint: open, start });
-    return true;
-  }
-
-  function resumeUnfinishedRun(): void {
-    if (!startConflict) {
-      return;
-    }
-    const { sprint } = startConflict;
-    setStartConflict(null);
-    resumeSprint(sprint);
-  }
-
-  function discardUnfinishedRunAndStart(): void {
-    if (!startConflict) {
-      return;
-    }
-    const { start } = startConflict;
-    setStartConflict(null);
-    try {
-      service.abandonSprint(captureLiveNowIso());
-    } catch {
-      // The Run could not be discarded; keep it resumable instead of starting.
-      refreshState();
-      return;
-    }
-    refreshState();
-    start();
-  }
-
-  function finishDelayedFocusedRunStart(
-    taskFamily: TacticalProfileTaskFamily,
-    onUnavailable: (error: unknown) => void
-  ): void {
-    sprintStartTimerRef.current = null;
-    const expectedMode = taskFamily === "arrow_duel" ? "arrow_duel" : "standard";
-    const startingFocus = startingFocusedRunRef.current;
-    if (
-      startingModeRef.current !== expectedMode ||
-      startingFocus?.taskFamily !== taskFamily ||
-      startingFocus.onUnavailable !== onUnavailable
-    ) {
-      return;
-    }
-    if (deferBackRelevantTransition("delayed-sprint-start", () => {
-      const resumedFocus = startingFocusedRunRef.current;
-      if (
-        startingModeRef.current === expectedMode &&
-        resumedFocus?.taskFamily === taskFamily &&
-        resumedFocus.onUnavailable === onUnavailable
-      ) {
-        performStartFocusedRun(taskFamily, onUnavailable);
-      }
-    })) {
-      return;
-    }
-    performStartFocusedRun(taskFamily, onUnavailable);
-  }
-
-  function finishDelayedSprintStart(
-    nextMode: SprintMode,
-    useCustomTiming: boolean,
-    practiceRunId?: string
-  ): void {
-    sprintStartTimerRef.current = null;
-    if (
-      startingModeRef.current !== nextMode
-      || startingPracticeRunIdRef.current !== (practiceRunId ?? null)
-    ) {
-      return;
-    }
-    if (deferBackRelevantTransition("delayed-sprint-start", () => {
-      if (
-        startingModeRef.current === nextMode
-        && startingPracticeRunIdRef.current === (practiceRunId ?? null)
-      ) {
-        performStartSprint(nextMode, useCustomTiming, practiceRunId);
-      }
-    })) {
-      return;
-    }
-    performStartSprint(nextMode, useCustomTiming, practiceRunId);
-  }
-
-  function performStartFocusedRun(
-    taskFamily: TacticalProfileTaskFamily,
-    onUnavailable: (error: unknown) => void
-  ): void {
-    setError(null);
-    try {
-      adoptStartedSprint(service.startFocusedRun(
-        taskFamily,
-        captureLiveNowIso()
-      ));
-    } catch (caught) {
-      if (caught instanceof ActiveSprintConflictError) {
-        refreshState();
-        holdStartForUnfinishedRun(() => requestFocusedRunStart(taskFamily, onUnavailable));
-      } else {
-        onUnavailable(caught);
-      }
-    } finally {
-      startingModeRef.current = null;
-      startingPracticeRunIdRef.current = null;
-      startingFocusedRunRef.current = null;
-      setStartingMode(null);
-    }
-  }
-
-  function deferBackRelevantTransition(key: string, resumeAfterCancel: () => void): boolean {
-    if (!predictiveBackIntentRef.current) {
-      return false;
-    }
-    // Autonomous work may finish while Android is revealing a destination.
-    // Keep that destination mounted until the gesture settles: cancel resumes
-    // the work, while commit lets the frozen Back intent supersede it.
-    deferredBackTransitionsRef.current.set(key, resumeAfterCancel);
-    return true;
-  }
-
-  function resumeDeferredBackTransitions(): void {
-    const transitions = [...deferredBackTransitionsRef.current.values()];
-    deferredBackTransitionsRef.current.clear();
-    for (const resume of transitions) {
-      resume();
-    }
-  }
-
-  resumeDeferredBackTransitionsRef.current = resumeDeferredBackTransitions;
-
-  function cancelStartingSprint(): void {
-    if (sprintStartTimerRef.current) {
-      clearTimeout(sprintStartTimerRef.current);
-      sprintStartTimerRef.current = null;
-    }
-    deferredBackTransitionsRef.current.delete("delayed-sprint-start");
-    startingModeRef.current = null;
-    startingPracticeRunIdRef.current = null;
-    startingFocusedRunRef.current = null;
-    setStartingMode(null);
-  }
-
-  function performStartSprint(
-    nextMode: SprintMode,
-    useCustomTiming: boolean,
-    practiceRunId?: string
-  ): void {
-    setError(null);
-    try {
-      const customThemeValues = useCustomTiming ? selectedSprintThemes : [];
-      const config = practiceRunId === undefined
-        ? sprintConfigFor(nextMode, customDurationSeconds, customPerPuzzleSeconds, useCustomTiming, customThemeValues)
-        : null;
-      if (useCustomTiming && config) {
-        const rating = service.getRating(config.ratingKey);
-        if (rating.games === 0 && rating.rating !== customInitialRating) {
-          service.setRating(config.ratingKey, customInitialRating);
-        }
-      }
-      if (configurePuzzleSource) {
-        configurePuzzleSource(puzzleSource, config?.mode ?? nextMode);
-      }
-      if (puzzleSelectionId) {
-        service.setPuzzleSelectionScopeIds([puzzleSelectionId]);
-      }
-      const randomSelection = configurePuzzleSource && shouldRandomizePuzzleSelection(puzzleSource)
-        ? { puzzleSelectionSeed: puzzleSelectionSeed ?? `${Date.now()}-${Math.random()}` }
-        : {};
-      const runTargetCorrect = useCustomTiming
-        ? customTargetCorrect
-        : nextMode === "standard"
-          ? standardTargetCorrect
-          : arrowDuelTargetCorrect;
-      const started = service.startSprint(
-        practiceRunId !== undefined
-          ? {
-              mode: nextMode,
-              practiceRunId,
-              ...(runTargetCorrect === undefined ? {} : { targetCorrect: runTargetCorrect }),
-              ...randomSelection
-            }
-          : {
-              mode: nextMode,
-              durationSeconds: config!.durationSeconds,
-              perPuzzleSeconds: config!.perPuzzleSeconds,
-              ...(customThemeValues.length > 0
-                ? { themes: customThemeValues, persistCustomConfig: true }
-                : useCustomTiming ? { persistCustomConfig: true } : {}),
-              ...(nextMode === "standard" && standardTargetCorrect !== undefined
-                ? { targetCorrect: standardTargetCorrect }
-                : {}),
-              ...(nextMode === "arrow_duel" && arrowDuelTargetCorrect !== undefined
-                ? { targetCorrect: arrowDuelTargetCorrect }
-                : {}),
-              ...(nextMode === "arrow_duel" && arrowDuelReplyChallengeDesign
-                ? {
-                    opponentReply: {
-                      enabled: false,
-                      seconds: arrowDuelReplySeconds
-                    }
-                  }
-                : {}),
-              ...(useCustomTiming && customTargetCorrect !== undefined
-                ? { targetCorrect: customTargetCorrect }
-                : {}),
-              ...randomSelection
-            },
-        captureLiveNowIso()
-      );
-      adoptStartedSprint(started);
-    } catch (caught) {
-      if (caught instanceof ActiveSprintConflictError) {
-        refreshState();
-        holdStartForUnfinishedRun(() => startSprint(nextMode, useCustomTiming, practiceRunId));
-      } else {
-        setError(errorMessage(caught));
-      }
-    } finally {
-      startingModeRef.current = null;
-      startingPracticeRunIdRef.current = null;
-      startingFocusedRunRef.current = null;
-      setStartingMode(null);
-    }
-  }
-
-  function adoptStartedSprint(started: SprintState): void {
-    setMode(started.config.mode);
-    setSessionReplayItems([]);
-    commitState(started);
-    setResumableSprint(null);
-    commitBoardFen(started.currentPuzzle?.currentFen ?? null);
-    setLastBoardMove(null);
-    setFeedback(null);
-    setFeedbackPuzzleId(null);
-    setUnclearPrompt(null);
-    setPreviousAttemptNotice(null);
-    cancelPendingBoardOperations();
-    commitBoardInputLocked(false, "start", started.currentPuzzle?.puzzle.id ?? null);
-    clearFeedbackSnapshot();
-    navigateToTab("practice");
-    // Starting a run changes the managed-run presentation but not History or
-    // Review aggregates. Avoid pulling every persisted attempt/session back
-    // into the UI at this latency-sensitive boundary.
-    internalRunManagement.refresh();
-  }
-
-  function injectTestMateIn2FocusedRun(): void {
-    if (!injectMateIn2FocusedRun) {
-      return;
-    }
-    setError(null);
-    try {
-      adoptStartedSprint(injectMateIn2FocusedRun(captureLiveNowIso()));
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  function seedTestTacticalHistory(scenario: SimulatedHistoryScenarioId): void {
-    if (!seedTacticalHistory || isActive || seedingHistoryRef.current) {
-      return;
-    }
-    if (simulationProfile?.active) {
-      // Simulation data is disposable: a scenario replaces it without asking.
-      // The platform reopens on a fresh simulation database, then seeds it.
-      runSimulationProfileAction(() => simulationProfile.replaceWithSeed(scenario));
-      return;
-    }
-    runTestTacticalHistorySeed(scenario);
-  }
-
-  function runSimulationProfileAction(action: () => void): void {
-    setError(null);
-    try {
-      action();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  useEffect(() => {
-    const pendingSeed = simulationProfile?.takePendingSeed();
-    if (pendingSeed !== undefined) {
-      runTestTacticalHistorySeed(pendingSeed);
-    }
-    // Once per mount: the request is consumed from device storage.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  function runTestTacticalHistorySeed(scenario: SimulatedHistoryScenarioId): void {
-    if (!seedTacticalHistory || seedingHistoryRef.current) {
-      return;
-    }
-    seedingHistoryRef.current = true;
-    setError(null);
-    const label = SIMULATED_HISTORY_SCENARIOS.find((option) => option.scenario === scenario)?.label
-      ?? scenario;
-    void seedTacticalHistory(scenario, captureLiveNowIso(), (completedRuns, totalRuns) => {
-      setSeededHistoryStatus(`Seeding ${label}… ${completedRuns} / ${totalRuns} Runs`);
-    })
-      .then((seeded) => {
-        setICloudSyncEnabled(false);
-        setICloudSyncStatus("Off");
-        refreshState();
-        setSeededHistoryStatus(
-          `Seeded ${seeded.runs} Runs in ${(seeded.durationMs / 1_000).toFixed(1)} s · Profile ${seeded.phase}`
-        );
-      })
-      .catch((caught: unknown) => {
-        refreshState();
-        setSeededHistoryStatus(null);
-        setError(errorMessage(caught));
-      })
-      .finally(() => {
-        seedingHistoryRef.current = false;
-      });
-  }
-
-  function changePuzzleSource(nextSource: MobilePuzzleSource): void {
-    if (isActive || !configurePuzzleSource) {
-      return;
-    }
-    if (nextSource === puzzleSource) {
-      return;
-    }
-    configurePuzzleSource(nextSource);
-    refreshState();
-    setPuzzleSource(nextSource);
-    setError(null);
-  }
-
-  function abandonSprint(): void {
-    if (!state || (state.status !== "active" && state.status !== "paused")) {
-      return;
-    }
-    try {
-      const abandoned = service.abandonSprint(nowIso());
-      commitState(abandoned.state);
-      setUnclearPrompt(incompleteUnclearPromptFor(abandoned.attempt));
-      setResumableSprint(null);
-      setFeedback(null);
-      setFeedbackPuzzleId(null);
-      cancelPendingBoardOperations();
-      clearFeedbackSnapshot();
-      commitBoardInputLocked(false, "abandon", null);
-      commitBoardFen(null);
-      setLastBoardMove(null);
-      refreshState();
-    } catch {
-      // no-op; abandon is safe fallback
-    }
-  }
-
-  function pauseActiveSprint(reason: string): void {
-    const activeState = stateRef.current;
-    if (activeState?.status !== "active") {
-      return;
-    }
-    try {
-      const paused = service.pauseSprint(captureLiveNowIso());
-      commitState(paused.state);
-      setUnclearPrompt(incompleteUnclearPromptFor(paused.attempt));
-      commitBoardInputLocked(
-        true,
-        `pause-${reason}`,
-        paused.state.currentPuzzle?.puzzle.id ?? null
-      );
-      clearFeedbackSnapshot();
-      setFeedback(null);
-      setFeedbackPuzzleId(null);
-      refreshState();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
 
 
-  function resetToIdle(): void {
-    commitState(null);
-    setResumableSprint(null);
-    setSessionReplayItems([]);
-    setFeedback(null);
-    setFeedbackPuzzleId(null);
-    setUnclearPrompt(null);
-    setPreviousAttemptNotice(null);
-    clearFeedbackSnapshot();
-    setError(null);
-    cancelPendingBoardOperations();
-    commitBoardInputLocked(false, "reset", null);
-    commitBoardFen(null);
-    setLastBoardMove(null);
-    refreshState();
-  }
-
-  function resumeSprint(nextSprint: SprintState): void {
-    setError(null);
-    try {
-      let resumed = nextSprint.status === "paused" && service.getActiveSprint()?.id === nextSprint.id
-        ? service.resumeSprint(captureLiveNowIso())
-        : nextSprint;
-      const arrowDuelReplyHandoffStillAnimating =
-        resumed.status === "active" &&
-        resumed.currentPuzzle?.kind === "arrow_duel" &&
-        resumed.currentPuzzle.phase === "reply_handoff" &&
-        isBoardSyncInProgress();
-      if (
-        resumed.status === "active" &&
-        resumed.currentPuzzle?.kind === "arrow_duel" &&
-        resumed.currentPuzzle.phase === "reply_handoff" &&
-        !arrowDuelReplyHandoffStillAnimating
-      ) {
-        resumed = service.beginArrowDuelReply(captureLiveNowIso());
-      }
-      setMode(resumed.config.mode);
-      setSessionReplayItems([]);
-      commitState(resumed);
-      setResumableSprint(null);
-      commitBoardFen(resumed.currentPuzzle?.currentFen ?? null);
-      setLastBoardMove(null);
-      setFeedback(null);
-      setFeedbackPuzzleId(null);
-      setPreviousAttemptNotice(null);
-      clearFeedbackSnapshot();
-      commitBoardInputLocked(
-        arrowDuelReplyHandoffStillAnimating,
-        arrowDuelReplyHandoffStillAnimating
-          ? "resume-awaiting-arrow-duel-reply-handoff"
-          : "resume",
-        resumed.currentPuzzle?.puzzle.id ?? null
-      );
-      navigateToTab("practice");
-      refreshState();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-
-  function toggleUnclearPrompt(): void {
-    if (!unclearPrompt) {
-      return;
-    }
-    if (unclearPrompt.attemptId === SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID) {
-      setUnclearPrompt((current) => current
-        ? { ...current, marked: !current.marked }
-        : current);
-      return;
-    }
-    try {
-      const updated = service.setAttemptUnclear(
-        unclearPrompt.attemptId,
-        !unclearPrompt.marked,
-        new Date(currentTimeMs()).toISOString()
-      );
-      setUnclearPrompt((current) => current?.attemptId === updated.id
-        ? { ...current, marked: Boolean(updated.unclear) }
-        : current);
-      refreshState();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
 
 
 
@@ -2349,92 +1634,72 @@ export function PracticePocScreen({
   const visibleHistoryAttempts = historyView?.attempts ?? [];
   const visibleHistoryPage = historyView?.page;
   const contentOwnsHeader = tab === "review" || tab === "history" || tab === "games";
-  const survivalBackTransient: MobileBackTransient | null = personalBestRecordsVisible
-    ? "survival-records"
-    : personalBestGuideVisible
-      ? personalBestGuideIntent === "first-entry"
-        ? "survival-guide-to-practice"
-        : "survival-guide-to-hub"
-      : personalBestSourcePickerVisible
-        ? "survival-source-picker"
-        : personalBestHubVisible
-          ? "survival-hub"
-          : isSurvivalPauseVisible
-            ? "survival-pause"
-            : null;
-  const topBackTransient: MobileBackTransient | null = isSessionGuideVisible
-    ? "sprint-session-guide"
-    : startingMode
-      ? "starting-practice"
-      : survivalBackTransient
-        ? survivalBackTransient
-        : practiceExitConfirmationVisible
-          ? "practice-exit-confirmation"
-          : reviewReminderPermissionPromptVisible
-            ? "review-reminder-prompt"
-            : tab === "history" && !reviewSurfaceOpen && historyFiltersExpanded
-              ? "history-filters"
-              : tab === "review" && !reviewSurfaceOpen && reviewFiltersExpanded
-                ? "review-filters"
-                : tab === "games" && gamesImportModalOpen
-                  ? "games-import"
-                  : tab === "settings" && settingsAdvancedRatingsOpen
-                  ? "settings-advanced-ratings"
-                  : tab === "practice" && mode === "custom" && customRatingEditorOpen
-                    ? "custom-rating-editor"
-                    : null;
-  const activeRunManagementScreen = activeRunManagementPresentation?.screen;
-  const backDetail = useMemo<MobileBackDetail | null>(
-    () => reviewAnalysisOpen && (tab === "history" || tab === "review")
-      ? { kind: "review-analysis", owner: tab }
-      : reviewSurfaceOpen && (tab === "history" || tab === "review")
-        ? {
-            kind: "review-session",
-            owner: tab === "review" && reviewSessionSource === "session" ? "practice" : tab
-          }
-        : tab === "games" && activeGameReviewId !== null
-          ? { kind: "game-review", owner: "games" }
-          : tab === "games" && activeOpeningNode !== null
-            ? { kind: "opening-inspector", owner: "games" }
-          : tab === "history" && historyProgressOpen
-          ? { kind: "history-progress", owner: "history" }
-          : tab === "analysis"
-            ? { kind: "stockfish-diagnostics", owner: "settings" }
-            : isFinished
-              ? { kind: "sprint-result", owner: "practice" }
-              : tab === "practice" && state === null
-                && resolvedTacticalProfilePresentation?.screen !== undefined
-                && resolvedTacticalProfilePresentation.screen !== "home"
-                ? { kind: "tactical-profile", owner: "practice" }
-              : tab === "practice" && state === null && activeRunManagementScreen !== undefined
-                && activeRunManagementScreen !== "home"
-                ? { kind: "practice-run-editor", owner: "practice" }
-              : tab === "practice" && state === null && mode === "custom"
-                ? { kind: "custom-practice", owner: "practice" }
-                : null,
-    [
-      activeGameReviewId,
-      activeOpeningNode,
-      activeRunManagementScreen,
-      historyProgressOpen,
-      isFinished,
-      mode,
-      resolvedTacticalProfilePresentation?.screen,
-      reviewAnalysisOpen,
-      reviewSessionSource,
-      reviewSurfaceOpen,
-      state,
-      tab
-    ]
-  );
-  const mobileBackState: MobileBackState = {
-    activePractice: isOpenSession,
-    activeSurvival: isOpenSession && isSurvivalState,
-    detail: backDetail,
-    tab,
-    topTransient: topBackTransient
+  const {
+    cancelDeferredBackTransition,
+    deferBackRelevantTransition,
+    mobileBackPreview,
+    topBackTransient
+  } = useMobileBackController({
+    activeGameReviewId,
+    activeRunManagementPresentation,
+    cancelStartingSprint,
+    clearHistoryUnavailableAttempt: () => setHistoryUnavailableAttempt(null),
+    clearReviewSurfaces,
+    closeOpeningInspector: () => setActiveOpeningNode(null),
+    closePersonalBestGuide,
+    customRatingEditorOpen,
+    dismissReviewReminderPermissionPrompt,
+    dismissSessionGuide,
+    dispatchReviewBackCommand,
+    gamesImportModalOpen,
+    hasHistoryUnavailableAttempt: historyUnavailableAttempt !== null,
+    historyFiltersExpanded,
+    historyProgressOpen,
+    isFinished,
+    isOpenSession,
+    isSessionGuideVisible,
+    isSurvivalPauseVisible,
+    isSurvivalState,
+    leavePersonalBestPaused,
+    mode,
+    navigateToTab,
+    openingInspectorOpen,
+    pausePersonalBestChallenge,
+    personalBestGuideIntent,
+    personalBestGuideVisible,
+    personalBestHubVisible,
+    personalBestRecordsVisible,
+    personalBestSourcePickerVisible,
+    practiceExitConfirmationVisible,
+    resetToIdle,
+    resolvedTacticalProfilePresentation,
+    reviewAnalysisOpen,
+    reviewFiltersExpanded,
+    reviewReminderPermissionPromptVisible,
+    reviewSessionSource,
+    reviewSurfaceOpen,
+    setActiveGameReviewId,
+    setCustomRatingEditorOpen,
+    setGamesImportModalOpen,
+    setHistoryFiltersExpanded,
+    setHistoryProgressOpen,
+    setMode,
+    setPersonalBestHubVisible,
+    setPersonalBestRecordsVisible,
+    setPersonalBestSourcePickerVisible,
+    setPracticeExitConfirmationVisible,
+    setReviewFiltersExpanded,
+    setSettingsAdvancedRatingsOpen,
+    settingsAdvancedRatingsOpen,
+    startingMode,
+    state,
+    systemBack,
+    tab
+  });
+  backTransitionRef.current = {
+    cancel: cancelDeferredBackTransition,
+    defer: deferBackRelevantTransition
   };
-  const predictiveBackEnabled = resolveMobileBackIntent(mobileBackState, "button").kind !== "delegate-platform";
   const { cancelAppReviewSession } = useAppReviewPrompt({
     appStoreReviewRequestClient,
     appVersion: platformCapabilities.applicationMetadata.versionName,
@@ -2453,172 +1718,6 @@ export function PracticePocScreen({
     state,
     stateRef
   });
-
-  function executeMobileBackIntent(
-    intent: MobileBackIntent,
-    resolvedState: MobileBackState = mobileBackState
-  ): boolean {
-    switch (intent.kind) {
-      case "dismiss-transient":
-        if (intent.transient === "practice-exit-confirmation") {
-          setPracticeExitConfirmationVisible(false);
-        } else if (intent.transient === "review-reminder-prompt") {
-          dismissReviewReminderPermissionPrompt();
-        } else if (intent.transient === "history-filters") {
-          setHistoryFiltersExpanded(false);
-        } else if (intent.transient === "review-filters") {
-          setReviewFiltersExpanded(false);
-        } else if (intent.transient === "games-import") {
-          setGamesImportModalOpen(false);
-        } else if (intent.transient === "settings-advanced-ratings") {
-          setSettingsAdvancedRatingsOpen(false);
-        } else if (intent.transient === "custom-rating-editor") {
-          setCustomRatingEditorOpen(false);
-        } else if (intent.transient === "starting-practice") {
-          cancelStartingSprint();
-        } else if (intent.transient === "sprint-session-guide") {
-          dismissSessionGuide();
-        } else if (intent.transient === "survival-records") {
-          setPersonalBestRecordsVisible(false);
-        } else if (intent.transient === "survival-source-picker") {
-          setPersonalBestSourcePickerVisible(false);
-        } else if (
-          intent.transient === "survival-guide-to-hub"
-          || intent.transient === "survival-guide-to-practice"
-        ) {
-          closePersonalBestGuide();
-        } else if (intent.transient === "survival-hub") {
-          setPersonalBestHubVisible(false);
-        } else if (intent.transient === "survival-pause") {
-          leavePersonalBestPaused();
-        }
-        return true;
-      case "close-analysis":
-        dispatchReviewBackCommand(intent.kind);
-        return true;
-      case "return-to-owner":
-        if (resolvedState.detail?.kind === "review-session") {
-          if (historyUnavailableAttempt) {
-            setHistoryUnavailableAttempt(null);
-          } else {
-            dispatchReviewBackCommand(intent.kind);
-          }
-        } else if (resolvedState.detail?.kind === "stockfish-diagnostics") {
-          navigateToTab("settings");
-        } else if (resolvedState.detail?.kind === "game-review") {
-          setActiveGameReviewId(null);
-        } else if (resolvedState.detail?.kind === "opening-inspector") {
-          setActiveOpeningNode(null);
-        } else if (resolvedState.detail?.kind === "history-progress") {
-          setHistoryProgressOpen(false);
-        } else if (resolvedState.detail?.kind === "practice-run-editor") {
-          activeRunManagementPresentation?.onIntent({ type: "cancel-edit" });
-        } else if (resolvedState.detail?.kind === "tactical-profile") {
-          resolvedTacticalProfilePresentation?.onIntent({ type: "close-profile" });
-        } else if (resolvedState.detail?.kind === "custom-practice") {
-          setCustomRatingEditorOpen(false);
-          setMode("standard");
-        } else if (resolvedState.detail?.kind === "sprint-result") {
-          resetToIdle();
-        }
-        return true;
-      case "pause-survival":
-        pausePersonalBestChallenge();
-        return true;
-      case "request-practice-exit":
-        setPracticeExitConfirmationVisible(true);
-        return true;
-      case "return-to-practice":
-        clearReviewSurfaces();
-        navigateToTab("practice");
-        return true;
-      case "delegate-platform":
-        return false;
-    }
-  }
-
-  mobileBackStateRef.current = mobileBackState;
-  executeMobileBackIntentRef.current = executeMobileBackIntent;
-
-  useEffect(() => {
-    if (systemBack?.platform !== "android") {
-      return undefined;
-    }
-
-    if (!predictiveBackIntentRef.current) {
-      systemBack.setPredictiveBackEnabled(predictiveBackEnabled);
-    }
-    // Product state may change during a live gesture. Availability is held
-    // until cancel/commit so the native callback and frozen snapshot survive.
-    return undefined;
-  }, [predictiveBackEnabled, systemBack]);
-
-  useEffect(() => {
-    if (systemBack?.platform !== "android") {
-      return undefined;
-    }
-
-    const deferredBackTransitions = deferredBackTransitionsRef.current;
-    const unsubscribe = systemBack.subscribe({
-      onStart(edge) {
-        const currentState = mobileBackStateRef.current;
-        if (!currentState) {
-          return;
-        }
-        const intent = resolveMobileBackIntent(currentState, "predictive");
-        const destination = mobileBackDestination(intent, currentState);
-        if (!destination) {
-          return;
-        }
-        predictiveBackIntentRef.current = intent;
-        predictiveBackStateRef.current = currentState;
-        setMobileBackPreview({ ...destination, edge, progress: 0 });
-      },
-      onProgress(progress, edge) {
-        setMobileBackPreview((current) => current
-          ? { ...current, edge, progress }
-          : current);
-      },
-      onCancel() {
-        predictiveBackIntentRef.current = null;
-        predictiveBackStateRef.current = null;
-        setMobileBackPreview(null);
-        resumeDeferredBackTransitionsRef.current?.();
-        const currentState = mobileBackStateRef.current;
-        if (currentState) {
-          const currentIntent = resolveMobileBackIntent(currentState, "button");
-          systemBack.setPredictiveBackEnabled(currentIntent.kind !== "delegate-platform");
-        }
-      },
-      onCommit(activation) {
-        const frozenIntent = activation === "predictive"
-          ? predictiveBackIntentRef.current
-          : null;
-        const frozenState = activation === "predictive"
-          ? predictiveBackStateRef.current
-          : null;
-        const currentState = mobileBackStateRef.current;
-        predictiveBackIntentRef.current = null;
-        predictiveBackStateRef.current = null;
-        deferredBackTransitionsRef.current.clear();
-        setMobileBackPreview(null);
-        if (!currentState) {
-          return false;
-        }
-        const currentIntent = resolveMobileBackIntent(currentState, "button");
-        systemBack.setPredictiveBackEnabled(currentIntent.kind !== "delegate-platform");
-        const intent = frozenIntent ?? resolveMobileBackIntent(currentState, activation);
-        return executeMobileBackIntentRef.current?.(intent, frozenState ?? currentState) ?? false;
-      }
-    });
-    return () => {
-      predictiveBackIntentRef.current = null;
-      predictiveBackStateRef.current = null;
-      deferredBackTransitions.clear();
-      systemBack.setPredictiveBackEnabled(false);
-      unsubscribe();
-    };
-  }, [systemBack]);
 
   const appChromeVisible = topLevelChromeVisible;
   // Practice sub-pages draw their own back/close and title top bar, like
@@ -2730,38 +1829,6 @@ export function PracticePocScreen({
     selectedConfig.targetCorrect,
     service
   ]);
-  const resolvedPuzzleTiming = state
-    ? resolvePuzzleTimingPolicy(
-        state.config.puzzleTiming,
-        state.config.perPuzzleSeconds
-      )
-    : null;
-  const currentPuzzleElapsedSeconds = state?.currentPuzzleStartedAt
-    ? Math.max(0, Math.floor(
-      (effectiveSessionNowMs - new Date(state.currentPuzzleStartedAt).getTime()) / 1000
-    ))
-    : 0;
-  const sessionTimingState: SessionTimingState | null = state && resolvedPuzzleTiming
-    ? feedbackSnapshot?.kind === "timed_out"
-      ? {
-          elapsedSeconds: feedbackSnapshot.elapsedSeconds ?? currentPuzzleElapsedSeconds,
-          phase: "timed_out"
-        }
-      : {
-          elapsedSeconds: currentPuzzleElapsedSeconds,
-          phase: resolvedPuzzleTiming.slowAfterSeconds !== null
-            && currentPuzzleElapsedSeconds >= resolvedPuzzleTiming.slowAfterSeconds
-            ? "slow"
-            : "normal"
-        }
-    : null;
-  const sessionPuzzleTimingNode = shouldShowSessionBoard && sessionTimingState ? (
-    <PuzzleTimingIndicator
-      elapsedSeconds={sessionTimingState.elapsedSeconds}
-      phase={sessionTimingState.phase}
-      timeoutSeconds={resolvedPuzzleTiming?.timeoutAfterSeconds ?? null}
-    />
-  ) : null;
   const personalBestActivePresentation = isSurvivalState
     && personalBestPresentation?.showActivePresentation === true
     ? state?.survival
@@ -2772,350 +1839,9 @@ export function PracticePocScreen({
         }
       : personalBestPresentation
     : undefined;
-  const sessionStatusNode = state && (isOpenSession || isShowingFeedbackSnapshot) ? (
-    <SessionStatusBar
-      closeAccessibilityLabel={personalBestActivePresentation
-        ? t("session.status.survivalLeaveA11y")
-        : t("session.status.abandonSprintA11y")}
-      compactMetrics={sessionUsesRail}
-      metricsRef={activeSessionMetricsRef}
-      onMetricsLayout={measureActiveAbandonAnchor}
-      // The overlay starts 8 points below the HUD; the prompt card follows the
-      // HUD after the 10-point rail or 12-point stack gap. Four extra points
-      // cover the card to its bottom edge in either layout.
-      leaveConfirmationMinHeight={adaptiveLayout.promptFrameHeight + 4}
-      // Beside its buttons, the copy wraps to a word per line in a narrow
-      // rail or column; stacked, it reads as two short lines.
-      stackLeaveConfirmation={adaptiveLayout.sessionColumnWidth < 320}
-      mode={mode}
-      personalBest={personalBestActivePresentation}
-      state={state}
-      timerText={timerText}
-      confirmAbandon={personalBestActivePresentation
-        ? isSurvivalPauseVisible
-        : practiceExitConfirmationVisible}
-      onAbandon={isOpenSession && !personalBestActivePresentation ? abandonSprint : undefined}
-      onClose={personalBestActivePresentation
-        ? pausePersonalBestChallenge
-        : undefined}
-      onPauseAndLeave={personalBestActivePresentation ? leavePersonalBestPaused : undefined}
-      onConfirmAbandonChange={setPracticeExitConfirmationVisible}
-      onPause={isActive && !personalBestActivePresentation
-        ? () => pauseActiveSprint("manual")
-        : undefined}
-      onResume={isPaused && state
-        ? personalBestActivePresentation
-          ? () => resumePersonalBestChallenge(state)
-          : () => resumeSprint(state)
-        : undefined}
-    />
-  ) : null;
-  const sessionScoreNode = shouldShowSessionBoard && state?.status === "active" ? (
-    personalBestActivePresentation ? (
-      <PersonalBestProgressBanner
-        bestScore={personalBestActivePresentation.bestScore}
-        recordMode={personalBestActivePresentation.activeRecordMode === true}
-        compact={sessionUsesRail}
-        score={state.correctCount}
-      />
-    ) : (
-      <SessionScoreStrip compact={sessionUsesRail || adaptiveLayout.isLargeText} state={state} />
-    )
-  ) : null;
-  // The inline abandon confirmation occupies the paused card's slot below the
-  // HUD. Keeping the card mounted behind its absolute sheet leaves its border
-  // exposed below the sheet.
-  const pausedSessionNode = isPaused && state && !personalBestActivePresentation
-    && !practiceExitConfirmationVisible ? (
-    <PausedSessionPanel
-      state={state}
-      onAbandon={() => setPracticeExitConfirmationVisible(true)}
-      onResume={() => resumeSprint(state)}
-    />
-  ) : null;
-  const sessionBoardNode = shouldShowSessionBoard ? (
-    <View key="session-board" style={styles.boardWrapper}>
-      {arePracticeTestControlsEnabled() || isStoreAssetCaptureEnabled() ? (
-        <Text
-          testID="session-current-puzzle-id"
-          style={[styles.reviewDueHiddenMetric, styles.sessionTestMetadata]}
-        >
-          {displayedPuzzle?.puzzle.id ?? ""}
-        </Text>
-      ) : null}
-      <View
-        accessible
-        accessibilityLabel={sessionBoardAccessibilityLabel(displayedSideToMove, displayedLastBoardMove)}
-        accessibilityRole="image"
-        testID="session-board"
-        style={[styles.boardSurface, { width: boardSize, height: boardSize }]}
-      >
-        {displayedBoardFen ? (
-          <Chessboard
-            key={state?.id ?? "idle"}
-            ref={boardRef}
-            fen={displayedBoardFen}
-            onMove={sessionBoardCallbacks.onMove}
-            onIllegalMove={sessionBoardCallbacks.onIllegalMove}
-            // Keep the native gesture/worklet graph mounted for the whole
-            // session. Reconfiguring it on every feedback lock retained large
-            // native graphs until a late GC and made long sprints laggy. The
-            // blocker below claims locked touches, onBoardMove rechecks the JS
-            // lock for races, and null keeps the board's own turn restriction.
-            gestureEnabled
-            draggableColor={null}
-            boardSize={boardSize}
-            flipped={boardFlipped}
-            withLetters={false}
-            withNumbers={false}
-            durations={CHESSBOARD_DURATIONS}
-            spriteSource={pieceSprite}
-            colors={chessboardColorsFor(appTheme)}
-            squareHighlights={sessionBoardSquareTints}
-            onReady={arrowDuelBoardRenderKey ? markArrowDuelBoardReady : undefined}
-          />
-        ) : (
-          <View style={[styles.emptyBoard, { width: boardSize, height: boardSize }]}>
-            <Text style={styles.emptyBoardText}>{t("common.ready")}</Text>
-          </View>
-        )}
-
-        {displayedBoardFen ? (
-          <BoardCoordinateOverlay
-            boardSize={boardSize}
-            flipped={boardFlipped}
-          />
-        ) : null}
-
-        {!boardGestureEnabled || feedbackSnapshot?.kind === "timed_out" ? (
-          <BoardInputBlocker />
-        ) : null}
-
-        {feedbackSnapshot?.kind === "timed_out" ? (
-          <View
-            accessibilityLiveRegion="assertive"
-            accessibilityRole="alert"
-            style={styles.puzzleTimeoutOverlay}
-            testID="session-puzzle-timeout-overlay"
-          >
-            <Text style={styles.puzzleTimeoutOverlayTitle}>{t("session.timedOut")}</Text>
-            {(sprintGuidanceEnabled || sprintRulesDesignPreview?.timeoutCountsAsMistake === true) && !(
-              feedbackSnapshot.currentPuzzle.kind === "arrow_duel" &&
-              feedbackSnapshot.currentPuzzle.phase === "reply"
-            ) ? (
-              <Text style={styles.puzzleTimeoutOverlayDetail}>{t("session.addedToReview")}</Text>
-            ) : null}
-          </View>
-        ) : null}
-
-        {arrowDuelWhatIfVisible ? (
-          <ArrowDuelWhatIfOverlay
-            actionLabel={(sprintRulesDesignPreview?.arrowDuelReplyChallenge
-              ?.preparationConfirmationRequired === true
-              || productionReplyCuePresentation?.confirmationRequired === true)
-              && !arrowDuelReplyPreparationAcknowledged
-              ? t("common.gotIt")
-              : undefined}
-            compactTitle={boardSize < 300}
-            detail={arrowDuelWhatIfDetail}
-            optionalSettingsHint={opponentReplySettingsHint}
-            onAction={() => {
-              if (productionReplyCuePresentation?.confirmationRequired === true) {
-                service.acknowledgeArrowDuelReplyCue();
-                setSettingsRevision((current) => current + 1);
-              }
-              acknowledgeArrowDuelReplyPreparation();
-            }}
-            testIDPrefix="arrow-duel"
-            title={explicitReplySideCopy && arrowDuelPromptSide
-              ? t("session.prompt.arrowDuelReplyTitle", {
-                  side: moveSideDisplayName(arrowDuelPromptSide, locale)
-                })
-              : undefined}
-            titleSide={explicitReplySideCopy && arrowDuelPromptSide
-              ? arrowDuelPromptSide
-              : undefined}
-            veryCompactTitle={boardSize < 250}
-          />
-        ) : null}
-
-        {displayedLastBoardMove ? (
-          <LastMoveOverlay
-            boardSize={boardSize}
-            move={displayedLastBoardMove}
-            overlayTestID="session-last-move-overlay"
-          />
-        ) : null}
-
-        {submittedMoveForCurrentPuzzle ? (
-          <MoveFeedbackOverlay boardSize={boardSize} />
-        ) : null}
-
-        {displayedPuzzle?.kind === "arrow_duel"
-          && !boardFeedback
-          && (!arrowDuelReplyChallengeVisible || (
-            arrowDuelReplyChallengeDisplayPhase === "choice" &&
-            (
-              arrowDuelReplyChallengePreviewVisible ||
-              displayedPuzzle.phase === "choice"
-            )
-          ))
-          && readyArrowDuelBoardKey === arrowDuelBoardRenderKey ? (
-          <ArrowCandidateOverlay
-            boardSize={boardSize}
-            flipped={boardFlipped}
-            candidates={displayedPuzzle.candidates}
-            testID="arrow-duel-candidate-overlay"
-          />
-        ) : null}
-      </View>
-      {!sessionUsesRail && (sessionPuzzleTimingNode || sessionScoreNode) ? (
-        <View
-          style={[styles.sessionBoardDetails, { width: adaptiveLayout.sessionColumnWidth }]}
-          testID="session-board-details"
-        >
-          {sessionPuzzleTimingNode}
-          {sessionScoreNode}
-        </View>
-      ) : null}
-      {isPracticeDebugEnabled() && chessboardDebugEvents.length > 0 ? (
-        <Text style={styles.debugLog} testID="chessboard-debug-log">
-          {chessboardDebugEvents.join("\n")}
-        </Text>
-      ) : null}
-    </View>
-  ) : null;
-  const practicePromptNode = shouldShowSessionBoard ? (
-    <View
-      // The leave confirmation covers this card while it is open.
-      accessibilityElementsHidden={practiceExitConfirmationVisible}
-      importantForAccessibility={practiceExitConfirmationVisible ? "no-hide-descendants" : "auto"}
-      style={[
-        styles.practicePromptStack,
-        { width: adaptiveLayout.sessionColumnWidth }
-      ]}
-      testID="practice-prompt-stack"
-    >
-      {arrowDuelReplyChallengeVisible && displayedPuzzle?.kind === "arrow_duel" ? (
-          <ArrowDuelReplyChallengePrompt
-            currentPuzzle={displayedPuzzle}
-            explicitReplySideCopy={explicitReplySideCopy}
-            frameHeight={adaptiveLayout.promptFrameHeight}
-            hideSideGlyph={explicitReplySideCopy && adaptiveLayout.sessionColumnWidth < 240}
-            kingPieceSize={kingGlyphSizeForBoard(boardSize)}
-            phase={arrowDuelReplyChallengeDisplayPhase}
-            promptSide={arrowDuelPromptSide}
-            replyReady={arrowDuelReplyReady}
-            replySeconds={arrowDuelReplySecondsRemaining}
-            settingsHint={opponentReplySettingsHint}
-            showReplyTimer={!isSurvivalState}
-          />
-      ) : (
-        <PracticePrompt
-          currentPuzzle={displayedPuzzle}
-          frameHeight={adaptiveLayout.promptFrameHeight}
-          kingPieceSize={kingGlyphSizeForBoard(boardSize)}
-          mode={mode}
-        />
-      )}
-      {displayedPuzzle?.puzzle.userGameMeta ? (
-        <Pressable
-          accessibilityRole="button"
-          style={{
-            alignSelf: "center",
-            borderColor: appTheme.colors.border.default,
-            borderRadius: appTheme.shape.capsule,
-            borderWidth: 1,
-            backgroundColor: appTheme.colors.surfaceSunken,
-            marginTop: 4,
-            paddingHorizontal: 10,
-            paddingVertical: 3
-          }}
-          testID="practice-user-game-provenance"
-          onPress={() => openUserGameSourceInReview(displayedPuzzle.puzzle.userGameMeta!.gameId)}
-        >
-          <Text style={{ color: appTheme.colors.text.secondary, fontSize: 12, fontWeight: "600" }}>
-            {displayedPuzzle.puzzle.userGameMeta.opponentName
-              ? t("games.puzzles.vsMove", {
-                  opponent: displayedPuzzle.puzzle.userGameMeta.opponentName,
-                  move: displayedPuzzle.puzzle.userGameMeta.gameMoveNumber
-                })
-              : t("games.puzzles.fromGameMove", {
-                  move: displayedPuzzle.puzzle.userGameMeta.gameMoveNumber
-                })}
-          </Text>
-        </Pressable>
-      ) : null}
-    </View>
-  ) : null;
-  const sessionBottomFeedbackNode = shouldShowSessionBoard
-    && (unclearPrompt || previousAttemptNotice) ? (
-    // Fabric must keep this wrapper as a native flex child so the landscape
-    // auto margin can pin feedback to the rail bottom instead of flattening it.
-    <View
-      collapsable={false}
-      style={[
-        styles.activeSessionBottomFeedback,
-        sessionUsesRail && !adaptiveLayout.sessionCentersRow
-          ? styles.activeSessionRailBottomFeedback
-          : null,
-        { width: adaptiveLayout.sessionColumnWidth }
-      ]}
-    >
-      {previousAttemptNotice ? (
-        <PreviousAttemptNotice reason={previousAttemptNotice.reason} />
-      ) : unclearPrompt ? (
-        <UnclearAttemptPrompt
-          marked={unclearPrompt.marked}
-          question={unclearPrompt.question.includes("wrong")
-            ? unclearPrompt.question
-            : t("session.unclear.defaultQuestion")}
-          onToggle={toggleUnclearPrompt}
-        />
-      ) : null}
-    </View>
-  ) : null;
   const errorNode = error ? <ErrorPanel error={error} /> : null;
-  // The first-use guide is a guided state of this same session layout: its
-  // nodes reuse the live session components with a frozen example, and the
-  // overlay below dims everything except the current step's target (#611).
-  const sessionGuideStageNodes = isSessionGuideVisible
-    && sessionGuideStep
-    && sessionGuidePresentation
-    ? buildSessionGuideStageNodes({
-        adaptiveLayout,
-        appTheme,
-        boardSize,
-        locale,
-        pieceSprite,
-        presentation: sessionGuidePresentation,
-        step: sessionGuideStep,
-        styles,
-        targetRef: sessionGuideTargetRef,
-        onExit: dismissSessionGuide,
-        onTargetLayout: () => setSessionGuideTargetRevision((current) => current + 1)
-      })
-    : null;
   const sessionLayoutUsesRail = sessionUsesRail || sessionGuideUsesRail;
   const reviewUsesRail = adaptiveLayout.usesSessionRail && reviewBoardVisible;
-  const sessionLayout: SessionLayoutNodes = sessionGuideStageNodes ?? {
-    board: sessionBoardNode,
-    bottomFeedback: sessionBottomFeedbackNode,
-    error: errorNode,
-    paused: pausedSessionNode,
-    prompt: practicePromptNode,
-    score: sessionScoreNode,
-    status: sessionStatusNode,
-    timing: sessionPuzzleTimingNode
-  };
-  const hasSessionLayoutContent = sessionGuideStageNodes !== null
-    || sessionStatusNode !== null
-    || pausedSessionNode !== null
-    || sessionBoardNode !== null
-    || sessionScoreNode !== null
-    || practicePromptNode !== null
-    || sessionBottomFeedbackNode !== null
-    || errorNode !== null;
   const practiceAnnouncement = error
     ? t("screen.announcement.error", { error })
     : personalBestGuideVisible
@@ -3654,113 +2380,89 @@ export function PracticePocScreen({
                     onClose={closePersonalBestGuide}
                   />
                 ) : null}
-                {/* Keep the native Chessboard under the same parents when the
-                    session switches between stacked and rail layouts. Moving
-                    it between conditional branches remounts Skia and can leave
-                    the piece sprite atlas blank while the board background is
-                    already visible after rotation. */}
-                {hasSessionLayoutContent ? (
-                  <View
-                    style={sessionLayoutUsesRail
-                      ? [
-                          styles.activeSessionAdaptiveLayout,
-                          {
-                            gap: adaptiveLayout.sessionRailGap,
-                            width: sessionPackedRowWidth
-                          }
-                        ]
-                      : styles.activeSessionStack}
-                    testID={sessionLayoutUsesRail ? "active-session-adaptive-layout" : "stacked-session-layout"}
-                  >
-                    <View
-                      style={sessionLayoutUsesRail
-                        ? [styles.activeSessionBoardLane, { width: boardSize }]
-                        : styles.activeSessionStack}
-                      testID={sessionLayoutUsesRail ? "active-session-board-lane" : undefined}
-                    >
-                      {!sessionLayoutUsesRail ? sessionLayout.status : null}
-                      {!sessionLayoutUsesRail ? sessionLayout.paused : null}
-                      {!sessionLayoutUsesRail ? sessionLayout.prompt : null}
-                      {sessionLayout.board}
-                      {!sessionLayoutUsesRail ? sessionLayout.error : null}
-                      {!sessionLayoutUsesRail ? sessionLayout.bottomFeedback : null}
-                    </View>
-                    {sessionLayoutUsesRail ? (
-                      <ScrollView
-                        ref={sessionRailScrollRef}
-                        // The confirmation owns scrolling while open; a gesture
-                        // inside it must not nudge the underlying HUD or counts.
-                        scrollEnabled={!practiceExitConfirmationVisible}
-                        style={[
-                          styles.activeSessionControlRailScroll,
-                          {
-                            height: boardSize,
-                            width: adaptiveLayout.sessionRailWidth
-                          }
-                        ]}
-                        contentContainerStyle={[
-                          styles.activeSessionControlRailScrollContent,
-                          {
-                            minHeight: boardSize,
-                            width: adaptiveLayout.sessionRailWidth
-                          }
-                        ]}
-                        testID="active-session-control-rail"
-                      >
-                        <View
-                          style={[
-                            styles.activeSessionControlRail,
-                            adaptiveLayout.sessionCentersRow
-                              ? null
-                              : styles.activeSessionControlRailCompact,
-                            {
-                              minHeight: boardSize,
-                              width: adaptiveLayout.sessionRailWidth
-                            }
-                          ]}
-                          testID="active-session-control-rail-content"
-                        >
-                          {adaptiveLayout.sessionCentersRow ? (
-                            <>
-                              <View
-                                style={[
-                                  styles.activeSessionControlRailCore,
-                                  styles.activeSessionControlRailCoreCentered
-                                ]}
-                                testID="active-session-control-rail-core"
-                              >
-                                {sessionLayout.status}
-                                {sessionLayout.prompt}
-                                {sessionLayout.timing}
-                                {sessionLayout.score}
-                                {sessionLayout.error}
-                              </View>
-                              <View
-                                style={[
-                                  styles.activeSessionControlRailFeedbackSlot,
-                                  { minHeight: adaptiveLayout.sessionRailFeedbackReserveHeight },
-                                  { width: adaptiveLayout.sessionRailWidth }
-                                ]}
-                                testID="active-session-control-rail-feedback-slot"
-                              >
-                                {sessionLayout.bottomFeedback}
-                              </View>
-                            </>
-                          ) : (
-                            <>
-                              {sessionLayout.status}
-                              {sessionLayout.prompt}
-                              {sessionLayout.timing}
-                              {sessionLayout.score}
-                              {sessionLayout.error}
-                              {sessionLayout.bottomFeedback}
-                            </>
-                          )}
-                        </View>
-                      </ScrollView>
-                    ) : null}
-                  </View>
-                ) : null}
+                <PracticeSessionStage
+                  abandonSprint={abandonSprint}
+                  activeSessionMetricsRef={activeSessionMetricsRef}
+                  adaptiveLayout={adaptiveLayout}
+                  arrowDuelBoardRenderKey={arrowDuelBoardRenderKey}
+                  arrowDuelPromptSide={arrowDuelPromptSide}
+                  arrowDuelReplyChallengeDisplayPhase={arrowDuelReplyChallengeDisplayPhase}
+                  arrowDuelReplyChallengePreviewVisible={arrowDuelReplyChallengePreviewVisible}
+                  arrowDuelReplyChallengeVisible={arrowDuelReplyChallengeVisible}
+                  arrowDuelReplyPreparationAcknowledged={arrowDuelReplyPreparationAcknowledged}
+                  arrowDuelReplyReady={arrowDuelReplyReady}
+                  arrowDuelReplySecondsRemaining={arrowDuelReplySecondsRemaining}
+                  arrowDuelWhatIfDetail={arrowDuelWhatIfDetail}
+                  arrowDuelWhatIfVisible={arrowDuelWhatIfVisible}
+                  boardFeedback={boardFeedback}
+                  boardFlipped={boardFlipped}
+                  boardGestureEnabled={boardGestureEnabled}
+                  boardRef={boardRef}
+                  boardSize={boardSize}
+                  chessboardDebugEvents={chessboardDebugEvents}
+                  displayedBoardFen={displayedBoardFen}
+                  displayedLastBoardMove={displayedLastBoardMove}
+                  displayedPuzzle={displayedPuzzle}
+                  displayedSideToMove={displayedSideToMove}
+                  effectiveSessionNowMs={effectiveSessionNowMs}
+                  errorNode={errorNode}
+                  explicitReplySideCopy={explicitReplySideCopy}
+                  feedbackSnapshot={feedbackSnapshot}
+                  isActive={isActive}
+                  isOpenSession={isOpenSession}
+                  isPaused={isPaused}
+                  isSessionGuideVisible={isSessionGuideVisible}
+                  isShowingFeedbackSnapshot={isShowingFeedbackSnapshot}
+                  isSurvivalPauseVisible={isSurvivalPauseVisible}
+                  isSurvivalState={isSurvivalState}
+                  leavePersonalBestPaused={leavePersonalBestPaused}
+                  markArrowDuelBoardReady={markArrowDuelBoardReady}
+                  measureActiveAbandonAnchor={measureActiveAbandonAnchor}
+                  mode={mode}
+                  onAcknowledgeArrowDuelReplyPreparation={() => {
+                    if (productionReplyCuePresentation?.confirmationRequired === true) {
+                      service.acknowledgeArrowDuelReplyCue();
+                      setSettingsRevision((current) => current + 1);
+                    }
+                    acknowledgeArrowDuelReplyPreparation();
+                  }}
+                  onDismissSessionGuide={dismissSessionGuide}
+                  onSessionGuideTargetLayout={() => {
+                    setSessionGuideTargetRevision((current) => current + 1);
+                  }}
+                  openUserGameSourceInReview={openUserGameSourceInReview}
+                  opponentReplySettingsHint={opponentReplySettingsHint}
+                  pauseActiveSprint={pauseActiveSprint}
+                  pausePersonalBestChallenge={pausePersonalBestChallenge}
+                  personalBestActivePresentation={personalBestActivePresentation}
+                  pieceSprite={pieceSprite}
+                  practiceExitConfirmationVisible={practiceExitConfirmationVisible}
+                  previousAttemptNotice={previousAttemptNotice}
+                  productionReplyCueConfirmationRequired={
+                    productionReplyCuePresentation?.confirmationRequired === true
+                  }
+                  readyArrowDuelBoardKey={readyArrowDuelBoardKey}
+                  resumePersonalBestChallenge={resumePersonalBestChallenge}
+                  resumeSprint={resumeSprint}
+                  sessionBoardCallbacks={sessionBoardCallbacks}
+                  sessionBoardSquareTints={sessionBoardSquareTints}
+                  sessionGuidePresentation={sessionGuidePresentation}
+                  sessionGuideStep={sessionGuideStep}
+                  sessionGuideTargetRef={sessionGuideTargetRef}
+                  sessionLayoutUsesRail={sessionLayoutUsesRail}
+                  sessionPackedRowWidth={sessionPackedRowWidth}
+                  sessionRailScrollRef={sessionRailScrollRef}
+                  sessionUsesRail={sessionUsesRail}
+                  setPracticeExitConfirmationVisible={setPracticeExitConfirmationVisible}
+                  shouldShowSessionBoard={shouldShowSessionBoard}
+                  sprintGuidanceEnabled={sprintGuidanceEnabled}
+                  sprintRulesDesignPreview={sprintRulesDesignPreview}
+                  state={state}
+                  submittedMoveForCurrentPuzzle={submittedMoveForCurrentPuzzle}
+                  timerText={timerText}
+                  toggleUnclearPrompt={toggleUnclearPrompt}
+                  unclearPrompt={unclearPrompt}
+                />
 
                 {tacticalProfileFlowVisible && resolvedTacticalProfilePresentation ? (
                   <TacticalProfileFlow presentation={resolvedTacticalProfilePresentation} />
@@ -4384,19 +3086,7 @@ export function PracticePocScreen({
       >
         <View ref={practiceRootRef} onLayout={measureActiveAbandonAnchor} style={styles.predictiveBackStage}>
           {mobileBackPreview ? (
-            <View
-              accessible={false}
-              style={styles.predictiveBackDestination}
-              testID="mobile-back-destination-preview"
-            >
-              <Text style={styles.predictiveBackEyebrow}>{t("back.eyebrow")}</Text>
-              <Text style={styles.predictiveBackDestinationLabel} testID="mobile-back-destination-preview-label">
-                {mobileBackPreview.label}
-              </Text>
-              <Text style={FABRIC_SAFE_HIDDEN_TEXT_STYLE} testID="mobile-back-destination-preview-id">
-                {mobileBackPreview.testID}
-              </Text>
-            </View>
+            <PredictiveBackDestinationPreview preview={mobileBackPreview} />
           ) : null}
           <NativeTabHost
             chromeHidden={!appChromeVisible}
@@ -4445,13 +3135,6 @@ export function PracticePocScreen({
   );
 }
 
-function bundledCoreCustomEligiblePuzzleCount(theme: string | undefined): number {
-  const manifest = getBundledCorePackManifest();
-  if (!theme) {
-    return manifest.puzzleCount;
-  }
-  return manifest.themeCounts?.[theme] ?? 0;
-}
 
 function screenTitleFor(tab: Tab, locale: SupportedLocale): string {
   if (tab === "analysis") {
@@ -4497,7 +3180,7 @@ function readRating(service: PracticeService, ratingKey: string): number {
 
 
 const useStyles = makeStyles((theme) => ({
-  ...pickPracticeStyles(theme, ["historyPanel", "historyPanelWide", "reviewDueHiddenMetric"]),
+  ...pickPracticeStyles(theme, ["historyPanel", "historyPanelWide"]),
   accessibilityAnnouncement: {
     height: 1,
     left: -10000,
@@ -4509,31 +3192,6 @@ const useStyles = makeStyles((theme) => ({
   predictiveBackStage: {
     backgroundColor: theme.colors.backGesture.stage,
     flex: 1
-  },
-  predictiveBackDestination: {
-    alignItems: "center",
-    backgroundColor: theme.colors.backGesture.stage,
-    bottom: 0,
-    justifyContent: "center",
-    left: 0,
-    padding: 32,
-    position: "absolute",
-    right: 0,
-    top: 0
-  },
-  predictiveBackEyebrow: {
-    color: theme.colors.backGesture.eyebrow,
-    fontSize: 13,
-    fontWeight: "600",
-    letterSpacing: 0.5,
-    textTransform: "uppercase"
-  },
-  predictiveBackDestinationLabel: {
-    color: theme.colors.backGesture.label,
-    fontSize: 24,
-    fontWeight: "700",
-    marginTop: 8,
-    textAlign: "center"
   },
   safeArea: {
     backgroundColor: theme.colors.surfaceRaised,
@@ -4638,22 +3296,6 @@ const useStyles = makeStyles((theme) => ({
     ...theme.typography.largeTitle,
     color: theme.colors.text.primary
   },
-  activeSessionAdaptiveLayout: {
-    alignSelf: "center",
-    alignItems: "center",
-    flexDirection: "row"
-  },
-  activeSessionStack: {
-    gap: 12
-  },
-  activeSessionBoardLane: {
-    alignItems: "center",
-    flexGrow: 0,
-    flexShrink: 0,
-    gap: 12,
-    justifyContent: "center",
-    minWidth: 0
-  },
   activeAbandonOverlay: {
     elevation: 12,
     position: "absolute",
@@ -4662,86 +3304,6 @@ const useStyles = makeStyles((theme) => ({
     shadowOpacity: theme.name === "dark" ? 0.4 : 0.14,
     shadowRadius: 8,
     zIndex: 50
-  },
-  sessionTestMetadata: {
-    position: "absolute"
-  },
-  activeSessionControlRailScroll: {
-    flexGrow: 0,
-    flexShrink: 0,
-    maxHeight: "100%"
-  },
-  activeSessionControlRailScrollContent: {
-    paddingBottom: 4
-  },
-  activeSessionControlRail: {
-    flexGrow: 1
-  },
-  activeSessionControlRailCompact: {
-    gap: 10
-  },
-  activeSessionControlRailCore: {
-    gap: 10
-  },
-  activeSessionControlRailCoreCentered: {
-    flexGrow: 1,
-    justifyContent: "center"
-  },
-  activeSessionControlRailFeedbackSlot: {
-    flexShrink: 0
-  },
-  activeSessionBottomFeedback: {
-    alignSelf: "center"
-  },
-  activeSessionRailBottomFeedback: {
-    marginTop: "auto"
-  },
-  puzzleTimeoutOverlay: {
-    ...StyleSheet.absoluteFill,
-    alignItems: "center",
-    backgroundColor: theme.colors.scrimStrong,
-    justifyContent: "center",
-    zIndex: 60
-  },
-  puzzleTimeoutOverlayTitle: {
-    color: theme.colors.text.onAccent,
-    fontSize: 22,
-    fontWeight: "900"
-  },
-  puzzleTimeoutOverlayDetail: {
-    color: theme.colors.text.inverse,
-    fontSize: 12,
-    fontWeight: "700",
-    marginTop: 4
-  },
-  boardWrapper: {
-    alignItems: "center",
-    gap: 3,
-    justifyContent: "center"
-  },
-  sessionBoardDetails: {
-    gap: 3
-  },
-  boardSurface: {
-    borderColor: theme.colors.border.default,
-    borderRadius: 8,
-    borderWidth: 1,
-    overflow: "hidden",
-    position: "relative"
-  },
-  practicePromptStack: {
-    alignSelf: "center",
-    gap: 6
-  },
-  emptyBoard: {
-    alignItems: "center",
-    backgroundColor: theme.colors.board.lightSquare,
-    justifyContent: "center"
-  },
-  emptyBoardText: {
-    color: theme.colors.text.tertiary,
-    fontSize: 18,
-    fontWeight: "700"
   },
   simulationBadge: {
     backgroundColor: theme.colors.warning.s100,
@@ -4754,12 +3316,5 @@ const useStyles = makeStyles((theme) => ({
     overflow: "hidden",
     paddingHorizontal: 10,
     paddingVertical: 4
-  },
-  debugLog: {
-    color: theme.colors.text.strong,
-    fontFamily: "Menlo",
-    fontSize: 9,
-    lineHeight: 12,
-    marginTop: 6
   },
 }));

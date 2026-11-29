@@ -5,6 +5,7 @@ import {
   defaultSprintConfig,
   evaluateActiveSprintDeadlines,
   evaluateSprintClocks,
+  isAwaitingArrowDuelReplyHandoff,
   pauseSprint,
   startSprint,
   startSurvival,
@@ -64,6 +65,15 @@ test("evaluateActiveSprintDeadlines checks exact boundary timestamps for puzzle 
 
   // Exactly at puzzle deadline: puzzle deadline reached, sprint still active
   assert.deepEqual(evaluateActiveSprintDeadlines(sprint, puzzleDeadlineMs), {
+    opponentReplyClocksPaused: false,
+    sprintDeadlineReached: false,
+    puzzleDeadlineReached: true,
+    replyDeadlineReached: false,
+    anyReached: true
+  });
+
+  // 1 ms before sprint deadline: puzzle deadline reached, sprint deadline not yet reached
+  assert.deepEqual(evaluateActiveSprintDeadlines(sprint, sprintDeadlineMs - 1), {
     opponentReplyClocksPaused: false,
     sprintDeadlineReached: false,
     puzzleDeadlineReached: true,
@@ -229,4 +239,43 @@ test("evaluateSprintClocks freezes countdowns on pause and Arrow Duel reply whil
   assert.equal(pausedClocks.sprintElapsedMs, 10_000);
   assert.equal(pausedClocks.untimedRunElapsedMs, 10_000);
   assert.equal(pausedClocks.remainingMs, 170_000);
+});
+
+test("isAwaitingArrowDuelReplyHandoff identifies only active Arrow Duel runs in reply_handoff", () => {
+  assert.equal(isAwaitingArrowDuelReplyHandoff(null), false);
+  assert.equal(isAwaitingArrowDuelReplyHandoff(undefined), false);
+
+  const lineSprint = startSprint({
+    id: "handoff-line",
+    config: defaultSprintConfig("standard"),
+    puzzles: [LINE_PUZZLE],
+    ratingBefore: 1000,
+    now: START_ISO
+  });
+  assert.equal(isAwaitingArrowDuelReplyHandoff(lineSprint), false);
+
+  const adSprint = startSprint({
+    id: "handoff-ad",
+    config: {
+      ...defaultSprintConfig("arrow_duel"),
+      opponentReply: { enabled: true, seconds: 10 }
+    },
+    puzzles: [ARROW_DUEL_PUZZLE],
+    ratingBefore: 1000,
+    now: START_ISO
+  });
+  assert.equal(isAwaitingArrowDuelReplyHandoff(adSprint), false);
+
+  const inHandoff = submitSprintMove(
+    adSprint,
+    "g6g7",
+    new Date(START_MS + 5_000).toISOString()
+  ).state;
+  assert.equal(isAwaitingArrowDuelReplyHandoff(inHandoff), true);
+
+  const pausedInHandoff = pauseSprint(inHandoff, new Date(START_MS + 6_000).toISOString()).state;
+  assert.equal(isAwaitingArrowDuelReplyHandoff(pausedInHandoff), false);
+
+  const inReply = beginArrowDuelReply(inHandoff, new Date(START_MS + 7_000).toISOString());
+  assert.equal(isAwaitingArrowDuelReplyHandoff(inReply), false);
 });

@@ -786,6 +786,21 @@ export interface ActiveSprintDeadlines {
 }
 
 /**
+ * Returns true when an active sprint is waiting in Arrow Duel `reply_handoff`
+ * and requires either an in-flight handoff animation or recovery via
+ * `beginArrowDuelReply` before the player can submit a reply move.
+ */
+export function isAwaitingArrowDuelReplyHandoff(
+  state: SprintState | null | undefined
+): boolean {
+  return (
+    state?.status === "active" &&
+    state.currentPuzzle?.kind === "arrow_duel" &&
+    state.currentPuzzle.phase === "reply_handoff"
+  );
+}
+
+/**
  * Evaluates whether an active non-survival sprint has reached its run, puzzle,
  * or Arrow Duel opponent-reply deadline at an explicit `nowMs` timestamp.
  */

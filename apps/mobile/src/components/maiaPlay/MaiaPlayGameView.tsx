@@ -45,6 +45,10 @@ import {
 import { makeStyles, useBoardAppearance, useTheme } from "../../theme/index.ts";
 import { buildPracticeAdaptiveLayout, PRACTICE_UI_PADDING } from "../adaptivePracticeLayout.ts";
 import { AppModal } from "../AppModal.tsx";
+import {
+  consumeSuppressedBoardMove,
+  runSuppressedBoardMove
+} from "../boardMoveSuppression.ts";
 import { usePracticeViewport } from "../PracticeViewport.tsx";
 import { SafeAreaModalBackdrop } from "../SafeAreaModalBackdrop.tsx";
 import {
@@ -335,25 +339,15 @@ export function MaiaPlayGameView({
 
         if (board?.move && parsedMove) {
           maiaAnimatingRef.current = true;
-          suppressedBoardMovesRef.current.push(pending.uci);
           void (async () => {
             try {
-              const played = await board.move({
+              await runSuppressedBoardMove(parsedMove, suppressedBoardMovesRef, () => board.move({
                 from: parsedMove.from as Square,
                 to: parsedMove.to as Square,
                 ...(parsedMove.promotion ? { promotion: parsedMove.promotion as PieceSymbol } : {})
-              });
-              if (!played) {
-                const idx = suppressedBoardMovesRef.current.indexOf(pending.uci);
-                if (idx >= 0) {
-                  suppressedBoardMovesRef.current.splice(idx, 1);
-                }
-              }
+              }));
             } catch {
-              const idx = suppressedBoardMovesRef.current.indexOf(pending.uci);
-              if (idx >= 0) {
-                suppressedBoardMovesRef.current.splice(idx, 1);
-              }
+              // Suppression cleanup already ran inside runSuppressedBoardMove.
             } finally {
               maiaAnimatingRef.current = false;
             }
@@ -562,9 +556,7 @@ export function MaiaPlayGameView({
   const handleUserBoardMove = useCallback(
     (result: MoveResult) => {
       const uci = formatUci(result.move);
-      const suppressedIdx = suppressedBoardMovesRef.current.indexOf(uci);
-      if (suppressedIdx >= 0) {
-        suppressedBoardMovesRef.current.splice(suppressedIdx, 1);
+      if (consumeSuppressedBoardMove(uci, suppressedBoardMovesRef.current)) {
         return;
       }
       if (maiaAnimatingRef.current) {

@@ -15,13 +15,17 @@ describe('Android Arrow Duel release slice', () => {
       'android/app/src/main/java/com/chessticize/mobile/ChessticizeTestLaunchConfigModule.kt'
     );
     const screen = read('src/components/PracticePocScreen.tsx');
+    const sessionController = read('src/components/practice/session/usePracticeSessionController.tsx');
+
+    const sessionControllerCall = screen.match(/usePracticeSessionController\(\{[\s\S]*?\n {2}\}\);/)?.[0] ?? '';
 
     expect(launchConfig).toContain('resolveTestArrowDuelTargetCorrectFromLaunchConfig');
     expect(nativeLaunchConfig).toContain('chessticizeArrowDuelTargetCorrect');
     expect(nativeLaunchConfig).toContain('put("arrowDuelTargetCorrect", it)');
     expect(app).toContain('resolveTestArrowDuelTargetCorrectFromLaunchConfig()');
     expect(app).toContain('arrowDuelTargetCorrect={arrowDuelTargetCorrect}');
-    expect(screen).toContain('nextMode === "arrow_duel" && arrowDuelTargetCorrect !== undefined');
+    expect(sessionControllerCall).toContain('arrowDuelTargetCorrect,');
+    expect(sessionController).toContain('nextMode === "arrow_duel" && arrowDuelTargetCorrect !== undefined');
   });
 
   it('runs the complete offline Arrow Duel journey through Android public UI', () => {

@@ -13,6 +13,7 @@ import type { Move, PieceSymbol, Square } from "chess.js";
 import {
   arrowDuelReplyCuePresentationFor,
   DEFAULT_OPPONENT_REPLY_SECONDS,
+  isAwaitingArrowDuelReplyHandoff,
   isPremoveEnabled,
   isUnclearAttemptEligible,
   OPPONENT_REPLY_MAX_SECONDS,
@@ -42,8 +43,8 @@ import type {
   ArrowDuelReplyChallengePreviewTransition
 } from "../../arrowDuelReplyChallengePreview.ts";
 import {
-  boardMoveToUci,
-  consumeSuppressedBoardMove
+  consumeSuppressedBoardMove,
+  runCancelableSuppressedBoardMove
 } from "../../boardMoveSuppression.ts";
 import { puzzleEntryPreviewPlan } from "../../puzzleEntryPreview.ts";
 import { usePuzzleEntryPreview } from "../../usePuzzleEntryPreview.ts";
@@ -100,6 +101,9 @@ type FeedbackBoardSnapshot = {
   kind: "feedback" | "timed_out";
   puzzleId: string;
 };
+
+const RESUME_AWAITING_ARROW_DUEL_REPLY_HANDOFF_REASON =
+  "resume-awaiting-arrow-duel-reply-handoff";
 
 export type UnclearPromptState = {
   attemptId: string;
@@ -229,7 +233,6 @@ export function useSessionBoardEngine({
   const boardOperationGenerationRef = useRef(0);
   const boardSyncOwnerRef = useRef<number | null>(null);
   const nextBoardSyncOwnerRef = useRef(0);
-  const boardSyncInProgressRef = useRef(false);
   const boardInputLockedRef = useRef(false);
   const puzzleEntryPreviewLockedRef = useRef(false);
   const boardInputLockModeRef = useRef<BoardInputLockMode>("hard");
@@ -407,7 +410,7 @@ export function useSessionBoardEngine({
       });
       return;
     }
-    if (boardSyncInProgressRef.current || boardInputLockedRef.current || puzzleEntryPreviewLockedRef.current) {
+    if (isBoardSyncInProgress() || boardInputLockedRef.current || puzzleEntryPreviewLockedRef.current) {
       if (queuePremoveIfOpen(move, result, context)) {
         return;
       }
@@ -484,7 +487,7 @@ export function useSessionBoardEngine({
         if (boardOperationGenerationRef.current !== previewGeneration) {
           return;
         }
-        if (stateRef.current?.status === "active" && !boardSyncInProgressRef.current) {
+        if (stateRef.current?.status === "active" && !isBoardSyncInProgress()) {
           commitBoardInputLocked(
             false,
             "arrow-duel-reply-preview-result-error",
@@ -859,7 +862,7 @@ export function useSessionBoardEngine({
   function onIllegalMove(from: Square, to: Square, context: BoardMoveContext): void {
     const activeState = stateRef.current;
     const move = `${from}${to}`;
-    if (boardSyncInProgressRef.current || boardInputLockedRef.current || puzzleEntryPreviewLockedRef.current) {
+    if (isBoardSyncInProgress() || boardInputLockedRef.current || puzzleEntryPreviewLockedRef.current) {
       if (queuePremoveIfOpen(move, null, context)) {
         return;
       }
@@ -1018,13 +1021,10 @@ export function useSessionBoardEngine({
         }
         const activeSprint = service.getActiveSprint();
         if (
-          nextState.currentPuzzle?.kind === "arrow_duel" &&
-          nextState.currentPuzzle.phase === "reply_handoff" &&
+          isArrowDuelReplyHandoff &&
+          isAwaitingArrowDuelReplyHandoff(activeSprint) &&
           activeSprint?.id === nextState.id &&
-          activeSprint.status === "active" &&
-          activeSprint.currentPuzzle?.kind === "arrow_duel" &&
-          activeSprint.currentPuzzle.phase === "reply_handoff" &&
-          activeSprint.currentPuzzle.puzzle.id === puzzleId
+          activeSprint.currentPuzzle?.puzzle.id === puzzleId
         ) {
           const replying = service.beginArrowDuelReply(captureLiveNowIso());
           arrowDuelReplyBegan = true;
@@ -1040,12 +1040,10 @@ export function useSessionBoardEngine({
         if (
           isArrowDuelReplyHandoff &&
           boardInputLockedRef.current &&
-          boardInputLockReasonRef.current === "resume-awaiting-arrow-duel-reply-handoff" &&
+          boardInputLockReasonRef.current === RESUME_AWAITING_ARROW_DUEL_REPLY_HANDOFF_REASON &&
+          isAwaitingArrowDuelReplyHandoff(activeSprint) &&
           activeSprint?.id === nextState.id &&
-          activeSprint.status === "active" &&
-          activePuzzle?.kind === "arrow_duel" &&
-          activePuzzle.phase === "reply_handoff" &&
-          activePuzzle.puzzle.id === puzzleId
+          activePuzzle?.puzzle.id === puzzleId
         ) {
           const syncedFen = activePuzzle.currentFen;
           resetBoardToFen(syncedFen, "arrow-duel-reply-handoff-recovery", puzzleId);
@@ -1438,27 +1436,22 @@ export function useSessionBoardEngine({
       if (shouldContinue && !shouldContinue()) {
         return;
       }
-      const suppressedMove = boardMoveToUci(move);
-      const suppressedMoves = suppressedBoardMovesRef.current;
-      const preMoveFen = boardRef.current.getState().fen;
-      suppressedMoves.push(suppressedMove);
-      let playedMove: unknown;
-      try {
-        playedMove = await boardRef.current.move({
-          from: move.from as Square,
-          to: move.to as Square,
-          ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
-        });
-      } catch (caught) {
-        consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
-        throw caught;
-      }
+      const preMoveFen = boardRef.current!.getState().fen;
+      const { played: playedMove, release, uci: suppressedMove } =
+        await runCancelableSuppressedBoardMove(
+          move,
+          suppressedBoardMovesRef,
+          () => boardRef.current!.move({
+            from: move.from as Square,
+            to: move.to as Square,
+            ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
+          })
+        );
       if (shouldContinue && !shouldContinue()) {
-        consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
+        release();
         return;
       }
       if (!playedMove) {
-        consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
         commitBoardFen(finalFen);
       } else {
         playCommittedMoveFeedback("opponent", suppressedMove, preMoveFen);
@@ -1632,14 +1625,12 @@ export function useSessionBoardEngine({
     const owner = nextBoardSyncOwnerRef.current + 1;
     nextBoardSyncOwnerRef.current = owner;
     boardSyncOwnerRef.current = owner;
-    boardSyncInProgressRef.current = true;
     return owner;
   }
 
   function endBoardSync(owner: number): void {
     if (boardSyncOwnerRef.current === owner) {
       boardSyncOwnerRef.current = null;
-      boardSyncInProgressRef.current = false;
     }
   }
 
@@ -1648,7 +1639,6 @@ export function useSessionBoardEngine({
   function cancelPendingBoardOperations(): void {
     boardOperationGenerationRef.current += 1;
     boardSyncOwnerRef.current = null;
-    boardSyncInProgressRef.current = false;
     suppressedBoardMovesRef.current = [];
     pendingPremoveRef.current = null;
     setQueuedPuzzlePremoveMove(null);
@@ -1666,7 +1656,46 @@ export function useSessionBoardEngine({
   }
 
   function isBoardSyncInProgress(): boolean {
-    return boardSyncInProgressRef.current;
+    return boardSyncOwnerRef.current !== null;
+  }
+
+  function resolveResumedArrowDuelReplyState(
+    resumed: SprintState,
+    options: {
+      allowInFlightHandoff: boolean;
+      serviceBacked: boolean;
+    }
+  ): {
+    awaitingHandoff: boolean;
+    state: SprintState;
+  } {
+    const awaitingHandoff =
+      options.allowInFlightHandoff &&
+      isAwaitingArrowDuelReplyHandoff(resumed) &&
+      isBoardSyncInProgress();
+    if (
+      options.serviceBacked &&
+      isAwaitingArrowDuelReplyHandoff(resumed) &&
+      !awaitingHandoff
+    ) {
+      return {
+        awaitingHandoff: false,
+        state: service.beginArrowDuelReply(captureLiveNowIso())
+      };
+    }
+    return { awaitingHandoff, state: resumed };
+  }
+
+  function commitResumeBoardLock(
+    resumed: SprintState,
+    awaitingHandoff: boolean,
+    unlockedReason: string
+  ): number {
+    return commitBoardInputLocked(
+      awaitingHandoff,
+      awaitingHandoff ? RESUME_AWAITING_ARROW_DUEL_REPLY_HANDOFF_REASON : unlockedReason,
+      resumed.currentPuzzle?.puzzle.id ?? null
+    );
   }
 
   function getCurrentBoardFen(): string | null {
@@ -1709,6 +1738,7 @@ export function useSessionBoardEngine({
     clearPuzzleTimeoutInFlight,
     commitBoardFen,
     commitBoardInputLocked,
+    commitResumeBoardLock,
     displayedArrowDuelPuzzle,
     displayedBoardFen,
     displayedLastBoardMove,
@@ -1716,12 +1746,12 @@ export function useSessionBoardEngine({
     displayedSideToMove,
     feedbackSnapshot,
     getCurrentBoardFen,
-    isBoardSyncInProgress,
     isPuzzleTimeoutInFlight,
     isShowingFeedbackSnapshot,
     markArrowDuelBoardReady,
     markPuzzleTimeoutInFlight,
     readyArrowDuelBoardKey,
+    resolveResumedArrowDuelReplyState,
     sessionBoardCallbacks,
     sessionBoardSquareTints,
     setArrowDuelReplyChallengeEnabled,
