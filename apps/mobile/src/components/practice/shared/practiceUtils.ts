@@ -1,4 +1,11 @@
-import type { PuzzleFeedback, SprintConfig, SprintMode, SupportedLocale } from "../../../../../../packages/core/src/index.ts";
+import {
+  buildSprintConfig,
+  defaultSprintConfig,
+  type PuzzleFeedback,
+  type SprintConfig,
+  type SprintMode,
+  type SupportedLocale
+} from "../../../../../../packages/core/src/index.ts";
 import { getActiveLocale, translate } from "../../../i18n/translate.ts";
 
 export const ANALYSIS_DEPTH = 20;
@@ -129,7 +136,7 @@ export function sleep(ms: number): Promise<void> {
 // shared Button wraps labels rather than shrinking them.
 export const STACKED_ACTIONS_FONT_SCALE = 1.5;
 
-function sprintConfigFor(
+export function sprintConfigFor(
   mode: SprintMode,
   customDurationSeconds: number,
   customPerPuzzleSeconds: number,

@@ -31,9 +31,7 @@ import {
   selectMistakeReplayItems,
   isUnclearAttemptEligible,
   isReviewOverdue,
-  markSprintGuideSeen,
   isPremoveEnabled,
-  markSprintSessionGuidePlanSeen,
   OPPONENT_REPLY_MAX_SECONDS,
   OPPONENT_REPLY_MIN_SECONDS,
   pauseSprint as pauseSprintState,
@@ -57,12 +55,8 @@ import type {
   ReviewQueueItem,
   ReviewQueueState,
   SessionReplayItem,
-  SprintConfig,
-  SprintGuideKey,
   SprintMode,
   SprintResultSummary,
-  SprintSessionGuidePlan,
-  SprintSessionGuideStep,
   TacticalProfileTaskFamily,
   SprintState
 } from "../../../../packages/core/src/index.ts";
@@ -140,8 +134,7 @@ import type {
 } from "./practiceRunPresentation.ts";
 import {
   buildPracticeAdaptiveLayout,
-  PRACTICE_UI_PADDING as UI_PADDING,
-  type AdaptiveLayout
+  PRACTICE_UI_PADDING as UI_PADDING
 } from "./adaptivePracticeLayout.ts";
 import { usePracticeViewport } from "./PracticeViewport.tsx";
 import {
@@ -233,7 +226,11 @@ export type {
   RunReorderPickupFeedback,
   SprintRulesGuidePresentation
 } from "./practice/home/PracticeHome.tsx";
-import { makeStyles, useBoardAppearance, useTheme, type Theme } from "../theme/index.ts";
+export type {
+  SprintSessionGuideDesignPreview,
+  SprintSessionGuidePresentation
+} from "./practice/session/sessionGuideStage.tsx";
+import { makeStyles, useBoardAppearance, useTheme } from "../theme/index.ts";
 import { LARGE_TITLE_MAX_FONT_SCALE } from "../theme/scales.ts";
 import { chessPieceSpriteFor } from "./practice/shared/chessPieceSprite.ts";
 import {
@@ -251,7 +248,8 @@ import {
   modeLabel,
   replyPreparationInstruction,
   type SessionFeedback,
-  sleep
+  sleep,
+  sprintConfigFor
 } from "./practice/shared/practiceUtils.ts";
 import {
   ReviewReminderPermissionPrompt,
@@ -302,7 +300,6 @@ import {
   ArrowDuelWhatIfOverlay,
   BoardCoordinateOverlay,
   BoardInputBlocker,
-  boardMoveSquareTints,
   kingGlyphSizeForBoard,
   LastMoveOverlay,
   MoveFeedbackOverlay,
@@ -325,6 +322,15 @@ import {
   type PreviousAttemptNoticeReason,
   UnclearAttemptPrompt
 } from "./practice/session/PracticePrompt.tsx";
+import {
+  buildSessionGuideStageNodes,
+  type SessionLayoutNodes,
+  type SprintSessionGuideDesignPreview
+} from "./practice/session/sessionGuideStage.tsx";
+import {
+  useSessionGuideController,
+  type PendingGuidedStart
+} from "./practice/session/useSessionGuideController.tsx";
 import {
   ARROW_DUEL_CORRECT_CHOICE_FEEDBACK_MS,
   ARROW_DUEL_REPLY_PREPARATION_MS,
@@ -1108,6 +1114,37 @@ export function PracticePocScreen({
   const customThemeChoices = useThemeChoiceSelection({
     controlledSelection: customThemeSelection?.selectedThemes,
     onControlledSelectionChange: customThemeSelection?.onChange
+  });
+  const {
+    beginFirstUseSessionGuides,
+    continueSessionGuide,
+    dismissSessionGuide,
+    isSessionGuideVisible,
+    saveSprintGuideSeen,
+    sessionGuide,
+    sessionGuidePresentation,
+    sessionGuideStep,
+    sessionGuideTargetRef,
+    sessionGuideTargetRevision,
+    setSessionGuideTargetRevision,
+    setSprintRulesGuideVisible,
+    showPreviousSessionGuideStep,
+    sprintRulesGuideVisible
+  } = useSessionGuideController({
+    arrowDuelTargetCorrect,
+    customDurationSeconds,
+    customPerPuzzleSeconds,
+    customTargetCorrect,
+    navigateToTab,
+    requestFocusedRunStart,
+    selectedSprintThemes: customThemeChoices.namedThemes,
+    service,
+    setSettingsRevision,
+    sprintGuidanceEnabled,
+    sprintRulesDesignPreview,
+    standardTargetCorrect,
+    startSprint,
+    state
   });
   const resolvedHistoryProgressPresentation = useHistoryProgressPresentation({
     enabled: tab === "history" || historyProgressOpen,

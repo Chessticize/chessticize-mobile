@@ -1,3 +1,45 @@
+import React from "react";
+import { View, type StyleProp, type ViewStyle } from "react-native";
+import Chessboard from "react-native-chessboard";
+import {
+  DEFAULT_OPPONENT_REPLY_SECONDS,
+  defaultSprintConfig,
+  RATING_FLOOR,
+  type ArrowDuelState,
+  type CurrentPuzzleState,
+  type SprintSessionGuidePlan,
+  type SprintSessionGuideStep,
+  type SprintState
+} from "../../../../../../packages/core/src/index.ts";
+import { translate, type SupportedLocale } from "../../../i18n/index.ts";
+import type { Theme } from "../../../theme/index.ts";
+import type { AdaptiveLayout } from "../../adaptivePracticeLayout.ts";
+import type { SprintRulesGuidePresentation } from "../home/PracticeHome.tsx";
+import type { BoardMove } from "../shared/boardMove.ts";
+import { chessPieceSpriteFor } from "../shared/chessPieceSprite.ts";
+import { chessboardColorsFor } from "../shared/chessboardColors.ts";
+import { BOARD_MOVE_ANIMATION_MS } from "../shared/sessionTiming.ts";
+import {
+  ArrowCandidateOverlay,
+  BoardCoordinateOverlay,
+  BoardInputBlocker,
+  boardMoveSquareTints,
+  kingGlyphSizeForBoard,
+  LastMoveOverlay
+} from "./boardOverlays.tsx";
+import {
+  ArrowDuelReplyChallengePrompt,
+  PracticePrompt,
+  UnclearAttemptPrompt
+} from "./PracticePrompt.tsx";
+import {
+  PuzzleTimingIndicator,
+  SessionScoreStrip,
+  SessionStatusBar
+} from "./SessionStatusBar.tsx";
+
+const CHESSBOARD_DURATIONS = { move: BOARD_MOVE_ANIMATION_MS } as const;
+
 export type SprintSessionGuidePresentation = SprintRulesGuidePresentation & {
   arrowDuelReplyChallenge?: boolean;
   arrowDuelReplyOnboarding?: "choice_then_reply";
@@ -13,11 +55,11 @@ export type SprintSessionGuideDesignPreview = {
   stepIndex?: number;
 };
 
-type ActiveSessionGuideState = SprintSessionGuideDesignPreview & {
+export type ActiveSessionGuideState = SprintSessionGuideDesignPreview & {
   stepIndex: number;
 };
 
-type SessionLayoutNodes = {
+export type SessionLayoutNodes = {
   board: React.ReactNode;
   bottomFeedback: React.ReactNode;
   error: React.ReactNode;
@@ -26,6 +68,15 @@ type SessionLayoutNodes = {
   score: React.ReactNode;
   status: React.ReactNode;
   timing: React.ReactNode;
+};
+
+export type SessionGuideStageStyles = {
+  activeSessionBottomFeedback: StyleProp<ViewStyle>;
+  activeSessionRailBottomFeedback: StyleProp<ViewStyle>;
+  boardSurface: StyleProp<ViewStyle>;
+  boardWrapper: StyleProp<ViewStyle>;
+  practicePromptStack: StyleProp<ViewStyle>;
+  sessionBoardDetails: StyleProp<ViewStyle>;
 };
 
 const SESSION_GUIDE_DEMO_FEN = "7k/8/5KQ1/8/8/8/8/8 w - - 0 1";
@@ -126,7 +177,7 @@ const ARROW_DUEL_REPLY_GUIDE_LAST_MOVE: BoardMove = { from: "g6", to: "e8" };
 // Builds the session layout slots for one first-use guide step from the same
 // components the live session uses. The frozen example never starts a clock or
 // accepts moves; the current step's target carries `targetRef`.
-function buildSessionGuideStageNodes({
+export function buildSessionGuideStageNodes({
   adaptiveLayout,
   appTheme,
   boardSize,
@@ -146,7 +197,7 @@ function buildSessionGuideStageNodes({
   pieceSprite: ReturnType<typeof chessPieceSpriteFor>;
   presentation: SprintSessionGuidePresentation;
   step: SprintSessionGuideStep;
-  styles: ReturnType<typeof useStyles>;
+  styles: SessionGuideStageStyles;
   targetRef: React.RefObject<View | null>;
   onExit: () => void;
   onTargetLayout: () => void;

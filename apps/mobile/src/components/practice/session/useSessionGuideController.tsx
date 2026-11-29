@@ -1,4 +1,26 @@
-type PendingGuidedStart =
+import { useRef, useState } from "react";
+import type { View } from "react-native";
+import {
+  markSprintGuideSeen,
+  markSprintSessionGuidePlanSeen,
+  sprintSessionGuidePlanFor,
+  type SprintGuideKey,
+  type SprintMode,
+  type SprintSessionGuidePlan,
+  type SprintSessionGuideStep,
+  type SprintState,
+  type TacticalProfileTaskFamily
+} from "../../../../../../packages/core/src/index.ts";
+import type { PracticeService } from "../../../../../../packages/storage/src/practice-service.ts";
+import type { MobileBackTab } from "../../../navigation/mobileBackContract.ts";
+import type { SprintRulesGuidePresentation } from "../home/PracticeHome.tsx";
+import { formatSprintDurationLabel, sprintConfigFor } from "../shared/practiceUtils.ts";
+import type {
+  ActiveSessionGuideState,
+  SprintSessionGuideDesignPreview
+} from "./sessionGuideStage.tsx";
+
+export type PendingGuidedStart =
   | {
       kind: "sprint";
       nextMode: SprintMode;
@@ -11,6 +33,54 @@ type PendingGuidedStart =
       onUnavailable: (error: unknown) => void;
     };
 
+export type SessionGuideDesignPreviewInput = {
+  firstRunGuideInitiallyVisible?: boolean;
+  initialSessionGuide?: SprintSessionGuideDesignPreview;
+};
+
+export interface UseSessionGuideControllerInput {
+  arrowDuelTargetCorrect?: number;
+  customDurationSeconds: number;
+  customPerPuzzleSeconds: number;
+  customTargetCorrect?: number;
+  navigateToTab: (nextTab: MobileBackTab) => void;
+  requestFocusedRunStart: (
+    taskFamily: TacticalProfileTaskFamily,
+    onUnavailable: (error: unknown) => void
+  ) => void;
+  selectedSprintThemes: readonly string[];
+  service: PracticeService;
+  setSettingsRevision: React.Dispatch<React.SetStateAction<number>>;
+  sprintGuidanceEnabled: boolean;
+  sprintRulesDesignPreview?: SessionGuideDesignPreviewInput;
+  standardTargetCorrect?: number;
+  startSprint: (
+    nextMode?: SprintMode,
+    useCustomTiming?: boolean,
+    practiceRunId?: string
+  ) => void;
+  state: SprintState | null;
+}
+
+// First-use session guide and rules-guide controller for PracticePocScreen
+// (#685 phase 2): owns the guide state, pending guided start, and step
+// navigation while delegating actual sprint launches back to the screen.
+export function useSessionGuideController({
+  arrowDuelTargetCorrect,
+  customDurationSeconds,
+  customPerPuzzleSeconds,
+  customTargetCorrect,
+  navigateToTab,
+  requestFocusedRunStart,
+  selectedSprintThemes,
+  service,
+  setSettingsRevision,
+  sprintGuidanceEnabled,
+  sprintRulesDesignPreview,
+  standardTargetCorrect,
+  startSprint,
+  state
+}: UseSessionGuideControllerInput) {
   const pendingGuidedStartRef = useRef<PendingGuidedStart | null>(null);
   const [sprintRulesGuideVisible, setSprintRulesGuideVisible] = useState(
     () => sprintRulesDesignPreview?.firstRunGuideInitiallyVisible === true
@@ -181,3 +251,22 @@ type PendingGuidedStart =
     }
     startSprint(sessionGuide.presentation.mode);
   }
+
+  return {
+    beginFirstUseSessionGuides,
+    continueSessionGuide,
+    dismissSessionGuide,
+    isSessionGuideVisible,
+    saveSessionGuidePlanSeen,
+    saveSprintGuideSeen,
+    sessionGuide,
+    sessionGuidePresentation,
+    sessionGuideStep,
+    sessionGuideTargetRef,
+    sessionGuideTargetRevision,
+    setSessionGuideTargetRevision,
+    setSprintRulesGuideVisible,
+    showPreviousSessionGuideStep,
+    sprintRulesGuideVisible
+  };
+}
