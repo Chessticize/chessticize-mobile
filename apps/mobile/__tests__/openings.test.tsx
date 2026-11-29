@@ -19,6 +19,7 @@ import {
 import { USER_GAME_RATING_KEY_PREFIX } from "../../../packages/storage/src/game-review-store.ts";
 import { buildPracticeAdaptiveLayout } from "../src/components/adaptivePracticeLayout.ts";
 import { GamesHubScreen } from "../src/components/games/GamesHubScreen.tsx";
+import { useBackgroundGamesAutoSync } from "../src/components/games/useBackgroundGamesAutoSync.ts";
 import {
   buildServiceReviewEntry,
   ReviewSession
@@ -949,6 +950,93 @@ describe("Openings Repertoire UI (#807)", () => {
 
     await act(async () => {
       renderer.unmount();
+    });
+  });
+
+  test("useBackgroundGamesAutoSync quietly imports stale linked accounts after launch delay without opening Games tab", async () => {
+    const service = new PracticeService(new MemoryStore());
+    service.upsertLinkedAccount({
+      platform: "lichess",
+      username: "bgplayer",
+      lastSyncedAt: "2026-11-19T00:00:00.000Z",
+      createdAt: "2026-11-01T00:00:00.000Z"
+    });
+    const fetchCalls: string[] = [];
+    const httpClient = {
+      getText: jest.fn(async (url: string) => {
+        fetchCalls.push(url);
+        return {
+          status: 200,
+          text: [
+            JSON.stringify({
+              id: "bg-game-1",
+              rated: true,
+              speed: "blitz",
+              createdAt: Date.parse("2026-11-28T11:00:00.000Z"),
+              players: {
+                white: { user: { name: "bgplayer", id: "bgplayer" }, rating: 1500 },
+                black: { user: { name: "rival", id: "rival" }, rating: 1490 }
+              },
+              winner: "white",
+              status: "resign",
+              pgn: '[Event "Rated Blitz"]\n[Result "1-0"]\n\n1. d4 d5 2. Nc3 Nf6 1-0\n'
+            })
+          ].join("\n")
+        };
+      })
+    };
+    const onGamesMutated = jest.fn();
+
+    function Harness() {
+      useBackgroundGamesAutoSync({
+        service,
+        getNowMs: () => Date.parse("2026-11-28T12:00:00.000Z"),
+        httpClient,
+        launchDelayMs: 5,
+        onGamesMutated
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    expect(fetchCalls.length).toBe(1);
+    expect(service.countImportedGames()).toBe(1);
+    expect(onGamesMutated).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+
+    // Simulate a cold app restart 2 minutes later (< 10-minute default cooldown):
+    // persisted linked_accounts.lastSyncedAt must suppress redundant network polling!
+    function RestartedHarness() {
+      useBackgroundGamesAutoSync({
+        service,
+        getNowMs: () => Date.parse("2026-11-28T12:02:00.000Z"),
+        httpClient,
+        launchDelayMs: 5,
+        onGamesMutated
+      });
+      return null;
+    }
+    let renderer2!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer2 = TestRenderer.create(<RestartedHarness />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(fetchCalls.length).toBe(1);
+
+    await act(async () => {
+      renderer2.unmount();
     });
   });
 });

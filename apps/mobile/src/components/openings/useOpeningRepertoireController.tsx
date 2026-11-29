@@ -260,6 +260,20 @@ export function useOpeningRepertoireController({
   const openingSnapshot = openingsActive ? (cachedOpeningSnapshot ?? asyncOpeningSnapshot) : null;
   const openingSnapshotLoading = openingsActive && openingSnapshot === null;
 
+  // Quietly pre-hydrate the persistent SQLite snapshot cache into RAM shortly after entering
+  // the Games tab so tapping Openings feels instantaneous (0ms JSON.parse on tap).
+  useEffect(() => {
+    if (!isGamesTab || openingsActive) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      service.peekCachedOpeningRepertoireSnapshot(openingCohortFilter);
+    }, 180);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [isGamesTab, openingCohortFilter, openingRevision, openingsActive, service]);
+
   useEffect(() => {
     if (!openingsActive) {
       setAsyncOpeningSnapshot(null);

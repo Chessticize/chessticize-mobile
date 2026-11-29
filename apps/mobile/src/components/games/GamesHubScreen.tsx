@@ -75,6 +75,10 @@ import { BatchAnalysisBanner } from "./BatchAnalysisBanner.tsx";
 import { GamesImportModal, type GamesImportTab } from "./GamesImportModal.tsx";
 import { InGameDiagnosisCard } from "./InGameDiagnosisCard.tsx";
 import {
+  AUTO_SYNC_STALE_MS,
+  linkedAccountsNeedingAutoSync
+} from "./useBackgroundGamesAutoSync.ts";
+import {
   OpeningsHubView,
   useOpeningNodeAnalysis,
   type OpeningNodeAnalysisController,
@@ -143,27 +147,10 @@ function buildGamesSqlFilter(
   return filter;
 }
 
+export { AUTO_SYNC_STALE_MS, linkedAccountsNeedingAutoSync };
+
 const GAMES_PAGE_SIZE = 50;
 const PUZZLES_PAGE_SIZE = 20;
-export const AUTO_SYNC_STALE_MS = DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES * 60 * 1000;
-
-export function linkedAccountsNeedingAutoSync(
-  accounts: readonly LinkedGameAccount[],
-  nowMs: number,
-  staleMs: number = AUTO_SYNC_STALE_MS
-): LinkedGameAccount[] {
-  const effectiveStaleMs = Math.max(0, staleMs);
-  return accounts.filter((account) => {
-    if (!account.lastSyncedAt) {
-      return true;
-    }
-    const lastSyncedMs = Date.parse(account.lastSyncedAt);
-    if (!Number.isFinite(lastSyncedMs)) {
-      return true;
-    }
-    return nowMs - lastSyncedMs >= effectiveStaleMs;
-  });
-}
 
 export type GamesHubView = "games" | "openings" | "puzzles";
 

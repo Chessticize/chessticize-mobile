@@ -253,6 +253,7 @@ import {
 import { ReviewPanel } from "./practice/review/ReviewPanel.tsx";
 import { useReviewNavigationController } from "./practice/review/useReviewNavigationController.tsx";
 import { GamesHubScreen, type GamesHubView } from "./games/GamesHubScreen.tsx";
+import { useBackgroundGamesAutoSync } from "./games/useBackgroundGamesAutoSync.ts";
 import {
   OpeningNodeScreen,
   useOpeningNodeAnalysis,
@@ -796,6 +797,21 @@ export function PracticePocScreen({
     onNodeEvaluated: bumpOpeningRevision
   });
   pauseOpeningAnalysisRef.current = openingNodeAnalysis.pause;
+
+  useBackgroundGamesAutoSync({
+    service,
+    getNowMs: currentTimeMs,
+    paused:
+      state?.status === "active" ||
+      gamesBatchAnalysis.state.status === "running" ||
+      openingNodeAnalysis.state.status === "running" ||
+      activeReviewGame !== null ||
+      openingInspectorOpen,
+    onGamesMutated: () => {
+      bumpOpeningRevision();
+      refreshState();
+    }
+  });
 
   const handleGamesHubViewChange = useCallback(
     (view: GamesHubView) => {
