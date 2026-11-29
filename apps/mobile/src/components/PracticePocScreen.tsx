@@ -27,8 +27,6 @@ import {
   DEFAULT_OPPONENT_REPLY_SECONDS,
   defaultOnboardingGuideProgress,
   defaultSprintConfig,
-  historyAttemptReplayAvailability,
-  selectMistakeReplayItems,
   isUnclearAttemptEligible,
   isReviewOverdue,
   isPremoveEnabled,
@@ -41,17 +39,14 @@ import {
   SERVER_CURATED_THEME_PRESENTATION,
   sprintHasRunDeadline,
   sprintSessionGuidePlanFor,
-  supportsArrowDuelOpponentReply,
-  UciEngineArbiter
+  supportsArrowDuelOpponentReply
 } from "../../../../packages/core/src/index.ts";
 import type {
-  AttemptEvent,
   ArrowDuelState,
+  AttemptEvent,
   CurrentPuzzleState,
   PuzzleFeedback,
   PracticeRunRecord,
-  ReviewQueueItem,
-  ReviewQueueState,
   SessionReplayItem,
   SprintMode,
   SprintResultSummary,
@@ -64,13 +59,8 @@ import {
   type PracticeService
 } from "../../../../packages/storage/src/practice-service.ts";
 import {
-  storedUserPuzzleToPuzzle,
-  USER_GAME_RATING_KEY_PREFIX
-} from "../../../../packages/storage/src/game-review-store.ts";
-import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES,
-  type GameReviewAutoSyncCooldownMinutes,
-  type ReviewQueueDuePromotionResult
+  type GameReviewAutoSyncCooldownMinutes
 } from "../../../../packages/storage/src/practice-store.ts";
 import type { SimulatedHistoryScenarioId } from "../../../../packages/storage/src/simulation/scenarios.ts";
 import {
@@ -93,7 +83,6 @@ import type {
   ArrowDuelReplyChallengePhase,
   ArrowDuelReplyChallengePreviewTransition
 } from "./arrowDuelReplyChallengePreview.ts";
-import type { ReviewEntry } from "../backend/reviewEntry.ts";
 import {
   decidePremoveQueue,
   fenAfterMove,
@@ -334,17 +323,14 @@ import {
 } from "./practice/shared/sessionTiming.ts";
 import { chessboardColorsFor } from "./practice/shared/chessboardColors.ts";
 import {
-  buildServiceReviewEntry,
   HistoryAttemptReplayUnavailable,
-  type HistoryUnavailableAttempt,
-  type ReviewBackCommand,
-  ReviewSession,
-  withAttemptClarity
+  ReviewSession
 } from "./practice/review/ReviewSession.tsx";
 import { ReviewPanel } from "./practice/review/ReviewPanel.tsx";
-import { GamesHubScreen, type MyGamePuzzlesLaunchOptions } from "./games/GamesHubScreen.tsx";
+import { useReviewNavigationController } from "./practice/review/useReviewNavigationController.tsx";
+import { GamesHubScreen } from "./games/GamesHubScreen.tsx";
 import { BatchAnalysisBanner } from "./games/BatchAnalysisBanner.tsx";
-import { useGamesBatchAnalysis } from "./games/useGamesBatchAnalysis.ts";
+import { useGamesTabController } from "./games/useGamesTabController.tsx";
 import { GameReviewScreen } from "./gameReview/index.tsx";
 import { MaiaPlayScreen } from "./maiaPlay/index.tsx";
 import { pickPracticeStyles } from "./practice/shared/practiceStyles.tsx";
@@ -931,6 +917,81 @@ export function PracticePocScreen({
   const [activeAbandonAnchor, setActiveAbandonAnchor] = useState<{
     left: number; top: number; width: number; maxHeight: number;
   } | null>(null);
+  const {
+    clearHistoryAttemptUnclear,
+    clearReviewSurfaces,
+    clearSessionReplayUnclear,
+    dispatchReviewBackCommand,
+    dueReviewItems,
+    exitSessionReview,
+    historyReviewEntries,
+    historyReviewInitialIndex,
+    historyUnavailableAttempt,
+    openHistoryReview,
+    openReviewQueue,
+    promoteNextFutureReviewsToDue,
+    refreshReviewQueues,
+    reviewAnalysisOpen,
+    reviewBackCommand,
+    reviewBoardTouchActive,
+    reviewFiltersExpanded,
+    reviewQueue,
+    reviewScheduleChanged,
+    reviewSessionSource,
+    sessionReplayItems,
+    setHistoryReviewEntries,
+    setHistoryUnavailableAttempt,
+    setReviewAnalysisOpen,
+    setReviewBoardTouchActive,
+    setReviewFiltersExpanded,
+    setReviewSessionSource,
+    setSessionReplayItems,
+    showSessionReplay
+  } = useReviewNavigationController({
+    currentTimeMs,
+    historyQuery,
+    initialResultReplayItems: sprintRulesDesignPreview?.resultReplayItems,
+    navigateToTab,
+    nowIso,
+    refreshReviewReminder: (reason, force) => refreshReviewReminder(reason, force),
+    refreshState,
+    resetToIdle,
+    service,
+    setError,
+    stateRef
+  });
+  const {
+    activeGameReviewId,
+    activeGameReviewInitialPly,
+    activeReviewGame,
+    clearGamesActiveSurface,
+    closeGameReview,
+    exitGamePractice,
+    gamePracticeEntries,
+    gamePracticeInitialIndex,
+    gamesBatchAnalysis,
+    gamesHubViewRef,
+    gamesImportModalOpen,
+    getSharedGameReviewArbiter,
+    openGamePracticeSourceGame,
+    openGameReview: openInternalGameReview,
+    openUserGameSourceInReview,
+    setActiveGameReviewId,
+    setGamesImportModalOpen,
+    startMyGamePuzzlesSessionForOptions
+  } = useGamesTabController({
+    captureLiveNowIso,
+    initialGameReview,
+    refreshState,
+    reviewAnalysisOpen,
+    service,
+    setError,
+    setState,
+    setTab,
+    state,
+    stockfish,
+    tab
+  });
   const [customRatingEditorOpen, setCustomRatingEditorOpen] = useState(false);
   const [mobileBackPreview, setMobileBackPreview] = useState<MobileBackPreview | null>(null);
   const [seededHistoryStatus, setSeededHistoryStatus] = useState<string | null>(null);
@@ -1491,8 +1552,7 @@ export function PracticePocScreen({
 
   function refreshState(): void {
     service.pruneOrphanedReviewQueue();
-    setReviewQueue(service.listReviewQueue());
-    setDueReviewItems(service.getDueReviewItems(nowIso()));
+    refreshReviewQueues();
     internalRunManagement.refresh();
     setAggregateRevision((current) => current + 1);
     const refreshedSettings = service.getSettings();
@@ -3725,16 +3785,14 @@ export function PracticePocScreen({
         }
         return true;
       case "close-analysis":
-        reviewBackCommandIdRef.current += 1;
-        setReviewBackCommand({ id: reviewBackCommandIdRef.current, kind: intent.kind });
+        dispatchReviewBackCommand(intent.kind);
         return true;
       case "return-to-owner":
         if (resolvedState.detail?.kind === "review-session") {
           if (historyUnavailableAttempt) {
             setHistoryUnavailableAttempt(null);
           } else {
-            reviewBackCommandIdRef.current += 1;
-            setReviewBackCommand({ id: reviewBackCommandIdRef.current, kind: intent.kind });
+            dispatchReviewBackCommand(intent.kind);
           }
         } else if (resolvedState.detail?.kind === "stockfish-diagnostics") {
           navigateToTab("settings");
@@ -3760,9 +3818,7 @@ export function PracticePocScreen({
         setPracticeExitConfirmationVisible(true);
         return true;
       case "return-to-practice":
-        setSessionReplayItems([]);
-        setHistoryReviewEntries([]);
-        setHistoryUnavailableAttempt(null);
+        clearReviewSurfaces();
         navigateToTab("practice");
         return true;
       case "delegate-platform":
@@ -4574,8 +4630,7 @@ export function PracticePocScreen({
               }}
               onOpenGameReview={(savedGameId) => {
                 setMaiaPlayOpen(false);
-                setActiveGameReviewInitialPly(null);
-                setActiveGameReviewId(savedGameId);
+                openInternalGameReview(savedGameId, null);
                 setTab("games");
                 refreshState();
               }}
@@ -4591,14 +4646,10 @@ export function PracticePocScreen({
               moveFeedbackClient={moveFeedbackClient}
               practiceService={service}
               store={service.gameReviewStore}
-              onBack={() => {
-                setActiveGameReviewId(null);
-                setActiveGameReviewInitialPly(null);
-              }}
+              onBack={closeGameReview}
               onDeleteGame={(gameId) => {
                 service.deleteImportedGame(gameId);
-                setActiveGameReviewId(null);
-                setActiveGameReviewInitialPly(null);
+                closeGameReview();
                 refreshState();
               }}
               onPracticeGamePuzzles={(gameId, options) => {
@@ -4668,8 +4719,7 @@ export function PracticePocScreen({
                 onCancel={gamesBatchAnalysis.cancel}
                 onDismiss={gamesBatchAnalysis.dismiss}
                 onOpenGames={() => {
-                  setGamePracticeEntries([]);
-                  setActiveGameReviewId(null);
+                  clearGamesActiveSurface();
                   setTab("games");
                 }}
                 onPause={gamesBatchAnalysis.pause}
@@ -5168,23 +5218,10 @@ export function PracticePocScreen({
                   systemBackCommand={reviewBackCommand}
                   onAnalysisActiveChange={setReviewAnalysisOpen}
                   onBoardTouchActiveChange={setReviewBoardTouchActive}
-                  onComplete={() => {
-                    setGamePracticeEntries([]);
-                    setTab(gamePracticeReturnTabRef.current);
-                    refreshState();
-                  }}
-                  onOpenSourceGame={(gameId, gamePly) => {
-                    setGamePracticeEntries([]);
-                    setActiveGameReviewInitialPly(gamePly ?? null);
-                    setActiveGameReviewId(gameId);
-                    setTab("games");
-                  }}
+                  onComplete={exitGamePractice}
+                  onOpenSourceGame={openGamePracticeSourceGame}
                   onReviewEnrollmentChanged={reviewScheduleChanged}
-                  onReturnToOwner={() => {
-                    setGamePracticeEntries([]);
-                    setTab(gamePracticeReturnTabRef.current);
-                    refreshState();
-                  }}
+                  onReturnToOwner={exitGamePractice}
                   replayTerminology
                   reviewScheduleControlVisible
                   stockfish={stockfish}
@@ -5209,8 +5246,7 @@ export function PracticePocScreen({
                     if (onOpenGameReview) {
                       onOpenGameReview(gameId);
                     } else {
-                      setActiveGameReviewInitialPly(null);
-                      setActiveGameReviewId(gameId);
+                      openInternalGameReview(gameId, null);
                     }
                   }}
                   onPracticeMyGamePuzzles={(options) => {

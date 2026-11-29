@@ -1,9 +1,67 @@
+import {
+  useRef,
+  useState,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction
+} from "react";
+import {
+  historyAttemptReplayAvailability,
+  selectMistakeReplayItems,
+  type AttemptEvent,
+  type HistoryQuery,
+  type ReviewQueueItem,
+  type ReviewQueueState,
+  type SessionReplayItem,
+  type SprintState
+} from "../../../../../../packages/core/src/index.ts";
+import type { PracticeService } from "../../../../../../packages/storage/src/practice-service.ts";
+import type { ReviewQueueDuePromotionResult } from "../../../../../../packages/storage/src/practice-store.ts";
+import type { ReviewEntry } from "../../../backend/reviewEntry.ts";
+import type { MobileBackTab } from "../../../navigation/mobileBackContract.ts";
+import { errorMessage } from "../shared/practiceUtils.ts";
+import {
+  buildServiceReviewEntry,
+  withAttemptClarity,
+  type HistoryUnavailableAttempt,
+  type ReviewBackCommand
+} from "./ReviewSession.tsx";
+
+interface UseReviewNavigationControllerInput {
+  currentTimeMs: () => number;
+  historyQuery: (now: string, page?: { limit: number; offset: number }) => HistoryQuery;
+  initialResultReplayItems?: readonly SessionReplayItem[];
+  navigateToTab: (nextTab: MobileBackTab) => void;
+  nowIso: () => string;
+  refreshReviewReminder: (reason: string, force?: boolean) => void;
+  refreshState: () => void;
+  resetToIdle: () => void;
+  service: PracticeService;
+  setError: Dispatch<SetStateAction<string | null>>;
+  stateRef: MutableRefObject<SprintState | null>;
+}
+
+// Owns Review queue/due snapshots, session replay and History review overlay
+// entries, review filter/analysis flags, and system-back review commands.
+export function useReviewNavigationController({
+  currentTimeMs,
+  historyQuery,
+  initialResultReplayItems,
+  navigateToTab,
+  nowIso,
+  refreshReviewReminder,
+  refreshState,
+  resetToIdle,
+  service,
+  setError,
+  stateRef
+}: UseReviewNavigationControllerInput) {
   const reviewBackCommandIdRef = useRef(0);
   const [reviewQueue, setReviewQueue] = useState<ReviewQueueState[]>([]);
   const [dueReviewItems, setDueReviewItems] = useState<ReviewQueueItem[]>([]);
   const [sessionReplayItems, setSessionReplayItems] =
     useState<SessionReplayItem[]>(() => [
-      ...(sprintRulesDesignPreview?.resultReplayItems ?? [])
+      ...(initialResultReplayItems ?? [])
     ]);
   const [historyReviewEntries, setHistoryReviewEntries] = useState<ReviewEntry[]>([]);
   const [reviewBoardTouchActive, setReviewBoardTouchActive] = useState(false);
@@ -22,8 +80,8 @@
   function showSessionReplay(scope: "all" | "mistakes" = "all"): void {
     const sessionId = stateRef.current?.id;
     const allReplayItems: SessionReplayItem[] =
-      sprintRulesDesignPreview?.resultReplayItems
-        ? [...sprintRulesDesignPreview.resultReplayItems]
+      initialResultReplayItems
+        ? [...initialResultReplayItems]
         : sessionId ? service.getSessionReplay(sessionId) : [];
     const replayItems = scope === "mistakes"
       ? selectMistakeReplayItems(allReplayItems)
@@ -151,3 +209,52 @@
     }
     refreshState();
   }
+
+  function dispatchReviewBackCommand(kind: ReviewBackCommand["kind"]): void {
+    reviewBackCommandIdRef.current += 1;
+    setReviewBackCommand({ id: reviewBackCommandIdRef.current, kind });
+  }
+
+  function refreshReviewQueues(): void {
+    setReviewQueue(service.listReviewQueue());
+    setDueReviewItems(service.getDueReviewItems(nowIso()));
+  }
+
+  function clearReviewSurfaces(): void {
+    setSessionReplayItems([]);
+    setHistoryReviewEntries([]);
+    setHistoryUnavailableAttempt(null);
+  }
+
+  return {
+    clearHistoryAttemptUnclear,
+    clearReviewSurfaces,
+    clearSessionReplayUnclear,
+    dispatchReviewBackCommand,
+    dueReviewItems,
+    exitSessionReview,
+    historyReviewEntries,
+    historyReviewInitialIndex,
+    historyUnavailableAttempt,
+    openHistoryReview,
+    openReviewQueue,
+    promoteNextFutureReviewsToDue,
+    refreshReviewQueues,
+    reviewAnalysisOpen,
+    reviewBackCommand,
+    reviewBoardTouchActive,
+    reviewFiltersExpanded,
+    reviewQueue,
+    reviewScheduleChanged,
+    reviewSessionSource,
+    sessionReplayItems,
+    setHistoryReviewEntries,
+    setHistoryUnavailableAttempt,
+    setReviewAnalysisOpen,
+    setReviewBoardTouchActive,
+    setReviewFiltersExpanded,
+    setReviewSessionSource,
+    setSessionReplayItems,
+    showSessionReplay
+  };
+}
