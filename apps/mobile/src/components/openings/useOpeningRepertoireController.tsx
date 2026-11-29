@@ -223,13 +223,16 @@ export interface UseOpeningRepertoireControllerParams {
   isGamesTab: boolean;
   currentTimeMs: () => number;
   onReviewMutated: () => void;
+  /** When true, skip synchronous persistent SQLite snapshot serialization during active scans. */
+  deferPersistentSnapshotRef?: { current: boolean };
 }
 
 export function useOpeningRepertoireController({
   service,
   isGamesTab,
   currentTimeMs,
-  onReviewMutated
+  onReviewMutated,
+  deferPersistentSnapshotRef
 }: UseOpeningRepertoireControllerParams) {
   const { t } = useTranslation();
   const [activeOpeningNode, setActiveOpeningNode] = useState<OpeningNodeSelection | null>(null);
@@ -323,7 +326,8 @@ export function useOpeningRepertoireController({
           if (!controller.signal.aborted) {
             setOpeningLoadProgress(progress);
           }
-        }
+        },
+        !(deferPersistentSnapshotRef?.current ?? false)
       )
       .then((built) => {
         if (!controller.signal.aborted) {
@@ -350,6 +354,10 @@ export function useOpeningRepertoireController({
   const bumpOpeningRevision = useCallback(() => {
     setOpeningRevision((r) => r + 1);
   }, []);
+
+  const persistOpeningSnapshotNow = useCallback(() => {
+    service.persistCachedOpeningRepertoireSnapshot(openingCohortFilter);
+  }, [openingCohortFilter, service]);
 
   const handleOpeningCohortFilterChange = useCallback((next: OpeningRepertoireCohortFilter) => {
     setOpeningCohortFilter((prev) => {
@@ -502,6 +510,7 @@ export function useOpeningRepertoireController({
     openingLoadProgress,
     openingSnapshot,
     openingSnapshotLoading,
+    persistOpeningSnapshotNow,
     resolveOpeningSourceGame,
     savePuzzlesForActiveNode,
     setGamesHubView,

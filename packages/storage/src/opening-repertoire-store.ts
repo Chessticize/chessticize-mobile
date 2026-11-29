@@ -33,9 +33,28 @@ export type OpeningPuzzleKind = StoredUserPuzzle["puzzleKind"];
 export interface StoredOpeningNodeEval {
   fenKey: string;
   depth: number;
+  /** Requested Stockfish MultiPV width (legacy pre-v38 rows omit this and are treated as 3). */
+  requestedMultiPv?: number;
   lines: readonly RepertoireEngineLine[];
   maiaRatingBand?: number;
   maiaMoveProbabilities?: Readonly<Record<string, number>>;
+  /** True when `maiaMoveProbabilities` stores the full legal-move distribution rather than a candidate subset. */
+  maiaFullLegal?: boolean;
+  updatedAt: string;
+}
+
+export interface OpeningNodeEvalPatch {
+  fenKey: string;
+  stockfish?: {
+    depth: number;
+    requestedMultiPv: number;
+    lines: readonly RepertoireEngineLine[];
+  };
+  maia?: {
+    ratingBand: number;
+    moveProbabilities: Readonly<Record<string, number>>;
+    fullLegal?: boolean;
+  };
   updatedAt: string;
 }
 
@@ -769,6 +788,7 @@ export interface OpeningRepertoireStore {
   getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined;
   listOpeningNodeEvals(fenKeys?: readonly string[]): StoredOpeningNodeEval[];
   upsertOpeningNodeEval(record: StoredOpeningNodeEval): void;
+  upsertOpeningNodeEvals(records: readonly StoredOpeningNodeEval[]): void;
   deleteOpeningNodeEvals(): void;
   upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle;
   getOpeningPuzzle(puzzleId: string): StoredOpeningPuzzle | undefined;

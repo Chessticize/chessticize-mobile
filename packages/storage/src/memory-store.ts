@@ -1986,6 +1986,17 @@ export class MemoryStore implements PracticeStore {
     this.openingRepertoireCache.clear();
   }
 
+  upsertOpeningNodeEvals(records: readonly StoredOpeningNodeEval[]): void {
+    if (records.length === 0) return;
+    for (const record of records) {
+      this.openingNodeEvals.set(
+        record.fenKey,
+        JSON.parse(JSON.stringify(record)) as StoredOpeningNodeEval
+      );
+    }
+    this.openingRepertoireCache.clear();
+  }
+
   deleteOpeningNodeEvals(): void {
     this.openingNodeEvals.clear();
     this.openingRepertoireCache.clear();

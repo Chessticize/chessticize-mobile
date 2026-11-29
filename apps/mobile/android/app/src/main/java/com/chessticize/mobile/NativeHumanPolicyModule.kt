@@ -198,7 +198,9 @@ class NativeHumanPolicyModule(
 
     val modelFile = materializeModelFile(normalizedExpected)
     val env = OrtEnvironment.getEnvironment()
-    val intraOpThreads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+    // Keep ORT intra-op threads bounded to 1-2 so concurrent Maia-2 inference does not
+    // oversubscribe multi-worker Stockfish threads on mobile CPUs.
+    val intraOpThreads = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 2)
     val options = OrtSession.SessionOptions().apply {
       setIntraOpNumThreads(intraOpThreads)
       setInterOpNumThreads(1)

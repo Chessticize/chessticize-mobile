@@ -1183,6 +1183,153 @@ describe("Openings Repertoire UI (#807)", () => {
     });
   });
 
+  test("useOpeningNodeAnalysis runs bundle-affine role-aware MultiPV=1->3 upgrades and independent batched Maia-2", async () => {
+    const service = buildSeededService();
+    const parentFen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+    const parentKey = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -";
+    const soundChildFen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
+    const soundChildKey = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -";
+    const mistakeChildFen = "rnbqkbnr/ppppp1pp/5p2/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
+    const mistakeChildKey = "rnbqkbnr/ppppp1pp/5p2/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -";
+
+    const engineCalls: Array<{ fen: string; multiPv?: number }> = [];
+    const engine: GameReviewEngine = {
+      analyze: jest.fn(async ({ fen, multiPv }) => {
+        engineCalls.push({ fen, multiPv });
+        if (fen === parentFen) {
+          return [
+            {
+              multipv: 1,
+              move: "e7e5",
+              depth: 13,
+              score: createRepertoireCpScore(20, "b"),
+              pv: ["e7e5"]
+            }
+          ];
+        }
+        if (fen === soundChildFen) {
+          return [
+            {
+              multipv: 1,
+              move: "g1f3",
+              depth: 13,
+              score: createRepertoireCpScore(25, "w"),
+              pv: ["g1f3"]
+            }
+          ];
+        }
+        // Mistake child (1.e4 f6?!): loses > 150cp for Black -> must upgrade to MultiPV=3!
+        return multiPv && multiPv >= 3
+          ? [
+              { multipv: 1, move: "d2d4", depth: 13, score: createRepertoireCpScore(220, "w"), pv: ["d2d4"] },
+              { multipv: 2, move: "g1f3", depth: 13, score: createRepertoireCpScore(190, "w"), pv: ["g1f3"] },
+              { multipv: 3, move: "b1c3", depth: 13, score: createRepertoireCpScore(175, "w"), pv: ["b1c3"] }
+            ]
+          : [
+              { multipv: 1, move: "d2d4", depth: 13, score: createRepertoireCpScore(220, "w"), pv: ["d2d4"] }
+            ];
+      })
+    };
+
+    const maiaBatchSizes: number[] = [];
+    let includeAllSeen = false;
+    const policyModel = {
+      id: "batched-maia-test",
+      async scoreMoves(requests: readonly { fen: string; moves: readonly string[]; elos: readonly number[]; includeAllLegalMoves?: boolean }[]) {
+        maiaBatchSizes.push(requests.length);
+        includeAllSeen = requests.every((r) => r.includeAllLegalMoves === true);
+        return requests.map(() => ({
+          byElo: {
+            1400: {
+              probs: { d2d4: 0.55, g1f3: 0.3, b1c3: 0.15 }
+            }
+          }
+        }));
+      }
+    };
+
+    let controller!: OpeningNodeAnalysisController;
+    function Harness() {
+      controller = useOpeningNodeAnalysis({
+        service,
+        engine,
+        policyModel,
+        backgroundBridge: null
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+
+    await act(async () => {
+      controller.start(
+        [
+          {
+            fenKey: parentKey,
+            fullFen: parentFen,
+            color: "b",
+            ply: 1,
+            visits: 10,
+            isUserTurn: true,
+            priority: 20
+          },
+          {
+            fenKey: soundChildKey,
+            fullFen: soundChildFen,
+            color: "b",
+            ply: 2,
+            visits: 6,
+            isUserTurn: false,
+            priority: 15,
+            parentFenKeys: [parentKey]
+          },
+          {
+            fenKey: mistakeChildKey,
+            fullFen: mistakeChildFen,
+            color: "b",
+            ply: 2,
+            visits: 4,
+            isUserTurn: false,
+            priority: 12,
+            parentFenKeys: [parentKey]
+          }
+        ],
+        1400,
+        "b"
+      );
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(controller.state.status).toBe("done");
+    expect(controller.state.completed).toBe(3);
+
+    // Parent & sound child stayed at MultiPV=1; mistake child screened at 1 then upgraded to 3
+    expect(engineCalls).toEqual([
+      { fen: parentFen, multiPv: 1 },
+      { fen: soundChildFen, multiPv: 1 },
+      { fen: mistakeChildFen, multiPv: 1 },
+      { fen: mistakeChildFen, multiPv: 3 }
+    ]);
+    // Both opponent-turn children batched together in ONE independent Maia call with includeAllLegalMoves=true
+    expect(maiaBatchSizes).toEqual([2]);
+    expect(includeAllSeen).toBe(true);
+
+    // Persisted records have both Stockfish width and full-legal Maia probabilities merged cleanly
+    expect(service.getOpeningNodeEval(parentKey)?.requestedMultiPv).toBe(1);
+    expect(service.getOpeningNodeEval(soundChildKey)?.requestedMultiPv).toBe(1);
+    expect(service.getOpeningNodeEval(soundChildKey)?.maiaFullLegal).toBe(true);
+    expect(service.getOpeningNodeEval(mistakeChildKey)?.requestedMultiPv).toBe(3);
+    expect(service.getOpeningNodeEval(mistakeChildKey)?.lines.length).toBe(3);
+    expect(service.getOpeningNodeEval(mistakeChildKey)?.maiaMoveProbabilities?.d2d4).toBe(0.55);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
   test("Openings hub shows Explore lines copy and auto-generated Opening Puzzles card that launches practice", async () => {
     const service = buildSeededService();
     const launched: Array<{ puzzleIds?: string[] }> = [];

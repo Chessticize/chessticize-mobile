@@ -328,6 +328,8 @@ export interface RepertoireEvalTarget {
   priority: number;
   /** Observed opponent reply UCIs at opponent-turn nodes so Maia-2 can score them alongside engine top moves. */
   observedReplyUcis?: readonly string[];
+  /** Parent user-turn FEN key(s) leading to this child target (for bundle-affine TT locality & selective MultiPV upgrades). */
+  parentFenKeys?: readonly string[];
 }
 
 export interface RepertoireAnalysisOptions extends RepertoireTreeOptions {
