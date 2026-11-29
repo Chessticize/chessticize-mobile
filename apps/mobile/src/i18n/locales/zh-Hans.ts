@@ -1757,7 +1757,7 @@ export const zhHansMessages = {
   "openings.drift.label": "近期换谱：{{from}} -> {{to}}",
   "openings.back": "返回",
   "openings.section.repertoire": "你的开局谱",
-  "openings.action.browseTree": "浏览开局树",
+  "openings.action.browseTree": "浏览变化",
   "openings.badge.historical": "历史谱",
   "openings.continuations.yourMoves": "你的选择",
   "openings.continuations.opponentReplies": "对手应着",
@@ -1801,5 +1801,7 @@ export const zhHansMessages = {
   "openings.help.body": "点上方「总计」可从第 1 步浏览开局树。胜率按国际象棋标准计算（和棋算半胜）。",
   "openings.action.stepBack": "回退一步",
   "openings.badge.transposed": "+{{count}} 局易位转入",
-  "openings.loading": "正在整理开局库…"
+  "openings.loading": "正在整理开局库…",
+  "openings.puzzles.title": "开局习题",
+  "openings.puzzles.practice": "练习"
 } as const satisfies LocaleCatalog;

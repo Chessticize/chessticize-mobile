@@ -8,6 +8,7 @@ import {
   type RepertoireEvalTarget,
   type RepertoireFinding
 } from "../../../../../packages/core/src/index.ts";
+import type { OpeningPuzzlesColorSummary } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import type { OpeningColorEvalCoverage } from "../../../../../packages/storage/src/practice-service.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import { makeStyles, useTheme } from "../../theme/index.ts";
@@ -55,6 +56,11 @@ export interface OpeningsHubViewProps {
   onPausePhase2?: () => void;
   onResumePhase2?: () => void;
   onRetryPhase2?: () => void;
+  openingPuzzles?: {
+    white: OpeningPuzzlesColorSummary;
+    black: OpeningPuzzlesColorSummary;
+  };
+  onPracticeOpeningPuzzles?: (color: RepertoireColor) => void;
   onSelectNode: (selection: OpeningNodeSelection) => void;
 }
 
@@ -98,6 +104,8 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
   onPausePhase2,
   onResumePhase2,
   onRetryPhase2,
+  openingPuzzles,
+  onPracticeOpeningPuzzles,
   onSelectNode
 }: OpeningsHubViewProps): React.JSX.Element {
   const styles = useStyles();
@@ -402,6 +410,58 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
       </Pressable>
     </Section>
   );
+
+  const activeOpeningPuzzles =
+    activeColor === "w" ? openingPuzzles?.white : openingPuzzles?.black;
+  const activeOpeningPuzzleCount = activeOpeningPuzzles?.puzzleIds.length ?? 0;
+  const openingPuzzleParts: string[] = [];
+  if (activeOpeningPuzzles && activeOpeningPuzzles.puzzleIds.length > 0) {
+    if (activeOpeningPuzzles.arrowDuelCount > 0) {
+      openingPuzzleParts.push(
+        `${activeOpeningPuzzles.arrowDuelCount} ${t("openings.action.arrowDuel")}`
+      );
+    }
+    if (activeOpeningPuzzles.lineCount > 0) {
+      openingPuzzleParts.push(
+        `${activeOpeningPuzzles.lineCount} ${t("gameReview.summary.kindLine")}`
+      );
+    }
+  }
+  const openingPuzzleBreakdown =
+    openingPuzzleParts.length > 0 ? openingPuzzleParts.join(" · ") : null;
+
+  const openingPuzzlesCard =
+    activeOpeningPuzzleCount > 0 && onPracticeOpeningPuzzles ? (
+      <Section testID="openings-puzzles-card">
+        <View style={styles.puzzlesCardRow}>
+          <View style={styles.puzzlesCardBody}>
+            <View style={styles.puzzlesCardTitleRow}>
+              <AppText style={styles.rowTitle} variant="headline">
+                {t("openings.puzzles.title")}
+              </AppText>
+              <Badge
+                label={String(activeOpeningPuzzleCount)}
+                testID="openings-puzzles-count"
+                tone="accent"
+              />
+            </View>
+            {openingPuzzleBreakdown ? (
+              <AppText numberOfLines={2} tone="secondary" variant="caption">
+                {openingPuzzleBreakdown}
+              </AppText>
+            ) : null}
+          </View>
+          <Button
+            icon="play"
+            label={t("openings.puzzles.practice")}
+            size="compact"
+            testID="openings-puzzles-practice"
+            variant="primary"
+            onPress={() => onPracticeOpeningPuzzles(activeColor)}
+          />
+        </View>
+      </Section>
+    ) : null;
 
   const needsAnalysisCard =
     !hasEngineFindings && showPhase2Trigger && onStartPhase2 ? (
@@ -805,6 +865,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
         ) : null}
 
         {overallSummaryCard}
+        {openingPuzzlesCard}
       </View>
 
       <View style={useTwoColumns ? styles.twoColumnGrid : styles.singleColumn}>
@@ -1055,5 +1116,23 @@ const useStyles = makeStyles((theme) => ({
   },
   emptyBody: {
     color: theme.colors.text.secondary
+  },
+  puzzlesCardRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12
+  },
+  puzzlesCardBody: {
+    flex: 1,
+    minWidth: 160,
+    gap: 3
+  },
+  puzzlesCardTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flexWrap: "wrap"
   }
 }));

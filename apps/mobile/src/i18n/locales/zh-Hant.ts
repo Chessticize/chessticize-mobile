@@ -1757,7 +1757,7 @@ export const zhHantMessages = {
   "openings.drift.label": "近期換譜：{{from}} -> {{to}}",
   "openings.back": "返回",
   "openings.section.repertoire": "你的開局譜",
-  "openings.action.browseTree": "瀏覽開局樹",
+  "openings.action.browseTree": "瀏覽變化",
   "openings.badge.historical": "歷史譜",
   "openings.continuations.yourMoves": "你的選擇",
   "openings.continuations.opponentReplies": "對手應著",
@@ -1801,5 +1801,7 @@ export const zhHantMessages = {
   "openings.help.body": "點上方「總計」可從第 1 步瀏覽開局樹。勝率依西洋棋標準計算（和棋算半勝）。",
   "openings.action.stepBack": "退回一步",
   "openings.badge.transposed": "+{{count}} 局易位轉入",
-  "openings.loading": "正在整理開局庫…"
+  "openings.loading": "正在整理開局庫…",
+  "openings.puzzles.title": "開局習題",
+  "openings.puzzles.practice": "練習"
 } as const satisfies LocaleCatalog;

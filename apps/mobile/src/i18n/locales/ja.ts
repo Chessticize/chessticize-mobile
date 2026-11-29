@@ -1758,7 +1758,7 @@ export const jaMessages = {
   "openings.drift.label": "最近の変化: {{from}} -> {{to}}",
   "openings.back": "戻る",
   "openings.section.repertoire": "レパートリー",
-  "openings.action.browseTree": "ツリーを見る",
+  "openings.action.browseTree": "変化を見る",
   "openings.badge.historical": "過去",
   "openings.continuations.yourMoves": "自分の指し手",
   "openings.continuations.opponentReplies": "相手の応手",
@@ -1802,5 +1802,7 @@ export const jaMessages = {
   "openings.help.body": "上の「全体」から1手目より手順ツリーを探索できます。勝率は引き分けを0.5勝として計算します。",
   "openings.action.stepBack": "1手戻る",
   "openings.badge.transposed": "+{{count}}局 手順前後",
-  "openings.loading": "定跡レパートリーを読み込み中…"
+  "openings.loading": "定跡レパートリーを読み込み中…",
+  "openings.puzzles.title": "序盤パズル",
+  "openings.puzzles.practice": "練習"
 } as const satisfies LocaleCatalog;

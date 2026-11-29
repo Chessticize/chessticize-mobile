@@ -1,11 +1,16 @@
 import { selectRecommendedGamePuzzleIds } from "../../../../../packages/core/src/index.ts";
-import { USER_GAME_RATING_KEY_PREFIX } from "../../../../../packages/storage/src/game-review-store.ts";
+import {
+  USER_GAME_RATING_KEY_PREFIX,
+  puzzleDecisionPositionKey
+} from "../../../../../packages/storage/src/game-review-store.ts";
 import type { PracticeService } from "../../../../../packages/storage/src/practice-service.ts";
 
 /**
  * When the user enables "Auto-add recommended game puzzles to Review" in
  * Settings, automatically enroll any eligible top-caliber puzzles for `gameId`
- * once their offline difficulty rating has been computed.
+ * once their offline difficulty rating has been computed. Deduplicates by
+ * canonical decision position (`decision_fen_key`) across games and opening
+ * puzzles so the same opening mistake is never enrolled twice.
  */
 export function autoEnrollRecommendedPuzzlesForGame(
   service: PracticeService | undefined,
@@ -29,9 +34,14 @@ export function autoEnrollRecommendedPuzzlesForGame(
     requireEstimatedRating: true,
     excludedPuzzleIds: removedPuzzleIds
   });
+  const enrolledDecisionKeys = service.listEnrolledDecisionPositionKeys();
   let enrolled = 0;
   for (const puzzle of gamePuzzles) {
     if (!recommendedIds.has(puzzle.id)) {
+      continue;
+    }
+    const decisionKey = puzzleDecisionPositionKey(puzzle);
+    if (enrolledDecisionKeys.has(decisionKey)) {
       continue;
     }
     const mode = puzzle.puzzleKind === "arrow_duel" ? "arrow_duel" : "standard";
@@ -42,6 +52,7 @@ export function autoEnrollRecommendedPuzzlesForGame(
     } as const;
     if (!service.getReviewQueueState(ctx)) {
       service.enrollReview(ctx);
+      enrolledDecisionKeys.add(decisionKey);
       enrolled += 1;
     }
   }

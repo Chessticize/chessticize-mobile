@@ -337,6 +337,7 @@ function OpeningsHubStoryShell({
         service={service}
         onOpenGameReview={() => undefined}
         onOpenOpeningNode={() => undefined}
+        onPracticeMyGamePuzzles={() => undefined}
       />
     </ScrollView>
   );

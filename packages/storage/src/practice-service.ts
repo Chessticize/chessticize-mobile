@@ -107,6 +107,8 @@ import type {
 } from "../../core/src/index.ts";
 import {
   USER_GAME_RATING_KEY_PREFIX,
+  puzzleDecisionPositionKey,
+  userPuzzleReviewContextFor,
   type GameListFilter,
   type ImportedGamesSummary,
   type GameReviewStore,
@@ -121,14 +123,23 @@ import {
   type UserPuzzleFilter
 } from "./game-review-store.ts";
 import {
+  buildContrastiveSiblingDuelFromFinding,
+  buildOpeningPuzzleFromFinding,
+  dedupePuzzlesByDecisionPosition,
+  extractCompanionOpeningPuzzleIds,
   hydrateOpeningTreeFromCache,
+  isOpeningPuzzleId,
   openingPgnSignatureFor,
+  openingPuzzleSignatureMatches,
   storedOpeningGameMovesToRepertoireInput,
   storedOpeningPuzzleToUserPuzzle,
   stripOpeningTreeForCache,
   toRepertoireNodeEvalInput,
   toRepertoireNodeMaiaInput,
+  withCompanionOpeningPuzzleIds,
   type OpeningPuzzleFilter,
+  type OpeningPuzzlesColorSummary,
+  type OpeningPuzzlesSyncResult,
   type StoredOpeningGameMoves,
   type StoredOpeningNodeEval,
   type StoredOpeningPuzzle
@@ -835,6 +846,179 @@ export class PracticeService {
 
   archiveOpeningPuzzle(puzzleId: string, archived?: boolean): void {
     this.store.archiveOpeningPuzzle(puzzleId, archived);
+  }
+
+  /**
+   * Idempotently materialize `opening_puzzles` from an analyzed opening repertoire snapshot
+   * (`activeLeaks` -> Arrow Duel + optional contrastive sibling; `practicalBlindSpots` -> Line
+   * Drill). Respects previously archived opening puzzles, preserves existing Review companion
+   * tags and `createdAt`, and skips redundant SQLite writes when content is unchanged.
+   */
+  syncOpeningPuzzlesFromSnapshot(
+    snapshot: OpeningRepertoireSnapshot,
+    nowIso = new Date().toISOString()
+  ): OpeningPuzzlesSyncResult {
+    const evalByFen = this.getOpeningNodeEvalsMap();
+    let upserted = 0;
+
+    const syncColor = (color: "w" | "b"): OpeningPuzzlesColorSummary => {
+      const colorAnalysis = color === "w" ? snapshot.analysis.white : snapshot.analysis.black;
+      const tree = color === "w" ? snapshot.trees.white : snapshot.trees.black;
+      const findings = [...colorAnalysis.activeLeaks, ...colorAnalysis.practicalBlindSpots].sort(
+        (left, right) =>
+          right.priorityScore - left.priorityScore || left.fenKey.localeCompare(right.fenKey)
+      );
+      const seenDecisionKeys = new Set<string>();
+      const puzzleIds: string[] = [];
+      let arrowDuelCount = 0;
+      let lineCount = 0;
+
+      const recordDraft = (draft: StoredOpeningPuzzle): void => {
+        const decisionKey = puzzleDecisionPositionKey(storedOpeningPuzzleToUserPuzzle(draft));
+        if (seenDecisionKeys.has(decisionKey)) {
+          return;
+        }
+        const existing = this.store.getOpeningPuzzle(draft.id);
+        if (existing?.archived) {
+          return;
+        }
+        const existingCompanions = existing
+          ? extractCompanionOpeningPuzzleIds(existing.themes)
+          : [];
+        const nextRecord: StoredOpeningPuzzle = {
+          ...draft,
+          createdAt: existing?.createdAt ?? draft.createdAt,
+          themes: withCompanionOpeningPuzzleIds(draft.themes, existingCompanions)
+        };
+        if (!existing || !openingPuzzleSignatureMatches(existing, nextRecord)) {
+          this.store.upsertOpeningPuzzle(nextRecord);
+          upserted += 1;
+        }
+        seenDecisionKeys.add(decisionKey);
+        puzzleIds.push(nextRecord.id);
+        if (nextRecord.puzzleKind === "arrow_duel") {
+          arrowDuelCount += 1;
+        } else {
+          lineCount += 1;
+        }
+      };
+
+      for (const finding of findings) {
+        if (!finding.bestUci) {
+          continue;
+        }
+        const matchingDrillAction = colorAnalysis.reinforcementActions.find(
+          (action) => action.kind === "short_line_drill" && action.sourceFindingId === finding.id
+        );
+        const primaryDraft = buildOpeningPuzzleFromFinding({
+          finding,
+          tree,
+          estimatedRating: snapshot.estimatedUserRating,
+          nowIso,
+          ...(matchingDrillAction?.expectedOpponentReplies
+            ? { expectedOpponentReplies: matchingDrillAction.expectedOpponentReplies }
+            : {}),
+          evalByFen
+        });
+        if (!primaryDraft) {
+          continue;
+        }
+        recordDraft(primaryDraft);
+
+        const siblingDraft = buildContrastiveSiblingDuelFromFinding({
+          finding,
+          tree,
+          evalByFen,
+          estimatedRating: snapshot.estimatedUserRating,
+          nowIso
+        });
+        if (siblingDraft) {
+          recordDraft(siblingDraft);
+        }
+      }
+
+      return { puzzleIds, arrowDuelCount, lineCount };
+    };
+
+    const white = syncColor("w");
+    const black = syncColor("b");
+    return { upserted, white, black };
+  }
+
+  /**
+   * List merged game + opening practice puzzles deduplicated by canonical decision position
+   * (`"<solverColor>|<4-field FEN>"`). Explicit `puzzleIds` or single-game `gameId` queries
+   * resolve those exact requested records without dropping explicit targets.
+   */
+  listDeduplicatedPracticePuzzles(
+    filter?: UserPuzzleFilter & { puzzleIds?: readonly string[] }
+  ): StoredUserPuzzle[] {
+    if (filter?.puzzleIds && filter.puzzleIds.length > 0) {
+      const resolved: StoredUserPuzzle[] = [];
+      const seenIds = new Set<string>();
+      for (const id of filter.puzzleIds) {
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+        if (isOpeningPuzzleId(id)) {
+          const openingPuzzle = this.store.getOpeningPuzzle(id);
+          if (openingPuzzle && (filter.includeArchived || !openingPuzzle.archived)) {
+            resolved.push(storedOpeningPuzzleToUserPuzzle(openingPuzzle));
+          }
+        } else {
+          const userPuzzle = this.store.getUserPuzzle(id);
+          if (userPuzzle && (filter.includeArchived || !userPuzzle.archived)) {
+            resolved.push(userPuzzle);
+          }
+        }
+      }
+      return resolved;
+    }
+    if (filter?.gameId) {
+      return this.store.listUserPuzzles(filter);
+    }
+    const userPuzzles = this.store.listUserPuzzles(filter);
+    const includeOpeningPuzzles = !filter?.timeClass || filter.timeClass === "opening";
+    const openingPuzzles = includeOpeningPuzzles
+      ? this.listOpeningPuzzlesAsUserPuzzles({
+          ...(filter?.includeArchived !== undefined
+            ? { includeArchived: filter.includeArchived }
+            : {}),
+          ...(filter?.puzzleKind ? { puzzleKind: filter.puzzleKind } : {}),
+          ...(filter?.themes && filter.themes.length > 0 ? { themes: filter.themes } : {})
+        }).filter((puzzle) => {
+          if (filter?.minRating !== undefined && puzzle.rating < filter.minRating) {
+            return false;
+          }
+          if (filter?.maxRating !== undefined && puzzle.rating > filter.maxRating) {
+            return false;
+          }
+          return true;
+        })
+      : [];
+    return dedupePuzzlesByDecisionPosition({
+      userPuzzles,
+      openingPuzzles,
+      isEnrolled: (puzzle) => Boolean(this.getReviewQueueState(userPuzzleReviewContextFor(puzzle)))
+    });
+  }
+
+  /**
+   * Canonical decision position keys for all currently Review-enrolled `user_puzzles` and
+   * `opening_puzzles`, used to prevent cross-game and cross-source duplicate Review enrollments.
+   */
+  listEnrolledDecisionPositionKeys(): Set<string> {
+    const keys = new Set<string>();
+    for (const puzzle of this.store.listUserPuzzles({ includeArchived: false })) {
+      if (this.getReviewQueueState(userPuzzleReviewContextFor(puzzle))) {
+        keys.add(puzzleDecisionPositionKey(puzzle));
+      }
+    }
+    for (const puzzle of this.listOpeningPuzzlesAsUserPuzzles({ includeArchived: false })) {
+      if (this.getReviewQueueState(userPuzzleReviewContextFor(puzzle))) {
+        keys.add(puzzleDecisionPositionKey(puzzle));
+      }
+    }
+    return keys;
   }
 
   /**

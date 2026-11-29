@@ -1788,7 +1788,7 @@ export const esMessages = {
   "openings.drift.label": "Cambio reciente: {{from}} -> {{to}}",
   "openings.back": "Atrás",
   "openings.section.repertoire": "Tu repertorio",
-  "openings.action.browseTree": "Explorar árbol",
+  "openings.action.browseTree": "Explorar líneas",
   "openings.badge.historical": "Anterior",
   "openings.continuations.yourMoves": "Tus jugadas",
   "openings.continuations.opponentReplies": "Respuestas rivales",
@@ -1832,5 +1832,7 @@ export const esMessages = {
   "openings.help.body": "Toca Total para explorar el árbol desde la jugada 1. El % de victorias cuenta las tablas como media victoria.",
   "openings.action.stepBack": "Retroceder una jugada",
   "openings.badge.transposed": "+{{count}} transposición",
-  "openings.loading": "Preparando tu repertorio…"
+  "openings.loading": "Preparando tu repertorio…",
+  "openings.puzzles.title": "Problemas de apertura",
+  "openings.puzzles.practice": "Practicar"
 } as const satisfies LocaleCatalog;

@@ -187,20 +187,15 @@ export function useGamesTabController({
         : options?.mode === "standard"
           ? "line"
           : undefined;
-    const rawStoredPuzzles = [
-      ...service.listUserPuzzles({
-        ...(kindFilter ? { puzzleKind: kindFilter } : {}),
-        ...(options?.gameId ? { gameId: options.gameId } : {}),
-        ...(options?.timeClass ? { timeClass: options.timeClass } : {}),
-        ...(options?.themes && options.themes.length > 0 ? { themes: options.themes } : {})
-      }),
-      ...(!options?.gameId && (!options?.timeClass || options.timeClass === "opening")
-        ? service.listOpeningPuzzlesAsUserPuzzles({
-            ...(kindFilter ? { puzzleKind: kindFilter } : {}),
-            ...(options?.themes && options.themes.length > 0 ? { themes: options.themes } : {})
-          })
-        : [])
-    ];
+    const rawStoredPuzzles = service.listDeduplicatedPracticePuzzles({
+      ...(kindFilter ? { puzzleKind: kindFilter } : {}),
+      ...(options?.gameId ? { gameId: options.gameId } : {}),
+      ...(options?.timeClass ? { timeClass: options.timeClass } : {}),
+      ...(options?.themes && options.themes.length > 0 ? { themes: options.themes } : {}),
+      ...(options?.puzzleIds && options.puzzleIds.length > 0
+        ? { puzzleIds: options.puzzleIds }
+        : {})
+    });
     const orderedPuzzles = orderUserPuzzlesForPractice(rawStoredPuzzles, {
       ...(options?.puzzleIds ? { puzzleIds: options.puzzleIds } : {}),
       gameOrderIds: options?.puzzleIds && options.puzzleIds.length > 0

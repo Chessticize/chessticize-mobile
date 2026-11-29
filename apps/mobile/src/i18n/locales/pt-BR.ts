@@ -1788,7 +1788,7 @@ export const ptBRMessages = {
   "openings.drift.label": "Mudança recente: {{from}} -> {{to}}",
   "openings.back": "Voltar",
   "openings.section.repertoire": "Seu repertório",
-  "openings.action.browseTree": "Explorar árvore",
+  "openings.action.browseTree": "Explorar linhas",
   "openings.badge.historical": "Anterior",
   "openings.continuations.yourMoves": "Seus lances",
   "openings.continuations.opponentReplies": "Respostas do oponente",
@@ -1832,5 +1832,7 @@ export const ptBRMessages = {
   "openings.help.body": "Toque em Geral para navegar na árvore desde o lance 1. A taxa de vitórias conta empate como meia vitória.",
   "openings.action.stepBack": "Voltar um lance",
   "openings.badge.transposed": "+{{count}} transposição",
-  "openings.loading": "Mapeando seu repertório…"
+  "openings.loading": "Mapeando seu repertório…",
+  "openings.puzzles.title": "Problemas de abertura",
+  "openings.puzzles.practice": "Praticar"
 } as const satisfies LocaleCatalog;
