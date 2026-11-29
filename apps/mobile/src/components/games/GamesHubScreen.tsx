@@ -9,6 +9,7 @@ import {
   type AppStateStatus
 } from "react-native";
 import {
+  DEFAULT_MAX_REVIEW_ABOVE_USER_RATING,
   curatedPuzzleThemes,
   defaultOnboardingGuideProgress,
   diagnoseInGameWeaknesses,
@@ -1593,6 +1594,20 @@ export function GamesHubScreen({
                       <AppText tone="secondary" variant="caption">
                         {t("games.puzzles.recommendedCriteriaBody")}
                       </AppText>
+                      {snapshot.effectiveBenchmarkRating !== undefined ? (
+                        <AppText
+                          testID="games-puzzles-recommended-rating-cap"
+                          tone="accent"
+                          variant="caption"
+                        >
+                          {t("games.puzzles.recommendedCriteriaCurrentCap", {
+                            level: Math.round(snapshot.effectiveBenchmarkRating),
+                            maxRating:
+                              Math.round(snapshot.effectiveBenchmarkRating) +
+                              DEFAULT_MAX_REVIEW_ABOVE_USER_RATING
+                          })}
+                        </AppText>
+                      ) : null}
                     </View>
                   ) : null}
                 </View>

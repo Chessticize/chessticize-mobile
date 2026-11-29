@@ -96,6 +96,7 @@ export {
   MAIA2_MOBILE_ELOS,
   MAIA2_V2_CENTROIDS,
   SF_HEURISTIC_V2_MAX_REVIEW_ABOVE_USER_RATING,
+  computeFilterRatingForDifficulty,
   estimateGamePuzzleDifficulty,
   evaluateTreeEnsemble,
   extractDifficultyMaia2Features,

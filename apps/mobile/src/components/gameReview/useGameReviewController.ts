@@ -364,10 +364,12 @@ export function useGameReviewController({
 
         const rawUserRating =
           game.userColor === "w" ? game.white.rating : game.black.rating;
-        const userRating =
+        const singleGameRating =
           rawUserRating !== undefined && Number.isFinite(rawUserRating)
             ? normalizeGameRatingToPuzzleScale(rawUserRating, game.platform, game.timeClass)
             : undefined;
+        const userRating =
+          practiceService.getEffectiveReviewBenchmarkRating(game) ?? singleGameRating;
         const humanPolicy = createNativeHumanPolicyModel();
         let extraction;
         try {

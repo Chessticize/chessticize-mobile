@@ -6,6 +6,7 @@ import {
   DIFFICULTY_MAX_RATING,
   DIFFICULTY_MIN_RATING,
   SF_HEURISTIC_V2_MAX_REVIEW_ABOVE_USER_RATING,
+  computeFilterRatingForDifficulty,
   estimateGamePuzzleDifficulty,
   evaluateTreeEnsemble,
   extractDifficultyStructuralFeatures,
@@ -258,19 +259,47 @@ test("estimateGamePuzzleDifficulty takes min(R_refute, R_verify) on overlapping 
   );
 });
 
-test("isWithinReviewDifficultyBand applies +300 for maia2_sf_v2, +400 for provisional sf_heuristic_v2, and keeps equality", () => {
+test("isWithinReviewDifficultyBand uses calibrated v2 filterRating (<= benchmark + 300), keeps equality, and keeps pred>ceiling when filterRating<=ceiling", () => {
   assert.equal(DEFAULT_MAX_REVIEW_ABOVE_USER_RATING, 300);
   assert.equal(SF_HEURISTIC_V2_MAX_REVIEW_ABOVE_USER_RATING, 400);
   assert.equal(maxReviewDifficultyMarginForSource("maia2_sf_v2"), 300);
-  assert.equal(maxReviewDifficultyMarginForSource("sf_heuristic_v2"), 400);
+  assert.equal(maxReviewDifficultyMarginForSource("sf_heuristic_v2"), 300);
   assert.equal(maxReviewDifficultyMarginForSource("maia2_sf_v1"), 300);
 
+  // Legacy / uncalibrated sources use direct rating <= userRating + 300
   assert.equal(isWithinReviewDifficultyBand(1450, 1400), true);
   assert.equal(isWithinReviewDifficultyBand(1700, 1400), true);
   assert.equal(isWithinReviewDifficultyBand(1701, 1400), false);
-  assert.equal(isWithinReviewDifficultyBand(1700, 1400, undefined, "maia2_sf_v2"), true);
-  assert.equal(isWithinReviewDifficultyBand(1701, 1400, undefined, "maia2_sf_v2"), false);
-  assert.equal(isWithinReviewDifficultyBand(1800, 1400, undefined, "sf_heuristic_v2"), true);
-  assert.equal(isWithinReviewDifficultyBand(1801, 1400, undefined, "sf_heuristic_v2"), false);
+  assert.equal(isWithinReviewDifficultyBand(1700, 1400, undefined, "maia2_sf_v1"), true);
+  assert.equal(isWithinReviewDifficultyBand(1701, 1400, undefined, "maia2_sf_v1"), false);
   assert.equal(isWithinReviewDifficultyBand(2000, undefined), true);
+
+  // Golden case #1: pred exceeds ceiling (1900 > 1800 for a 1500 user), yet calibrated
+  // maia2_sf_v2 filterRating (1448) keeps the learnable puzzle.
+  assert.equal(computeFilterRatingForDifficulty(1900, "maia2_sf_v2"), 1448);
+  assert.equal(isWithinReviewDifficultyBand(1900, 1500, undefined, "maia2_sf_v2"), true);
+
+  // Golden case #2: exact equality at ceiling keeps the puzzle; +1 drops it.
+  // For maia2_sf_v2, knot [2120, 1800] maps pred=2120 -> filterRating=1800 === 1500 + 300.
+  assert.equal(computeFilterRatingForDifficulty(2120, "maia2_sf_v2"), 1800);
+  assert.equal(isWithinReviewDifficultyBand(2120, 1500, undefined, "maia2_sf_v2"), true);
+  assert.ok(computeFilterRatingForDifficulty(2121, "maia2_sf_v2") > 1800);
+  assert.equal(isWithinReviewDifficultyBand(2121, 1500, undefined, "maia2_sf_v2"), false);
+
+  // Golden case #3: sf_heuristic_v2 exact equality at ceiling 1800 (knot [2206, 1800])
+  assert.equal(computeFilterRatingForDifficulty(2206, "sf_heuristic_v2"), 1800);
+  assert.equal(isWithinReviewDifficultyBand(2206, 1500, undefined, "sf_heuristic_v2"), true);
+  assert.ok(computeFilterRatingForDifficulty(2207, "sf_heuristic_v2") > 1800);
+  assert.equal(isWithinReviewDifficultyBand(2207, 1500, undefined, "sf_heuristic_v2"), false);
+
+  // Monotonicity & conservative bound (filterRating <= pred) across full 400..3200 range
+  for (const source of ["maia2_sf_v2", "sf_heuristic_v2"] as const) {
+    let prev = 0;
+    for (let r = 400; r <= 3200; r += 50) {
+      const f = computeFilterRatingForDifficulty(r, source);
+      assert.ok(f >= prev, `${source} filterRating must be monotone non-decreasing at ${r}: ${f} < ${prev}`);
+      assert.ok(f <= r, `${source} filterRating (${f}) must never exceed display pred (${r})`);
+      prev = f;
+    }
+  }
 });
