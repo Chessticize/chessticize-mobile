@@ -903,6 +903,17 @@ function computeTopBlindspots(params: {
     if (sigDiff !== 0) {
       return sigDiff;
     }
+    // Statistically significant blindspots rank by statistical priority score;
+    // observing (non-significant) themes rank by observed frequency first so a
+    // single rare motif (e.g. Skewer (1)) never outranks frequent themes like Hanging Piece (8).
+    if (!left.statisticallySignificant && !right.statisticallySignificant) {
+      if (right.totalCount !== left.totalCount) {
+        return right.totalCount - left.totalCount;
+      }
+      if (right.effectiveCount !== left.effectiveCount) {
+        return right.effectiveCount - left.effectiveCount;
+      }
+    }
     if (right.priorityScore !== left.priorityScore) {
       return right.priorityScore - left.priorityScore;
     }

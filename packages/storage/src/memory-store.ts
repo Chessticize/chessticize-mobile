@@ -59,10 +59,13 @@ import type {
 } from "../../core/src/index.ts";
 import {
   isOpeningPuzzleId,
+  OPENING_REPERTOIRE_CACHE_VERSION,
   storedOpeningPuzzleToPuzzle,
   type OpeningPuzzleFilter,
+  type StoredOpeningGameMoves,
   type StoredOpeningNodeEval,
-  type StoredOpeningPuzzle
+  type StoredOpeningPuzzle,
+  type StoredOpeningRepertoireCache
 } from "./opening-repertoire-store.ts";
 import { selectUserGamePuzzlesFromStore } from "./composite-puzzle-source.ts";
 import {
@@ -177,6 +180,8 @@ export class MemoryStore implements PracticeStore {
   private activeMaiaGame: MaiaGameState | undefined;
   private openingNodeEvals = new Map<string, StoredOpeningNodeEval>();
   private openingPuzzles = new Map<string, StoredOpeningPuzzle>();
+  private openingGameMoves = new Map<string, StoredOpeningGameMoves>();
+  private openingRepertoireCache = new Map<string, StoredOpeningRepertoireCache>();
   private settings = defaultPracticeSettings();
   private appReviewRequestAttempt: AppReviewRequestAttempt | undefined;
   private tacticalProfileSourceRevision = 0;
@@ -1199,7 +1204,12 @@ export class MemoryStore implements PracticeStore {
         createdAt: existing.createdAt,
         updatedAt: nowIso
       });
+      this.openingGameMoves.delete(draft.id);
       updated += 1;
+    }
+
+    if (inserted > 0 || updated > 0) {
+      this.openingRepertoireCache.clear();
     }
 
     return { inserted, skipped, updated };
@@ -1263,6 +1273,8 @@ export class MemoryStore implements PracticeStore {
 
   private deleteImportedGameRecords(gameId: string): Set<string> {
     this.importedGames.delete(gameId);
+    this.openingGameMoves.delete(gameId);
+    this.openingRepertoireCache.clear();
     this.gamePlyEvals.delete(gameId);
     const deletedPuzzleIds = new Set<string>();
     for (const [puzzleId, puzzle] of this.userPuzzles) {
@@ -1787,7 +1799,24 @@ export class MemoryStore implements PracticeStore {
         getImportedGame: (gameId) => this.getImportedGame(gameId),
         listGamePlyEvaluations: (gameId) => this.listGamePlyEvaluations(gameId),
         upsertSyncedImportedGameBundle: (bundle: GamesV1ImportedGameBundle) => {
+          const prev = this.importedGames.get(bundle.game.id);
+          const g = bundle.game;
+          const openingInputsChanged =
+            !prev ||
+            prev.pgn !== g.pgn ||
+            prev.userColor !== g.userColor ||
+            prev.winner !== g.winner ||
+            prev.playedAt !== g.playedAt ||
+            prev.opening !== g.opening ||
+            prev.eco !== g.eco ||
+            prev.timeClass !== g.timeClass ||
+            prev.white.rating !== g.white.rating ||
+            prev.black.rating !== g.black.rating;
           this.importedGames.set(bundle.game.id, cloneStoredImportedGame(bundle.game));
+          if (openingInputsChanged) {
+            this.openingGameMoves.delete(bundle.game.id);
+            this.openingRepertoireCache.clear();
+          }
           if (bundle.plyEvals.length > 0) {
             const evalMap = new Map<number, StoredGamePlyEval>();
             for (const item of bundle.plyEvals) {
@@ -1914,10 +1943,12 @@ export class MemoryStore implements PracticeStore {
       record.fenKey,
       JSON.parse(JSON.stringify(record)) as StoredOpeningNodeEval
     );
+    this.openingRepertoireCache.clear();
   }
 
   deleteOpeningNodeEvals(): void {
     this.openingNodeEvals.clear();
+    this.openingRepertoireCache.clear();
   }
 
   upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle {
@@ -1967,6 +1998,71 @@ export class MemoryStore implements PracticeStore {
     if (!existing) return;
     existing.archived = archived;
     existing.updatedAt = new Date().toISOString();
+  }
+
+  listOpeningGameMoves(gameIds?: readonly string[]): StoredOpeningGameMoves[] {
+    if (gameIds !== undefined) {
+      if (gameIds.length === 0) return [];
+      const wanted = new Set(gameIds);
+      return [...this.openingGameMoves.values()]
+        .filter((entry) => wanted.has(entry.gameId))
+        .map((entry) => JSON.parse(JSON.stringify(entry)) as StoredOpeningGameMoves);
+    }
+    return [...this.openingGameMoves.values()]
+      .sort((a, b) => b.playedAtMs - a.playedAtMs || b.gameId.localeCompare(a.gameId))
+      .map((entry) => JSON.parse(JSON.stringify(entry)) as StoredOpeningGameMoves);
+  }
+
+  upsertOpeningGameMoves(records: readonly StoredOpeningGameMoves[]): void {
+    for (const record of records) {
+      this.openingGameMoves.set(
+        record.gameId,
+        JSON.parse(JSON.stringify(record)) as StoredOpeningGameMoves
+      );
+    }
+  }
+
+  deleteOpeningGameMoves(gameId?: string): void {
+    if (gameId !== undefined) {
+      this.openingGameMoves.delete(gameId);
+      return;
+    }
+    this.openingGameMoves.clear();
+  }
+
+  getOpeningRepertoireCache(cacheKey: string): StoredOpeningRepertoireCache | undefined {
+    const existing = this.openingRepertoireCache.get(cacheKey);
+    return existing ? { ...existing } : undefined;
+  }
+
+  upsertOpeningRepertoireCache(record: StoredOpeningRepertoireCache): void {
+    this.openingRepertoireCache.set(record.cacheKey, { ...record });
+  }
+
+  deleteOpeningRepertoireCache(): void {
+    this.openingRepertoireCache.clear();
+  }
+
+  getOpeningRepertoireFingerprint(): string {
+    const games = [...this.importedGames.values()].sort(
+      (a, b) => b.playedAt.localeCompare(a.playedAt) || b.id.localeCompare(a.id)
+    );
+    const newestGame = games[0];
+    const oldestGame = games[games.length - 1];
+    let newestEvalUpdatedAt = "";
+    for (const ev of this.openingNodeEvals.values()) {
+      if (ev.updatedAt > newestEvalUpdatedAt) {
+        newestEvalUpdatedAt = ev.updatedAt;
+      }
+    }
+    return [
+      OPENING_REPERTOIRE_CACHE_VERSION,
+      String(games.length),
+      newestGame ? `${newestGame.playedAt}#${newestGame.id}` : "",
+      oldestGame ? `${oldestGame.playedAt}#${oldestGame.id}` : "",
+      String(this.openingNodeEvals.size),
+      newestEvalUpdatedAt
+    ].join("|");
   }
 
   private isPuzzleReferencedByHistoryOrReview(puzzleId: string): boolean {

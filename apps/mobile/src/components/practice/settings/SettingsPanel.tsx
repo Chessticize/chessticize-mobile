@@ -172,6 +172,7 @@ export function SettingsPanel({
   arrowDuelOpponentReplyGlobalSetting,
   gameReviewAutoAddRecommendedSetting,
   gameReviewAutoSyncCooldownSetting,
+  onRebuildOpeningIndex,
   captureBottomInset,
   darkBoardTheme,
   feedbackIssuesOpener,
@@ -228,6 +229,7 @@ export function SettingsPanel({
     minutes: GameReviewAutoSyncCooldownMinutes;
     onChange: (minutes: GameReviewAutoSyncCooldownMinutes) => void;
   };
+  onRebuildOpeningIndex?: () => void;
   captureBottomInset?: number;
   feedbackIssuesOpener: (url: string) => Promise<void>;
   progressProtection: MobilePlatformCapabilities["progressProtection"];
@@ -556,7 +558,10 @@ export function SettingsPanel({
     </SettingsSection>
   ) : null;
 
-  const gameReviewSection = gameReviewAutoAddRecommendedSetting || gameReviewAutoSyncCooldownSetting ? (
+  const gameReviewSection =
+    gameReviewAutoAddRecommendedSetting ||
+    gameReviewAutoSyncCooldownSetting ||
+    onRebuildOpeningIndex ? (
     <SettingsSection
       title={t("settings.gameReview.section")}
       testID="settings-game-review-section"
@@ -620,6 +625,18 @@ export function SettingsPanel({
             }}
           />
         </>
+      ) : null}
+      {onRebuildOpeningIndex ? (
+        <SettingsActionButton
+          label={t("settings.gameReview.rebuildOpeningsAction")}
+          detail={t("settings.gameReview.rebuildOpeningsTitle")}
+          loading={false}
+          testID="settings-rebuild-opening-index"
+          onPress={() => {
+            onRebuildOpeningIndex();
+            setStatusMessage(t("settings.gameReview.rebuildOpeningsStatus"));
+          }}
+        />
       ) : null}
     </SettingsSection>
   ) : null;

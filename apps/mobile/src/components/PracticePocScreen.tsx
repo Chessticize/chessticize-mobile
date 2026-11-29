@@ -1978,6 +1978,7 @@ export function PracticePocScreen({
               onBack={closeGameReview}
               onDeleteGame={(gameId) => {
                 service.deleteImportedGame(gameId);
+                bumpOpeningRevision();
                 closeGameReview();
                 refreshState();
               }}
@@ -2654,6 +2655,10 @@ export function PracticePocScreen({
                     onChange: saveGameReviewAutoSyncCooldownMinutes
                   }
                 }
+                onRebuildOpeningIndex={() => {
+                  service.rebuildOpeningIndex();
+                  bumpOpeningRevision();
+                }}
                 feedbackIssuesOpener={feedbackIssuesOpener}
                 progressProtection={progressProtection}
                 standardRating={readRating(service, defaultSprintConfig("standard").ratingKey)}

@@ -931,6 +931,8 @@ test("PracticeService caches opening repertoire trees and snapshots across unrel
     );
   }
   service.upsertImportedGames(games, "2026-11-28T10:00:00.000Z");
+  // Simulate pre-indexed games not yet populated (e.g. upgrading from an earlier install or after Rebuild)
+  store.deleteOpeningGameMoves();
 
   let listImportedCalls = 0;
   const origListImported = store.listImportedGames.bind(store);
@@ -986,4 +988,168 @@ test("PracticeService caches opening repertoire trees and snapshots across unrel
   const snap4 = service.getOpeningRepertoireSnapshot();
   assert.equal(snap4.analyzedGames, 13);
   assert.ok(listImportedCalls > callsAfterCold);
+});
+
+test("SQLiteStore persists incremental opening_game_moves + opening_repertoire_cache across cold restarts, imports, deletes, batch evals, and manual rebuild", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "chessticize-opening-cache-"));
+  const dbPath = join(dir, "practice.sqlite");
+  try {
+    // 1. First session: import 6 games, save one node eval & one opening puzzle, build snapshot
+    const store1 = new SQLiteStore(dbPath);
+    store1.migrate();
+    const service1 = new PracticeService(store1);
+    const games = [
+      makeImportedGame("cache-w1", "w", "w", "1. d4 d5 2. Nc3 Nf6 3. Bf4 e6"),
+      makeImportedGame("cache-w2", "w", "b", "1. d4 d5 2. Nc3 Nf6 3. Bf4 c5"),
+      makeImportedGame("cache-w3", "w", "w", "1. d4 Nf6 2. Nc3 d5 3. Bf4 Bf5"),
+      makeImportedGame("cache-b1", "b", "b", "1. e4 c6 2. d4 d5 3. Nc3 dxe4"),
+      makeImportedGame("cache-b2", "b", "w", "1. e4 c6 2. d4 d5 3. e5 Bf5"),
+      makeImportedGame(
+        "cache-setup-excluded",
+        "w",
+        "w",
+        '[Event "Spar"]\n[SetUp "1"]\n[FEN "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"]\n\n1... e5 2. Nf3 1-0\n'
+      )
+    ];
+    service1.upsertImportedGames(games, "2026-11-28T10:00:00.000Z");
+
+    // Incremental indexing must immediately persist all 6 games (including empty-moves excluded game)
+    const indexedMoves1 = store1.listOpeningGameMoves();
+    assert.equal(indexedMoves1.length, 6);
+    assert.equal(
+      indexedMoves1.find((row) => row.gameId === "cache-setup-excluded")?.moves.length,
+      0
+    );
+    assert.equal(
+      indexedMoves1.find((row) => row.gameId === "cache-w1")?.moves.length,
+      6
+    );
+
+    const evalFen = fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4"]);
+    service1.saveOpeningNodeEval({
+      fenKey: evalFen,
+      depth: 14,
+      lines: [{ move: "e2e3", score: createRepertoireCpScore(35, "w"), pv: ["e2e3", "e7e6"] }],
+      updatedAt: "2026-11-28T10:01:00.000Z"
+    });
+    const puzzle = service1.upsertOpeningPuzzle({
+      id: "ug_op_cache_keep_1",
+      fenKey: evalFen,
+      color: "w",
+      ply: 5,
+      moveNumber: 3,
+      puzzleKind: "line",
+      initialFen: "rnbqkb1r/ppp1pppp/5n2/3p4/3P1B2/2N5/PPP1PPPP/R2QKBNR b KQkq - 3 3",
+      solutionMoves: ["e7e6", "e2e3"],
+      themes: ["opening"],
+      rating: 1450,
+      createdAt: "2026-11-28T10:01:00.000Z",
+      updatedAt: "2026-11-28T10:01:00.000Z",
+      archived: false
+    });
+
+    const snap1 = await service1.getOpeningRepertoireSnapshotAsync();
+    assert.equal(snap1.analyzedGames, 5);
+    assert.equal(snap1.cachedEvalCount, 1);
+    store1.close();
+
+    // 2. Cold restart: peekCachedOpeningRepertoireSnapshot MUST hit SQLite cache with ZERO listImportedGames calls!
+    const store2 = new SQLiteStore(dbPath);
+    store2.migrate();
+    let listImportedCallsOnCold = 0;
+    const origListImported = store2.listImportedGames.bind(store2);
+    store2.listImportedGames = ((filter?: Parameters<typeof origListImported>[0]) => {
+      listImportedCallsOnCold += 1;
+      return origListImported(filter);
+    }) as typeof store2.listImportedGames;
+    const service2 = new PracticeService(store2);
+
+    const coldPeek = service2.peekCachedOpeningRepertoireSnapshot();
+    assert.ok(coldPeek !== null, "cold restart must hit persistent opening_repertoire_cache");
+    assert.equal(listImportedCallsOnCold, 0, "cold cache hit must not scan imported_games");
+    assert.equal(coldPeek.analyzedGames, 5);
+    assert.equal(coldPeek.cachedEvalCount, 1);
+    assert.equal(coldPeek.trees.white.totalGames, 3);
+    assert.equal(coldPeek.trees.black.totalGames, 2);
+
+    // 3. Batch Game Analysis (saveGamePlyEvaluations) MUST NOT invalidate persistent cache!
+    const fpBeforeBatch = store2.getOpeningRepertoireFingerprint();
+    service2.saveGamePlyEvaluations("cache-w1", [], {
+      analysisStatus: "complete",
+      analysisCheckpointPly: 6,
+      whiteAccuracy: 92,
+      blackAccuracy: 84,
+      updatedAt: "2026-11-28T12:00:00.000Z"
+    });
+    assert.equal(
+      store2.getOpeningRepertoireFingerprint(),
+      fpBeforeBatch,
+      "saveGamePlyEvaluations must not change opening fingerprint"
+    );
+    store2.close();
+
+    // Cold reopen after Batch Game Analysis still hits persistent cache!
+    const store3 = new SQLiteStore(dbPath);
+    store3.migrate();
+    let getGameCalls = 0;
+    const origGetGame = store3.getImportedGame.bind(store3);
+    store3.getImportedGame = ((id: string) => {
+      getGameCalls += 1;
+      return origGetGame(id);
+    }) as typeof store3.getImportedGame;
+    const service3 = new PracticeService(store3);
+    assert.ok(service3.peekCachedOpeningRepertoireSnapshot() !== null);
+
+    // 4. Incremental import: adding 1 new game persists ONLY that game into opening_game_moves
+    // and rebuilding the snapshot reads ZERO full PGNs via getImportedGame!
+    service3.upsertImportedGames(
+      [makeImportedGame("cache-w4", "w", "w", "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6")],
+      "2026-11-28T13:00:00.000Z"
+    );
+    assert.equal(service3.peekCachedOpeningRepertoireSnapshot(), null, "import must invalidate snapshot cache");
+    assert.equal(store3.listOpeningGameMoves().length, 7);
+    const snapAfterImport = await service3.getOpeningRepertoireSnapshotAsync();
+    assert.equal(snapAfterImport.analyzedGames, 6);
+    assert.equal(getGameCalls, 0, "rebuilding after incremental import must not re-read PGNs from imported_games");
+
+    // 5. Dynamic delete: deleting 1 game removes its opening_game_moves row, busts snapshot cache, rebuilds cleanly
+    service3.deleteImportedGame("cache-w4");
+    assert.equal(store3.listOpeningGameMoves().length, 6);
+    assert.equal(service3.peekCachedOpeningRepertoireSnapshot(), null, "delete must invalidate snapshot cache");
+    const snapAfterDelete = await service3.getOpeningRepertoireSnapshotAsync();
+    assert.equal(snapAfterDelete.analyzedGames, 5);
+    assert.equal(getGameCalls, 0, "rebuilding after delete must reuse remaining opening_game_moves");
+
+    // 6. Manual rebuildOpeningIndex clears derived caches while preserving opening_node_evals & opening_puzzles!
+    service3.rebuildOpeningIndex();
+    assert.equal(store3.listOpeningGameMoves().length, 0);
+    assert.equal(service3.peekCachedOpeningRepertoireSnapshot(), null);
+    assert.ok(service3.getOpeningNodeEval(evalFen) !== undefined, "rebuild must preserve opening_node_evals");
+    assert.ok(service3.getOpeningPuzzle(puzzle.id) !== undefined, "rebuild must preserve opening_puzzles");
+
+    const snapAfterRebuild = await service3.getOpeningRepertoireSnapshotAsync();
+    assert.equal(snapAfterRebuild.analyzedGames, 5);
+    assert.equal(store3.listOpeningGameMoves().length, 6, "rebuild repopulates opening_game_moves");
+    assert.ok(getGameCalls > 0, "rebuild re-reads source PGNs from imported_games");
+    store3.close();
+
+    // 7. Existing v37 dev DB missing opening_game_moves / opening_repertoire_cache / new indexes auto-repairs on migrate()
+    const rawDb = new DatabaseSync(dbPath);
+    rawDb.exec(`
+      DROP TABLE opening_game_moves;
+      DROP TABLE opening_repertoire_cache;
+      DROP INDEX opening_node_evals_updated_at_idx;
+      DROP INDEX imported_games_platform_username_played_idx;
+    `);
+    rawDb.close();
+    const store4 = new SQLiteStore(dbPath);
+    store4.migrate();
+    const service4 = new PracticeService(store4);
+    const repairedSnap = await service4.getOpeningRepertoireSnapshotAsync();
+    assert.equal(repairedSnap.analyzedGames, 5);
+    assert.equal(store4.listOpeningGameMoves().length, 6);
+    store4.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

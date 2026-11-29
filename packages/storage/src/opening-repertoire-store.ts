@@ -5,10 +5,14 @@ import {
   USER_GAME_PUZZLE_ID_PREFIX,
   winPercent,
   type OpeningRepertoireTree,
+  type OpeningTreeNode,
   type Puzzle,
   type RepertoireColor,
   type RepertoireEngineLine,
   type RepertoireFinding,
+  type RepertoireGameInput,
+  type RepertoireGameOutcome,
+  type RepertoireMoveInput,
   type RepertoireNodeEvalInput,
   type RepertoireNodeMaiaInput
 } from "../../core/src/index.ts";
@@ -610,6 +614,156 @@ export function buildContrastiveSiblingDuelFromFinding(params: {
   };
 }
 
+/**
+ * Incrementally persisted pre-parsed opening moves (first 26 plies) for one imported game.
+ * Avoids running `chess.js` PGN parsing on cold app launches while staying 100% accurate
+ * across cohort filters, 180-day recency windows, game imports, and cascading deletes.
+ */
+export interface StoredOpeningGameMoves {
+  gameId: string;
+  pgnSignature: string;
+  userColor: RepertoireColor;
+  playedAtMs: number;
+  outcome: RepertoireGameOutcome;
+  timeClass?: string;
+  userRating?: number;
+  eco?: string;
+  openingName?: string;
+  /** Empty array when the game is intentionally excluded from the repertoire (e.g. [SetUp "1"]). */
+  moves: readonly RepertoireMoveInput[];
+  updatedAt: string;
+}
+
+/**
+ * Persistent serialized snapshot cache for fast (<50ms) cold Openings launches.
+ * Validated against `getOpeningRepertoireFingerprint()` and invalidated automatically
+ * on any game import/delete or manual Rebuild Opening Index.
+ */
+export interface StoredOpeningRepertoireCache {
+  cacheKey: string;
+  fingerprint: string;
+  snapshotJson: string;
+  updatedAt: string;
+}
+
+export const OPENING_REPERTOIRE_CACHE_VERSION = "v1";
+
+/** Fast deterministic signature for detecting whether a game's PGN or color/outcome changed. */
+export function openingPgnSignatureFor(game: {
+  pgn: string;
+  userColor: RepertoireColor;
+  winner: string;
+  playedAt: string;
+  timeClass?: string;
+  userRating?: number;
+  eco?: string;
+  opening?: string;
+}): string {
+  const pgn = game.pgn;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < pgn.length; i++) {
+    hash ^= pgn.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${pgn.length}:${(hash >>> 0).toString(36)}:${game.userColor}:${game.winner}:${game.playedAt}:${game.timeClass ?? ""}:${game.userRating ?? ""}:${game.eco ?? ""}:${game.opening ?? ""}`;
+}
+
+/** Encode RepertoireMoveInput[] as compact `[san, uci, fenAfter]` tuples (halving JSON size). */
+export function encodeCompactOpeningMoves(moves: readonly RepertoireMoveInput[]): string {
+  return JSON.stringify(moves.map((m) => [m.san, m.uci, m.fenAfter]));
+}
+
+const OPENING_STANDARD_START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+/** Decode compact `[san, uci, fenAfter]` tuples back into full RepertoireMoveInput[]. */
+export function decodeCompactOpeningMoves(json: string): RepertoireMoveInput[] {
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: RepertoireMoveInput[] = [];
+    let fenBefore = OPENING_STANDARD_START_FEN;
+    for (const item of parsed) {
+      if (
+        Array.isArray(item) &&
+        typeof item[0] === "string" &&
+        typeof item[1] === "string" &&
+        typeof item[2] === "string"
+      ) {
+        const fenAfter = item[2];
+        out.push({ san: item[0], uci: item[1], fenBefore, fenAfter });
+        fenBefore = fenAfter;
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function storedOpeningGameMovesToRepertoireInput(
+  record: StoredOpeningGameMoves
+): RepertoireGameInput | undefined {
+  if (record.moves.length === 0) {
+    return undefined;
+  }
+  return {
+    id: record.gameId,
+    userColor: record.userColor,
+    outcome: record.outcome,
+    playedAtMs: record.playedAtMs,
+    ...(record.timeClass ? { timeClass: record.timeClass } : {}),
+    ...(record.userRating !== undefined ? { userRating: record.userRating } : {}),
+    ...(record.eco ? { eco: record.eco } : {}),
+    ...(record.openingName ? { openingName: record.openingName } : {}),
+    moves: record.moves
+  };
+}
+
+/** Strip analysis-only `gameIds` and redundant `toFullFen` from a tree before persisting JSON. */
+export function stripOpeningTreeForCache(tree: OpeningRepertoireTree): unknown {
+  const nodes: Record<string, unknown> = {};
+  for (const [fenKey, node] of Object.entries(tree.nodes)) {
+    const { gameIds: _ignoredNodeIds, moves, ...restNode } = node;
+    void _ignoredNodeIds;
+    nodes[fenKey] = {
+      ...restNode,
+      moves: moves.map((edge) => {
+        const { gameIds: _ignoredEdgeIds, toFullFen: _ignoredToFen, ...restEdge } = edge;
+        void _ignoredEdgeIds;
+        void _ignoredToFen;
+        return restEdge;
+      })
+    };
+  }
+  return {
+    ...tree,
+    nodes
+  };
+}
+
+/** Rehydrate a cached OpeningRepertoireTree (restoring `edge.toFullFen` and empty `gameIds`). */
+export function hydrateOpeningTreeFromCache(raw: unknown): OpeningRepertoireTree {
+  const tree = raw as OpeningRepertoireTree & {
+    nodes: Record<string, Omit<OpeningTreeNode, "gameIds"> & { gameIds?: readonly string[] }>;
+  };
+  const hydratedNodes: Record<string, OpeningTreeNode> = {};
+  for (const [fenKey, rawNode] of Object.entries(tree.nodes)) {
+    hydratedNodes[fenKey] = {
+      ...rawNode,
+      gameIds: rawNode.gameIds ?? [],
+      moves: rawNode.moves.map((edge) => ({
+        ...edge,
+        toFullFen: edge.toFullFen || tree.nodes[edge.toFenKey]?.fullFen || "",
+        gameIds: edge.gameIds ?? []
+      }))
+    };
+  }
+  return {
+    ...tree,
+    nodes: hydratedNodes
+  };
+}
+
 export interface OpeningRepertoireStore {
   getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined;
   listOpeningNodeEvals(fenKeys?: readonly string[]): StoredOpeningNodeEval[];
@@ -619,6 +773,13 @@ export interface OpeningRepertoireStore {
   getOpeningPuzzle(puzzleId: string): StoredOpeningPuzzle | undefined;
   listOpeningPuzzles(filter?: OpeningPuzzleFilter): StoredOpeningPuzzle[];
   archiveOpeningPuzzle(puzzleId: string, archived?: boolean): void;
+  listOpeningGameMoves(gameIds?: readonly string[]): StoredOpeningGameMoves[];
+  upsertOpeningGameMoves(records: readonly StoredOpeningGameMoves[]): void;
+  deleteOpeningGameMoves(gameId?: string): void;
+  getOpeningRepertoireCache(cacheKey: string): StoredOpeningRepertoireCache | undefined;
+  upsertOpeningRepertoireCache(record: StoredOpeningRepertoireCache): void;
+  deleteOpeningRepertoireCache(): void;
+  getOpeningRepertoireFingerprint(): string;
 }
 
 export function toRepertoireNodeEvalInput(

@@ -992,6 +992,16 @@
         ]
       },
       {
+        "name": "imported_games_platform_username_played_idx",
+        "unique": false,
+        "columns": [
+          "platform",
+          "username",
+          "played_at",
+          "id"
+        ]
+      },
+      {
         "name": "imported_games_played_at_idx",
         "unique": false,
         "columns": [
@@ -1279,6 +1289,107 @@
     "foreignKeys": []
   },
   {
+    "name": "opening_game_moves",
+    "columns": [
+      {
+        "name": "eco",
+        "type": "TEXT",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "game_id",
+        "type": "TEXT",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 1
+      },
+      {
+        "name": "moves_json",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "opening_name",
+        "type": "TEXT",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "outcome",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "pgn_signature",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "played_at_ms",
+        "type": "INTEGER",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "time_class",
+        "type": "TEXT",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "user_color",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "user_rating",
+        "type": "INTEGER",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "opening_game_moves_color_played_idx",
+        "unique": false,
+        "columns": [
+          "user_color",
+          "played_at_ms"
+        ]
+      }
+    ],
+    "foreignKeys": [
+      {
+        "table": "imported_games",
+        "from": "game_id",
+        "to": "id",
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE"
+      }
+    ]
+  },
+  {
     "name": "opening_node_evals",
     "columns": [
       {
@@ -1324,7 +1435,15 @@
         "primaryKeyIndex": 0
       }
     ],
-    "indexes": [],
+    "indexes": [
+      {
+        "name": "opening_node_evals_updated_at_idx",
+        "unique": false,
+        "columns": [
+          "updated_at"
+        ]
+      }
+    ],
     "foreignKeys": []
   },
   {
@@ -1481,6 +1600,41 @@
         ]
       }
     ],
+    "foreignKeys": []
+  },
+  {
+    "name": "opening_repertoire_cache",
+    "columns": [
+      {
+        "name": "cache_key",
+        "type": "TEXT",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 1
+      },
+      {
+        "name": "fingerprint",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "snapshot_json",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      }
+    ],
+    "indexes": [],
     "foreignKeys": []
   },
   {

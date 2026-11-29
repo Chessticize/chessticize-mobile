@@ -26,8 +26,10 @@ import type {
 } from "../../core/src/index.ts";
 import type {
   OpeningPuzzleFilter,
+  StoredOpeningGameMoves,
   StoredOpeningNodeEval,
-  StoredOpeningPuzzle
+  StoredOpeningPuzzle,
+  StoredOpeningRepertoireCache
 } from "./opening-repertoire-store.ts";
 import { CompositePuzzleSource } from "./composite-puzzle-source.ts";
 import type {
@@ -606,6 +608,34 @@ export class PackBackedPracticeStore implements PracticeStore {
 
   archiveOpeningPuzzle(puzzleId: string, archived?: boolean): void {
     this.userStore.archiveOpeningPuzzle(puzzleId, archived);
+  }
+
+  listOpeningGameMoves(gameIds?: readonly string[]): StoredOpeningGameMoves[] {
+    return this.userStore.listOpeningGameMoves(gameIds);
+  }
+
+  upsertOpeningGameMoves(records: readonly StoredOpeningGameMoves[]): void {
+    this.userStore.upsertOpeningGameMoves(records);
+  }
+
+  deleteOpeningGameMoves(gameId?: string): void {
+    this.userStore.deleteOpeningGameMoves(gameId);
+  }
+
+  getOpeningRepertoireCache(cacheKey: string): StoredOpeningRepertoireCache | undefined {
+    return this.userStore.getOpeningRepertoireCache(cacheKey);
+  }
+
+  upsertOpeningRepertoireCache(record: StoredOpeningRepertoireCache): void {
+    this.userStore.upsertOpeningRepertoireCache(record);
+  }
+
+  deleteOpeningRepertoireCache(): void {
+    this.userStore.deleteOpeningRepertoireCache();
+  }
+
+  getOpeningRepertoireFingerprint(): string {
+    return this.userStore.getOpeningRepertoireFingerprint();
   }
 }
 

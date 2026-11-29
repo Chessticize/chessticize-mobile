@@ -78,12 +78,17 @@ import type {
 } from "../../core/src/index.ts";
 import type { AttemptHistoryRow, HistoryFilter, PuzzleSelectionFilter } from "./query-types.ts";
 import {
+  decodeCompactOpeningMoves,
+  encodeCompactOpeningMoves,
   isOpeningPuzzleId,
   normalizeStoredOpeningPuzzle,
+  OPENING_REPERTOIRE_CACHE_VERSION,
   storedOpeningPuzzleToPuzzle,
   type OpeningPuzzleFilter,
+  type StoredOpeningGameMoves,
   type StoredOpeningNodeEval,
-  type StoredOpeningPuzzle
+  type StoredOpeningPuzzle,
+  type StoredOpeningRepertoireCache
 } from "./opening-repertoire-store.ts";
 import type {
   ClearSyncedHistoryResult,
@@ -2582,7 +2587,11 @@ export class SyncSQLiteStore implements PracticeStore {
           nowIso,
           draft.id
         );
+        this.db.prepare("DELETE FROM opening_game_moves WHERE game_id = ?").run(draft.id);
         updated += 1;
+      }
+      if (inserted > 0 || updated > 0) {
+        this.db.prepare("DELETE FROM opening_repertoire_cache").run();
       }
     });
 
@@ -2677,7 +2686,9 @@ export class SyncSQLiteStore implements PracticeStore {
       deleteReviewQueue.run(puzzleId);
       deleteReviewRemovals.run(puzzleId);
     }
+    this.db.prepare("DELETE FROM opening_game_moves WHERE game_id = ?").run(gameId);
     this.db.prepare("DELETE FROM imported_games WHERE id = ?").run(gameId);
+    this.db.prepare("DELETE FROM opening_repertoire_cache").run();
     for (const puzzleId of userPuzzleIds) {
       this.deleteUnreferencedUserPuzzleCacheRow(puzzleId);
     }
@@ -3616,6 +3627,18 @@ export class SyncSQLiteStore implements PracticeStore {
           listGamePlyEvaluations: (gameId) => this.listGamePlyEvaluations(gameId),
           upsertSyncedImportedGameBundle: (bundle: GamesV1ImportedGameBundle) => {
             const g = bundle.game;
+            const prev = this.getImportedGame(g.id);
+            const openingInputsChanged =
+              !prev ||
+              prev.pgn !== g.pgn ||
+              prev.userColor !== g.userColor ||
+              prev.winner !== g.winner ||
+              prev.playedAt !== g.playedAt ||
+              prev.opening !== g.opening ||
+              prev.eco !== g.eco ||
+              prev.timeClass !== g.timeClass ||
+              prev.white.rating !== g.white.rating ||
+              prev.black.rating !== g.black.rating;
             this.db
               .prepare(
                 `INSERT INTO imported_games (
@@ -3682,6 +3705,10 @@ export class SyncSQLiteStore implements PracticeStore {
                 g.createdAt,
                 g.updatedAt
               );
+            if (openingInputsChanged) {
+              this.db.prepare("DELETE FROM opening_game_moves WHERE game_id = ?").run(g.id);
+              this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+            }
             if (bundle.plyEvals.length > 0) {
               this.saveGamePlyEvaluations(g.id, bundle.plyEvals, {
                 analysisStatus: g.analysisStatus,
@@ -3963,10 +3990,12 @@ export class SyncSQLiteStore implements PracticeStore {
         record.maiaMoveProbabilities ? JSON.stringify(record.maiaMoveProbabilities) : null,
         record.updatedAt
       );
+    this.db.prepare("DELETE FROM opening_repertoire_cache").run();
   }
 
   deleteOpeningNodeEvals(): void {
     this.db.prepare("DELETE FROM opening_node_evals").run();
+    this.db.prepare("DELETE FROM opening_repertoire_cache").run();
   }
 
   upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle {
@@ -4078,6 +4107,149 @@ export class SyncSQLiteStore implements PracticeStore {
     this.db
       .prepare("UPDATE opening_puzzles SET archived = ?, updated_at = ? WHERE id = ?")
       .run(boolToInt(archived), new Date().toISOString(), puzzleId);
+  }
+
+  listOpeningGameMoves(gameIds?: readonly string[]): StoredOpeningGameMoves[] {
+    if (gameIds === undefined) {
+      const rows = this.db
+        .prepare(
+          `SELECT game_id, pgn_signature, user_color, played_at_ms, outcome,
+                  time_class, user_rating, eco, opening_name, moves_json, updated_at
+           FROM opening_game_moves
+           ORDER BY played_at_ms DESC, game_id DESC`
+        )
+        .all() as Record<string, unknown>[];
+      const out: StoredOpeningGameMoves[] = [];
+      for (const row of rows) {
+        const decoded = decodeOpeningGameMovesRow(row);
+        if (decoded) out.push(decoded);
+      }
+      return out;
+    }
+    if (gameIds.length === 0) {
+      return [];
+    }
+    const uniqueIds = [...new Set(gameIds)];
+    const out: StoredOpeningGameMoves[] = [];
+    for (let i = 0; i < uniqueIds.length; i += MAX_SQL_ID_FILTER_VALUES) {
+      const chunk = uniqueIds.slice(i, i + MAX_SQL_ID_FILTER_VALUES);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(
+          `SELECT game_id, pgn_signature, user_color, played_at_ms, outcome,
+                  time_class, user_rating, eco, opening_name, moves_json, updated_at
+           FROM opening_game_moves
+           WHERE game_id IN (${placeholders})`
+        )
+        .all(...chunk) as Record<string, unknown>[];
+      for (const row of rows) {
+        const decoded = decodeOpeningGameMovesRow(row);
+        if (decoded) out.push(decoded);
+      }
+    }
+    return out;
+  }
+
+  upsertOpeningGameMoves(records: readonly StoredOpeningGameMoves[]): void {
+    if (records.length === 0) return;
+    const stmt = this.db.prepare(
+      `INSERT OR REPLACE INTO opening_game_moves (
+         game_id, pgn_signature, user_color, played_at_ms, outcome,
+         time_class, user_rating, eco, opening_name, moves_json, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    this.transaction(() => {
+      for (const record of records) {
+        stmt.run(
+          record.gameId,
+          record.pgnSignature,
+          record.userColor,
+          Math.trunc(record.playedAtMs),
+          record.outcome,
+          record.timeClass ?? null,
+          record.userRating !== undefined ? Math.round(record.userRating) : null,
+          record.eco ?? null,
+          record.openingName ?? null,
+          encodeCompactOpeningMoves(record.moves),
+          record.updatedAt
+        );
+      }
+    });
+  }
+
+  deleteOpeningGameMoves(gameId?: string): void {
+    if (gameId !== undefined) {
+      this.db.prepare("DELETE FROM opening_game_moves WHERE game_id = ?").run(gameId);
+      return;
+    }
+    this.db.prepare("DELETE FROM opening_game_moves").run();
+  }
+
+  getOpeningRepertoireCache(cacheKey: string): StoredOpeningRepertoireCache | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT cache_key, fingerprint, snapshot_json, updated_at
+         FROM opening_repertoire_cache
+         WHERE cache_key = ?`
+      )
+      .get(cacheKey) as Record<string, unknown> | undefined;
+    if (
+      !row ||
+      typeof row.cache_key !== "string" ||
+      typeof row.fingerprint !== "string" ||
+      typeof row.snapshot_json !== "string" ||
+      typeof row.updated_at !== "string"
+    ) {
+      return undefined;
+    }
+    return {
+      cacheKey: row.cache_key,
+      fingerprint: row.fingerprint,
+      snapshotJson: row.snapshot_json,
+      updatedAt: row.updated_at
+    };
+  }
+
+  upsertOpeningRepertoireCache(record: StoredOpeningRepertoireCache): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO opening_repertoire_cache (
+           cache_key, fingerprint, snapshot_json, updated_at
+         ) VALUES (?, ?, ?, ?)`
+      )
+      .run(record.cacheKey, record.fingerprint, record.snapshotJson, record.updatedAt);
+  }
+
+  deleteOpeningRepertoireCache(): void {
+    this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+  }
+
+  getOpeningRepertoireFingerprint(): string {
+    // Index-only queries: never touches imported_games.pgn blobs or updated_at
+    // (so Batch Game Analysis ply saves never invalidate the opening snapshot cache).
+    const gameCountRow = this.db
+      .prepare("SELECT COUNT(*) AS count FROM imported_games")
+      .get() as { count: number };
+    const newestGameRow = this.db
+      .prepare("SELECT played_at, id FROM imported_games ORDER BY played_at DESC, id DESC LIMIT 1")
+      .get() as { played_at: string; id: string } | undefined;
+    const oldestGameRow = this.db
+      .prepare("SELECT played_at, id FROM imported_games ORDER BY played_at ASC, id ASC LIMIT 1")
+      .get() as { played_at: string; id: string } | undefined;
+    const evalCountRow = this.db
+      .prepare("SELECT COUNT(*) AS count FROM opening_node_evals")
+      .get() as { count: number };
+    const newestEvalRow = this.db
+      .prepare("SELECT updated_at FROM opening_node_evals ORDER BY updated_at DESC LIMIT 1")
+      .get() as { updated_at: string } | undefined;
+    return [
+      OPENING_REPERTOIRE_CACHE_VERSION,
+      String(gameCountRow?.count ?? 0),
+      newestGameRow ? `${newestGameRow.played_at}#${newestGameRow.id}` : "",
+      oldestGameRow ? `${oldestGameRow.played_at}#${oldestGameRow.id}` : "",
+      String(evalCountRow?.count ?? 0),
+      newestEvalRow?.updated_at ?? ""
+    ].join("|");
   }
 
   private deleteUnreferencedUserPuzzleCacheRow(puzzleId: string): void {
@@ -5229,8 +5401,13 @@ function repairKnownSchemaDrift(db: SyncSqliteDatabase): void {
 function hasOpeningRepertoireSchema(db: SyncSqliteDatabase): boolean {
   return (
     hasTable(db, "opening_node_evals") &&
+    hasIndex(db, "opening_node_evals_updated_at_idx") &&
     hasTable(db, "opening_puzzles") &&
-    hasIndex(db, "opening_puzzles_fen_key_idx")
+    hasIndex(db, "opening_puzzles_fen_key_idx") &&
+    hasTable(db, "opening_game_moves") &&
+    hasIndex(db, "opening_game_moves_color_played_idx") &&
+    hasTable(db, "opening_repertoire_cache") &&
+    hasIndex(db, "imported_games_platform_username_played_idx")
   );
 }
 
@@ -6794,7 +6971,70 @@ function migrateV36ToV37(db: SyncSqliteDatabase): void {
 
     CREATE INDEX IF NOT EXISTS opening_puzzles_fen_key_idx
       ON opening_puzzles(fen_key, archived);
+
+    CREATE INDEX IF NOT EXISTS opening_node_evals_updated_at_idx
+      ON opening_node_evals(updated_at DESC);
+
+    CREATE INDEX IF NOT EXISTS imported_games_platform_username_played_idx
+      ON imported_games(platform, username, played_at DESC, id DESC);
+
+    CREATE TABLE IF NOT EXISTS opening_game_moves (
+      game_id TEXT PRIMARY KEY REFERENCES imported_games(id) ON DELETE CASCADE,
+      pgn_signature TEXT NOT NULL,
+      user_color TEXT NOT NULL CHECK (user_color IN ('w', 'b')),
+      played_at_ms INTEGER NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('win', 'draw', 'loss')),
+      time_class TEXT,
+      user_rating INTEGER,
+      eco TEXT,
+      opening_name TEXT,
+      moves_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS opening_game_moves_color_played_idx
+      ON opening_game_moves(user_color, played_at_ms DESC);
+
+    CREATE TABLE IF NOT EXISTS opening_repertoire_cache (
+      cache_key TEXT PRIMARY KEY,
+      fingerprint TEXT NOT NULL,
+      snapshot_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
+}
+
+function decodeOpeningGameMovesRow(
+  row: Record<string, unknown>
+): StoredOpeningGameMoves | undefined {
+  if (
+    typeof row.game_id !== "string" ||
+    typeof row.pgn_signature !== "string" ||
+    (row.user_color !== "w" && row.user_color !== "b") ||
+    typeof row.played_at_ms !== "number" ||
+    (row.outcome !== "win" && row.outcome !== "draw" && row.outcome !== "loss") ||
+    typeof row.moves_json !== "string" ||
+    typeof row.updated_at !== "string"
+  ) {
+    return undefined;
+  }
+  return {
+    gameId: row.game_id,
+    pgnSignature: row.pgn_signature,
+    userColor: row.user_color,
+    playedAtMs: row.played_at_ms,
+    outcome: row.outcome,
+    ...(typeof row.time_class === "string" && row.time_class.length > 0
+      ? { timeClass: row.time_class }
+      : {}),
+    ...(typeof row.user_rating === "number" ? { userRating: row.user_rating } : {}),
+    ...(typeof row.eco === "string" && row.eco.length > 0 ? { eco: row.eco } : {}),
+    ...(typeof row.opening_name === "string" && row.opening_name.length > 0
+      ? { openingName: row.opening_name }
+      : {}),
+    moves: decodeCompactOpeningMoves(row.moves_json),
+    updatedAt: row.updated_at
+  };
 }
 
 function decodeOpeningPuzzleRow(row: Record<string, unknown>): StoredOpeningPuzzle | undefined {
