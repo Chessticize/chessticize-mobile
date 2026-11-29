@@ -870,3 +870,56 @@ test("detectRepertoireDrift suppresses same-move top shifts even when distributi
     "detectRepertoireDrift must never emit e4 -> e4 same-move shifts"
   );
 });
+
+test("analyzeOpeningRepertoire splits Tactical (B) vs Positional (A) Blind Spots with Tactical ordered first and marks underperforming user nodes needsMultiPv2", () => {
+  const games: RepertoireGameInput[] = [
+    ...makeGames("base", "w", ["d4", "d5", "Nc3", "Nf6", "Bf4", "e6"], { win: 16, loss: 4 }, 10),
+    // Tactical Blind Spot (B): 1. d4 e5 2. dxe5 d6 — unique best move Nf3 (+310 vs +20)
+    ...makeGames("tac-a", "w", ["d4", "e5", "dxe5", "d6", "exd6", "Bxd6"], { loss: 4 }, 8),
+    ...makeGames("tac-b", "w", ["d4", "e5", "dxe5", "d6", "Nc3", "dxe5"], { loss: 4 }, 8),
+    // Positional Blind Spot (A): 1. d4 f5 2. g3 Nf6 — multiple equal moves (Bg2 +42 vs Nf3 +34)
+    ...makeGames("pos-a", "w", ["d4", "f5", "g3", "Nf6", "Bg2", "e6"], { loss: 4 }, 9),
+    ...makeGames("pos-b", "w", ["d4", "f5", "g3", "Nf6", "Nf3", "e6"], { loss: 4 }, 9)
+  ];
+
+  const englundKey = fenAfterSans(["d4", "e5", "dxe5", "d6"]).fenKey;
+  const dutchKey = fenAfterSans(["d4", "f5", "g3", "Nf6"]).fenKey;
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals: [
+      {
+        fenKey: englundKey,
+        lines: [
+          { move: "g1f3", score: createRepertoireCpScore(310, "w"), pv: ["g1f3", "b8c6"] },
+          { move: "e5d6", score: createRepertoireCpScore(20, "w"), pv: ["e5d6", "f8d6"] }
+        ]
+      },
+      {
+        fenKey: dutchKey,
+        lines: [
+          { move: "f1g2", score: createRepertoireCpScore(42, "w"), pv: ["f1g2", "e7e6"] },
+          { move: "g1f3", score: createRepertoireCpScore(34, "w"), pv: ["g1f3", "e7e6"] }
+        ]
+      }
+    ],
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+
+  const tactical = result.white.practicalBlindSpots.find((b) => b.fenKey === englundKey);
+  const positional = result.white.practicalBlindSpots.find((b) => b.fenKey === dutchKey);
+  assert.ok(tactical, "expected tactical blind spot for Englund Gambit");
+  assert.ok(positional, "expected positional blind spot for Dutch Defense");
+  assert.equal(tactical.blindSpotKind, "tactical");
+  assert.equal(positional.blindSpotKind, "positional");
+  assert.ok(
+    result.white.practicalBlindSpots.indexOf(tactical) <
+      result.white.practicalBlindSpots.indexOf(positional),
+    "Tactical Blind Spots (B) must be ordered before Positional Blind Spots (A)"
+  );
+
+  // Underperforming user-turn nodes must be tagged needsMultiPv2 so Phase-2 searches MultiPV=2.
+  const englundTarget = result.white.evalTargets.find((t) => t.fenKey === englundKey);
+  const dutchTarget = result.white.evalTargets.find((t) => t.fenKey === dutchKey);
+  assert.equal(englundTarget?.needsMultiPv2, true);
+  assert.equal(dutchTarget?.needsMultiPv2, true);
+});

@@ -2181,6 +2181,15 @@ export function PracticePocScreen({
                   });
                 }
               }}
+              onLaunchLineDrill={(targetFinding) => {
+                const saved = savePuzzlesForActiveNode(targetFinding);
+                if (saved) {
+                  startMyGamePuzzlesSessionForOptions({
+                    puzzleIds: [saved.primaryId],
+                    initialIndex: 0
+                  });
+                }
+              }}
               onNodeChange={handleOpeningNodeChange}
               onOpenGameReview={(gameId, ply) => {
                 openInternalGameReview(gameId, ply ?? null);

@@ -58,6 +58,7 @@ test("New Scenario Markers derive catalog tags from issue ownership", () => {
     "openings-hub-low-sample",
     "openings-node-inspector-leak",
     "openings-node-inspector-trap",
+    "openings-node-inspector-tactical-blind-spot",
     "openings-node-browser-study",
     "openings-seeded-maia-spar"
   ];

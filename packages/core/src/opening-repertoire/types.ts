@@ -183,6 +183,13 @@ export type RepertoireQuadrant =
   | "core_strength"
   | "resolved_habit";
 
+/**
+ * Splits Practical Blind Spots into:
+ * - `"tactical"`: sharp position with a clear critical best move (MultiPV-2 gap or trap refutation).
+ * - `"positional"`: multi-option equal opening where practical score drops later from middlegame plans.
+ */
+export type BlindSpotKind = "tactical" | "positional";
+
 export interface NegativeTransferBoardDiff {
   /** Pieces present in the failing position that are absent in the winning sibling (e.g. "bPc6"). */
   addedPieces: readonly string[];
@@ -209,6 +216,8 @@ export interface NegativeTransferSibling {
 export interface RepertoireFinding {
   id: string;
   quadrant: RepertoireQuadrant;
+  /** Present on `practical_blind_spot` findings to separate sharp Tactical vs multi-option Positional blind spots. */
+  blindSpotKind?: BlindSpotKind;
   color: RepertoireColor;
   fenKey: string;
   fullFen: string;
@@ -330,6 +339,8 @@ export interface RepertoireEvalTarget {
   observedReplyUcis?: readonly string[];
   /** Parent user-turn FEN key(s) leading to this child target (for bundle-affine TT locality & selective MultiPV upgrades). */
   parentFenKeys?: readonly string[];
+  /** True on underperforming user-turn nodes that need MultiPV>=2 to separate Tactical vs Positional Blind Spots. */
+  needsMultiPv2?: boolean;
 }
 
 export interface RepertoireAnalysisOptions extends RepertoireTreeOptions {

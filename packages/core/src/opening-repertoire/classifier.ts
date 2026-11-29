@@ -17,6 +17,7 @@ import {
   summarizeRepertoireMainLines
 } from "./tree.ts";
 import type {
+  BlindSpotKind,
   ColorRepertoireAnalysis,
   ExpectedOpponentReply,
   NegativeTransferBoardDiff,
@@ -120,6 +121,75 @@ export function shouldUpgradeOpeningChildMultiPv(
     }
   }
   return false;
+}
+
+const TACTICAL_BLIND_SPOT_MIN_WIN_GAP = 10.0;
+const TACTICAL_BLIND_SPOT_MIN_CP_GAP = 110;
+const TACTICAL_BLIND_SPOT_SECOND_MAX_CP = 300;
+
+/**
+ * Determine whether a Practical Blind Spot has a sharp critical best move (`"tactical"`)
+ * or multiple sound alternatives where practical win rate drops later (`"positional"`).
+ */
+function classifyBlindSpotKind(params: {
+  beforeEval: RepertoireNodeEvalInput;
+  beforeWinPct: number;
+  bestUci?: string;
+  color: RepertoireColor;
+  evalByFen: ReadonlyMap<string, RepertoireNodeEvalInput>;
+  node: OpeningTreeNode;
+  winningPositionCollapse: boolean;
+}): BlindSpotKind {
+  const { beforeEval, beforeWinPct, bestUci, color, evalByFen, node, winningPositionCollapse } =
+    params;
+  const pov = povForColor(color);
+  if (beforeEval.lines.length >= 2) {
+    const first = beforeEval.lines[0]!;
+    const second = beforeEval.lines[1]!;
+    const firstWin = winPercent(first.score, pov);
+    const secondWin = winPercent(second.score, pov);
+    const firstCp = scoreToCentipawns(first.score, pov, 1500);
+    const secondCp = scoreToCentipawns(second.score, pov, 1500);
+    const hasUniqueTacticalMove =
+      secondCp < TACTICAL_BLIND_SPOT_SECOND_MAX_CP &&
+      (firstWin - secondWin >= TACTICAL_BLIND_SPOT_MIN_WIN_GAP ||
+        firstCp - secondCp >= TACTICAL_BLIND_SPOT_MIN_CP_GAP);
+    return hasUniqueTacticalMove ? "tactical" : "positional";
+  }
+
+  // Fallback when cached node only has MultiPV=1: check if collapsing from a winning
+  // position or if an evaluated non-best move played by the user drops >= 10 win%.
+  if (winningPositionCollapse) {
+    return "tactical";
+  }
+  for (const edge of node.moves) {
+    if (bestUci && edge.uci === bestUci) continue;
+    const afterWin = userWinPercent(evalByFen.get(edge.toFenKey), color);
+    if (afterWin !== undefined && beforeWinPct - afterWin >= TACTICAL_BLIND_SPOT_MIN_WIN_GAP) {
+      return "tactical";
+    }
+  }
+  return "positional";
+}
+
+/**
+ * Partition Practical Blind Spots into Tactical (sharp critical move — shown first)
+ * and Positional (multi-option middlegame feel — shown second).
+ */
+export function partitionBlindSpots(findings: readonly RepertoireFinding[]): {
+  tactical: RepertoireFinding[];
+  positional: RepertoireFinding[];
+} {
+  const tactical: RepertoireFinding[] = [];
+  const positional: RepertoireFinding[] = [];
+  for (const finding of findings) {
+    if (finding.blindSpotKind === "tactical") {
+      tactical.push(finding);
+    } else {
+      positional.push(finding);
+    }
+  }
+  return { tactical, positional };
 }
 
 /**
@@ -1365,10 +1435,20 @@ export function analyzeColorRepertoire(
           const sampleGameIds = node.moves[0]?.sampleGameIds ?? [];
           const bestSan = resolveBestSan();
           const bestPvSan = resolveBestPvSan();
+          const blindSpotKind = classifyBlindSpotKind({
+            beforeEval,
+            beforeWinPct,
+            ...(bestUci ? { bestUci } : {}),
+            color: tree.color,
+            evalByFen,
+            node,
+            winningPositionCollapse
+          });
 
           rawPracticalBlindSpots.push({
             id: `${tree.color}:blindspot:${node.fenKey}`,
             quadrant: "practical_blind_spot",
+            blindSpotKind,
             color: tree.color,
             fenKey: node.fenKey,
             fullFen: node.fullFen,
@@ -1490,7 +1570,12 @@ export function analyzeColorRepertoire(
     .sort((a, b) => b.moveCount - a.moveCount || b.priorityScore - a.priorityScore)
     .slice(0, maxPerQuadrant);
   const practicalBlindSpots = dedupedBlindSpots
-    .sort((a, b) => b.priorityScore - a.priorityScore || b.visits - a.visits)
+    .sort(
+      (a, b) =>
+        (a.blindSpotKind === "tactical" ? 0 : 1) - (b.blindSpotKind === "tactical" ? 0 : 1) ||
+        b.priorityScore - a.priorityScore ||
+        b.visits - a.visits
+    )
     .slice(0, maxPerQuadrant);
   const coreStrengths = dedupedStrengths
     .sort((a, b) => b.priorityScore - a.priorityScore || b.visits - a.visits)

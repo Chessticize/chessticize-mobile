@@ -3,6 +3,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   normalizeOpeningName,
+  partitionBlindSpots,
   type ColorRepertoireAnalysis,
   type OpeningRepertoireTree,
   type RepertoireColor,
@@ -31,7 +32,17 @@ export interface OpeningsHubUiState {
   resolvedOpen: boolean;
   showAllLeaks: boolean;
   showAllBlindSpots: boolean;
+  showAllTacticalBlindSpots?: boolean;
+  showAllPositionalBlindSpots?: boolean;
 }
+
+type OpeningStudyCategoryKey =
+  | "activeLeaks"
+  | "tacticalBlindSpots"
+  | "positionalBlindSpots"
+  | "strengths"
+  | "watchlist"
+  | "fixedHabits";
 
 export interface OpeningsHubViewProps {
   whiteAnalysis: ColorRepertoireAnalysis;
@@ -137,19 +148,27 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
 
   const [internalColor, setInternalColor] = useState<RepertoireColor>(initialColor);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [openStudyGuide, setOpenStudyGuide] = useState<OpeningStudyCategoryKey | null>(null);
   const [watchlistOpen, setWatchlistOpenState] = useState(persistedUiState?.watchlistOpen ?? false);
   const [resolvedOpen, setResolvedOpenState] = useState(persistedUiState?.resolvedOpen ?? false);
   const [showAllLeaks, setShowAllLeaksState] = useState(persistedUiState?.showAllLeaks ?? false);
-  const [showAllBlindSpots, setShowAllBlindSpotsState] = useState(
-    persistedUiState?.showAllBlindSpots ?? false
+  const [showAllTacticalBlindSpots, setShowAllTacticalBlindSpotsState] = useState(
+    persistedUiState?.showAllTacticalBlindSpots ?? persistedUiState?.showAllBlindSpots ?? false
+  );
+  const [showAllPositionalBlindSpots, setShowAllPositionalBlindSpotsState] = useState(
+    persistedUiState?.showAllPositionalBlindSpots ?? persistedUiState?.showAllBlindSpots ?? false
   );
 
   const emitUiState = (patch: Partial<OpeningsHubUiState>) => {
+    const nextTactical = patch.showAllTacticalBlindSpots ?? showAllTacticalBlindSpots;
+    const nextPositional = patch.showAllPositionalBlindSpots ?? showAllPositionalBlindSpots;
     onPersistedUiStateChange?.({
       watchlistOpen: patch.watchlistOpen ?? watchlistOpen,
       resolvedOpen: patch.resolvedOpen ?? resolvedOpen,
       showAllLeaks: patch.showAllLeaks ?? showAllLeaks,
-      showAllBlindSpots: patch.showAllBlindSpots ?? showAllBlindSpots
+      showAllBlindSpots: patch.showAllBlindSpots ?? (nextTactical || nextPositional),
+      showAllTacticalBlindSpots: nextTactical,
+      showAllPositionalBlindSpots: nextPositional
     });
   };
   const setWatchlistOpen = (updater: boolean | ((prev: boolean) => boolean)) => {
@@ -166,17 +185,28 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     setShowAllLeaksState(next);
     emitUiState({ showAllLeaks: next });
   };
-  const setShowAllBlindSpots = (next: boolean) => {
-    setShowAllBlindSpotsState(next);
-    emitUiState({ showAllBlindSpots: next });
+  const setShowAllTacticalBlindSpots = (next: boolean) => {
+    setShowAllTacticalBlindSpotsState(next);
+    emitUiState({ showAllTacticalBlindSpots: next });
+  };
+  const setShowAllPositionalBlindSpots = (next: boolean) => {
+    setShowAllPositionalBlindSpotsState(next);
+    emitUiState({ showAllPositionalBlindSpots: next });
   };
 
   const activeColor = controlledColor ?? internalColor;
   const setActiveColor = (next: RepertoireColor) => {
     setInternalColor(next);
     setShowAllLeaksState(false);
-    setShowAllBlindSpotsState(false);
-    emitUiState({ showAllLeaks: false, showAllBlindSpots: false });
+    setShowAllTacticalBlindSpotsState(false);
+    setShowAllPositionalBlindSpotsState(false);
+    setOpenStudyGuide(null);
+    emitUiState({
+      showAllLeaks: false,
+      showAllBlindSpots: false,
+      showAllTacticalBlindSpots: false,
+      showAllPositionalBlindSpots: false
+    });
     onColorChange?.(next);
   };
 
@@ -359,14 +389,80 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     </View>
   );
 
+  const { tactical: tacticalBlindSpots, positional: positionalBlindSpots } = partitionBlindSpots(
+    analysis.practicalBlindSpots
+  );
+
   const displayedLeaks = showAllLeaks ? analysis.activeLeaks : analysis.activeLeaks.slice(0, 6);
-  const displayedBlindSpots = showAllBlindSpots
-    ? analysis.practicalBlindSpots
-    : analysis.practicalBlindSpots.slice(0, 6);
+  const displayedTacticalBlindSpots = showAllTacticalBlindSpots
+    ? tacticalBlindSpots
+    : tacticalBlindSpots.slice(0, 6);
+  const displayedPositionalBlindSpots = showAllPositionalBlindSpots
+    ? positionalBlindSpots
+    : positionalBlindSpots.slice(0, 6);
   const resolvedHabits = analysis.resolvedHabits ?? [];
   const activeLeaksRightHeader = displayedLeaks.some((leak) => Boolean(formatEvalDrop(leak)))
     ? t("openings.column.eval")
     : t("openings.column.score");
+
+  const studyGuideTextFor = (key: OpeningStudyCategoryKey): string => {
+    switch (key) {
+      case "activeLeaks":
+        return t("openings.studyGuide.activeLeaks");
+      case "tacticalBlindSpots":
+        return t("openings.studyGuide.tacticalBlindSpots");
+      case "positionalBlindSpots":
+        return t("openings.studyGuide.positionalBlindSpots");
+      case "strengths":
+        return t("openings.studyGuide.strengths");
+      case "watchlist":
+        return t("openings.studyGuide.watchlist");
+      case "fixedHabits":
+        return t("openings.studyGuide.fixedHabits");
+    }
+  };
+
+  const renderStudyGuideToggle = (key: OpeningStudyCategoryKey, categoryLabel: string) => {
+    const active = openStudyGuide === key;
+    return (
+      <Pressable
+        accessibilityLabel={t("openings.studyGuide.toggleA11y", { category: categoryLabel })}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: active }}
+        hitSlop={6}
+        style={({ pressed }) => [
+          styles.sectionHelpButton,
+          active ? styles.infoButtonActive : null,
+          pressed ? styles.rowPressed : null
+        ]}
+        testID={`openings-study-guide-toggle-${key}`}
+        onPress={() => setOpenStudyGuide((prev) => (prev === key ? null : key))}
+      >
+        <AppText
+          style={active ? styles.infoButtonTextActive : styles.infoButtonText}
+          variant="caption"
+        >
+          ?
+        </AppText>
+      </Pressable>
+    );
+  };
+
+  const renderStudyGuideBanner = (key: OpeningStudyCategoryKey) =>
+    openStudyGuide === key ? (
+      <View
+        key={`study-guide-${key}`}
+        style={styles.studyGuideBanner}
+        testID={`openings-study-guide-${key}`}
+      >
+        <AppText style={styles.studyGuideLabel} variant="caption">
+          {t("openings.studyGuide.label")}
+        </AppText>
+        <AppText style={styles.studyGuideBody} tone="secondary" variant="caption">
+          {studyGuideTextFor(key)}
+        </AppText>
+      </View>
+    ) : null;
 
   const overallWinRateText = `${Math.round(analysis.baselineScorePct)}%`;
   const overallSummaryCard = (
@@ -494,17 +590,19 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
         <Section
           header={t("openings.section.activeLeaks")}
           headerAccessory={
-            <View style={styles.accessoryCenter}>
+            <View style={styles.accessoryRow}>
               <Badge
                 label={String(analysis.activeLeaks.length)}
                 testID="openings-active-leaks-count"
                 tone="negative"
               />
+              {renderStudyGuideToggle("activeLeaks", t("openings.section.activeLeaks"))}
             </View>
           }
           rows
           testID="openings-active-leaks-section"
         >
+          {renderStudyGuideBanner("activeLeaks")}
           {renderColumnHeader(
             t("openings.column.findingLine"),
             activeLeaksRightHeader,
@@ -526,36 +624,82 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
         </Section>
       ) : null}
 
-      {analysis.practicalBlindSpots.length > 0 ? (
+      {tacticalBlindSpots.length > 0 ? (
         <Section
-          header={t("openings.section.blindSpots")}
+          header={t("openings.section.tacticalBlindSpots")}
           headerAccessory={
-            <View style={styles.accessoryCenter}>
+            <View style={styles.accessoryRow}>
               <Badge
-                label={String(analysis.practicalBlindSpots.length)}
-                testID="openings-blind-spots-count"
+                label={String(tacticalBlindSpots.length)}
+                testID="openings-tactical-blind-spots-count"
                 tone="warning"
               />
+              {renderStudyGuideToggle(
+                "tacticalBlindSpots",
+                t("openings.section.tacticalBlindSpots")
+              )}
             </View>
           }
           rows
-          testID="openings-blind-spots-section"
+          testID="openings-tactical-blind-spots-section"
         >
+          {renderStudyGuideBanner("tacticalBlindSpots")}
           {renderColumnHeader(
             t("openings.column.findingLine"),
             t("openings.column.score"),
-            "openings-blind-spots-column-header"
+            "openings-tactical-blind-spots-column-header"
           )}
-          {displayedBlindSpots.map((spot) => renderFindingRow(spot, "warning"))}
-          {!showAllBlindSpots && analysis.practicalBlindSpots.length > 6 ? (
+          {displayedTacticalBlindSpots.map((spot) => renderFindingRow(spot, "warning"))}
+          {!showAllTacticalBlindSpots && tacticalBlindSpots.length > 6 ? (
             <Pressable
               accessibilityRole="button"
               style={styles.expandRow}
-              testID="openings-blind-spots-show-all"
-              onPress={() => setShowAllBlindSpots(true)}
+              testID="openings-tactical-blind-spots-show-all"
+              onPress={() => setShowAllTacticalBlindSpots(true)}
             >
               <AppText style={styles.expandText} variant="caption">
-                {t("openings.action.showAll", { count: analysis.practicalBlindSpots.length })}
+                {t("openings.action.showAll", { count: tacticalBlindSpots.length })}
+              </AppText>
+            </Pressable>
+          ) : null}
+        </Section>
+      ) : null}
+
+      {positionalBlindSpots.length > 0 ? (
+        <Section
+          header={t("openings.section.positionalBlindSpots")}
+          headerAccessory={
+            <View style={styles.accessoryRow}>
+              <Badge
+                label={String(positionalBlindSpots.length)}
+                testID="openings-positional-blind-spots-count"
+                tone="neutral"
+              />
+              {renderStudyGuideToggle(
+                "positionalBlindSpots",
+                t("openings.section.positionalBlindSpots")
+              )}
+            </View>
+          }
+          rows
+          testID="openings-positional-blind-spots-section"
+        >
+          {renderStudyGuideBanner("positionalBlindSpots")}
+          {renderColumnHeader(
+            t("openings.column.findingLine"),
+            t("openings.column.score"),
+            "openings-positional-blind-spots-column-header"
+          )}
+          {displayedPositionalBlindSpots.map((spot) => renderFindingRow(spot, "warning"))}
+          {!showAllPositionalBlindSpots && positionalBlindSpots.length > 6 ? (
+            <Pressable
+              accessibilityRole="button"
+              style={styles.expandRow}
+              testID="openings-positional-blind-spots-show-all"
+              onPress={() => setShowAllPositionalBlindSpots(true)}
+            >
+              <AppText style={styles.expandText} variant="caption">
+                {t("openings.action.showAll", { count: positionalBlindSpots.length })}
               </AppText>
             </Pressable>
           ) : null}
@@ -570,13 +714,15 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
         <Section
           header={t("openings.section.strengths")}
           headerAccessory={
-            <View style={styles.accessoryCenter}>
+            <View style={styles.accessoryRow}>
               <Badge label={String(analysis.coreStrengths.length)} tone="positive" />
+              {renderStudyGuideToggle("strengths", t("openings.section.strengths"))}
             </View>
           }
           rows
           testID="openings-strengths-section"
         >
+          {renderStudyGuideBanner("strengths")}
           {renderColumnHeader(
             t("openings.column.findingLine"),
             t("openings.column.score"),
@@ -588,22 +734,26 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
 
       {analysis.workingTraps.length > 0 ? (
         <Section rows testID="openings-watchlist-section">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: watchlistOpen }}
-            style={styles.watchlistHeader}
-            testID="openings-watchlist-toggle"
-            onPress={() => setWatchlistOpen((prev) => !prev)}
-          >
-            <AppText variant="headline">
-              {t("openings.section.workingTraps", { count: analysis.workingTraps.length })}
-            </AppText>
-            <Icon
-              color={theme.colors.text.tertiary}
-              name={watchlistOpen ? "chevronUp" : "chevronDown"}
-              size={16}
-            />
-          </Pressable>
+          <View style={styles.watchlistHeaderRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: watchlistOpen }}
+              style={styles.watchlistHeaderPressable}
+              testID="openings-watchlist-toggle"
+              onPress={() => setWatchlistOpen((prev) => !prev)}
+            >
+              <AppText variant="headline">
+                {t("openings.section.workingTraps", { count: analysis.workingTraps.length })}
+              </AppText>
+              <Icon
+                color={theme.colors.text.tertiary}
+                name={watchlistOpen ? "chevronUp" : "chevronDown"}
+                size={16}
+              />
+            </Pressable>
+            {renderStudyGuideToggle("watchlist", t("openings.help.label.watchlist"))}
+          </View>
+          {renderStudyGuideBanner("watchlist")}
           <CollapsibleRegion contentTestID="openings-watchlist-content" expanded={watchlistOpen}>
             {analysis.workingTraps.slice(0, 5).map((trap) => renderFindingRow(trap, "neutral"))}
           </CollapsibleRegion>
@@ -612,22 +762,26 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
 
       {resolvedHabits.length > 0 ? (
         <Section rows testID="openings-resolved-section">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: resolvedOpen }}
-            style={styles.watchlistHeader}
-            testID="openings-resolved-toggle"
-            onPress={() => setResolvedOpen((prev) => !prev)}
-          >
-            <AppText variant="headline">
-              {t("openings.section.resolvedHabits", { count: resolvedHabits.length })}
-            </AppText>
-            <Icon
-              color={theme.colors.text.tertiary}
-              name={resolvedOpen ? "chevronUp" : "chevronDown"}
-              size={16}
-            />
-          </Pressable>
+          <View style={styles.watchlistHeaderRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: resolvedOpen }}
+              style={styles.watchlistHeaderPressable}
+              testID="openings-resolved-toggle"
+              onPress={() => setResolvedOpen((prev) => !prev)}
+            >
+              <AppText variant="headline">
+                {t("openings.section.resolvedHabits", { count: resolvedHabits.length })}
+              </AppText>
+              <Icon
+                color={theme.colors.text.tertiary}
+                name={resolvedOpen ? "chevronUp" : "chevronDown"}
+                size={16}
+              />
+            </Pressable>
+            {renderStudyGuideToggle("fixedHabits", t("openings.help.label.fixedHabits"))}
+          </View>
+          {renderStudyGuideBanner("fixedHabits")}
           <CollapsibleRegion contentTestID="openings-resolved-content" expanded={resolvedOpen}>
             {resolvedHabits.slice(0, 5).map((habit) => renderFindingRow(habit, "positive"))}
           </CollapsibleRegion>
@@ -689,10 +843,16 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
                   desc: t("openings.help.desc.activeLeaks")
                 },
                 {
-                  key: "blindSpots",
+                  key: "tacticalBlindSpots",
                   dotColor: theme.colors.warning.s500,
-                  label: t("openings.section.blindSpots"),
-                  desc: t("openings.help.desc.blindSpots")
+                  label: t("openings.section.tacticalBlindSpots"),
+                  desc: t("openings.help.desc.tacticalBlindSpots")
+                },
+                {
+                  key: "positionalBlindSpots",
+                  dotColor: theme.colors.accent.s500,
+                  label: t("openings.section.positionalBlindSpots"),
+                  desc: t("openings.help.desc.positionalBlindSpots")
                 },
                 {
                   key: "strengths",
@@ -1117,7 +1277,14 @@ const useStyles = makeStyles((theme) => ({
     color: theme.colors.accent.s600,
     fontWeight: "600"
   },
-  watchlistHeader: {
+  watchlistHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingRight: 12,
+    gap: 8
+  },
+  watchlistHeaderPressable: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -1129,9 +1296,33 @@ const useStyles = makeStyles((theme) => ({
     gap: 8,
     alignItems: "flex-start"
   },
-  accessoryCenter: {
+  accessoryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  sectionHelpButton: {
+    alignItems: "center",
+    backgroundColor: theme.colors.surfaceRaised,
+    borderColor: theme.colors.border.default,
+    borderRadius: theme.shape.capsule,
+    borderWidth: 1,
+    height: 24,
     justifyContent: "center",
-    alignItems: "center"
+    width: 24
+  },
+  studyGuideBanner: {
+    backgroundColor: theme.colors.surfaceSunken,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 2
+  },
+  studyGuideLabel: {
+    color: theme.colors.text.primary,
+    fontWeight: theme.fontWeight.semibold
+  },
+  studyGuideBody: {
+    lineHeight: 18
   },
   emptyBody: {
     color: theme.colors.text.secondary

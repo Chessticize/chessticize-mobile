@@ -283,9 +283,13 @@ describe("Openings Repertoire UI (#807)", () => {
       findByTestId(renderer.root, "opening-node-back").props.onPress();
     });
 
+    const afterBestChess = new Chess(leak.fullFen);
+    afterBestChess.move({ from: leak.bestUci!.slice(0, 2), to: leak.bestUci!.slice(2, 4) });
+    const expectedSparFen = afterBestChess.fen();
+
     expect(actions).toContain("arrow_duel");
     expect(actions).toContain("toggle_review");
-    expect(actions.some((a) => a.startsWith(`spar:w:20:${leak.fullFen}`))).toBe(true);
+    expect(actions.some((a) => a.startsWith(`spar:w:20:${expectedSparFen}`))).toBe(true);
     expect(actions.some((a) => a.startsWith("review_game:") && a.endsWith(`:${leak.ply}`))).toBe(true);
     expect(actions).toContain("back");
 
@@ -1654,5 +1658,254 @@ describe("Openings Repertoire UI (#807)", () => {
     const stripText = collectText(renderer.root).join(" ");
     expect(stripText).toContain("Black · Opening analysis paused (0/1)");
     expect(stripText).not.toContain("Analyzing opening nodes");
+  });
+
+  test("OpeningsHubView splits Tactical Blind Spots before Positional Blind Spots and toggles How to study for each category", async () => {
+    const service = buildSeededService();
+    const makeBatch = (
+      prefix: string,
+      movesStr: string,
+      losses: number,
+      opening: string
+    ): ImportedGameDraft[] =>
+      Array.from({ length: losses }, (_, i) => ({
+        id: `${prefix}-${i}`,
+        platform: "lichess" as const,
+        username: "tester",
+        userColor: "w" as const,
+        playedAt: NOW_ISO,
+        timeControl: "300+0",
+        timeClass: "blitz" as const,
+        rated: true,
+        white: { username: "tester", rating: 1450, isAi: false },
+        black: { username: "opp", rating: 1450, isAi: false },
+        winner: "b" as const,
+        termination: "resign" as const,
+        opening,
+        pgn: `[Result "0-1"]\n\n${movesStr} 0-1\n`
+      }));
+
+    // Add both a Tactical Blind Spot (Englund 2...d6) and a Positional Blind Spot (Dutch 1. d4 f5 2. g3 Nf6)
+    service.upsertImportedGames(
+      [
+        ...makeBatch("w-englund-a", "1. d4 e5 2. dxe5 d6 3. exd6 Bxd6", 4, "Englund Gambit"),
+        ...makeBatch("w-englund-b", "1. d4 e5 2. dxe5 d6 3. Nc3 dxe5", 4, "Englund Gambit"),
+        ...makeBatch("w-dutch-bg2", "1. d4 f5 2. g3 Nf6 3. Bg2 e6 4. Nf3 Be7", 4, "Dutch Defense"),
+        ...makeBatch("w-dutch-nf3", "1. d4 f5 2. g3 Nf6 3. Nf3 e6 4. Bg2 d5", 4, "Dutch Defense")
+      ],
+      NOW_ISO
+    );
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "e5", "dxe5", "d6"]),
+      depth: 14,
+      lines: [
+        { move: "g1f3", score: createRepertoireCpScore(310, "w"), pv: ["g1f3", "b8c6"] },
+        { move: "e5d6", score: createRepertoireCpScore(20, "w"), pv: ["e5d6", "f8d6"] }
+      ],
+      updatedAt: NOW_ISO
+    });
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "f5", "g3", "Nf6"]),
+      depth: 14,
+      lines: [
+        { move: "f1g2", score: createRepertoireCpScore(42, "w"), pv: ["f1g2", "e7e6"] },
+        { move: "g1f3", score: createRepertoireCpScore(35, "w"), pv: ["g1f3", "e7e6"] }
+      ],
+      updatedAt: NOW_ISO
+    });
+    const snapshot = service.getOpeningRepertoireSnapshot();
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningsHubView
+          blackAnalysis={snapshot.analysis.black}
+          blackTree={snapshot.trees.black}
+          cachedEvalCount={snapshot.cachedEvalCount}
+          initialColor="w"
+          whiteAnalysis={snapshot.analysis.white}
+          whiteTree={snapshot.trees.white}
+          onSelectNode={jest.fn()}
+        />
+      );
+    });
+
+    const allSections = renderer.root.findAll(
+      (node) =>
+        typeof node.type === "string" &&
+        (node.props.testID === "openings-tactical-blind-spots-section" ||
+          node.props.testID === "openings-positional-blind-spots-section")
+    );
+    expect(allSections.map((n) => n.props.testID)).toEqual([
+      "openings-tactical-blind-spots-section",
+      "openings-positional-blind-spots-section"
+    ]);
+
+    // Toggle How to study on Active Leaks, Tactical Blind Spots, Positional Blind Spots, Strengths, Watchlist
+    for (const key of [
+      "activeLeaks",
+      "tacticalBlindSpots",
+      "positionalBlindSpots",
+      "strengths",
+      "watchlist"
+    ]) {
+      await act(async () => {
+        renderer.root.findByProps({ testID: `openings-study-guide-toggle-${key}` }).props.onPress();
+      });
+      expect(renderer.root.findByProps({ testID: `openings-study-guide-${key}` })).toBeTruthy();
+    }
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("OpeningNodeScreen supports Watch refutation, Spar after best move on Active Leaks, and one-tap Line Drill on Tactical Blind Spots", async () => {
+    jest.useFakeTimers();
+    try {
+      const service = buildSeededService();
+      service.upsertImportedGames(
+        [
+          ...Array.from({ length: 4 }, (_, i) => ({
+            id: `tac-eng-a-${i}`,
+            platform: "lichess" as const,
+            username: "tester",
+            userColor: "w" as const,
+            playedAt: NOW_ISO,
+            timeControl: "300+0",
+            timeClass: "blitz" as const,
+            rated: true,
+            white: { username: "tester", rating: 1450, isAi: false },
+            black: { username: "opp", rating: 1450, isAi: false },
+            winner: "b" as const,
+            termination: "resign" as const,
+            opening: "Englund Gambit",
+            pgn: `[Result "0-1"]\n\n1. d4 e5 2. dxe5 d6 3. exd6 Bxd6 0-1\n`
+          })),
+          ...Array.from({ length: 4 }, (_, i) => ({
+            id: `tac-eng-b-${i}`,
+            platform: "lichess" as const,
+            username: "tester",
+            userColor: "w" as const,
+            playedAt: NOW_ISO,
+            timeControl: "300+0",
+            timeClass: "blitz" as const,
+            rated: true,
+            white: { username: "tester", rating: 1450, isAi: false },
+            black: { username: "opp", rating: 1450, isAi: false },
+            winner: "b" as const,
+            termination: "resign" as const,
+            opening: "Englund Gambit",
+            pgn: `[Result "0-1"]\n\n1. d4 e5 2. dxe5 d6 3. Nc3 dxe5 0-1\n`
+          }))
+        ],
+        NOW_ISO
+      );
+      service.saveOpeningNodeEval({
+        fenKey: fenKeyAfter(["d4", "e5", "dxe5", "d6"]),
+        depth: 14,
+        lines: [
+          { move: "g1f3", score: createRepertoireCpScore(310, "w"), pv: ["g1f3", "b8c6"] },
+          { move: "e5d6", score: createRepertoireCpScore(20, "w"), pv: ["e5d6", "f8d6"] }
+        ],
+        updatedAt: NOW_ISO
+      });
+      const snapshot = service.getOpeningRepertoireSnapshot();
+      const evalByFen = new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
+      const activeLeak = snapshot.analysis.white.activeLeaks[0]!;
+      expect(activeLeak.bestUci).toBe("e2e4");
+      expect(activeLeak.refutationPvUci?.length).toBeGreaterThan(0);
+
+      const onSparWithMaia = jest.fn();
+      const boardFens: string[] = [];
+      const CaptureBoard = ({ fen }: { fen: string }) => {
+        boardFens.push(fen);
+        return null;
+      };
+
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <OpeningNodeScreen
+            analysis={snapshot.analysis.white}
+            BoardComponent={CaptureBoard as never}
+            color="w"
+            evalByFen={evalByFen}
+            finding={activeLeak}
+            initialFenKey={activeLeak.fenKey}
+            tree={snapshot.trees.white}
+            onBack={jest.fn()}
+            onLaunchArrowDuel={jest.fn()}
+            onLaunchLineDrill={jest.fn()}
+            onSparWithMaia={onSparWithMaia}
+            onToggleReview={jest.fn()}
+          />
+        );
+      });
+
+      // Study tip renders on the diagnostic panel
+      expect(renderer.root.findByProps({ testID: "opening-node-study-tip" })).toBeTruthy();
+
+      // Spar with Maia on an Active Leak seeds the board AFTER playing the recommended best move (e4)
+      await act(async () => {
+        renderer.root.findByProps({ testID: "opening-action-spar-maia" }).props.onPress();
+      });
+      expect(onSparWithMaia).toHaveBeenCalledTimes(1);
+      const sparFen = onSparWithMaia.mock.calls[0]![0].initialFen as string;
+      expect(sparFen).not.toBe(activeLeak.fullFen);
+      expect(sparFen.split(" ")[1]).toBe("b"); // Black to move after White's best move e2e4!
+
+      // Watch refutation steps through the habitual move + refutation PV on the board
+      const fensBeforeWatch = boardFens.length;
+      await act(async () => {
+        renderer.root.findByProps({ testID: "opening-action-watch-refutation" }).props.onPress();
+      });
+      expect(renderer.root.findByProps({ testID: "opening-explore-strip" })).toBeTruthy();
+      expect(boardFens.length).toBeGreaterThan(fensBeforeWatch);
+      await act(async () => {
+        jest.advanceTimersByTime(1800);
+      });
+      expect(boardFens[boardFens.length - 1]).not.toBe(activeLeak.fullFen);
+
+      await act(async () => {
+        renderer.unmount();
+      });
+
+      // Tactical Blind Spot shows one-tap Line Drill button and invokes onLaunchLineDrill
+      const tacticalSpot = snapshot.analysis.white.practicalBlindSpots.find(
+        (b) => b.blindSpotKind === "tactical"
+      )!;
+      expect(tacticalSpot).toBeTruthy();
+      const onLaunchLineDrill = jest.fn();
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <OpeningNodeScreen
+            analysis={snapshot.analysis.white}
+            BoardComponent={CaptureBoard as never}
+            color="w"
+            evalByFen={evalByFen}
+            finding={tacticalSpot}
+            initialFenKey={tacticalSpot.fenKey}
+            tree={snapshot.trees.white}
+            onBack={jest.fn()}
+            onLaunchArrowDuel={jest.fn()}
+            onLaunchLineDrill={onLaunchLineDrill}
+            onSparWithMaia={jest.fn()}
+            onToggleReview={jest.fn()}
+          />
+        );
+      });
+
+      await act(async () => {
+        renderer.root.findByProps({ testID: "opening-action-line-drill" }).props.onPress();
+      });
+      expect(onLaunchLineDrill).toHaveBeenCalledWith(tacticalSpot);
+
+      await act(async () => {
+        renderer.unmount();
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

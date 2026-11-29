@@ -114,7 +114,7 @@ function createPopulatedOpeningsService(includePhase2Evals: boolean): PracticeSe
       "Pirc Defense",
       12
     ),
-    // White Practical Blind Spot: Englund 2...d6 (+1.5 eval, 12% score!)
+    // White Tactical Blind Spot (B): Englund 2...d6 (+3.10 unique best move vs +0.20, 12% score!)
     ...makeGamesBatch(
       "w-englund-d6-a",
       "w",
@@ -130,6 +130,23 @@ function createPopulatedOpeningsService(includePhase2Evals: boolean): PracticeSe
       { draw: 1, loss: 3 },
       "Englund Gambit",
       8
+    ),
+    // White Positional Blind Spot (A): Dutch 1. d4 f5 2. g3 Nf6 (equal multi-option moves, low practical score)
+    ...makeGamesBatch(
+      "w-dutch-bg2",
+      "w",
+      "1. d4 f5 2. g3 Nf6 3. Bg2 e6 4. Nf3 Be7",
+      { win: 1, loss: 3 },
+      "Dutch Defense",
+      9
+    ),
+    ...makeGamesBatch(
+      "w-dutch-nf3",
+      "w",
+      "1. d4 f5 2. g3 Nf6 3. Nf3 e6 4. Bg2 d5",
+      { loss: 4 },
+      "Dutch Defense",
+      9
     ),
     // Black Caro-Kann Strength + Alien Gambit Blind Spot
     ...makeGamesBatch(
@@ -216,13 +233,23 @@ function createPopulatedOpeningsService(includePhase2Evals: boolean): PracticeSe
       updatedAt: STORY_NOW_ISO
     });
 
-    // Englund 2...d6 blind spot (MultiPV-2 verified unique tactical refutation)
+    // Englund 2...d6 blind spot (MultiPV-2 verified unique tactical refutation -> Tactical Blind Spot)
     service.saveOpeningNodeEval({
       fenKey: fenKeyAfter(["d4", "e5", "dxe5", "d6"]),
       depth: 14,
       lines: [
         { move: "g1f3", score: createRepertoireCpScore(310, "w"), pv: ["g1f3", "b8c6"] },
         { move: "e5d6", score: createRepertoireCpScore(20, "w"), pv: ["e5d6", "f8d6"] }
+      ],
+      updatedAt: STORY_NOW_ISO
+    });
+    // Dutch 1. d4 f5 2. g3 Nf6 blind spot (multi-option equal eval -> Positional Blind Spot)
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "f5", "g3", "Nf6"]),
+      depth: 14,
+      lines: [
+        { move: "f1g2", score: createRepertoireCpScore(42, "w"), pv: ["f1g2", "e7e6", "g1f3"] },
+        { move: "g1f3", score: createRepertoireCpScore(34, "w"), pv: ["g1f3", "e7e6", "f1g2"] }
       ],
       updatedAt: STORY_NOW_ISO
     });
@@ -349,7 +376,7 @@ function OpeningsHubStoryShell({
 function OpeningNodeInspectorStoryShell({
   mode
 }: {
-  mode: "leak" | "trap" | "browser";
+  mode: "leak" | "trap" | "tactical_blind_spot" | "browser";
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
@@ -364,7 +391,9 @@ function OpeningNodeInspectorStoryShell({
       ? snapshot.analysis.white.activeLeaks[0]
       : mode === "trap"
         ? snapshot.analysis.white.workingTraps[0]
-        : undefined;
+        : mode === "tactical_blind_spot"
+          ? snapshot.analysis.white.practicalBlindSpots.find((b) => b.blindSpotKind === "tactical")
+          : undefined;
   const startKey =
     mode === "browser"
       ? fenKeyAfter(["d4"])
@@ -400,6 +429,7 @@ function OpeningNodeInspectorStoryShell({
         tree={snapshot.trees.white}
         onBack={() => undefined}
         onLaunchArrowDuel={() => undefined}
+        onLaunchLineDrill={() => undefined}
         onOpenGameReview={() => undefined}
         onSparWithMaia={() => undefined}
         onToggleReview={() => undefined}
@@ -468,6 +498,11 @@ export const NodeInspectorLeak: StoryObj = {
 export const NodeInspectorTrap: StoryObj = {
   tags: ["new"],
   render: () => <OpeningNodeInspectorStoryShell mode="trap" />
+};
+
+export const NodeInspectorTacticalBlindSpot: StoryObj = {
+  tags: ["new"],
+  render: () => <OpeningNodeInspectorStoryShell mode="tactical_blind_spot" />
 };
 
 export const NodeBrowserStudy: StoryObj = {

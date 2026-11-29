@@ -799,9 +799,23 @@ export function useOpeningNodeAnalysis({
             cached && cached.depth >= depth && (cached.lines.length > 0 || terminal)
           );
 
-          // Determine if an already-depth-fresh MultiPV=1 child still needs a MultiPV=3 upgrade.
+          // Determine if an already-depth-fresh MultiPV=1 node still needs a MultiPV upgrade:
+          // - Underperforming user-turn blind-spot candidates upgrade to MultiPV=2 so Tactical vs
+          //   Positional Blind Spots are separated accurately.
+          // - Opponent-turn children inside the mistake guard band upgrade to MultiPV=3.
+          const userNeedsMultiPv2 = Boolean(
+            target.isUserTurn && target.needsMultiPv2 && !terminal && multiPv >= 2
+          );
           let needsOnlyUpgrade = false;
-          if (hasDepthFreshSf && !target.isUserTurn && !terminal && multiPv > 1 && cachedWidth < multiPv) {
+          if (hasDepthFreshSf && userNeedsMultiPv2 && cachedWidth < 2) {
+            needsOnlyUpgrade = true;
+          } else if (
+            hasDepthFreshSf &&
+            !target.isUserTurn &&
+            !terminal &&
+            multiPv > 1 &&
+            cachedWidth < multiPv
+          ) {
             if (!hasParentLinks) {
               needsOnlyUpgrade = true;
             } else {
@@ -832,19 +846,33 @@ export function useOpeningNodeAnalysis({
 
           if (!hasDepthFreshSf) {
             // Role-aware MultiPV:
-            // - User-turn parents only need lines[0] -> search at MultiPV=1.
+            // - Quiet user-turn parents only need lines[0] -> search at MultiPV=1.
+            // - Underperforming user-turn blind-spot candidates search at MultiPV=2.
             // - Opponent-turn children with known parent(s) screen at MultiPV=1 first, then
             //   immediately upgrade to MultiPV=3 on the same worker's warm TT if within the
             //   mistake guard band.
             // - Standalone opponent-turn children without parent links search at full `multiPv`.
             const initialWidth =
-              multiPv <= 1 ? 1 : target.isUserTurn || hasParentLinks ? 1 : multiPv;
+              multiPv <= 1
+                ? 1
+                : userNeedsMultiPv2
+                  ? 2
+                  : target.isUserTurn || hasParentLinks
+                    ? 1
+                    : multiPv;
             const analyzed = await runStockfishSearch(workerEngine, target.fullFen, initialWidth);
             if (!analyzed) {
               return;
             }
             lines = analyzed;
             achievedWidth = initialWidth;
+          } else if (userNeedsMultiPv2 && achievedWidth < 2) {
+            const upgraded = await runStockfishSearch(workerEngine, target.fullFen, 2);
+            if (!upgraded) {
+              return;
+            }
+            lines = upgraded;
+            achievedWidth = 2;
           }
 
           // Selective warm-TT upgrade for opponent-turn children inside the mistake guard band.
