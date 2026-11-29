@@ -1,5 +1,93 @@
-type PersonalBestGuideIntent = "first-entry" | "learn-hub";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type MutableRefObject,
+  type RefObject,
+  type SetStateAction
+} from "react";
+import type { ScrollView } from "react-native";
+import {
+  pauseSprint as pauseSprintState,
+  resumeSprint as resumeSprintState,
+  type SprintMode,
+  type SprintState,
+  type SupportedLocale
+} from "../../../../../../packages/core/src/index.ts";
+import type { PracticeService } from "../../../../../../packages/storage/src/practice-service.ts";
+import type { BoardInputLockMode } from "../../../backend/premove.ts";
+import type {
+  PersonalBestChallengeDesignPreview,
+  PersonalBestChallengeSelection,
+  PersonalBestPausedRunPresentation
+} from "../../PersonalBestChallengeDesign.tsx";
+import {
+  buildSurvivalChallengePresentation,
+  survivalSelectionLevel
+} from "../../survivalChallengePresentation.tsx";
+import { errorMessage, type SessionFeedback } from "../shared/practiceUtils.ts";
 
+export type PersonalBestGuideIntent = "first-entry" | "learn-hub";
+
+export interface UsePersonalBestControllerInput {
+  aggregateRevision: number;
+  arrowDuelOpponentReplyGlobalEnabled: boolean;
+  captureLiveNowIso: () => string;
+  clearFeedbackSnapshot: () => void;
+  commitBoardFen: (nextFen: string | null) => void;
+  commitBoardInputLocked: (
+    nextLocked: boolean,
+    reason: string,
+    puzzleId?: string | null,
+    mode?: BoardInputLockMode
+  ) => number;
+  commitState: (nextState: SprintState | null) => void;
+  locale: SupportedLocale;
+  nowMs: number;
+  pauseActiveSprint: (reason: string) => void;
+  personalBestChallengeDesignPreview?: PersonalBestChallengeDesignPreview;
+  practiceMainScrollMetricsRef: MutableRefObject<{ offsetY: number }>;
+  practiceMainScrollRef: RefObject<ScrollView | null>;
+  refreshState: () => void;
+  resetToIdle: () => void;
+  service: PracticeService;
+  setError: Dispatch<SetStateAction<string | null>>;
+  setFeedback: Dispatch<SetStateAction<SessionFeedback>>;
+  setFeedbackPuzzleId: Dispatch<SetStateAction<string | null>>;
+  setMode: Dispatch<SetStateAction<SprintMode>>;
+  setPracticeExitConfirmationVisible: Dispatch<SetStateAction<boolean>>;
+  state: SprintState | null;
+  stateRef: MutableRefObject<SprintState | null>;
+}
+
+// Owns Personal Best (Survival) hub, records, first-entry/learn guide state,
+// presentation derivation, and survival pause/resume/start/leave actions.
+export function usePersonalBestController({
+  aggregateRevision,
+  arrowDuelOpponentReplyGlobalEnabled,
+  captureLiveNowIso,
+  clearFeedbackSnapshot,
+  commitBoardFen,
+  commitBoardInputLocked,
+  commitState,
+  locale,
+  nowMs,
+  pauseActiveSprint,
+  personalBestChallengeDesignPreview,
+  practiceMainScrollMetricsRef,
+  practiceMainScrollRef,
+  refreshState,
+  resetToIdle,
+  service,
+  setError,
+  setFeedback,
+  setFeedbackPuzzleId,
+  setMode,
+  setPracticeExitConfirmationVisible,
+  state,
+  stateRef
+}: UsePersonalBestControllerInput) {
   const [personalBestGuideIntent, setPersonalBestGuideIntent] = useState<PersonalBestGuideIntent | null>(null);
   const [personalBestFirstEntryGuideAcknowledged, setPersonalBestFirstEntryGuideAcknowledged] =
     useState(false);
@@ -23,7 +111,13 @@ type PersonalBestGuideIntent = "first-entry" | "learn-hub";
     }
     practiceMainScrollMetricsRef.current.offsetY = 0;
     practiceMainScrollRef.current?.scrollTo({ animated: false, y: 0 });
-  }, [personalBestGuideVisible, personalBestHubVisible, personalBestRecordsVisible]);
+  }, [
+    personalBestGuideVisible,
+    personalBestHubVisible,
+    personalBestRecordsVisible,
+    practiceMainScrollMetricsRef,
+    practiceMainScrollRef
+  ]);
   const [personalBestSelectedSetup, setPersonalBestSelectedSetup] = useState<PersonalBestChallengeSelection | null>(null);
   const survivalPresentationNowMs = Math.floor(nowMs / 60_000) * 60_000;
   const livePersonalBestPresentation = useMemo<PersonalBestChallengeDesignPreview>(() => {
@@ -249,4 +343,97 @@ type PersonalBestGuideIntent = "first-entry" | "learn-hub";
       setError(errorMessage(caught));
     }
   }
+
+  function closePersonalBestHub(): void {
+    setPersonalBestSourcePickerVisible(false);
+    setPersonalBestHubVisible(false);
+  }
+
+  function continuePersonalBestRunById(runId: string): void {
+    const pausedRun = personalBestPresentation?.pausedRuns?.find((run) => run.id === runId);
+    if (!pausedRun) {
+      return;
+    }
+    continuePersonalBestRun(pausedRun);
+  }
+
+  function openPersonalBestGuideFromHub(selection: PersonalBestChallengeSelection): void {
+    const { opponentReplyEnabled, ...selectedSetup } = selection;
+    setPersonalBestSelectedSetup(selectedSetup);
+    setPersonalBestGuideOpponentReplyEnabled(
+      opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
+    );
+    if (!personalBestChallengeDesignPreview) {
+      service.saveSurvivalRatingSourcePreference(
+        selection.challengeType,
+        selection.sourceId
+      );
+    }
+    setPersonalBestHubVisible(false);
+    setPersonalBestGuideIntent("learn-hub");
+  }
+
+  function startPersonalBestFromHub(selection: PersonalBestChallengeSelection): void {
+    const selectedSetup: PersonalBestChallengeSelection = {
+      band: selection.band,
+      bestScore: selection.bestScore,
+      challengeType: selection.challengeType,
+      sourceId: selection.sourceId,
+      sourceRating: selection.sourceRating
+    };
+    setPersonalBestSelectedSetup(selectedSetup);
+    if (!personalBestChallengeDesignPreview) {
+      service.saveSurvivalRatingSourcePreference(
+        selection.challengeType,
+        selection.sourceId
+      );
+    }
+    setPersonalBestHubVisible(false);
+    startPersonalBestChallenge(selectedSetup);
+  }
+
+  function openPersonalBestHub(run?: PersonalBestPausedRunPresentation): void {
+    if (run) {
+      selectPersonalBestPausedRun(run);
+    }
+    const showFirstEntryGuide = personalBestChallengeDesignPreview
+      ? personalBestChallengeDesignPreview.homeGuideOnFirstEntry === true
+        && !personalBestFirstEntryGuideAcknowledged
+      : !service.getSurvivalPreferences().guideSeen;
+    if (showFirstEntryGuide) {
+      setPersonalBestGuideOpponentReplyEnabled(
+        run?.opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
+      );
+      setPersonalBestHubVisible(false);
+      setPersonalBestGuideIntent("first-entry");
+      return;
+    }
+    setPersonalBestHubVisible(true);
+  }
+
+  return {
+    acknowledgePersonalBestGuide,
+    closePersonalBestGuide,
+    closePersonalBestHub,
+    continuePersonalBestRunById,
+    leavePersonalBestPaused,
+    openPersonalBestGuideFromHub,
+    openPersonalBestHub,
+    pausePersonalBestChallenge,
+    personalBestGuideIntent,
+    personalBestGuidePresentation,
+    personalBestGuideVisible,
+    personalBestHubVisible,
+    personalBestPresentation,
+    personalBestRecordsVisible,
+    personalBestSelectedSetup,
+    personalBestSourcePickerVisible,
+    resumePersonalBestChallenge,
+    setPersonalBestHubVisible,
+    setPersonalBestRecordsVisible,
+    setPersonalBestSourcePickerVisible,
+    startPersonalBestChallenge,
+    startPersonalBestFromHub
+  };
+}
 

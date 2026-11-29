@@ -34,12 +34,10 @@ import {
   isPremoveEnabled,
   OPPONENT_REPLY_MAX_SECONDS,
   OPPONENT_REPLY_MIN_SECONDS,
-  pauseSprint as pauseSprintState,
   RATING_FLOOR,
   resetContextualOnboardingGuides,
   resetSprintGuideProgress,
   resolvePuzzleTimingPolicy,
-  resumeSprint as resumeSprintState,
   SERVER_CURATED_THEME_PRESENTATION,
   sprintHasRunDeadline,
   sprintSessionGuidePlanFor,
@@ -184,18 +182,13 @@ import {
   PersonalBestChallengeHub,
   PersonalBestGuide,
   PersonalBestProgressBanner,
-  type PersonalBestChallengeDesignPreview,
-  type PersonalBestChallengeSelection,
-  type PersonalBestPausedRunPresentation
+  type PersonalBestChallengeDesignPreview
 } from "./PersonalBestChallengeDesign.tsx";
 import { SprintResultScreen } from "./SprintResultScreen.tsx";
 import { sprintResultDataFromSession } from "./sprintResultPresentation.ts";
 import { SurvivalResultScreen } from "./SurvivalResultScreen.tsx";
 import { survivalResultDataFromSession } from "./survivalResultPresentation.ts";
-import {
-  buildSurvivalChallengePresentation,
-  survivalSelectionLevel
-} from "./survivalChallengePresentation.tsx";
+import { usePersonalBestController } from "./practice/survival/usePersonalBestController.tsx";
 
 export type {
   PracticeRunDraft,
@@ -896,6 +889,54 @@ export function PracticePocScreen({
   const [practiceExitConfirmationVisible, setPracticeExitConfirmationVisible] = useState(
     () => personalBestChallengeDesignPreview?.exitConfirmationInitiallyVisible === true
   );
+  const {
+    acknowledgePersonalBestGuide,
+    closePersonalBestGuide,
+    closePersonalBestHub,
+    continuePersonalBestRunById,
+    leavePersonalBestPaused,
+    openPersonalBestGuideFromHub,
+    openPersonalBestHub,
+    pausePersonalBestChallenge,
+    personalBestGuideIntent,
+    personalBestGuidePresentation,
+    personalBestGuideVisible,
+    personalBestHubVisible,
+    personalBestPresentation,
+    personalBestRecordsVisible,
+    personalBestSelectedSetup,
+    personalBestSourcePickerVisible,
+    resumePersonalBestChallenge,
+    setPersonalBestHubVisible,
+    setPersonalBestRecordsVisible,
+    setPersonalBestSourcePickerVisible,
+    startPersonalBestChallenge,
+    startPersonalBestFromHub
+  } = usePersonalBestController({
+    aggregateRevision,
+    arrowDuelOpponentReplyGlobalEnabled,
+    captureLiveNowIso,
+    clearFeedbackSnapshot,
+    commitBoardFen,
+    commitBoardInputLocked,
+    commitState,
+    locale,
+    nowMs,
+    pauseActiveSprint,
+    personalBestChallengeDesignPreview,
+    practiceMainScrollMetricsRef,
+    practiceMainScrollRef,
+    refreshState,
+    resetToIdle,
+    service,
+    setError,
+    setFeedback,
+    setFeedbackPuzzleId,
+    setMode,
+    setPracticeExitConfirmationVisible,
+    state,
+    stateRef
+  });
   const sessionRailScrollRef = useRef<ScrollView>(null);
   const practiceRootRef = useRef<View>(null);
   const activeSessionMetricsRef = useRef<View>(null);
@@ -4920,56 +4961,16 @@ export function PracticePocScreen({
                     initialSelection={personalBestSelectedSetup}
                     presentation={personalBestPresentation}
                     sourcePickerVisible={personalBestSourcePickerVisible}
-                    onClose={() => {
-                      setPersonalBestSourcePickerVisible(false);
-                      setPersonalBestHubVisible(false);
-                    }}
+                    onClose={closePersonalBestHub}
                     onCloseRecords={() => setPersonalBestRecordsVisible(false)}
-                    onContinue={(runId) => {
-                      const pausedRun = personalBestPresentation.pausedRuns?.find((run) => run.id === runId);
-                      if (!pausedRun) {
-                        return;
-                      }
-                      continuePersonalBestRun(pausedRun);
-                    }}
-                    onHowItWorks={(selection) => {
-                      const { opponentReplyEnabled, ...selectedSetup } = selection;
-                      setPersonalBestSelectedSetup(selectedSetup);
-                      setPersonalBestGuideOpponentReplyEnabled(
-                        opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
-                      );
-                      if (!personalBestChallengeDesignPreview) {
-                        service.saveSurvivalRatingSourcePreference(
-                          selection.challengeType,
-                          selection.sourceId
-                        );
-                      }
-                      setPersonalBestHubVisible(false);
-                      setPersonalBestGuideIntent("learn-hub");
-                    }}
+                    onContinue={continuePersonalBestRunById}
+                    onHowItWorks={openPersonalBestGuideFromHub}
                     onOpenRecords={() => {
                       setPersonalBestRecordsVisible(true);
                     }}
                     onSourcePickerVisibilityChange={setPersonalBestSourcePickerVisible}
                     recordsVisible={personalBestRecordsVisible}
-                    onStart={(selection) => {
-                      const selectedSetup: PersonalBestChallengeSelection = {
-                        band: selection.band,
-                        bestScore: selection.bestScore,
-                        challengeType: selection.challengeType,
-                        sourceId: selection.sourceId,
-                        sourceRating: selection.sourceRating
-                      };
-                      setPersonalBestSelectedSetup(selectedSetup);
-                      if (!personalBestChallengeDesignPreview) {
-                        service.saveSurvivalRatingSourcePreference(
-                          selection.challengeType,
-                          selection.sourceId
-                        );
-                      }
-                      setPersonalBestHubVisible(false);
-                      startPersonalBestChallenge(selectedSetup);
-                    }}
+                    onStart={startPersonalBestFromHub}
                   />
                 ) : null}
                 {personalBestGuideVisible && personalBestGuidePresentation ? (
@@ -5133,24 +5134,7 @@ export function PracticePocScreen({
                       }
                     }}
                     onOpenSprintRulesGuide={() => setSprintRulesGuideVisible(true)}
-                    onOpenPersonalBestHub={(run) => {
-                      if (run) {
-                        selectPersonalBestPausedRun(run);
-                      }
-                      const showFirstEntryGuide = personalBestChallengeDesignPreview
-                        ? personalBestChallengeDesignPreview.homeGuideOnFirstEntry === true
-                          && !personalBestFirstEntryGuideAcknowledged
-                        : !service.getSurvivalPreferences().guideSeen;
-                      if (showFirstEntryGuide) {
-                        setPersonalBestGuideOpponentReplyEnabled(
-                          run?.opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
-                        );
-                        setPersonalBestHubVisible(false);
-                        setPersonalBestGuideIntent("first-entry");
-                        return;
-                      }
-                      setPersonalBestHubVisible(true);
-                    }}
+                    onOpenPersonalBestHub={openPersonalBestHub}
                     onSelectMode={setMode}
                     onStartMode={(nextMode) => startSprint(nextMode)}
                     onResumeSprint={resumeSprint}
