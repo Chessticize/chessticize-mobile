@@ -203,6 +203,10 @@ export interface GamesHubScreenProps {
   /** Optional external revision counter (e.g. bumped when iCloud sync finishes) that reloads GamesHub lists. */
   syncRevision?: number;
   onStoreMutated?: () => void;
+  /** Called after discrete user mutations (delete, unlink, import, review enrollment) so iCloud sync can push promptly. */
+  onSyncOpportunity?: (
+    reason: "games-imported" | "games-deleted" | "account-unlinked" | "review-updated"
+  ) => void;
 }
 
 export function GamesHubScreen({
@@ -243,7 +247,8 @@ export function GamesHubScreen({
   autoSyncStaleMs,
   devToolsEnabled = arePracticeTestControlsEnabled(),
   syncRevision,
-  onStoreMutated
+  onStoreMutated,
+  onSyncOpportunity
 }: GamesHubScreenProps): React.JSX.Element {
   const nowMs = nowMsProp ?? Date.now();
   const resolveNowMs = useCallback((): number => {
@@ -922,9 +927,10 @@ export function GamesHubScreen({
         lastSyncedAt: syncedAt
       });
       refreshHub();
+      onSyncOpportunity?.("games-imported");
       return { inserted: upsertResult.inserted, skipped: upsertResult.skipped };
     },
-    [refreshHub, resolveHttpClient, resolveNowMs, service]
+    [onSyncOpportunity, refreshHub, resolveHttpClient, resolveNowMs, service]
   );
 
   const handleLinkAndSync = useCallback(
@@ -1159,8 +1165,9 @@ export function GamesHubScreen({
         }
       }
       refreshHub();
+      onSyncOpportunity?.("account-unlinked");
     },
-    [refreshHub, service]
+    [onSyncOpportunity, refreshHub, service]
   );
 
   const handleImportPgn = useCallback(
@@ -1189,8 +1196,11 @@ export function GamesHubScreen({
           : t("games.import.summary", { count: upsert.inserted });
       setModalStatus(summary);
       refreshHub();
+      if (upsert.inserted > 0) {
+        onSyncOpportunity?.("games-imported");
+      }
     },
-    [nowMs, refreshHub, service, snapshot.linkedAccounts, t]
+    [nowMs, onSyncOpportunity, refreshHub, service, snapshot.linkedAccounts, t]
   );
 
   const handleAnalyzeAll = useCallback((): void => {
@@ -1215,8 +1225,9 @@ export function GamesHubScreen({
         service.enrollReview(ctx);
       }
       refreshHub();
+      onSyncOpportunity?.("review-updated");
     },
-    [refreshHub, service]
+    [onSyncOpportunity, refreshHub, service]
   );
 
   const handleAddUserPuzzlesToReview = useCallback(
@@ -1236,9 +1247,10 @@ export function GamesHubScreen({
       }
       if (changed) {
         refreshHub();
+        onSyncOpportunity?.("review-updated");
       }
     },
-    [refreshHub, service]
+    [onSyncOpportunity, refreshHub, service]
   );
 
   const isEmpty = snapshot.gamesSummary.totalCount === 0;
@@ -1518,7 +1530,8 @@ export function GamesHubScreen({
     }
     exitSelectMode();
     refreshHub();
-  }, [activeSelectedGameIds, exitSelectMode, refreshHub, service]);
+    onSyncOpportunity?.("games-deleted");
+  }, [activeSelectedGameIds, exitSelectMode, onSyncOpportunity, refreshHub, service]);
 
   const handleReanalyzeSelected = useCallback((): void => {
     if (activeSelectedGameIds.length === 0) {

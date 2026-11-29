@@ -1298,11 +1298,13 @@ describe("GamesHubScreen", () => {
       ratingKey: "ug_my_game_puzzles:standard"
     });
 
+    const onSyncOpportunity = jest.fn();
     const renderer = render(
       <GamesHubScreen
         nowMs={NOW_MS}
         service={service}
         onOpenGameReview={jest.fn()}
+        onSyncOpportunity={onSyncOpportunity}
       />
     );
 
@@ -1310,15 +1312,21 @@ describe("GamesHubScreen", () => {
     const usernameInput = findByTestID(renderer, "games-import-username-input");
     expect(usernameInput.props.onSubmitEditing).toBeUndefined();
 
-    // Unlink alice only: removes linked account but keeps imported games & puzzles.
+    // Unlink alice only: removes linked account, stages tombstone, and triggers immediate quiet sync.
     press(renderer, "games-remove-account-chess_com-alice");
     expect(hasTestID(renderer, "games-unlink-confirm-chess_com-alice")).toBe(true);
     press(renderer, "games-unlink-only-chess_com-alice");
     expect(service.listLinkedAccounts().map((a) => a.username)).toEqual(["bob"]);
     expect(service.getImportedGame("g-alice-1")).toBeDefined();
     expect(service.listUserPuzzles({ gameId: "g-alice-1" })).toHaveLength(1);
+    expect(onSyncOpportunity).toHaveBeenLastCalledWith("account-unlinked");
+    expect(
+      service.gamesV1
+        .listOutbox()
+        .some((entry) => entry.kind === "linked_account" && entry.entityKey === "chess_com:alice")
+    ).toBe(true);
 
-    // Unlink bob & delete data: removes linked account, bob's games, bob's user puzzles, and review entry.
+    // Unlink bob & delete data: removes linked account, bob's games, bob's user puzzles, review entry, and triggers sync.
     press(renderer, "games-remove-account-lichess-bob");
     expect(hasTestID(renderer, "games-unlink-confirm-lichess-bob")).toBe(true);
     press(renderer, "games-unlink-delete-lichess-bob");
@@ -1326,6 +1334,13 @@ describe("GamesHubScreen", () => {
     expect(service.getImportedGame("g-bob-1")).toBeUndefined();
     expect(service.listUserPuzzles({ gameId: "g-bob-1" })).toHaveLength(0);
     expect(service.listReviewQueue()).toHaveLength(0);
+    expect(onSyncOpportunity).toHaveBeenCalledTimes(2);
+    expect(onSyncOpportunity).toHaveBeenLastCalledWith("account-unlinked");
+    expect(
+      service.gamesV1
+        .listOutbox()
+        .some((entry) => entry.kind === "imported_game" && entry.entityKey === "g-bob-1")
+    ).toBe(true);
     // Alice's retained data remains untouched.
     expect(service.getImportedGame("g-alice-1")).toBeDefined();
     expect(service.listUserPuzzles({ gameId: "g-alice-1" })).toHaveLength(1);
@@ -1434,11 +1449,13 @@ describe("GamesHubScreen", () => {
       NOW_ISO
     );
 
+    const onSyncOpportunity = jest.fn();
     const renderer = render(
       <GamesHubScreen
         nowMs={NOW_MS}
         service={service}
         onOpenGameReview={jest.fn()}
+        onSyncOpportunity={onSyncOpportunity}
       />
     );
 
@@ -1459,11 +1476,14 @@ describe("GamesHubScreen", () => {
     expect(ratingCapText).toContain(String(expectedBenchmark));
     expect(ratingCapText).toContain(String(expectedBenchmark! + 300));
 
-    // Add Recommended enrolls only the 1 recommended puzzle; Add All enrolls all 3.
+    // Add Recommended is a no-op because blitzPuzzles[0] was already enrolled by the wrong attempt;
+    // Add All enrolls the remaining 2 puzzles and triggers an immediate quiet sync.
     press(renderer, "games-puzzles-add-recommended-review");
     expect(service.listReviewQueue()).toHaveLength(1);
+    expect(onSyncOpportunity).not.toHaveBeenCalled();
     press(renderer, "games-puzzles-add-all-review");
     expect(service.listReviewQueue()).toHaveLength(3);
+    expect(onSyncOpportunity).toHaveBeenLastCalledWith("review-updated");
 
     // Switch back to Games view, filter to Blitz, enter Select mode, select all filtered, confirm delete.
     press(renderer, "games-hub-view-games");
@@ -1482,6 +1502,17 @@ describe("GamesHubScreen", () => {
     expect(service.listUserPuzzles({ gameId: "g-blitz-1" })).toHaveLength(0);
     expect(service.listReviewQueue()).toHaveLength(0);
     expect(store.countAttempts({ puzzleId: blitzPuzzles[0]!.id })).toBe(0);
+    expect(onSyncOpportunity).toHaveBeenLastCalledWith("games-deleted");
+    expect(
+      service.gamesV1
+        .listOutbox()
+        .some((entry) => entry.kind === "imported_game" && entry.entityKey === "g-blitz-1")
+    ).toBe(true);
+    expect(
+      service.gamesV1
+        .listOutbox()
+        .some((entry) => entry.kind === "user_puzzle" && entry.entityKey === blitzPuzzles[0]!.id)
+    ).toBe(true);
   });
 
   it("skips auto-sync within the staleness cooldown, re-syncs stale accounts on foreground resume, and prompts to analyze games to find puzzles", async () => {

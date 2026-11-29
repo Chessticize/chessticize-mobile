@@ -2112,6 +2112,7 @@ export function PracticePocScreen({
                 bumpOpeningRevision();
                 closeGameReview();
                 refreshState();
+                requestQuietICloudSyncRef.current?.("games-deleted");
               }}
               onPracticeGamePuzzles={(gameId, options) => {
                 startMyGamePuzzlesSessionForOptions({
@@ -2759,6 +2760,9 @@ export function PracticePocScreen({
                   onStoreMutated={() => {
                     bumpOpeningRevision();
                     refreshState();
+                  }}
+                  onSyncOpportunity={(reason) => {
+                    requestQuietICloudSyncRef.current?.(reason);
                   }}
                   onImportModalVisibleChange={setGamesImportModalOpen}
                   onOpeningCohortFilterChange={handleOpeningCohortFilterChange}
