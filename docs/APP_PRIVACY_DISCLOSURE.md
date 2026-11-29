@@ -1,13 +1,13 @@
 # App Store Privacy Disclosure
 
 This document records the App Store Connect privacy answers for Chessticize
-Mobile 1.3. Re-audit these answers before every App Store submission, especially
+Mobile 2.0. Re-audit these answers before every App Store submission, especially
 after changing sync, accounts, telemetry, crash reporting, remote packs, or
 cloud analysis.
 
 ## App Privacy Questionnaire
 
-Recommended App Store Connect answer for 1.3:
+Recommended App Store Connect answer for 2.0:
 
 - Data collection: **Data Not Collected**
 - Tracking: **No**
@@ -17,27 +17,40 @@ Recommended App Store Connect answer for 1.3:
 Rationale:
 
 - The app has no accounts, ads, analytics SDK, tracking SDK, or remote telemetry.
-- Puzzle data is bundled with the app.
-- Sprint history, puzzle attempts, ratings, review queue state, settings, and
-  reminder preferences are stored locally on device so offline practice works.
+- Puzzle data, Stockfish, and the Maia-2 policy model are bundled with the app.
+- Sprint history, puzzle attempts, ratings, review queue state, imported games,
+  extracted game puzzles, linked public usernames, Play with Maia games and
+  ratings, settings, and reminder preferences are stored locally on device so
+  offline practice, Game Review, and Maia play work without a network connection.
 - iCloud Sync defaults on and can be turned off by the user. When enabled, it
-  stores a progress snapshot in the user's private iCloud account through
-  Apple's CloudKit service. Chessticize does not operate a sync server, does not
-  receive this data, and does not use it for tracking or analytics.
+  stores incremental progress records (puzzle ratings, history, review queue,
+  runs, imported games, extracted game puzzles, linked public usernames, Play
+  with Maia ratings, and selected preferences) in the user's private iCloud
+  account through Apple's CloudKit service. Device-local settings such as sync
+  enablement and language stay local on each device. Chessticize does not
+  operate a sync server, does not receive this data, and does not use it for
+  tracking or analytics.
 - The user can explicitly prepare a local support diagnostics package containing
   a consistent local progress database snapshot, a private CloudKit progress
   snapshot when available, and bounded diagnostic metadata. Chessticize does not
   upload or receive this package automatically; the user controls any handoff
   through the iOS Share Sheet. This user-controlled on-device processing does not
   change the `Data Not Collected` answer.
-- The user can also optionally trigger public game imports directly from
-  Chess.com (`https://api.chess.com/pub/...`) or Lichess
-  (`https://lichess.org/api/...`) by entering a public username, or import
-  local `.pgn` files/text entirely offline. Remote imports use read-only HTTPS
-  requests with `credentials: "omit"` (no cookies, no login or OAuth tokens, no
-  background polling, no device identifiers, and zero Chessticize servers or
-  telemetry). Imported games stay local on the device.
-- Stockfish analysis runs on device.
+- The user can also optionally link a public Chess.com
+  (`https://api.chess.com/pub/...`) or Lichess (`https://lichess.org/api/...`)
+  username to fetch public games directly from that service, or import local
+  `.pgn` files/text entirely offline. After linking a username, the user can
+  refresh manually, and while auto-refresh is enabled, opening Games or
+  returning to it can also fetch newer games (auto-refresh can be turned off
+  anytime in Settings). Remote imports use direct, read-only HTTPS requests with
+  `credentials: "omit"` (no cookies, no password or OAuth tokens, no device
+  identifiers, no background polling while closed, and zero Chessticize servers
+  or telemetry). Imported games are stored and analyzed on device and, when
+  iCloud Sync is enabled (on by default, off anytime in Settings), are also
+  stored in the user's private CloudKit database; Chessticize never receives
+  them.
+- Stockfish Game Review/analysis and Maia-2 inference (difficulty ratings and
+  Play with Maia) run on device.
 - Review reminders are local notifications and do not use a push notification
   server.
 - Development builds can connect to local Metro tooling; release builds must not
@@ -67,9 +80,11 @@ additional privacy manifest reasons from pods.
 `apps/mobile/ios/ChessticizeMobile/Info.plist` sets
 `ITSAppUsesNonExemptEncryption` to `false`.
 
-The 1.2 app does not implement custom encryption and does not depend on network
-encryption for its offline practice, local history, local review queue, or
-on-device Stockfish analysis.
+The 2.0 app does not implement custom encryption and relies only on standard
+operating-system HTTPS/TLS for optional user-triggered read-only public game
+imports from Chess.com and Lichess; offline practice, local history, local
+review queue, PGN import, on-device Stockfish Game Review, and Play with Maia
+do not require network access.
 
 ## Release Gate
 

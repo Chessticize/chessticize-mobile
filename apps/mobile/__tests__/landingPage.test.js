@@ -29,24 +29,22 @@ const screenshotOutputs = [
   'phone-practice-home.webp',
   'phone-dark-arrow-duel.webp',
   'phone-review.webp',
-  'phone-tactical-profile.webp',
-  'phone-focused-run.webp',
-  'ipad-dark-arrow-duel.webp',
+  'phone-games-hub.webp',
+  'phone-game-review.webp',
+  'phone-maia-play.webp',
+  'ipad-practice-home.webp',
   'duo-dark-arrow-duel.webp',
 ];
 
 describe('public landing page', () => {
-  it('describes the shipped practice loop without overstating the early estimate', () => {
-    expect(homepage).toContain('Chess puzzles for focused practice.');
-    expect(homepage).toContain('rating-matched puzzle Sprints');
-    expect(homepage).toMatch(/Compare moves in Arrow\s+Duel/);
+  it('describes the shipped 2.0 puzzle, Arrow Duel, and offline extras loop concisely without overstating estimates', () => {
+    expect(homepage).toContain('Chess puzzles for sharper intuition.');
+    expect(homepage).toContain('puzzle Sprints');
+    expect(homepage).toContain('Arrow Duel');
+    expect(homepage).toContain('Game Review');
+    expect(homepage).toMatch(/Maia\s+\(early\s+preview\)/);
     expect(homepage).toContain('scheduled Review');
-    expect(homepage).toContain('Free. Offline. No ads or account.');
-    expect(homepage).toContain('Tactical Profile');
-    expect(homepage).toContain('early estimate');
-    expect(homepage).toContain(
-      'choose the themes, pace, and difficulty yourself',
-    );
+    expect(homepage).toContain('Free. Offline-first. No ads or account.');
     expect(homepage).not.toMatch(/adaptive practice/i);
     expect(homepage).not.toMatch(/confident weakness|guaranteed weakness/i);
   });
@@ -54,11 +52,17 @@ describe('public landing page', () => {
   it('keeps web play in navigation and the hero without the retired move notice', () => {
     const config = JSON.parse(read('config/site-localizations-v1.json'));
     for (const locale of Object.keys(config.locales)) {
-      const page = read(locale === 'en' ? 'site/index.html' : `site/${locale}/index.html`);
+      const page = read(
+        locale === 'en' ? 'site/index.html' : `site/${locale}/index.html`,
+      );
       const header = page.match(/<header[\s\S]*?<\/header>/)?.[0];
-      const hero = page.match(/<section id="puzzle-story"[\s\S]*?<\/section>/)?.[0];
+      const hero = page.match(
+        /<section id="puzzle-story"[\s\S]*?<\/section>/,
+      )?.[0];
       expect(header).toContain('href="https://app.chessticize.com"');
-      expect(hero).toMatch(/class="button button-light button-store-peer"\s+href="https:\/\/app\.chessticize\.com"/);
+      expect(hero).toMatch(
+        /class="button button-light button-store-peer"\s+href="https:\/\/app\.chessticize\.com"/,
+      );
       expect(page).not.toContain('online-notice');
     }
     expect(homepage).not.toContain('Read the update');
@@ -130,28 +134,27 @@ describe('public landing page', () => {
     );
   });
 
-  it('ships approved 1.7 screenshot derivatives with verifiable provenance', () => {
+  it('ships approved 2.0 screenshot derivatives with verifiable provenance', () => {
     expect(manifest.schemaVersion).toBe(2);
-    expect(manifest.sourceCollection).toBe('mobile-1.7-current');
+    expect(manifest.sourceCollection).toBe('mobile-2.0-current');
     expect(manifest.generator).toBe('scripts/prepare-landing-page-assets.mjs');
     expect(manifest.sources).toEqual(
       expect.arrayContaining([
         {
-          collection: 'mobile-1.7/app-store-raw-en',
-          appSourceCommit: 'da056ef2a6b1d25f3d854572bd12db316418354b',
+          collection: 'mobile-2.0/app-store-raw-en',
+          appSourceCommit: '86cfced9f025944f0709ed08876096e9a70817cd',
         },
         {
-          collection: 'mobile-1.7/localized-site-captures',
-          appSourceCommit: 'da056ef2a6b1d25f3d854572bd12db316418354b',
+          collection: 'mobile-2.0/localized-site-captures',
+          appSourceCommit: '86cfced9f025944f0709ed08876096e9a70817cd',
         },
         {
-          collection: 'mobile-1.6/duo-inner-b2ba-final',
-          appSourceCommit: 'b2ba55b8d8e1b443c82490b9e1508d733ecc9207',
-          captureRunnerCommit: '2c0ce5e82c6ed67c608cfd5543120d7ab6d222d6',
+          collection: 'mobile-2.0/duo-inner',
+          appSourceCommit: '86cfced9f025944f0709ed08876096e9a70817cd',
         },
       ]),
     );
-    expect(manifest.assets).toHaveLength(63);
+    expect(manifest.assets).toHaveLength(71);
     expect(assetGenerator).toContain('--source-root');
     expect(assetGenerator).toContain('--duo-source-root');
     expect(assetGenerator).toContain('withoutEnlargement: true');
@@ -168,14 +171,9 @@ describe('public landing page', () => {
       expect(asset.height).toBeGreaterThan(0);
       expect(asset.source).not.toMatch(/^\//);
       expect(asset.source).not.toMatch(/Users\/|scratch\//);
-      if (asset.source.startsWith('mobile-1.7/')) {
+      if (asset.source.startsWith('mobile-2.0/')) {
         expect(asset.sourceCommit).toBe(
-          'da056ef2a6b1d25f3d854572bd12db316418354b',
-        );
-      }
-      if (asset.source.startsWith('mobile-1.6/')) {
-        expect(asset.sourceCommit).toBe(
-          'b2ba55b8d8e1b443c82490b9e1508d733ecc9207',
+          '86cfced9f025944f0709ed08876096e9a70817cd',
         );
       }
       if (asset.output.endsWith('.webp')) {

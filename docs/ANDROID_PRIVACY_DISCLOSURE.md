@@ -6,7 +6,9 @@ Play Data Safety review and other Android distribution disclosures.
 ## Data handling
 
 - Chessticize Mobile does not create a Chessticize account.
-- Ratings, attempts, sprint sessions, review state, and settings are stored in a
+- Ratings, attempts, sprint sessions, review state, imported games, extracted
+  game puzzles, linked public usernames, Play with Maia games and ratings, and
+  settings are stored in a
   local SQLite progress database so practice works offline.
 - Android-managed backup may copy that progress database for encrypted cloud
   restore or supported device-to-device transfer. Android and the user's device
@@ -15,8 +17,9 @@ Play Data Safety review and other Android distribution disclosures.
 - Android Progress Backup is restore protection, not continuous synchronization
   between active devices. It does not enable transfer between Android and iOS
   or any other cross-platform transfer.
-- Puzzle packs, Stockfish networks, caches, logs, temporary files, generated
-  output, and test fixtures are not included in Android Progress Backup.
+- Puzzle packs, Stockfish networks, Maia-2 models, caches, logs, temporary
+  files, generated output, and test fixtures are not included in Android
+  Progress Backup.
 
 ## Zero App Telemetry
 
@@ -60,5 +63,9 @@ progress payload against the 20 MiB release contract and 25 MiB Android quota,
 rerun encrypted-cloud and D2D restore evidence, audit runtime dependencies for
 data egress, and confirm Play Data Safety text remains consistent with this
 document, [the Play listing contract](ANDROID_PLAY_LISTING.md), and
-[the privacy policy](PRIVACY_POLICY.md). The production Android manifest has no
-`INTERNET` permission; debug adds it only for local Metro tooling.
+[the privacy policy](PRIVACY_POLICY.md). From 2.0, the production Android
+manifest declares `android.permission.INTERNET` solely for optional
+user-triggered, read-only HTTPS public game imports from
+`https://api.chess.com/pub/...` and `https://lichess.org/api/...`; cleartext
+traffic remains disabled in release (`usesCleartextTraffic="false"`), and
+`scripts/mobile-data-egress-audit.mjs` enforces the egress allowlist.

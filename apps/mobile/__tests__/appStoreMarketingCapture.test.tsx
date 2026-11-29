@@ -298,4 +298,38 @@ describe("App Store marketing capture fixture", () => {
       runName: attempt.runName
     })));
   });
+
+  it("loads all six 2.0 marketing frames with localized settings, Games Review, and Maia Play", () => {
+    const gameReview = loadFixture("2.0:game-review@zh-Hans");
+    expect(gameReview.fixture.campaign?.id).toBe("mobile-2.0-en-us");
+    expect(gameReview.fixture.initialTab).toBe("games");
+    expect(gameReview.fixture.initialGameReview).toMatchObject({
+      gameId: "marketing-20-game-01",
+      initialPly: 33
+    });
+    expect(gameReview.practiceService.getSettings().language).toBe("zh-Hans");
+    expect(gameReview.practiceService.listImportedGames()).toHaveLength(5);
+    expect(gameReview.practiceService.listUserPuzzles().length).toBeGreaterThanOrEqual(5);
+
+    const maiaPlay = loadFixture("2.0:maia-play@en");
+    expect(maiaPlay.fixture.appearance).toBe("dark");
+    expect(maiaPlay.fixture.initialMaiaPlayOpen).toBe(true);
+    expect(maiaPlay.practiceService.getActiveMaiaGame()?.status).toBe("playing");
+
+    const gamesHub = loadFixture("2.0:games-hub@ja");
+    expect(gamesHub.fixture.initialTab).toBe("games");
+    expect(gamesHub.fixture.initialGameReview).toBeUndefined();
+    expect(gamesHub.practiceService.getSettings().language).toBe("ja");
+
+    const arrowDuel20 = loadFixture("2.0:dark-arrow-duel@en");
+    expect(arrowDuel20.fixture.appearance).toBe("dark");
+    expect(arrowDuel20.fixture.initialActiveState?.currentPuzzle).toMatchObject({
+      kind: "arrow_duel",
+      solved: false
+    });
+    if (arrowDuel20.fixture.initialActiveState?.currentPuzzle?.kind === "arrow_duel") {
+      expect(arrowDuel20.fixture.initialActiveState.currentPuzzle.candidates).toHaveLength(2);
+      expect(arrowDuel20.fixture.initialActiveState.currentPuzzle.selectedMove).toBeUndefined();
+    }
+  });
 });

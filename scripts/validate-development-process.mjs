@@ -286,11 +286,11 @@ const publicLandingCopy = [
   rootReadme
 ].join("\n");
 assert.match(landingPage, /chess puzzle trainer/i);
-assert.match(landingPage, /rating-matched puzzle Sprints/);
+assert.match(landingPage, /Arrow Duel/);
 assert.match(landingPage, /scheduled Review/);
-assert.match(landingPage, /Chess puzzles for focused practice\./);
-assert.match(landingPage, /Tactical Profile/);
-assert.match(landingPage, /early estimate/);
+assert.match(landingPage, /Chess puzzles for sharper intuition\./);
+assert.match(landingPage, /Play with Maia/);
+assert.match(landingPage, /early preview/i);
 assert.doesNotMatch(publicLandingCopy, /\badaptive practice\b/i);
 assert.doesNotMatch(publicLandingCopy, /confident weakness|guaranteed weakness/i);
 assert.doesNotMatch(publicLandingCopy, /<script\b/i);
@@ -324,16 +324,20 @@ assert.match(androidDownloadPageModule, /assets\.length !== 3/);
 assert.match(androidDownloadPageModule, /com\.chessticize\.mobile/);
 assert.match(landingPageAssetGenerator, /--source-root/);
 assert.equal(landingPageAssetManifest.schemaVersion, 2);
-assert.equal(landingPageAssetManifest.sourceCollection, "mobile-1.7-current");
-assert.equal(landingPageAssetManifest.assets.length, 63);
+assert.equal(landingPageAssetManifest.sourceCollection, "mobile-2.0-current");
+assert.equal(landingPageAssetManifest.assets.length, 71);
 assert.ok(
   landingPageAssetManifest.sources.some(
-    ({ appSourceCommit }) => appSourceCommit === "da056ef2a6b1d25f3d854572bd12db316418354b"
+    ({ collection, appSourceCommit }) =>
+      collection === "mobile-2.0/app-store-raw-en" &&
+      appSourceCommit === "86cfced9f025944f0709ed08876096e9a70817cd"
   )
 );
 assert.ok(
   landingPageAssetManifest.sources.some(
-    ({ captureRunnerCommit }) => captureRunnerCommit === "2c0ce5e82c6ed67c608cfd5543120d7ab6d222d6"
+    ({ collection, appSourceCommit }) =>
+      collection === "mobile-2.0/duo-inner" &&
+      appSourceCommit === "86cfced9f025944f0709ed08876096e9a70817cd"
   )
 );
 assert.match(landingPageTest, /verifiable provenance/);

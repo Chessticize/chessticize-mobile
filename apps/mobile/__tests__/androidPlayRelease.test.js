@@ -1016,7 +1016,7 @@ describe('Android Play release contract', () => {
     expect(rootGradle).toContain('subproject.android.ndkVersion = rootProject.ext.ndkVersion');
   });
 
-  it('keeps the production manifest free of app network access', () => {
+  it('declares INTERNET for audited 2.0 public game imports while rejecting cleartext, debuggable, and testOnly flags', () => {
     const mainManifest = read(
       'apps/mobile/android/app/src/main/AndroidManifest.xml',
     );
@@ -1024,18 +1024,24 @@ describe('Android Play release contract', () => {
       'apps/mobile/android/app/src/debug/AndroidManifest.xml',
     );
 
-    expect(mainManifest).not.toContain('android.permission.INTERNET');
+    expect(mainManifest).toContain('android.permission.INTERNET');
     expect(debugManifest).toContain('android.permission.INTERNET');
     expect(inspectReleaseManifest(`
-      <manifest package="com.chessticize.mobile" android:versionCode="1" android:versionName="1.1">
+      <manifest package="com.chessticize.mobile" android:versionCode="1" android:versionName="2.0">
         <uses-permission android:name="android.permission.INTERNET"/>
         <application android:debuggable="true" android:testOnly="true"/>
       </manifest>
     `)).toEqual(expect.arrayContaining([
-      expect.stringContaining('INTERNET'),
       expect.stringContaining('debuggable'),
       expect.stringContaining('test-only'),
+      expect.stringContaining('cleartext'),
     ]));
+    expect(inspectReleaseManifest(`
+      <manifest package="com.chessticize.mobile" android:versionCode="1" android:versionName="2.0">
+        <uses-permission android:name="android.permission.INTERNET"/>
+        <application android:usesCleartextTraffic="false"/>
+      </manifest>
+    `)).toEqual([]);
   });
 
   it('requires runtime assets, both approved ABIs, 16 KB metadata, symbols, and notices in the AAB', () => {
@@ -2132,7 +2138,7 @@ describe('Android Play release contract', () => {
     expect(runbook).toContain('Physical-device testing is optional');
     expect(verifier).toContain('{ repoRoot, run, environment },');
     expect(listing).toContain('Data collected: No');
-    expect(listing).toContain('production manifest intentionally has no `INTERNET` permission');
+    expect(listing).toContain('`INTERNET`, requested solely for optional user-triggered');
   });
 
   it('keeps emulator runtime setup out of the artifact-only candidate job', () => {

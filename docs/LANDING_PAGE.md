@@ -32,9 +32,9 @@ at any depth. It references its stylesheet and icon at both `/` and the legacy
 `/chessticize-mobile/` prefix, so it also renders during the transition on the
 `github.io` project path.
 
-## Preparing the 1.7 refresh
+## Preparing the 2.0 refresh
 
-The landing page uses approved, sanitized native 1.7 captures across all nine
+The landing page uses approved, sanitized native 2.0 captures across all nine
 app locales (`en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`),
 alongside the retained genuine iPhone Duo inner-display capture. The committed
 WebP files are derivatives only: the original PNG captures stay in ignored
@@ -42,21 +42,18 @@ WebP files are derivatives only: the original PNG captures stay in ignored
 its output hash, logical source collection, source hash, and capture commit.
 It deliberately records no local absolute paths.
 
-The current capture collection combines:
-
-- App source commit `da056ef2a6b1d25f3d854572bd12db316418354b` (1.7.0 mobile
-  source) for English and localized iPhone (`iPhone 18 Pro Max`) and iPad
-  (`iPad Pro 13-inch (M5)`) screenshots; and
-- App source commit `b2ba55b8d8e1b443c82490b9e1508d733ecc9207` (with capture
-  runner commit `2c0ce5e82c6ed67c608cfd5543120d7ab6d222d6`) for the retained
-  genuine iPhone Duo inner-display capture.
+The current 2.0 capture collection showcases all six primary frames
+(`game-review`, `games-hub`, `dark-arrow-duel`, `maia-play`, `practice-home`,
+and `review`) plus iPad 13-inch landscape `game-review` across all nine locales,
+alongside the retained genuine iPhone Duo inner-display capture (`b2ba55b8d8e1b443c82490b9e1508d733ecc9207`,
+capture runner `2c0ce5e82c6ed67c608cfd5543120d7ab6d222d6`).
 
 Every page includes a zero-JavaScript language picker (`<details class="locale-menu">`)
 in the sticky header and a matching language switcher in the footer, linking
 across all nine localized routes (`/` for English plus `/<locale>/` for the
 eight localized routes) with matching `hreflang` metadata.
 
-The five portrait iPhone captures share a CSS device frame with a black bezel,
+The six portrait iPhone captures share a CSS device frame with a black bezel,
 screen corners clipped by the device frame, and a proportional Dynamic Island
 inside the captured status-bar safe area. The hardware overlay does not change the source images
 or their provenance hashes. iPad and Duo captures keep their separate frames.
@@ -71,18 +68,16 @@ After generating and approving a new marketing set:
 
 ```sh
 pnpm landing-page:assets -- \
-  --source-root /absolute/path/to/app-store-raw-b2ba-normal-final \
-  --duo-source-root /absolute/path/to/duo-inner-b2ba-final
+  --source-root /absolute/path/to/site-2.0-captures/en \
+  --localized-root /absolute/path/to/site-2.0-captures/localized
 ```
 
 The source directory must contain:
 
-- `iphone-6.9-inch-portrait/{practice-home,dark-arrow-duel,tactical-profile,focused-run,survival,review}.png`;
+- `iphone-6.9-inch-portrait/{game-review,games-hub,dark-arrow-duel,maia-play,practice-home,review}.png`;
 - the matching six `ipad-13-inch-landscape/` captures;
-- `iphone-duo-inner-landscape/dark-arrow-duel.png` under the Duo source root; and
-- `manifest.json` in the App Store capture root and `manifest-iphoneDuo.json`
-  in the Duo root. The generator stops before it changes site assets if a
-  manifest path, source commit, or SHA-256 does not match its input PNG.
+- optional `--duo-source-root` containing `iphone-duo-inner-landscape/dark-arrow-duel.png` (or preserve the verified Duo derivative already recorded in `site/assets/marketing-assets.json`); and
+- `manifest.json` in the App Store capture root, plus `manifest-localized-iphone.json` and `manifest-localized-ipad.json` in `--localized-root`. The generator stops before it changes site assets if a manifest path, source commit, or SHA-256 does not match its input PNG.
 
 The command rewrites the optimized WebP images, a non-captioned contact sheet,
 the site icon, and `site/assets/marketing-assets.json`. It removes only the

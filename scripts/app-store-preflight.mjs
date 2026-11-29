@@ -274,11 +274,12 @@ check(
     Array.from(appStoreMetadata.description).length <= appStoreMetadata.limits.descriptionCharacters &&
     Buffer.byteLength(appStoreMetadata.keywords, "utf8") <= appStoreMetadata.limits.keywordsBytes &&
     !appStoreMetadata.keywords.includes(", ") &&
-    appStoreMetadata.promotionalText.includes("rating-matched chess puzzles") &&
     appStoreMetadata.promotionalText.includes("Arrow Duel") &&
-    appStoreMetadata.promotionalText.includes("scheduled Review") &&
-    appStoreMetadata.description.startsWith("Practice chess puzzles with purpose") &&
-    appStoreMetadata.description.includes("chess puzzle trainer") &&
+    appStoreMetadata.promotionalText.includes("Review") &&
+    appStoreMetadata.description.startsWith("Two candidate moves.") &&
+    appStoreMetadata.description.includes("SOLVE PUZZLES WITH INTENT") &&
+    appStoreMetadata.description.includes("REINFORCE INTUITION WITH YOUR OWN GAMES") &&
+    appStoreMetadata.description.includes("BUILT-IN OFFLINE EXTRAS") &&
     !appStoreMetadata.description.includes("Tactical Profile") &&
     !appStoreMetadata.description.includes("weakness") &&
     appStoreMetadata.currentVersionWhatsNew?.sourceTag === iosReleaseTag &&
@@ -287,7 +288,7 @@ check(
       appStoreMetadata.limits.chessticizeWhatsNewCharacters &&
     !/https?:\/\//u.test(appStoreMetadata.currentVersionWhatsNew.storeCopy) &&
     !appStoreMetadata.currentVersionWhatsNew.storeCopy.includes("experimental"),
-  "The canonical en-US metadata must stay paste-ready, puzzle-led, within Apple's limits, and independent of weakness detection."
+  "The canonical en-US metadata must stay paste-ready, accurate for 2.0, within Apple's limits, and independent of weakness detection."
 );
 
 check(

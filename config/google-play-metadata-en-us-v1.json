@@ -3,7 +3,7 @@
   "metadataId": "google-play-en-us-v1",
   "issue": 444,
   "locale": "en-US",
-  "verifiedOn": "2026-08-10",
+  "verifiedOn": "2026-11-28",
   "officialReferences": [
     "https://support.google.com/googleplay/android-developer/answer/9859152",
     "https://support.google.com/googleplay/android-developer/answer/13393723",
@@ -19,8 +19,8 @@
     "screenshotsPerDeviceType": 8
   },
   "appName": "Chessticize: Chess Puzzles",
-  "shortDescription": "Build Tactical Intuition",
-  "fullDescription": "Build tactical intuition with focused chess practice—completely free, with no ads or paywalls.\n\nPractice. Review. Improve.\n\nPuzzle Sprints\n\nSolve short, rating-matched puzzle sets against the clock. Build pattern recognition one focused Sprint at a time.\n\nArrow Duel\n\nCompare two candidate moves in the same position. Choose the better move, reject the tempting blunder, and practice the opponent's reply.\n\nCustom Practice\n\nCreate a Custom Run with the puzzle themes, pace, duration, and difficulty you want to train.\n\nReview what you miss\n\nMissed and unclear puzzles enter scheduled Review so they return when due. Replay completed puzzles and explore positions with on-device Stockfish analysis—without changing your Rating or Review schedule.\n\nTrack your progress\n\nFollow separate Ratings for Standard and Arrow Duel, review recent Runs, and filter History to revisit individual puzzles.\n\nCompletely free\n\n• No ads\n• No subscriptions, paid unlocks, or paywalls\n• No Chessticize account required\n\nPractice offline\n\nBundled puzzles and Stockfish analysis work on your device. Progress is stored locally, with Android-managed backup available for eligible restore or device transfer when Android backup is enabled.\n\nOpen source\n\nChessticize is published under GPL-3.0-or-later. Source code, Stockfish, puzzle-data attribution, and licenses are available from Settings and the public project page.\n\nAlso included\n\n• Curated puzzle themes\n• Adjustable pace, duration, and difficulty\n• Scheduled Review and Replay\n• Optional move sounds and haptic feedback\n• Phone, tablet, foldable, and compatible Chromebook layouts",
+  "shortDescription": "Solve chess puzzles offline. In Arrow Duel, pick the stronger of two moves.",
+  "fullDescription": "Two candidate moves. One is strong, one is a tempting blunder. Choose fast.\n\nSolve short, rating-matched chess puzzles against the clock, compare two moves in Arrow Duel, and bring every miss back in scheduled Review. Turn real mistakes from your own games into personal puzzles—completely free, offline, and without ads or an account.\n\nPuzzle Sprints & Arrow Duel\n\nSolve short, rating-matched puzzle sets against the clock to build fast pattern recognition. In Arrow Duel, compare two candidate moves marked with arrows, reject the tempting blunder, and practice the opponent's reply.\n\nCustom Practice & Survival\n\nCreate Custom Runs with the themes, pace, duration, and difficulty you want to train—or test your streak in Survival.\n\nReview what you miss\n\nMissed and unclear puzzles enter scheduled Review so they return when due. Replay completed puzzles and explore positions with on-device Stockfish analysis—without changing your Rating or Review schedule.\n\nTurn your own games into puzzles\n\nImport PGN files completely offline, or link your public Chess.com or Lichess username to fetch public games directly from that service. Chessticize extracts Standard and Arrow Duel puzzles straight from your own mistakes so you can practice My Game Puzzles or add them to scheduled Review.\n\nBuilt-in offline extras: Game Review & Maia play\n\n• Offline Game Review: embedded Stockfish analyzes your imported games locally with no daily limits—jump between Key Moments and tap \"Why?\" to play out refutations on the board.\n• Play with Maia (Early preview): play full offline games against human-like on-device Maia-2 opponents across Blitz, Rapid, and Classical time controls, then review finished games right away.\n\nCompletely free & private\n\n• No ads, subscriptions, paid unlocks, or paywalls\n• No Chessticize account required, and no analytics or tracking\n• Bundled puzzles, PGN import, Stockfish Game Review, and Maia play work 100% offline on your device\n• Once you link a public Chess.com or Lichess username, Games can refresh it automatically when opened (turn auto-refresh off anytime in Settings). Requests go directly from your device with your public username and standard HTTPS request info—no password, cookies, or Chessticize servers\n• Progress and imported games are stored locally, with Android-managed backup available for eligible restore or device transfer when Android backup is enabled\n\nOpen source & independence\n\nChessticize is published under GPL-3.0-or-later. Source code, Stockfish, Maia-2 (MIT), puzzle-data attribution, and licenses are available from Settings. Chessticize is independent and not affiliated with or endorsed by Chess.com or Lichess.\n\nAlso included\n\n• 9 languages with in-app language switching\n• Separate Light and Dark board themes plus classic chess piece sets\n• On-device puzzle difficulty ratings\n• Optional move sounds and haptic feedback\n• Phone, tablet, foldable, and compatible Chromebook layouts",
   "listingSettings": {
     "defaultLanguage": "English (United States)",
     "appOrGame": "Game",
@@ -98,10 +98,20 @@
   },
   "truthEvidence": [
     {
-      "id": "offline-production-manifest",
+      "id": "audited-public-game-import-boundary",
+      "source": "scripts/lib/mobile-data-egress-audit.mjs",
+      "mustContain": [
+        "api.chess.com",
+        "lichess.org",
+        "publicGameImportClient.ts"
+      ]
+    },
+    {
+      "id": "release-manifest-no-cleartext",
       "source": "apps/mobile/android/app/src/main/AndroidManifest.xml",
-      "mustNotContain": [
-        "android.permission.INTERNET"
+      "mustContain": [
+        "android.permission.INTERNET",
+        "android:usesCleartextTraffic=\"${usesCleartextTraffic}\""
       ]
     },
     {
