@@ -716,3 +716,55 @@ test("selectRepertoireEvalTargetsWithMeta includes 4th+ children when maxTargets
     "unbounded Deep Scan target selection must cover 100% of totalCandidates including 4th+ child moves"
   );
 });
+
+test("winning-position collapse catches realistic Alien Gambit (0/4 older than 180d with active parent, under a broader ancestor)", () => {
+  const caroParent = ["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "h6"];
+  const alienTrigger = [...caroParent, "Nxf7"];
+  const games: RepertoireGameInput[] = [
+    // Realistic ~48% Black baseline across recent Caro-Kann games (including active parent 5.Ng5 h6!)
+    ...makeGames("ck-adv", "b", ["e4", "c6", "d4", "d5", "e5", "Bf5", "Nf3", "e6"], { win: 14, loss: 15 }, 15),
+    ...makeGames("ck-parent-recent", "b", [...caroParent, "N5f3", "Bf5", "Bd3", "Bxd3"], { win: 2, loss: 8 }, 20),
+    // Rare opponent Alien Gambit faced 4 times > 200 days ago (0 recentVisits!) with 0/4 (0%)
+    ...makeGames("alien-old", "b", [...alienTrigger, "Kxf7", "Bc4+", "e6"], { loss: 4 }, 220)
+  ];
+
+  const alienFenKey = fenAfterSans(alienTrigger).fenKey; // after 6.Nxf7 (4 visits, 0/4 = 0%)
+
+  const nodeEvals: RepertoireNodeEvalInput[] = [
+    makeEval(caroParent.slice(0, -1), [{ move: "h7h6", whiteCp: -20, pv: ["h7h6"] }]),
+    makeEval(alienTrigger, [{ move: "e8f7", whiteCp: -260, pv: ["e8f7", "f1c4", "e7e6"] }])
+  ];
+
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+
+  // Even though 6.Nxf7 had 0 visits in the last 180d, Black still plays 5.Ng5 h6 recently AND
+  // even though 5.Ng5 is a broader 14-game blind spot, 6.Nxf7 (+260cp, 0%) MUST surface!
+  const alienSpot = result.black.practicalBlindSpots.find((b) => b.fenKey === alienFenKey);
+  assert.ok(
+    alienSpot,
+    `Alien Gambit (+260cp, 0/4, older than 180d with active parent) must surface in practicalBlindSpots; got: ${result.black.practicalBlindSpots.map((b) => b.canonicalLine).join(" | ")}`
+  );
+  assert.equal(alienSpot?.isAbandoned, false);
+});
+
+test("winning-position collapse surfaces 0/3 Alien Gambit (+250cp) vs realistic 48% Black baseline", () => {
+  const alienTrigger = ["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "h6", "Nxf7"];
+  const games: RepertoireGameInput[] = [
+    ...makeGames("ck-base", "b", ["e4", "c6", "d4", "d5", "e5", "Bf5", "Nf3", "e6"], { win: 14, loss: 15 }, 15),
+    ...makeGames("alien-3", "b", [...alienTrigger, "Kxf7", "Bc4+", "e6"], { loss: 3 }, 10)
+  ];
+  const alienFenKey = fenAfterSans(alienTrigger).fenKey;
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals: [makeEval(alienTrigger, [{ move: "e8f7", whiteCp: -250, pv: ["e8f7"] }])],
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+  assert.ok(
+    result.black.practicalBlindSpots.some((b) => b.fenKey === alienFenKey),
+    "0/3 collapse in a +250cp winning gambit refutation must surface in practicalBlindSpots"
+  );
+});

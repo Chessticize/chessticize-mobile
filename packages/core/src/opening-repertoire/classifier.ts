@@ -39,7 +39,7 @@ import type {
 export const DEFAULT_MIN_GAMES_FOR_ANALYSIS = 5;
 export const DEFAULT_SCORE_PRIOR_STRENGTH = 5;
 export const DEFAULT_MIN_MISTAKE_WIN_LOSS = 6.0;
-export const DEFAULT_MAX_FINDINGS_PER_QUADRANT = 10;
+export const DEFAULT_MAX_FINDINGS_PER_QUADRANT = 15;
 export const DEFAULT_MAX_REINFORCEMENT_ACTIONS = 8;
 export const DEFAULT_ACTIVE_PUNISH_THRESHOLD = 0.35;
 export const DEFAULT_WORKING_TRAP_MAX_PUNISH_PROB = 0.25;
@@ -230,11 +230,30 @@ function computeAbandonedNodeKeys(tree: OpeningRepertoireTree): Set<string> {
   const abandoned = new Set<string>();
   if (tree.recentGames < 15) return abandoned;
 
+  // Map child -> parent nodes so a rare opponent gambit (recentVisits === 0) branching off a
+  // position the player STILL reaches recently (e.g. Caro-Kann 5. Ng5 h6 -> 6. Nxf7 Alien Gambit)
+  // is NOT falsely treated as an opening the user abandoned.
+  const parentsByChild = new Map<string, OpeningTreeNode[]>();
+  for (const node of Object.values(tree.nodes)) {
+    for (const edge of node.moves) {
+      let list = parentsByChild.get(edge.toFenKey);
+      if (!list) {
+        list = [];
+        parentsByChild.set(edge.toFenKey, list);
+      }
+      list.push(node);
+    }
+  }
+
   const minOlderVisits = tree.recentGames >= 25 ? 3 : 4;
   for (const node of Object.values(tree.nodes)) {
     if (!node.isUserTurn) continue;
     if (node.recentVisits === 0 && node.olderVisits >= minOlderVisits) {
-      abandoned.add(node.fenKey);
+      const parents = parentsByChild.get(node.fenKey) ?? [];
+      const parentStillReachedRecently = parents.some((p) => p.minPly >= 1 && p.recentVisits >= 1);
+      if (!parentStillReachedRecently) {
+        abandoned.add(node.fenKey);
+      }
     }
   }
 
@@ -610,14 +629,33 @@ function deduplicateLineFindings(
     const redundant = kept.some((existing) => {
       const existGames = tree.nodes[existing.fenKey]?.gameIds ?? [];
       const existReach = getReach(existing.fenKey);
-      const isAncestorDescendant =
-        existReach.has(candidate.fenKey) || candReach.has(existing.fenKey);
-      if (!isAncestorDescendant) return false;
-      const overlap = Math.max(
-        gameOverlapRatio(existGames, candGames),
-        gameOverlapRatio(candGames, existGames)
-      );
-      return overlap >= 0.6;
+      const isExistingAncestor = existReach.has(candidate.fenKey);
+      const isCandidateAncestor = candReach.has(existing.fenKey);
+      if (!isExistingAncestor && !isCandidateAncestor) return false;
+      const maxLen = Math.max(existGames.length, candGames.length);
+      if (maxLen === 0) return false;
+      const existSet = new Set(existGames);
+      let shared = 0;
+      for (const id of candGames) {
+        if (existSet.has(id)) shared++;
+      }
+      // Collapse when >= 60% of the LARGER node's games flow through the smaller node
+      // (a forced corridor representing the same practical line).
+      if (shared / maxLen >= 0.6) {
+        return true;
+      }
+      // If an already-kept ancestor covers >= 75% of this deeper child's games, only suppress
+      // the child when it is NOT dramatically worse than the ancestor (never let a broad 25%
+      // ancestor swallow a sharp 0% sub-line trap like the Alien Gambit!).
+      if (
+        isExistingAncestor &&
+        candGames.length > 0 &&
+        shared / candGames.length >= 0.75 &&
+        candidate.actualScorePct > existing.actualScorePct - 12
+      ) {
+        return true;
+      }
+      return false;
     });
     if (!redundant) {
       kept.push(candidate);
@@ -1207,18 +1245,21 @@ export function analyzeColorRepertoire(
     }
 
     // 2. Practical Blind Spots — requires Stockfish verification (no unanalyzed coin-flip noise!),
-    //    covering both recurring blind spots (>= 8 visits) and sharp opening-trap collapses
-    //    (>= 4 visits up to move 10 where you are objectively equal/winning >= 0cp yet score <= 25%).
-    const hasRecentActivity = tree.recentGames < 15 || node.recentVisits >= 2;
-    const hasSharpRecentActivity = tree.recentGames < 15 || node.recentVisits >= 1;
+    //    covering:
+    //    (a) recurring blind spots (>= 7 visits up to move 10, eval >= -80cp),
+    //    (b) sharp opening-trap collapses (>= 4 visits up to move 11, eval >= -45cp, score <= 25%),
+    //    (c) objectively winning gambit/trap refutation collapses (e.g. Alien Gambit at +1.0..+3.0+,
+    //        >= 3 visits where actual win rate craters far below Stockfish expected win%).
+    const hasRecentActivity = tree.recentGames < 15 || node.recentVisits >= 1;
     if (
       !isAbandoned &&
       beforeEval !== undefined &&
       beforeCp !== undefined &&
-      beforeCp >= -50 &&
-      node.visits >= 4 &&
+      beforeWinPct !== undefined &&
+      beforeCp >= -80 &&
+      node.visits >= 3 &&
       node.minPly >= 1 &&
-      node.minPly <= 20
+      node.minPly <= 22
     ) {
       const leakCoverage = (activeLeakCoverageByFen.get(node.fenKey) ?? 0) / node.visits;
       if (leakCoverage < 0.7) {
@@ -1231,9 +1272,14 @@ export function analyzeColorRepertoire(
         );
         const scoreDeficitPct = round1(baseline - smoothed);
         const z = computeScoreZScore(node.wins, node.draws, node.visits, baseline);
+        const expectedEvalWinPct = Math.min(85, beforeWinPct);
+        const evalZ =
+          beforeCp >= 100
+            ? computeScoreZScore(node.wins, node.draws, node.visits, expectedEvalWinPct)
+            : 0;
 
         const eligibleForStandardBlindSpot =
-          hasRecentActivity && node.visits >= 8 && node.minPly <= 16;
+          hasRecentActivity && node.visits >= 7 && node.minPly <= 20;
         const statisticallySignificantDrop =
           eligibleForStandardBlindSpot &&
           z <= -SIGNIFICANCE_Z_THRESHOLD &&
@@ -1246,18 +1292,32 @@ export function analyzeColorRepertoire(
           z <= -1.4 &&
           node.scorePct <= baseline - 10.0;
         const sharpOpeningTrapCollapse =
-          hasSharpRecentActivity &&
           node.visits >= 4 &&
-          beforeCp >= 0 &&
-          node.scorePct <= Math.min(25.0, baseline - 25.0) &&
-          z <= -1.35;
+          beforeCp >= -45 &&
+          node.scorePct <= Math.min(25.0, baseline - 22.0) &&
+          z <= -1.25;
+        const winningPositionCollapse =
+          node.visits >= 3 &&
+          beforeCp >= 100 &&
+          node.scorePct <= Math.min(35.0, baseline - 15.0) &&
+          beforeWinPct - node.scorePct >= 35.0 &&
+          evalZ <= -2.0;
 
-        if (statisticallySignificantDrop || unpreparedCollapse || sharpOpeningTrapCollapse) {
-          const effectiveWeight = round3(node.weightedVisits);
-          const winningEvalBonus = beforeCp >= 80 ? 1.3 : 1.0;
+        if (
+          statisticallySignificantDrop ||
+          unpreparedCollapse ||
+          sharpOpeningTrapCollapse ||
+          winningPositionCollapse
+        ) {
+          const effectiveWeight = round3(Math.max(node.weightedVisits, winningPositionCollapse ? node.visits * 0.5 : 0));
+          const winningEvalBonus = beforeCp >= 180 ? 1.8 : beforeCp >= 80 ? 1.35 : 1.0;
           const entropyBonus = 1 + Math.max(0, node.responseEntropy - 0.8) * 0.35;
+          const effectiveZ = Math.max(
+            Math.abs(z),
+            winningPositionCollapse ? Math.abs(evalZ) * 0.75 : 0
+          );
           const priorityScore = round1(
-            Math.abs(z) *
+            effectiveZ *
               Math.max(4, scoreDeficitPct) *
               Math.log2(effectiveWeight + 1) *
               entropyBonus *
