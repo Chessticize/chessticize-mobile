@@ -150,6 +150,11 @@ export {
   isEligibleForRecommendedGamePuzzleReview,
   selectRecommendedGamePuzzleIds
 } from "./recommended-review.ts";
+export { orderUserPuzzlesForPractice } from "./practice-ordering.ts";
+export type {
+  OrderableUserPuzzle,
+  OrderUserPuzzlesForPracticeOptions
+} from "./practice-ordering.ts";
 export type {
   EffectiveReviewBenchmarkInput,
   ExternalGameRatingSignal,
