@@ -1811,5 +1811,7 @@ export const esMessages = {
   "openings.column.move": "Jugada · Cuota",
   "openings.column.score": "Punt.",
   "openings.column.eval": "Eval.",
-  "openings.column.scoreEval": "Punt. · Eval."
+  "openings.column.scoreEval": "Punt. · Eval.",
+  "openings.action.stepBack": "Retroceder una jugada",
+  "openings.badge.transposed": "+{{count}} transposición"
 } as const satisfies LocaleCatalog;

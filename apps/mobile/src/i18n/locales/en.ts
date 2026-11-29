@@ -1811,7 +1811,9 @@ export const enMessages = {
   "openings.column.move": "Move · Share",
   "openings.column.score": "Score",
   "openings.column.eval": "Eval",
-  "openings.column.scoreEval": "Score · Eval"
+  "openings.column.scoreEval": "Score · Eval",
+  "openings.action.stepBack": "Step back one move",
+  "openings.badge.transposed": "+{{count}} transposed"
 } as const satisfies Record<string, MessageValue>;
 
 export type EnMessages = typeof enMessages;

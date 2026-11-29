@@ -1780,5 +1780,7 @@ export const zhHansMessages = {
   "openings.column.move": "着法 · 占比",
   "openings.column.score": "胜率",
   "openings.column.eval": "评估",
-  "openings.column.scoreEval": "胜率 · 评估"
+  "openings.column.scoreEval": "胜率 · 评估",
+  "openings.action.stepBack": "回退一步",
+  "openings.badge.transposed": "+{{count}} 局易位转入"
 } as const satisfies LocaleCatalog;

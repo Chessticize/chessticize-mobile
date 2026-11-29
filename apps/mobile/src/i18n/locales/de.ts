@@ -1811,5 +1811,7 @@ export const deMessages = {
   "openings.column.move": "Zug · Anteil",
   "openings.column.score": "Quote",
   "openings.column.eval": "Bew.",
-  "openings.column.scoreEval": "Quote · Bew."
+  "openings.column.scoreEval": "Quote · Bew.",
+  "openings.action.stepBack": "Einen Zug zurück",
+  "openings.badge.transposed": "+{{count}} Zugumstellung"
 } as const satisfies LocaleCatalog;

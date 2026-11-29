@@ -391,18 +391,19 @@ describe("Openings Repertoire UI (#807)", () => {
     expect(queryByTestId(renderer.root, "opening-explore-strip")).not.toBeNull();
     expect(normalizeRepertoireFenKey(renderedFen)).toBe(fenKeyAfter(["d4", "e6"]));
 
-    // Reset back to repertoire line
+    // Step back 1 ply from What-If exploration via Step Back button -> returns to repertoire line!
     await act(async () => {
-      findByTestId(renderer.root, "opening-reset-explore").props.onPress();
+      findByTestId(renderer.root, "opening-step-back").props.onPress();
     });
     expect(queryByTestId(renderer.root, "opening-explore-strip")).toBeNull();
     expect(normalizeRepertoireFenKey(renderedFen)).toBe(afterD4Key);
 
-    // Step backward to Start via breadcrumb 0
+    // Step back 1 ply up the repertoire tree via Step Back button -> returns to Start!
     await act(async () => {
-      findByTestId(renderer.root, "opening-crumb-0").props.onPress();
+      findByTestId(renderer.root, "opening-step-back").props.onPress();
     });
     expect(normalizeRepertoireFenKey(renderedFen)).toBe(snapshot.trees.white.startFenKey);
+    expect(findByTestId(renderer.root, "opening-step-back").props.disabled).toBe(true);
 
     await act(async () => {
       renderer.unmount();

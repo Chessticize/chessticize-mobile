@@ -188,6 +188,7 @@ export function OpeningNodeScreen({
   const [siblingMode, setSiblingMode] = useState<"current" | "sibling">("current");
   const [sourceGamesOpen, setSourceGamesOpen] = useState(false);
   const [showAllContinuations, setShowAllContinuations] = useState(false);
+  const breadcrumbScrollRef = useRef<ScrollView>(null);
   const [engineEnabled, setEngineEnabled] = useState<boolean>(initialEngineEnabled);
   const [liveLines, setLiveLines] = useState<EngineAnalysisLine[]>([]);
   const [liveAnalyzing, setLiveAnalyzing] = useState(false);
@@ -450,6 +451,35 @@ export function OpeningNodeScreen({
     [playMoveOnBoard, showingSibling]
   );
 
+  const canStepBack = exploreSteps.length > 0 || breadcrumbs.length > 1;
+  const handleStepBack = useCallback(() => {
+    if (exploreSteps.length > 0) {
+      setExploreSteps((prev) => prev.slice(0, -1));
+      return;
+    }
+    if (breadcrumbs.length > 1) {
+      setBreadcrumbs((prev) => prev.slice(0, -1));
+      setSiblingMode("current");
+    }
+  }, [breadcrumbs.length, exploreSteps.length]);
+
+  const incomingEdgeCount = useMemo(() => {
+    if (isExploring || breadcrumbs.length < 2) {
+      return undefined;
+    }
+    const parentStep = breadcrumbs[breadcrumbs.length - 2];
+    if (!parentStep || !currentTreeStep.moveUci) {
+      return undefined;
+    }
+    const parentNode = tree.nodes[parentStep.fenKey];
+    return parentNode?.moves.find((edge) => edge.uci === currentTreeStep.moveUci)?.count;
+  }, [breadcrumbs, currentTreeStep.moveUci, isExploring, tree.nodes]);
+
+  const transposedGames =
+    node && incomingEdgeCount !== undefined && node.visits > incomingEdgeCount
+      ? node.visits - incomingEdgeCount
+      : 0;
+
   const totalBranchVisits = useMemo(
     () => (node ? node.moves.reduce((sum, edge) => sum + edge.count, 0) : 0),
     [node]
@@ -569,56 +599,83 @@ export function OpeningNodeScreen({
 
   const detailRail = (
     <View style={styles.detailColumn}>
-      {/* Interactive Move Breadcrumb Bar */}
-      <ScrollView
-        contentContainerStyle={styles.breadcrumbRow}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        testID="opening-breadcrumb"
-      >
-        {breadcrumbs.map((step, index) => {
-          const isActive = !isExploring && index === breadcrumbs.length - 1;
-          return (
-            <Pressable
-              key={`${step.fenKey}-${index}`}
-              accessibilityRole="button"
-              style={[styles.crumbPill, isActive ? styles.crumbPillActive : null]}
-              testID={`opening-crumb-${index}`}
-              onPress={() => {
-                setBreadcrumbs((prev) => prev.slice(0, index + 1));
-                setExploreSteps([]);
-                setSiblingMode("current");
-              }}
-            >
-              <AppText
-                style={isActive ? styles.crumbTextActive : styles.crumbText}
-                variant="caption"
+      {/* Interactive Move Breadcrumb Bar with pinned 1-tap Step Back button */}
+      <View style={styles.breadcrumbBar}>
+        <Pressable
+          accessibilityLabel={t("openings.action.stepBack")}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !canStepBack }}
+          disabled={!canStepBack}
+          hitSlop={4}
+          style={({ pressed }) => [
+            styles.stepBackBtn,
+            !canStepBack ? styles.stepBackBtnDisabled : null,
+            pressed && canStepBack ? styles.stepBackBtnPressed : null
+          ]}
+          testID="opening-step-back"
+          onPress={handleStepBack}
+        >
+          <Icon
+            color={canStepBack ? theme.colors.text.primary : theme.colors.text.tertiary}
+            name="restore"
+            size={18}
+          />
+        </Pressable>
+        <ScrollView
+          ref={breadcrumbScrollRef}
+          contentContainerStyle={styles.breadcrumbRow}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.breadcrumbScroll}
+          testID="opening-breadcrumb"
+          onContentSizeChange={() => {
+            breadcrumbScrollRef.current?.scrollToEnd({ animated: false });
+          }}
+        >
+          {breadcrumbs.map((step, index) => {
+            const isActive = !isExploring && index === breadcrumbs.length - 1;
+            return (
+              <Pressable
+                key={`${step.fenKey}-${index}`}
+                accessibilityRole="button"
+                style={[styles.crumbPill, isActive ? styles.crumbPillActive : null]}
+                testID={`opening-crumb-${index}`}
+                onPress={() => {
+                  setBreadcrumbs((prev) => prev.slice(0, index + 1));
+                  setExploreSteps([]);
+                  setSiblingMode("current");
+                }}
               >
-                {index === 0 ? t("openings.breadcrumb.start") : step.label}
-              </AppText>
-            </Pressable>
-          );
-        })}
-        {exploreSteps.map((step, index) => {
-          const isActive = index === exploreSteps.length - 1;
-          return (
-            <Pressable
-              key={`exp-${step.fenKey}-${index}`}
-              accessibilityRole="button"
-              style={[styles.crumbPill, styles.crumbPillExplore, isActive ? styles.crumbPillActive : null]}
-              testID={`opening-explore-crumb-${index}`}
-              onPress={() => setExploreSteps((prev) => prev.slice(0, index + 1))}
-            >
-              <AppText
-                style={isActive ? styles.crumbTextActive : styles.crumbText}
-                variant="caption"
+                <AppText
+                  style={isActive ? styles.crumbTextActive : styles.crumbText}
+                  variant="caption"
+                >
+                  {index === 0 ? t("openings.breadcrumb.start") : step.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
+          {exploreSteps.map((step, index) => {
+            const isActive = index === exploreSteps.length - 1;
+            return (
+              <Pressable
+                key={`exp-${step.fenKey}-${index}`}
+                accessibilityRole="button"
+                style={[styles.crumbPill, styles.crumbPillExplore, isActive ? styles.crumbPillActive : null]}
+                testID={`opening-explore-crumb-${index}`}
+                onPress={() => setExploreSteps((prev) => prev.slice(0, index + 1))}
               >
-                {step.label}
-              </AppText>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+                <AppText
+                  style={isActive ? styles.crumbTextActive : styles.crumbText}
+                  variant="caption"
+                >
+                  {step.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
 
       {isExploring ? (
         <View style={styles.exploreStrip} testID="opening-explore-strip">
@@ -876,7 +933,20 @@ export function OpeningNodeScreen({
       {/* Branch Continuations with Distribution (% + count) + Win Rate (W/D/L + %) + Weakness Dots */}
       {!showingSibling ? (
         node && node.moves.length > 0 ? (
-          <Section header={continuationsHeader} rows testID="opening-continuations">
+          <Section
+            header={continuationsHeader}
+            headerAccessory={
+              transposedGames > 0 ? (
+                <Badge
+                  label={t("openings.badge.transposed", { count: transposedGames })}
+                  testID="opening-transposition-badge"
+                  tone="accent"
+                />
+              ) : undefined
+            }
+            rows
+            testID="opening-continuations"
+          >
             <View style={styles.contColumnHeaderRow} testID="opening-continuations-column-header">
               <AppText numberOfLines={1} style={styles.contColumnHeaderLeft} variant="caption">
                 {t("openings.column.move")}
@@ -1169,6 +1239,28 @@ const useStyles = makeStyles((theme) => ({
     width: "100%",
     maxWidth: 760,
     gap: 14
+  },
+  breadcrumbBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  stepBackBtn: {
+    width: 44,
+    height: 36,
+    borderRadius: theme.shape.capsule,
+    backgroundColor: theme.colors.surfaceRaised,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  stepBackBtnPressed: {
+    backgroundColor: theme.colors.surfaceSunken
+  },
+  stepBackBtnDisabled: {
+    opacity: 0.4
+  },
+  breadcrumbScroll: {
+    flex: 1
   },
   breadcrumbRow: {
     flexDirection: "row",

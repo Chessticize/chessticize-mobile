@@ -1781,5 +1781,7 @@ export const jaMessages = {
   "openings.column.move": "着手 · 割合",
   "openings.column.score": "勝率",
   "openings.column.eval": "評価",
-  "openings.column.scoreEval": "勝率 · 評価"
+  "openings.column.scoreEval": "勝率 · 評価",
+  "openings.action.stepBack": "1手戻る",
+  "openings.badge.transposed": "+{{count}}局 手順前後"
 } as const satisfies LocaleCatalog;

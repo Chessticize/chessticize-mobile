@@ -1811,5 +1811,7 @@ export const frMessages = {
   "openings.column.move": "Coup · Part",
   "openings.column.score": "Score",
   "openings.column.eval": "Éval.",
-  "openings.column.scoreEval": "Score · Éval."
+  "openings.column.scoreEval": "Score · Éval.",
+  "openings.action.stepBack": "Reculer d’un coup",
+  "openings.badge.transposed": "+{{count}} transposition"
 } as const satisfies LocaleCatalog;

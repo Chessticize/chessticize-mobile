@@ -1780,5 +1780,7 @@ export const koMessages = {
   "openings.column.move": "수 · 비중",
   "openings.column.score": "승률",
   "openings.column.eval": "평가",
-  "openings.column.scoreEval": "승률 · 평가"
+  "openings.column.scoreEval": "승률 · 평가",
+  "openings.action.stepBack": "한 수 뒤로",
+  "openings.badge.transposed": "+{{count}}국 수순 전환"
 } as const satisfies LocaleCatalog;

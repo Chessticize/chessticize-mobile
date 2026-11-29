@@ -1811,5 +1811,7 @@ export const ptBRMessages = {
   "openings.column.move": "Lance · Freq.",
   "openings.column.score": "Pont.",
   "openings.column.eval": "Aval.",
-  "openings.column.scoreEval": "Pont. · Aval."
+  "openings.column.scoreEval": "Pont. · Aval.",
+  "openings.action.stepBack": "Voltar um lance",
+  "openings.badge.transposed": "+{{count}} transposição"
 } as const satisfies LocaleCatalog;
