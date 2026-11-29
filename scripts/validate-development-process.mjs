@@ -330,14 +330,14 @@ assert.ok(
   landingPageAssetManifest.sources.some(
     ({ collection, appSourceCommit }) =>
       collection === "mobile-2.0/app-store-raw-en" &&
-      appSourceCommit === "0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d"
+      appSourceCommit === "86cfced9f025944f0709ed08876096e9a70817cd"
   )
 );
 assert.ok(
   landingPageAssetManifest.sources.some(
     ({ collection, appSourceCommit }) =>
       collection === "mobile-2.0/duo-inner" &&
-      appSourceCommit === "0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d"
+      appSourceCommit === "86cfced9f025944f0709ed08876096e9a70817cd"
   )
 );
 assert.match(landingPageTest, /verifiable provenance/);

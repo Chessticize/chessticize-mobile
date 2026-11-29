@@ -142,15 +142,15 @@ describe('public landing page', () => {
       expect.arrayContaining([
         {
           collection: 'mobile-2.0/app-store-raw-en',
-          appSourceCommit: '0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d',
+          appSourceCommit: '86cfced9f025944f0709ed08876096e9a70817cd',
         },
         {
           collection: 'mobile-2.0/localized-site-captures',
-          appSourceCommit: '0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d',
+          appSourceCommit: '86cfced9f025944f0709ed08876096e9a70817cd',
         },
         {
           collection: 'mobile-2.0/duo-inner',
-          appSourceCommit: '0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d',
+          appSourceCommit: '86cfced9f025944f0709ed08876096e9a70817cd',
         },
       ]),
     );
@@ -173,7 +173,7 @@ describe('public landing page', () => {
       expect(asset.source).not.toMatch(/Users\/|scratch\//);
       if (asset.source.startsWith('mobile-2.0/')) {
         expect(asset.sourceCommit).toBe(
-          '0cd3c75035d9063d3985ecb9f0eaf2a92dd06a5d',
+          '86cfced9f025944f0709ed08876096e9a70817cd',
         );
       }
       if (asset.output.endsWith('.webp')) {

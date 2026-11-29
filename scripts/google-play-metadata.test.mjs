@@ -60,17 +60,16 @@ test("Google Play en-US copy is canonical, paste-ready, and within Unicode limit
   assert.notEqual(metadata.fullDescription.trim(), "");
   assert.equal(
     metadata.shortDescription,
-    "Free offline chess puzzles & Arrow Duel to build intuition—plus Game Review.",
+    "Solve chess puzzles offline. In Arrow Duel, pick the stronger of two moves.",
   );
-  assert.ok(metadata.fullDescription.startsWith("Build real tactical intuition"));
+  assert.ok(metadata.fullDescription.startsWith("Two candidate moves."));
   for (const requiredCopy of [
-    "Solve. Compare. Remember.",
     "Puzzle Sprints & Arrow Duel",
     "Custom Practice & Survival",
     "Review what you miss",
     "Turn your own games into puzzles",
     "Built-in offline extras: Game Review & Maia play",
-    "Free offline Game Review",
+    "Offline Game Review",
     "Play with Maia (Early preview)",
     "Completely free & private",
     "No ads, subscriptions, paid unlocks, or paywalls",

@@ -34,7 +34,7 @@ release-validation path.
 
 The paste-ready values below mirror the machine-readable contract. The limits
 were rechecked against Apple's official App Store Connect references on
-2026-08-10. Count Unicode characters for the name, subtitle, promotional text,
+2026-11-28. Count Unicode characters for the name, subtitle, promotional text,
 description, and What's New. Count the UTF-8 keyword field against App Store
 Connect's stricter 100-byte reference.
 
@@ -42,8 +42,8 @@ Connect's stricter 100-byte reference.
 | --- | --- | --- |
 | App name | `Chessticize: Chess Puzzles` | Preserve the brand while making the product category explicit; 26 / 30 characters. |
 | Subtitle | `Build Tactical Intuition` | State the core tactical-intuition benefit without repeating the app name; 24 / 30 characters. |
-| Promotional text | `Free, no-ads, open-source chess puzzle trainer. Build tactical intuition with Sprints, Arrow Duel, and Review—plus puzzles from your games, Game Review, and Maia play.` | 167 / 170 characters. |
-| Keywords | `tactics,intuition,arrow duel,sprint,analysis,stockfish,maia,pgn,blunder,training,elo,offline,mate` | 97 / 100 UTF-8 bytes; owner-approved search terms in submission order, with no spaces after commas, repeated entries, category names, or third-party trademarks. |
+| Promotional text | `Two arrows, one blunder: train the instinct that tells them apart. Puzzle Sprints, Arrow Duel, and spaced Review, plus puzzles from your own games. Free, offline, no ads.` | 170 / 170 characters. |
+| Keywords | `tactics,trainer,arrow duel,sprint,analysis,stockfish,maia,pgn,blunder,training,elo,offline,mate` | 95 / 100 UTF-8 bytes; owner-approved search terms in submission order, with no spaces after commas, repeated name/subtitle words, or unrelated competitor marks (`stockfish` and `maia` are embedded open-source engines). |
 | Support URL | `https://chessticize.com/support/` | Stable public support, bug-report, feature-request, and private-contact entry point. |
 | Marketing URL | `https://chessticize.com/` | Stable public product page with iOS and Android install paths. |
 | Accessibility URL | `https://chessticize.com/accessibility/` | Current support and known limitations; do not use this page to imply an undeclared feature. |
@@ -66,39 +66,39 @@ training benefit. The installed iOS display name remains `Chessticize`.
 Copy the complete plain-text block below into App Store Connect:
 
 ```text
-Build real tactical intuition—free, offline, and without ads or paywalls.
+Two candidate moves. One is strong, one is a tempting blunder. Choose fast.
 
-Chessticize is a free, open-source chess puzzle trainer built to work offline first. Train fast pattern recognition with focused Puzzle Sprints and Arrow Duel, turn real mistakes from your own games into personal puzzles, and keep missed tactics in scheduled Review—with free offline Stockfish Game Review and Maia play built in.
+Chessticize is a free, open-source chess puzzle trainer built to work offline first. Train fast pattern recognition with focused Puzzle Sprints and Arrow Duel, turn real mistakes from your own games into personal puzzles, and bring missed tactics back in scheduled Review—with offline Stockfish Game Review and Maia play built in. Free, offline, no ads, and no Chessticize account.
 
 SOLVE PUZZLES WITH INTENT
 
 • Puzzle Sprint: solve short, rating-matched puzzle sets against the clock to sharpen pattern recognition.
-• Arrow Duel: compare two candidate moves in the same position, reject the tempting blunder, and find the opponent's reply.
+• Arrow Duel: compare two candidate moves marked with arrows, reject the tempting blunder, and find the opponent's reply.
 • Custom Runs & Survival: pick themes, pace, duration, and difficulty, or test your streak in Survival.
 • Scheduled Review & Replay: missed and unclear puzzles return when due; explore any completed position freely with on-device Stockfish without affecting your Rating or Review schedule.
 
 REINFORCE INTUITION WITH YOUR OWN GAMES
 
-• Import games from Chess.com or Lichess using only your public username (no password), or import PGN files completely offline.
+• Import PGN files completely offline, or link your public Chess.com or Lichess username to fetch public games directly from that service.
 • Automatically turn the blunders and missed tactics from your real games into personal Standard and Arrow Duel puzzles.
 • Practice My Game Puzzles directly, or send them into scheduled Review so you stop repeating the same mistakes.
 
 BUILT-IN OFFLINE EXTRAS
 
-• Free offline Game Review: analyze your imported games locally with embedded Stockfish, jump to Key Moments, and tap "Why?" to play out refutations on the board—no daily limits or paywalls.
+• Offline Game Review: analyze your imported games locally with embedded Stockfish with no daily limits, jump to Key Moments, and tap "Why?" to play out refutations on the board.
 • Play with Maia (Early preview): play full offline games against human-like on-device Maia-2 opponents across Blitz, Rapid, and Classical time controls, then review any finished game right away.
 
 PRIVATE BY DESIGN
 
 • Bundled puzzles, PGN import, Stockfish Game Review, and Play with Maia run 100% offline on your device.
-• Optional Chess.com and Lichess imports send a direct, read-only public username request from your device—no password, no cookies, no Chessticize server, and no background polling.
+• Once you link a public Chess.com or Lichess username, Games can refresh it automatically when opened (you can turn auto-refresh off anytime in Settings). Requests go directly from your device with only your public username and standard HTTPS request info—no password, no cookies, and no Chessticize server.
 • No ads, no analytics or tracking, and no Chessticize account.
-• Optional private iCloud Sync can merge puzzle progress across your Apple devices and can be turned off anytime.
+• iCloud Sync is on by default and can be turned off anytime in Settings. Your private iCloud keeps puzzle progress, imported games, analysis, and personal puzzles in sync across your iPhone and iPad—never a Chessticize server.
 • Review reminders use local notifications.
 
-OPEN SOURCE
+OPEN SOURCE & INDEPENDENCE
 
-Chessticize is published under GPL-3.0-or-later, bundling open puzzle data, embedded Stockfish, and on-device Maia-2 (MIT). Source code and licenses are available from Settings and the public project page.
+Chessticize is published under GPL-3.0-or-later, bundling open puzzle data, embedded Stockfish, and on-device Maia-2 (MIT). Source code and licenses are available from Settings and the public project page. Chessticize is independent and not affiliated with or endorsed by Chess.com or Lichess.
 
 ALSO INCLUDED
 
@@ -109,22 +109,21 @@ ALSO INCLUDED
 • Native iPhone and iPad layouts
 ```
 
-The description is 2,923 / 4,000 Unicode characters, including line breaks.
+The description is 3,159 / 4,000 Unicode characters, including line breaks.
 It deliberately presents user-controlled Custom Runs, offline Game Review,
 personal game puzzles, and Play with Maia (Early preview). It does not market
 Tactical Profile, inferred weaknesses, or model-derived improvement.
 
 ### What's New
 
-For iOS 2.0.0, review this draft ready-to-paste copy:
+For iOS 2.0.0, review this draft ready-to-paste copy (matching `nextVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json`):
 
 ```text
-• Free offline Game Review: import Chess.com, Lichess, or PGN games to analyze moves with Stockfish and see "Why?" refutations.
-• Turn real mistakes from your games into personal puzzles.
-• Early preview: play offline against human-like Maia opponents and review right away.
+• Turn mistakes from your own games into puzzles: import Chess.com, Lichess, or PGN games to build personal Standard & Arrow Duel puzzles.
+• Offline Stockfish Game Review with "Why?" refutations, plus early-preview offline Play with Maia.
 ```
 
-This draft is 274 / 300 Unicode characters, including line breaks.
+This draft is 238 / 300 Unicode characters, including line breaks.
 Use the reusable template in
 [`docs/releases/RELEASE_NOTES_TEMPLATE.md`](releases/RELEASE_NOTES_TEMPLATE.md):
 lead with user benefits, use two or three short bullets, and omit raw URLs.
@@ -393,7 +392,7 @@ inspection.
 - Keep compact wide-short, live-resize, and foldable-sized component or
   Interaction Lab evidence even though ordinary iPhones do not rotate.
 - Use the clean release palette and current app icon.
-- Keep all screenshots in English.
+- Keep release-QA captures in English; localized 2.0 marketing screenshots cover all 9 supported locales.
 - Prefer deterministic fixture data so ratings, history, and review states are
   coherent across screenshots.
 - Re-run the relevant mobile component tests after any UI copy or layout change

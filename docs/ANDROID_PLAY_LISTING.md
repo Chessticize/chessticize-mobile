@@ -1,6 +1,6 @@
 # Android Play Listing and Declarations
 
-Status date: 2026-11-27
+Status date: 2026-11-28
 
 This is the English source of truth for the Android Play listing. The
 machine-readable contract is
@@ -17,17 +17,17 @@ in the owner evidence described by `docs/ANDROID_PLAY_RELEASE.md`.
 - App or game: Game
 - Category: Board
 - Pricing: Free
-- Short description: `Free offline chess puzzles & Arrow Duel to build intuition—plus Game Review.`
+- Short description: `Solve chess puzzles offline. In Arrow Duel, pick the stronger of two moves.`
 - Full description:
 
 ```text
-Build real tactical intuition—completely free, offline, and without ads or paywalls.
+Two candidate moves. One is strong, one is a tempting blunder. Choose fast.
 
-Solve. Compare. Remember.
+Solve short, rating-matched chess puzzles against the clock, compare two moves in Arrow Duel, and bring every miss back in scheduled Review. Turn real mistakes from your own games into personal puzzles—completely free, offline, and without ads or an account.
 
 Puzzle Sprints & Arrow Duel
 
-Solve short, rating-matched puzzle sets against the clock to build fast pattern recognition. In Arrow Duel, compare two candidate moves in the same position, reject the tempting blunder, and practice the opponent's reply.
+Solve short, rating-matched puzzle sets against the clock to build fast pattern recognition. In Arrow Duel, compare two candidate moves marked with arrows, reject the tempting blunder, and practice the opponent's reply.
 
 Custom Practice & Survival
 
@@ -39,11 +39,11 @@ Missed and unclear puzzles enter scheduled Review so they return when due. Repla
 
 Turn your own games into puzzles
 
-Import games from Chess.com or Lichess using only your public username (no password), or load PGN files completely offline. Chessticize extracts Standard and Arrow Duel puzzles straight from your own mistakes so you can practice My Game Puzzles or add them to scheduled Review.
+Import PGN files completely offline, or link your public Chess.com or Lichess username to fetch public games directly from that service. Chessticize extracts Standard and Arrow Duel puzzles straight from your own mistakes so you can practice My Game Puzzles or add them to scheduled Review.
 
 Built-in offline extras: Game Review & Maia play
 
-• Free offline Game Review: embedded Stockfish analyzes your imported games locally with no daily limits—jump between Key Moments and tap "Why?" to play out refutations on the board.
+• Offline Game Review: embedded Stockfish analyzes your imported games locally with no daily limits—jump between Key Moments and tap "Why?" to play out refutations on the board.
 • Play with Maia (Early preview): play full offline games against human-like on-device Maia-2 opponents across Blitz, Rapid, and Classical time controls, then review finished games right away.
 
 Completely free & private
@@ -51,12 +51,12 @@ Completely free & private
 • No ads, subscriptions, paid unlocks, or paywalls
 • No Chessticize account required, and no analytics or tracking
 • Bundled puzzles, PGN import, Stockfish Game Review, and Maia play work 100% offline on your device
-• Optional Chess.com and Lichess lookups connect directly from your device with your public username only—no cookies, login tokens, or Chessticize servers
-• Progress is stored locally, with Android-managed backup available for eligible restore or device transfer when Android backup is enabled
+• Once you link a public Chess.com or Lichess username, Games can refresh it automatically when opened (turn auto-refresh off anytime in Settings). Requests go directly from your device with your public username and standard HTTPS request info—no password, cookies, or Chessticize servers
+• Progress and imported games are stored locally, with Android-managed backup available for eligible restore or device transfer when Android backup is enabled
 
-Open source
+Open source & independence
 
-Chessticize is published under GPL-3.0-or-later. Source code, Stockfish, Maia-2 (MIT), puzzle-data attribution, and licenses are available from Settings.
+Chessticize is published under GPL-3.0-or-later. Source code, Stockfish, Maia-2 (MIT), puzzle-data attribution, and licenses are available from Settings. Chessticize is independent and not affiliated with or endorsed by Chess.com or Lichess.
 
 Also included
 

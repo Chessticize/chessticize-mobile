@@ -1,11 +1,11 @@
 # Chessticize Mobile Privacy Policy
 
-Effective date: 2026-11-27
+Effective date: 2026-11-28
 
 Chessticize Mobile is an offline-first chess training app. The current app does not
 create Chessticize accounts, does not show ads, does not use analytics SDKs, and
 does not send your training activity to Chessticize. Private platform-managed
-copies and optional user-triggered public game imports are described below.
+copies and optional public game imports are described below.
 
 ## Data Collection
 
@@ -77,18 +77,23 @@ or add its own backup network connection.
 ### Optional Public Game Import
 
 You can optionally import your own games for local analysis either by pasting
-or loading `.pgn` files (100% offline) or by explicitly requesting a public
-game lookup from Chess.com or Lichess by username.
+or loading `.pgn` files (100% offline) or by linking a public Chess.com or
+Lichess username.
 
-When you explicitly trigger a Chess.com or Lichess import, the app sends a
-direct, read-only HTTPS request from your device only to public game endpoints
-(`https://api.chess.com/pub/...` or `https://lichess.org/api/...`) with no
-cookies, no Chessticize account, no OAuth/login tokens, no device identifiers,
-and no background polling. Chessticize does not operate a proxy server and
-receives no telemetry from these requests. Chess.com or Lichess receives only
-the public username you request and standard HTTPS request metadata under
-their respective privacy policies, and imported games remain stored locally on
-your device.
+When you link a public username, your device requests public games directly from
+Chess.com (`https://api.chess.com/pub/...`) or Lichess
+(`https://lichess.org/api/...`) over read-only HTTPS. You can refresh manually,
+and while auto-refresh is enabled, opening Games or returning to it can also
+fetch newer games (you can turn auto-refresh off anytime in Settings). The app
+sends no password, login token, cookies, or device identifiers, and does not
+poll in the background while the app is closed. Chessticize does not operate a
+proxy server and receives no telemetry from these requests. Chess.com or Lichess
+receives only the requested public username and standard HTTPS request metadata
+under their respective privacy policies. Imported games are stored and analyzed
+on your device; on Apple devices with iCloud Sync enabled (on by default, off
+anytime in Settings), imported games, their analysis, and personal puzzles are
+also stored in your private iCloud database as described above and are never
+sent to Chessticize.
 
 ## Store Ratings and Reviews
 

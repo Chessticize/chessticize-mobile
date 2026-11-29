@@ -569,28 +569,28 @@
           "googlePlayLocale": "en-US",
           "frames": {
             "practice-home": {
-              "headline": "Find Your Next Puzzle",
-              "altText": "Practice Home with rating-matched Sprint and Arrow Duel controls, Progress stats, Survival, and five-tab navigation."
+              "headline": "Build Tactical Intuition",
+              "altText": "Practice screen with Standard and Arrow Duel runs, ratings, a Start button, and weekly puzzle progress."
             },
             "dark-arrow-duel": {
-              "headline": "Choose the Best Move",
-              "altText": "Dark mode Arrow Duel chessboard asking for White's reply with live session progress and puzzle timer."
+              "headline": "Two Arrows. One Blunder.",
+              "altText": "Dark mode Arrow Duel chessboard showing two candidate move arrows to compare, live progress, and puzzle timer."
             },
             "review": {
-              "headline": "Make Every Mistake Count",
-              "altText": "Scheduled Review queue with due puzzles from bundled packs and personal games, a start button, and forecast."
+              "headline": "Revisit Every Missed Tactic",
+              "altText": "Scheduled Review queue showing 19 puzzles ready to review, two completed today, and a forecast of upcoming reviews."
             },
             "games-hub": {
-              "headline": "Puzzles From Your Games",
-              "altText": "Games tab listing imported Chess.com, Lichess, and Maia games with extracted personal puzzle counts and insights."
+              "headline": "Your Blunders, Now Puzzles",
+              "altText": "Games tab listing opponent names, accuracy scores, and personal puzzle counts, including a local game against Maia."
             },
             "game-review": {
-              "headline": "Free Offline Game Review",
-              "altText": "Offline Stockfish Game Review showing a chess position with an evaluation bar, key moment badge, and Why? refutation."
+              "headline": "Ask Why. See the Refutation.",
+              "altText": "Offline Stockfish Game Review showing a knight move marked as a blunder, evaluation bar, and the Why? button."
             },
             "maia-play": {
-              "headline": "Play Maia Offline",
-              "altText": "Dark mode offline chess match against human-like Maia with live clocks, rating, and Human pace control."
+              "headline": "Face a Human-Like Opponent",
+              "altText": "Dark mode timed game against Maia 1200 with both chess clocks and the Human and Instant pace toggle."
             }
           }
         },
@@ -600,27 +600,27 @@
           "frames": {
             "practice-home": {
               "headline": "开启下一轮战术题",
-              "altText": "练习主页展示战术冲刺与箭头对决入口、进度统计、生存挑战以及底部五标签导航栏。"
+              "altText": "练习主页展示标准冲刺与箭头对决入口、等级分、开始按钮以及本周做题进度统计。"
             },
             "dark-arrow-duel": {
-              "headline": "选出更强一步",
-              "altText": "深色模式箭头对决棋盘，提示找出白方最佳应对并显示当前练习进度。"
+              "headline": "两条箭头，选出更强一步",
+              "altText": "深色模式箭头对决棋盘，显示两条候选着法箭头供比较选择，以及实时进度与计时器。"
             },
             "review": {
               "headline": "让每次失误都有收获",
-              "altText": "定时复习队列展示来自内置题库与个人实战的待复习题目、开始按钮与复习预告。"
+              "altText": "定时复习队列展示 19 道待复习题目、今日已完成 2 道、开始复习按钮以及未来复习预告。"
             },
             "games-hub": {
-              "headline": "从实战提炼专属错题",
-              "altText": "对局标签页展示已导入的 Chess.com、Lichess 与 Maia 对局、实战洞察及个人错题数量。"
+              "headline": "把实战失误变成战术题",
+              "altText": "对局列表展示对手名称、精准度、实战洞察以及提炼出的个人题数，其中包含一局本地 Maia 对局。"
             },
             "game-review": {
-              "headline": "免费离线对局复盘",
-              "altText": "离线 Stockfish 对局复盘界面，展示棋盘、优势条、关键转折点与“为什么？”反驳演示。"
+              "headline": "看懂这步棋为什么错",
+              "altText": "离线 Stockfish 对局复盘画面，展示被标为漏着的马走法、局势评估条与「为什么？」按钮。"
             },
             "maia-play": {
-              "headline": "离线与 Maia 对弈",
-              "altText": "深色模式下与拟人 AI Maia 离线对弈画面，显示实时棋钟、等级分与拟人节奏开关。"
+              "headline": "离线与拟人 Maia 对弈",
+              "altText": "深色模式下与 Maia 1200 的离线计时对局，显示双方棋钟以及思考与立刻落子切换。"
             }
           }
         },
@@ -630,27 +630,27 @@
           "frames": {
             "practice-home": {
               "headline": "開啟下一輪戰術題",
-              "altText": "練習主頁展示戰術衝刺與箭頭對決入口、進度統計、生存挑戰及底部五分頁導覽列。"
+              "altText": "練習主頁展示標準衝刺與箭頭對決入口、等級分、開始按鈕以及本週解題進度統計。"
             },
             "dark-arrow-duel": {
-              "headline": "選出更強一步",
-              "altText": "深色模式箭頭對決棋盤，提示找出白方最佳應對並顯示目前練習進度。"
+              "headline": "兩條箭頭，選出更強一步",
+              "altText": "深色模式箭頭對決棋盤，顯示兩條候選著法箭頭供比較選擇，以及即時進度與計時器。"
             },
             "review": {
               "headline": "讓每次失誤都有收穫",
-              "altText": "定時複習佇列顯示來自內建題庫與個人實戰的待複習題目、開始按鈕與複習預告。"
+              "altText": "定時複習佇列顯示 19 題待複習題目、今日已完成 2 題、開始複習按鈕以及後續複習預告。"
             },
             "games-hub": {
-              "headline": "從實戰提煉專屬錯題",
-              "altText": "對局分頁顯示已匯入的 Chess.com、Lichess 與 Maia 對局、實戰洞察及個人錯題數量。"
+              "headline": "把實戰失誤變成戰術題",
+              "altText": "對局列表顯示對手名稱、精準度、實戰洞察以及提煉出的個人題數，其中包含一局本機 Maia 對局。"
             },
             "game-review": {
-              "headline": "免費離線對局覆盤",
-              "altText": "離線 Stockfish 對局覆盤畫面，顯示棋盤、優勢條、關鍵轉折點與「為什麼？」反擊演示。"
+              "headline": "看懂這步棋為什麼錯",
+              "altText": "離線 Stockfish 對局覆盤畫面，顯示被標為漏著的馬著法、局勢評估條與「為什麼？」按鈕。"
             },
             "maia-play": {
-              "headline": "離線與 Maia 對弈",
-              "altText": "深色模式下與擬人 AI Maia 離線對弈畫面，顯示即時棋鐘、等級分與擬人節奏切換。"
+              "headline": "離線與擬人 Maia 對弈",
+              "altText": "深色模式下與 Maia 1200 的離線計時對局，顯示雙方棋鐘以及思考與立刻落子切換。"
             }
           }
         },
@@ -660,27 +660,27 @@
           "frames": {
             "practice-home": {
               "headline": "次のパズルへ挑戦",
-              "altText": "スプリント、アローデュエル、進捗、サバイバルと5タブナビゲーションを表示する練習ホーム。"
+              "altText": "標準スプリントとアローデュエルの入口、レート、開始ボタン、今週の進捗を表示する練習ホーム。"
             },
             "dark-arrow-duel": {
-              "headline": "最善の一手を選ぶ",
-              "altText": "白の最善応手を探すダークモードのアローデュエル盤面と進捗表示。"
+              "headline": "2本の矢印から最善を選ぶ",
+              "altText": "2つの候補手を矢印で表示したダークモードのアローデュエル盤面と進捗・タイマー。"
             },
             "review": {
               "headline": "すべてのミスを力に",
-              "altText": "同梱パズルと自分の対局からの復習問題、開始ボタン、予定を表示する間隔復習キュー。"
+              "altText": "19問の復習キュー、本日完了の2問、開始ボタン、今後の復習予定を表示する間隔復習画面。"
             },
             "games-hub": {
-              "headline": "実戦のミスを問題化",
-              "altText": "取り込んだChess.com・Lichess・Maia対局と抽出パズル数、対局傾向を表示する対局タブ。"
+              "headline": "実戦のミスをパズルに",
+              "altText": "対戦相手、精度、抽出された問題数を並べた対局一覧。Maiaとのローカル対局も含まれます。"
             },
             "game-review": {
-              "headline": "無料オフライン対局振り返り",
-              "altText": "評価バー、重要な局面バッジ、「なぜ？」の反撃手順を表示するオフラインStockfish振り返り画面。"
+              "headline": "悪手の理由を盤上で確認",
+              "altText": "悪手マークのついたナイトの手、評価バー、「理由」ボタンを表示するオフラインStockfish振り返り画面。"
             },
             "maia-play": {
-              "headline": "Maiaとオフライン対局",
-              "altText": "時計・レーティング・人間ペース切替付きのダークモードMaiaオフライン対局画面。"
+              "headline": "人間らしいMaiaと対局",
+              "altText": "ダークモードでMaia 1200と対局中の盤面。双方の持ち時間と相手の指す速さの切替を表示。"
             }
           }
         },
@@ -690,27 +690,27 @@
           "frames": {
             "practice-home": {
               "headline": "다음 퍼즐 시작하기",
-              "altText": "스프린트·화살표 대결 시작, 진행 현황, 서바이벌, 5탭 하단 내비게이션이 있는 연습 홈."
+              "altText": "표준 스프린트와 화살표 대결 선택, 레이팅, 시작 버튼, 주간 진행 현황이 보이는 연습 홈."
             },
             "dark-arrow-duel": {
-              "headline": "최선의 수 고르기",
-              "altText": "백의 최선 응수를 찾는 다크 모드 화살표 대결 체스판과 진행률 표시."
+              "headline": "두 화살표 중 최선의 수는?",
+              "altText": "두 후보 수가 화살표로 표시된 다크 모드 화살표 대결 체스판과 실시간 진행·타이머."
             },
             "review": {
               "headline": "모든 실수를 성장으로",
-              "altText": "내장 퍼즐과 내 대국에서 온 복습 문제, 시작 버튼, 예정 일정을 보여주는 복습 대기열."
+              "altText": "복습 대기 19문제, 오늘 완료 2문제, 시작 버튼, 향후 복습 예정이 표시된 복습 화면."
             },
             "games-hub": {
-              "headline": "내 대국에서 퍼즐 추출",
-              "altText": "가져온 Chess.com·Lichess·Maia 대국 목록, 정확도, 추출된 개인 퍼즐 수를 보여주는 대국 탭."
+              "headline": "내 대국의 실수를 퍼즐로",
+              "altText": "상대 이름, 정확도, 추출된 개인 퍼즐 수가 정리된 대국 목록. Maia와의 로컬 대국도 포함됩니다."
             },
             "game-review": {
-              "headline": "무료 오프라인 대국 복기",
-              "altText": "평가 막대, 핵심 국면 배지, ‘왜?’ 반격 수순이 표시된 오프라인 Stockfish 복기 화면."
+              "headline": "왜 악수인지 바로 확인",
+              "altText": "블런더로 표시된 나이트 수, 평가 막대, ‘이유?’ 버튼이 보이는 오프라인 Stockfish 복기 화면."
             },
             "maia-play": {
-              "headline": "Maia와 오프라인 대국",
-              "altText": "실시간 시계, 레이팅, 사람 페이스 전환이 포함된 다크 모드 Maia 오프라인 대국 화면."
+              "headline": "사람처럼 두는 Maia와 대국",
+              "altText": "다크 모드에서 Maia 1200과 대국 중인 체스판. 양쪽 남은 시간과 응수 속도 선택 버튼이 보입니다."
             }
           }
         },
@@ -719,28 +719,28 @@
           "googlePlayLocale": "es-ES",
           "frames": {
             "practice-home": {
-              "headline": "Encuentra Tu Próximo Puzle",
-              "altText": "Inicio de Práctica con Sprint, Duelo de Flechas, progreso, Supervivencia y barra inferior de cinco pestañas."
+              "headline": "Empieza tu próximo sprint",
+              "altText": "Pantalla de Práctica con series Estándar y Duelo de Flechas, rating, botón de inicio y progreso semanal."
             },
             "dark-arrow-duel": {
-              "headline": "Elige la Mejor Jugada",
-              "altText": "Tablero de Duelo de Flechas en modo oscuro pidiendo la respuesta de las blancas con progreso de sesión."
+              "headline": "Dos flechas, un error grave",
+              "altText": "Tablero oscuro de Duelo de Flechas con dos jugadas candidatas señaladas por flechas y temporizador."
             },
             "review": {
-              "headline": "Aprovecha Cada Error",
-              "altText": "Cola de Repaso con puzzles de la base y de tus partidas, botón de inicio y previsión."
+              "headline": "Vuelve a los puzles fallados",
+              "altText": "Cola de Repaso con 19 puzles listos, dos completados hoy, botón de inicio y previsión."
             },
             "games-hub": {
-              "headline": "Puzles de Tus Partidas",
-              "altText": "Pestaña Partidas con duelos de Chess.com, Lichess y Maia, precisión y puzles extraídos de tus errores."
+              "headline": "Tus errores, ahora puzles",
+              "altText": "Lista de partidas con rivales, precisión y puzles extraídos de tus errores, incluida una partida contra Maia."
             },
             "game-review": {
-              "headline": "Análisis Offline Gratis",
-              "altText": "Revisión de partida offline con Stockfish, barra de evaluación, momento clave y refutación ¿Por qué?."
+              "headline": "Descubre por qué fallaste",
+              "altText": "Análisis offline con Stockfish mostrando un error de caballo, la barra de evaluación y el botón «¿Por qué?»."
             },
             "maia-play": {
-              "headline": "Juega Contra Maia Offline",
-              "altText": "Partida offline en modo oscuro contra Maia con relojes en vivo, rating y control de ritmo humano."
+              "headline": "Juega contra Maia offline",
+              "altText": "Partida offline en modo oscuro contra Maia 1200 con relojes en vivo y selector de ritmo de respuesta."
             }
           }
         },
@@ -749,28 +749,28 @@
           "googlePlayLocale": "de-DE",
           "frames": {
             "practice-home": {
-              "headline": "Starte Deine Nächste Aufgabe",
-              "altText": "Trainings-Startseite mit Sprint, Pfeilduell, Fortschritt, Überleben und Fünf-Tab-Navigation."
+              "headline": "Starte deine nächste Aufgabe",
+              "altText": "Trainings-Startseite mit Standard- und Pfeilduell-Läufen, Wertung, Start-Button und Wochenfortschritt."
             },
             "dark-arrow-duel": {
-              "headline": "Finde den Besten Zug",
-              "altText": "Pfeilduell-Brett im Dunkelmodus mit weißer Gegenzug-Aufgabe und laufendem Sitzungsfortschritt."
+              "headline": "Zwei Pfeile, ein Patzer",
+              "altText": "Dunkles Pfeilduell-Brett mit zwei durch Pfeile markierten Kandidatenzügen, Fortschritt und Timer."
             },
             "review": {
-              "headline": "Mach Jeden Fehler Wertvoll",
-              "altText": "Wiederholen-Warteschlange mit Aufgaben aus Paket und eigenen Partien, Start-Button und Vorschau."
+              "headline": "Lerne aus jedem Fehler",
+              "altText": "Wiederholen-Warteschlange mit 19 fälligen Aufgaben, zwei heute gelösten und Vorschau."
             },
             "games-hub": {
-              "headline": "Aufgaben aus Deinen Partien",
-              "altText": "Partien-Tab mit importierten Chess.com-, Lichess- und Maia-Partien, Genauigkeit und Aufgaben-Anzahl."
+              "headline": "Aufgaben aus deinen Partien",
+              "altText": "Partienliste mit Gegnernamen, Genauigkeit und eigenen Aufgaben, darunter eine lokale Partie gegen Maia."
             },
             "game-review": {
-              "headline": "Gratis Offline-Partieanalyse",
-              "altText": "Lokale Stockfish-Partieanalyse mit Bewertungsbalken, Schlüsselmoment und Warum?-Widerlegung."
+              "headline": "Sieh, warum der Zug scheitert",
+              "altText": "Lokale Stockfish-Analyse mit markiertem Springerpatzer, Bewertungsbalken und „Warum?“-Button."
             },
             "maia-play": {
-              "headline": "Offline Gegen Maia Spielen",
-              "altText": "Offline-Partie im Dunkelmodus gegen Maia mit laufenden Uhren, Wertung und menschlichem Tempo."
+              "headline": "Offline gegen Maia spielen",
+              "altText": "Offline-Partie im Dunkelmodus gegen Maia 1200 mit laufenden Uhren und Umschalter für das Zugtempo."
             }
           }
         },
@@ -779,28 +779,28 @@
           "googlePlayLocale": "fr-FR",
           "frames": {
             "practice-home": {
-              "headline": "Trouvez Votre Prochain Problème",
-              "altText": "Accueil Pratique avec Sprint, Duel de flèches, progression, Survie et barre de navigation à cinq onglets."
+              "headline": "Lancez un sprint tactique",
+              "altText": "Écran Pratique avec séries Standard et Duel de Flèches, classement, bouton Démarrer et progrès de la semaine."
             },
             "dark-arrow-duel": {
-              "headline": "Choisissez le Meilleur Coup",
-              "altText": "Échiquier Duel de flèches en mode sombre demandant la réponse des Blancs avec progression en cours."
+              "headline": "Deux flèches, une gaffe",
+              "altText": "Échiquier sombre Duel de Flèches montrant deux coups candidats fléchés, progression et chronomètre."
             },
             "review": {
-              "headline": "Tirez Parti de Chaque Erreur",
-              "altText": "File de Révision réunissant problèmes du pack et de vos parties, bouton démarrer et prévisions."
+              "headline": "Tirez parti de chaque erreur",
+              "altText": "File de Révision avec 19 problèmes prêts, deux réussis aujourd'hui, bouton démarrer et prévisions."
             },
             "games-hub": {
-              "headline": "Problèmes de Vos Parties",
-              "altText": "Onglet Parties listant les parties Chess.com, Lichess et Maia avec précision et problèmes personnels."
+              "headline": "Vos erreurs en problèmes",
+              "altText": "Liste des parties avec adversaires, précision et problèmes extraits, dont une partie locale contre Maia."
             },
             "game-review": {
-              "headline": "Analyse Hors Ligne Gratuite",
-              "altText": "Analyse locale Stockfish avec barre d'évaluation, moment clé et réfutation Pourquoi ?."
+              "headline": "Voyez pourquoi le coup échoue",
+              "altText": "Analyse locale Stockfish montrant une gaffe de cavalier, la barre d'évaluation et le bouton « Pourquoi ? »."
             },
             "maia-play": {
-              "headline": "Jouez Contre Maia Hors Ligne",
-              "altText": "Partie hors ligne en mode sombre contre Maia avec pendules en direct, Elo et rythme humain."
+              "headline": "Jouez contre Maia hors ligne",
+              "altText": "Partie hors ligne en mode sombre contre Maia 1200 avec pendules en direct et choix du rythme de jeu."
             }
           }
         },
@@ -809,28 +809,28 @@
           "googlePlayLocale": "pt-BR",
           "frames": {
             "practice-home": {
-              "headline": "Encontre Seu Próximo Puzzle",
-              "altText": "Tela inicial de Prática com Sprint, Duelo de Setas, progresso, Sobrevivência e navegação de cinco abas."
+              "headline": "Comece sua próxima série",
+              "altText": "Tela Prática com séries Padrão e Duelo de Setas, rating, botão Iniciar e progresso semanal."
             },
             "dark-arrow-duel": {
-              "headline": "Escolha o Melhor Lance",
-              "altText": "Tabuleiro do Duelo de Setas no modo escuro pedindo a resposta das Brancas com progresso da sessão."
+              "headline": "Duas setas, um erro grave",
+              "altText": "Tabuleiro escuro do Duelo de Setas com dois lances candidatos indicados por setas e cronômetro."
             },
             "review": {
-              "headline": "Faça Cada Erro Valer",
-              "altText": "Fila de Revisão com problemas do pacote e das suas partidas, botão iniciar e previsão."
+              "headline": "Faça cada erro valer",
+              "altText": "Fila de Revisão com 19 puzzles prontos, dois concluídos hoje, botão iniciar e previsão."
             },
             "games-hub": {
-              "headline": "Puzzles das Suas Partidas",
-              "altText": "Aba Partidas com jogos do Chess.com, Lichess e Maia, precisão e contagem de puzzles extraídos."
+              "headline": "Treine com os erros das partidas",
+              "altText": "Lista de partidas com adversários, precisão e puzzles extraídos, incluindo uma partida local contra Maia."
             },
             "game-review": {
-              "headline": "Análise Offline Grátis",
-              "altText": "Revisão de partida offline com Stockfish, barra de avaliação, momento-chave e refutação Por quê?."
+              "headline": "Veja por que o lance falha",
+              "altText": "Análise offline com Stockfish mostrando erro grave de cavalo, barra de avaliação e o botão “Por quê?”."
             },
             "maia-play": {
-              "headline": "Jogue Contra Maia Offline",
-              "altText": "Partida offline no modo escuro contra Maia com relógios ao vivo, rating e ritmo humano."
+              "headline": "Jogue contra Maia offline",
+              "altText": "Partida offline no modo escuro contra Maia 1200 com relógios ao vivo e controle de ritmo de resposta."
             }
           }
         }

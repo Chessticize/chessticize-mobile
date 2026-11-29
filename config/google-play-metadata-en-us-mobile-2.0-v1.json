@@ -33,33 +33,33 @@
       "frames": [
         {
           "id": "practice-home",
-          "headline": "Find Your Next Puzzle",
-          "altText": "Practice Home with rating-matched Sprint and Arrow Duel controls, Progress stats, Survival, and five-tab navigation."
+          "headline": "Build Tactical Intuition",
+          "altText": "Practice screen with Standard and Arrow Duel runs, ratings, a Start button, and weekly puzzle progress."
         },
         {
           "id": "dark-arrow-duel",
-          "headline": "Choose the Best Move",
-          "altText": "Dark mode Arrow Duel chessboard asking for White's reply with live session progress and puzzle timer."
+          "headline": "Two Arrows. One Blunder.",
+          "altText": "Dark mode Arrow Duel chessboard showing two candidate move arrows to compare, live progress, and puzzle timer."
         },
         {
           "id": "review",
-          "headline": "Make Every Mistake Count",
-          "altText": "Scheduled Review queue with due puzzles from bundled packs and personal games, a start button, and forecast."
+          "headline": "Revisit Every Missed Tactic",
+          "altText": "Scheduled Review queue showing 19 puzzles ready to review, two completed today, and a forecast of upcoming reviews."
         },
         {
           "id": "games-hub",
-          "headline": "Puzzles From Your Games",
-          "altText": "Games tab listing imported Chess.com, Lichess, and Maia games with extracted personal puzzle counts and insights."
+          "headline": "Your Blunders, Now Puzzles",
+          "altText": "Games tab listing opponent names, accuracy scores, and personal puzzle counts, including a local game against Maia."
         },
         {
           "id": "game-review",
-          "headline": "Free Offline Game Review",
-          "altText": "Offline Stockfish Game Review showing a chess position with an evaluation bar, key moment badge, and Why? refutation."
+          "headline": "Ask Why. See the Refutation.",
+          "altText": "Offline Stockfish Game Review showing a knight move marked as a blunder, evaluation bar, and the Why? button."
         },
         {
           "id": "maia-play",
-          "headline": "Play Maia Offline",
-          "altText": "Dark mode offline chess match against human-like Maia with live clocks, rating, and Human pace control."
+          "headline": "Face a Human-Like Opponent",
+          "altText": "Dark mode timed game against Maia 1200 with both chess clocks and the Human and Instant pace toggle."
         }
       ]
     }

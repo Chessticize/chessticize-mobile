@@ -101,7 +101,7 @@ describe("App Store assets document", () => {
       limits.promotionalTextCharacters
     );
     expect(promotionalText).toBe(
-      "Free, no-ads, open-source chess puzzle trainer. Build tactical intuition with Sprints, Arrow Duel, and Review—plus puzzles from your games, Game Review, and Maia play."
+      "Two arrows, one blunder: train the instinct that tells them apart. Puzzle Sprints, Arrow Duel, and spaced Review, plus puzzles from your own games. Free, offline, no ads."
     );
     expect(Array.from(description).length).toBeLessThanOrEqual(limits.descriptionCharacters);
     expect(Buffer.byteLength(keywords, "utf8")).toBeLessThanOrEqual(limits.keywordsBytes);
@@ -120,7 +120,7 @@ describe("App Store assets document", () => {
     expect(appStoreMetadata.description).toContain("chess puzzle trainer");
     expect(keywords).toEqual([
       "tactics",
-      "intuition",
+      "trainer",
       "arrow duel",
       "sprint",
       "analysis",

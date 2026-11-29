@@ -36,13 +36,19 @@ Rationale:
   upload or receive this package automatically; the user controls any handoff
   through the iOS Share Sheet. This user-controlled on-device processing does not
   change the `Data Not Collected` answer.
-- The user can also optionally trigger public game imports directly from
-  Chess.com (`https://api.chess.com/pub/...`) or Lichess
-  (`https://lichess.org/api/...`) by entering a public username, or import
-  local `.pgn` files/text entirely offline. Remote imports use read-only HTTPS
-  requests with `credentials: "omit"` (no cookies, no login or OAuth tokens, no
-  background polling, no device identifiers, and zero Chessticize servers or
-  telemetry). Imported games stay local on the device.
+- The user can also optionally link a public Chess.com
+  (`https://api.chess.com/pub/...`) or Lichess (`https://lichess.org/api/...`)
+  username to fetch public games directly from that service, or import local
+  `.pgn` files/text entirely offline. After linking a username, the user can
+  refresh manually, and while auto-refresh is enabled, opening Games or
+  returning to it can also fetch newer games (auto-refresh can be turned off
+  anytime in Settings). Remote imports use direct, read-only HTTPS requests with
+  `credentials: "omit"` (no cookies, no password or OAuth tokens, no device
+  identifiers, no background polling while closed, and zero Chessticize servers
+  or telemetry). Imported games are stored and analyzed on device and, when
+  iCloud Sync is enabled (on by default, off anytime in Settings), are also
+  stored in the user's private CloudKit database; Chessticize never receives
+  them.
 - Stockfish Game Review/analysis and Maia-2 inference (difficulty ratings and
   Play with Maia) run on device.
 - Review reminders are local notifications and do not use a push notification

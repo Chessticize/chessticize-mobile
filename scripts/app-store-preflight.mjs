@@ -275,8 +275,8 @@ check(
     Buffer.byteLength(appStoreMetadata.keywords, "utf8") <= appStoreMetadata.limits.keywordsBytes &&
     !appStoreMetadata.keywords.includes(", ") &&
     appStoreMetadata.promotionalText.includes("Arrow Duel") &&
-    appStoreMetadata.promotionalText.includes("Game Review") &&
-    appStoreMetadata.description.startsWith("Build real tactical intuition") &&
+    appStoreMetadata.promotionalText.includes("Review") &&
+    appStoreMetadata.description.startsWith("Two candidate moves.") &&
     appStoreMetadata.description.includes("SOLVE PUZZLES WITH INTENT") &&
     appStoreMetadata.description.includes("REINFORCE INTUITION WITH YOUR OWN GAMES") &&
     appStoreMetadata.description.includes("BUILT-IN OFFLINE EXTRAS") &&
