@@ -30,6 +30,7 @@ interface UseGamesTabControllerInput {
     gameId: string;
     initialPly?: number;
   };
+  openingInspectorOpen?: boolean;
   refreshState: () => void;
   reviewAnalysisOpen: boolean;
   service: PracticeService;
@@ -46,6 +47,7 @@ interface UseGamesTabControllerInput {
 export function useGamesTabController({
   captureLiveNowIso,
   initialGameReview,
+  openingInspectorOpen = false,
   refreshState,
   reviewAnalysisOpen,
   service,
@@ -158,7 +160,9 @@ export function useGamesTabController({
   }
   const interactiveStockfishActive =
     reviewAnalysisOpen ||
-    (tab === "games" && gamePracticeEntries.length === 0 && activeReviewGame !== null) ||
+    (tab === "games" &&
+      gamePracticeEntries.length === 0 &&
+      (activeReviewGame !== null || openingInspectorOpen)) ||
     tab === "analysis";
   const gamesBatchAnalysis = useGamesBatchAnalysis({
     store: service.gameReviewStore,

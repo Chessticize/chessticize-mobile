@@ -1227,6 +1227,9 @@ export class MemoryStore implements PracticeStore {
   }
 
   countImportedGames(filter?: Omit<GameListFilter, "limit" | "offset">): number {
+    if (!filter) {
+      return this.importedGames.size;
+    }
     return this.listImportedGames(filter).length;
   }
 

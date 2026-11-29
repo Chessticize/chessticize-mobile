@@ -53,6 +53,7 @@ import {
   ActiveSprintConflictError,
   FocusedRunUnavailableError,
   type OpeningRepertoireCohortFilter,
+  type OpeningRepertoireSnapshot,
   type PracticeService
 } from "../../../../packages/storage/src/practice-service.ts";
 import { userPuzzleReviewContextFor } from "../../../../packages/storage/src/game-review-store.ts";
@@ -873,6 +874,7 @@ export function PracticePocScreen({
     setError,
     stateRef
   });
+  const openingInspectorOpen = activeOpeningNode !== null;
   const {
     activeGameReviewId,
     activeGameReviewInitialPly,
@@ -896,6 +898,7 @@ export function PracticePocScreen({
   } = useGamesTabController({
     captureLiveNowIso,
     initialGameReview,
+    openingInspectorOpen,
     refreshState,
     reviewAnalysisOpen,
     service,
@@ -906,33 +909,69 @@ export function PracticePocScreen({
     stockfish,
     tab
   });
+  const handleOpeningNodeEvaluated = useCallback(() => {
+    setOpeningRevision((r) => r + 1);
+  }, []);
   const openingNodeAnalysis = useOpeningNodeAnalysis({
     service,
     engine: tab === "games" ? getSharedGameReviewArbiter() : null,
-    suspended: interactiveStockfishActive || gamesBatchAnalysis.state.status === "running",
-    onNodeEvaluated: () => {
-      setOpeningRevision((r) => r + 1);
-    }
+    suspended:
+      interactiveStockfishActive ||
+      gamesBatchAnalysis.state.status === "running" ||
+      openingInspectorOpen,
+    onNodeEvaluated: handleOpeningNodeEvaluated
   });
-  const openingInspectorOpen = activeOpeningNode !== null;
-  const openingSnapshot = useMemo(() => {
-    void aggregateRevision;
+  const openingsActive = tab === "games" && (gamesHubView === "openings" || openingInspectorOpen);
+  const [asyncOpeningSnapshot, setAsyncOpeningSnapshot] = useState<OpeningRepertoireSnapshot | null>(
+    null
+  );
+  // Instant O(1) cache hit when warm; non-blocking chunked async build on cold first open or eval
+  // update. Intentionally decoupled from `aggregateRevision` so Batch Game Analysis checkpoints
+  // never trigger synchronous repertoire rebuilds on the UI thread.
+  const cachedOpeningSnapshot = useMemo(() => {
     void openingRevision;
-    // Lazy-compute only when the Openings sub-tab or Node Inspector is active so opening
-    // the ordinary Games list never pays a cold PGN-parse cost, and browsing nodes inside
-    // the Inspector never invalidates the snapshot.
-    if (tab !== "games" || (gamesHubView !== "openings" && !openingInspectorOpen)) {
+    if (!openingsActive) {
       return null;
     }
-    return service.getOpeningRepertoireSnapshot(openingCohortFilter);
-  }, [aggregateRevision, gamesHubView, openingCohortFilter, openingInspectorOpen, openingRevision, service, tab]);
+    return service.peekCachedOpeningRepertoireSnapshot(openingCohortFilter);
+  }, [openingCohortFilter, openingRevision, openingsActive, service]);
+
+  useEffect(() => {
+    if (!openingsActive) {
+      return;
+    }
+    if (cachedOpeningSnapshot) {
+      setAsyncOpeningSnapshot(cachedOpeningSnapshot);
+      return;
+    }
+    const controller = new AbortController();
+    void service
+      .getOpeningRepertoireSnapshotAsync(openingCohortFilter, undefined, 13, controller.signal)
+      .then((built) => {
+        if (!controller.signal.aborted) {
+          setAsyncOpeningSnapshot(built);
+        }
+      })
+      .catch(() => {
+        // Aborted when leaving Openings or changing cohort filter mid-build.
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [cachedOpeningSnapshot, openingCohortFilter, openingRevision, openingsActive, service]);
+
+  const openingSnapshot = openingsActive ? (cachedOpeningSnapshot ?? asyncOpeningSnapshot) : null;
   const openingCachedEvals = useMemo(() => {
     void openingRevision;
-    if (activeOpeningNode === null) {
+    if (!openingInspectorOpen) {
       return new Map();
     }
     return new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
-  }, [activeOpeningNode, openingRevision, service]);
+  }, [openingInspectorOpen, openingRevision, service]);
+  const handleGamesHubViewChange = useCallback((view: GamesHubView) => {
+    gamesHubViewRef.current = view;
+    setGamesHubView(view);
+  }, [gamesHubViewRef]);
   const handleOpeningNodeChange = useCallback(
     (fenKey: string, nextFinding?: RepertoireFinding) => {
       setActiveOpeningNode((prev) => {
@@ -4074,10 +4113,7 @@ export function PracticePocScreen({
                   openingSnapshot={openingSnapshot}
                   service={service}
                   stockfish={stockfish}
-                  onHubViewChange={(view) => {
-                    gamesHubViewRef.current = view;
-                    setGamesHubView(view);
-                  }}
+                  onHubViewChange={handleGamesHubViewChange}
                   onStoreMutated={() => {
                     setOpeningRevision((r) => r + 1);
                     refreshState();

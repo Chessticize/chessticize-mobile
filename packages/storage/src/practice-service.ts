@@ -1,6 +1,6 @@
 import {
   acknowledgeArrowDuelReplyCue,
-  analyzeOpeningRepertoire,
+  analyzeColorRepertoire,
   appendSurvivalPuzzleBatch,
   applyMaiaGameRatingResult,
   abandonSprint as abandonSprintCore,
@@ -11,6 +11,7 @@ import {
   assertValidManualRating,
   assertValidPracticeRunRating,
   buildImportedGameDraftFromMaiaGame,
+  buildOpeningRepertoireTree,
   buildSessionReplay,
   buildSprintConfig,
   sprintHasRunDeadline,
@@ -329,6 +330,21 @@ export class PracticeService {
     string,
     { signature: string; parsed: RepertoireGameInput | undefined }
   >();
+  private repertoireGamesRevision = 0;
+  private repertoireEvalsRevision = 0;
+  private repertoireTreeCache = new Map<
+    string,
+    {
+      whiteTree: OpeningRepertoireTree;
+      blackTree: OpeningRepertoireTree;
+      totalGames: number;
+      referenceTimestampMs: number;
+      totalMatchingGames: number;
+      truncatedGamesCount: number;
+      estimatedUserRating: number;
+    }
+  >();
+  private repertoireSnapshotCache = new Map<string, OpeningRepertoireSnapshot>();
   private readonly store: PracticeStore;
   private readonly tacticalProfile: TacticalProfileService | undefined;
   private readonly options: Required<PracticeServiceOptions>;
@@ -402,7 +418,9 @@ export class PracticeService {
     games: readonly ImportedGameDraft[],
     nowIso?: string
   ): UpsertImportedGamesResult {
-    return this.store.upsertImportedGames(games, nowIso);
+    const result = this.store.upsertImportedGames(games, nowIso);
+    this.invalidateOpeningRepertoireCache();
+    return result;
   }
 
   listImportedGames(filter?: GameListFilter): StoredImportedGame[] {
@@ -419,6 +437,7 @@ export class PracticeService {
 
   deleteImportedGame(gameId: string): void {
     this.store.deleteImportedGame(gameId);
+    this.invalidateOpeningRepertoireCache();
   }
 
   saveGamePlyEvaluations(
@@ -676,6 +695,7 @@ export class PracticeService {
 
       const draft = buildImportedGameDraftFromMaiaGame(nextState, userLabel);
       this.store.upsertImportedGames([draft], nowIso);
+      this.invalidateOpeningRepertoireCache();
       if (state.rated && !isCustomMaiaInitialFen(state.initialFen)) {
         const outcome = maiaGameOutcomeForUser(state);
         this.store.upsertMaiaRatedGame({
@@ -714,10 +734,20 @@ export class PracticeService {
 
   saveOpeningNodeEval(record: StoredOpeningNodeEval): void {
     this.store.upsertOpeningNodeEval(record);
+    this.repertoireEvalsRevision += 1;
+    this.repertoireSnapshotCache.clear();
   }
 
   clearOpeningNodeEvals(): void {
     this.store.deleteOpeningNodeEvals();
+    this.repertoireEvalsRevision += 1;
+    this.repertoireSnapshotCache.clear();
+  }
+
+  invalidateOpeningRepertoireCache(): void {
+    this.repertoireGamesRevision += 1;
+    this.repertoireTreeCache.clear();
+    this.repertoireSnapshotCache.clear();
   }
 
   upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle {
@@ -775,11 +805,21 @@ export class PracticeService {
     return parsed;
   }
 
-  private loadRepertoireGames(filter?: OpeningRepertoireCohortFilter): {
-    games: RepertoireGameInput[];
+  private repertoireFilterCacheKey(
+    filter?: OpeningRepertoireCohortFilter,
+    options?: RepertoireAnalysisOptions
+  ): string {
+    const timeClasses = filter?.timeClasses?.map((t) => t.trim().toLowerCase()).sort().join(",") ?? "";
+    const filterKey = `${filter?.platform ?? ""}|${filter?.username?.trim().toLowerCase() ?? ""}|${filter?.timeClass?.trim().toLowerCase() ?? ""}|${timeClasses}|${filter?.excludeBotGames ?? true}|${filter?.limit ?? 5000}`;
+    const optKey = options ? JSON.stringify(options) : "";
+    const gameCount = this.store.countImportedGames();
+    return `${this.repertoireGamesRevision}|${gameCount}|${filterKey}|${optKey}`;
+  }
+
+  private collectMatchingImportedGames(filter?: OpeningRepertoireCohortFilter): {
+    capped: StoredImportedGame[];
     totalMatchingGames: number;
     truncatedGamesCount: number;
-    estimatedUserRating: number;
   } {
     const limit = filter?.limit ?? 5000;
     const excludeBotGames = filter?.excludeBotGames ?? true;
@@ -825,68 +865,60 @@ export class PracticeService {
     const totalMatchingGames = matching.length;
     const capped = matching.slice(0, limit);
     const truncatedGamesCount = Math.max(0, totalMatchingGames - capped.length);
-
-    const out: RepertoireGameInput[] = [];
-    const recentRatings: number[] = [];
-    for (const game of capped) {
-      const parsed = this.getCachedRepertoireGame(game);
-      if (parsed) {
-        out.push(parsed);
-        if (parsed.userRating !== undefined && recentRatings.length < 40) {
-          recentRatings.push(parsed.userRating);
-        }
-      }
-    }
-
-    let estimatedUserRating = 1400;
-    if (recentRatings.length > 0) {
-      const sorted = [...recentRatings].sort((a, b) => a - b);
-      estimatedUserRating = sorted[Math.floor(sorted.length / 2)] ?? 1400;
-    }
-
-    return {
-      games: out,
-      totalMatchingGames,
-      truncatedGamesCount,
-      estimatedUserRating
-    };
+    return { capped, totalMatchingGames, truncatedGamesCount };
   }
 
-  getOpeningRepertoireSnapshot(
-    filter?: OpeningRepertoireCohortFilter,
-    options?: RepertoireAnalysisOptions,
-    minEvalDepth = 13
+  private finishRepertoireSnapshotFromTrees(
+    treeEntry: {
+      whiteTree: OpeningRepertoireTree;
+      blackTree: OpeningRepertoireTree;
+      totalGames: number;
+      referenceTimestampMs: number;
+      totalMatchingGames: number;
+      truncatedGamesCount: number;
+      estimatedUserRating: number;
+    },
+    options: RepertoireAnalysisOptions | undefined,
+    minEvalDepth: number
   ): OpeningRepertoireSnapshot {
-    const loaded = this.loadRepertoireGames(filter);
     const targetBand = Math.max(
       800,
-      Math.min(2000, Math.round(loaded.estimatedUserRating / 100) * 100)
+      Math.min(2000, Math.round(treeEntry.estimatedUserRating / 100) * 100)
     );
     const cachedRecords = this.store.listOpeningNodeEvals();
     const cachedByFen = new Map<string, StoredOpeningNodeEval>();
-    const nodeEvals: RepertoireNodeEvalInput[] = [];
-    const nodeMaiaPolicies: RepertoireNodeMaiaInput[] = [];
+    const evalByFen = new Map<string, RepertoireNodeEvalInput>();
+    const maiaByFen = new Map<string, RepertoireNodeMaiaInput>();
     for (const record of cachedRecords) {
       cachedByFen.set(record.fenKey, record);
-      nodeEvals.push(toRepertoireNodeEvalInput(record));
-      // Only feed Maia policies matching this cohort's rating band (within +/-100 Elo)
-      // so a different time-control cohort's cached band never contaminates diagnosis.
+      evalByFen.set(record.fenKey, toRepertoireNodeEvalInput(record));
       const maia = toRepertoireNodeMaiaInput(record);
       if (
         maia &&
         record.maiaRatingBand !== undefined &&
         Math.abs(record.maiaRatingBand - targetBand) <= 100
       ) {
-        nodeMaiaPolicies.push(maia);
+        maiaByFen.set(record.fenKey, maia);
       }
     }
 
-    const analysis = analyzeOpeningRepertoire({
-      games: loaded.games,
-      nodeEvals,
-      nodeMaiaPolicies,
-      ...(options ? { options } : {})
-    });
+    const resolvedOptions: RepertoireAnalysisOptions = {
+      ...(options ?? {}),
+      referenceTimestampMs: options?.referenceTimestampMs ?? treeEntry.referenceTimestampMs
+    };
+
+    const white = analyzeColorRepertoire(treeEntry.whiteTree, evalByFen, maiaByFen, resolvedOptions);
+    const black = analyzeColorRepertoire(treeEntry.blackTree, evalByFen, maiaByFen, resolvedOptions);
+    const analysis: OpeningRepertoireAnalysisResult = {
+      white,
+      black,
+      trees: {
+        white: treeEntry.whiteTree,
+        black: treeEntry.blackTree
+      },
+      totalGames: treeEntry.totalGames,
+      referenceTimestampMs: resolvedOptions.referenceTimestampMs ?? 0
+    };
 
     const computeCoverage = (
       targets: readonly RepertoireEvalTarget[],
@@ -928,11 +960,176 @@ export class PracticeService {
         white: computeCoverage(analysis.white.evalTargets, analysis.white.totalEvalCandidates),
         black: computeCoverage(analysis.black.evalTargets, analysis.black.totalEvalCandidates)
       },
-      estimatedUserRating: loaded.estimatedUserRating,
-      totalMatchingGames: loaded.totalMatchingGames,
-      analyzedGames: loaded.games.length,
-      truncatedGamesCount: loaded.truncatedGamesCount
+      estimatedUserRating: treeEntry.estimatedUserRating,
+      totalMatchingGames: treeEntry.totalMatchingGames,
+      analyzedGames: treeEntry.totalGames,
+      truncatedGamesCount: treeEntry.truncatedGamesCount
     };
+  }
+
+  /** O(1) non-blocking cache peek for UI transitions; returns null when a cold build is needed. */
+  peekCachedOpeningRepertoireSnapshot(
+    filter?: OpeningRepertoireCohortFilter,
+    options?: RepertoireAnalysisOptions,
+    minEvalDepth = 13
+  ): OpeningRepertoireSnapshot | null {
+    const treeKey = this.repertoireFilterCacheKey(filter, options);
+    const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
+    return this.repertoireSnapshotCache.get(snapKey) ?? null;
+  }
+
+  getOpeningRepertoireSnapshot(
+    filter?: OpeningRepertoireCohortFilter,
+    options?: RepertoireAnalysisOptions,
+    minEvalDepth = 13
+  ): OpeningRepertoireSnapshot {
+    const treeKey = this.repertoireFilterCacheKey(filter, options);
+    const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
+    const cachedSnap = this.repertoireSnapshotCache.get(snapKey);
+    if (cachedSnap) {
+      return cachedSnap;
+    }
+
+    let treeEntry = this.repertoireTreeCache.get(treeKey);
+    if (!treeEntry) {
+      const { capped, totalMatchingGames, truncatedGamesCount } =
+        this.collectMatchingImportedGames(filter);
+      const out: RepertoireGameInput[] = [];
+      const recentRatings: number[] = [];
+      let referenceTimestampMs = options?.referenceTimestampMs ?? 0;
+      for (const game of capped) {
+        const parsed = this.getCachedRepertoireGame(game);
+        if (parsed) {
+          out.push(parsed);
+          if (options?.referenceTimestampMs === undefined && parsed.playedAtMs > referenceTimestampMs) {
+            referenceTimestampMs = parsed.playedAtMs;
+          }
+          if (parsed.userRating !== undefined && recentRatings.length < 40) {
+            recentRatings.push(parsed.userRating);
+          }
+        }
+      }
+      let estimatedUserRating = 1400;
+      if (recentRatings.length > 0) {
+        const sorted = [...recentRatings].sort((a, b) => a - b);
+        estimatedUserRating = sorted[Math.floor(sorted.length / 2)] ?? 1400;
+      }
+      const resolvedOptions: RepertoireAnalysisOptions = {
+        ...(options ?? {}),
+        referenceTimestampMs
+      };
+      const whiteTree = buildOpeningRepertoireTree(out, "w", resolvedOptions);
+      const blackTree = buildOpeningRepertoireTree(out, "b", resolvedOptions);
+      treeEntry = {
+        whiteTree,
+        blackTree,
+        totalGames: out.length,
+        referenceTimestampMs,
+        totalMatchingGames,
+        truncatedGamesCount,
+        estimatedUserRating
+      };
+      if (this.repertoireTreeCache.size >= 6) {
+        this.repertoireTreeCache.clear();
+      }
+      this.repertoireTreeCache.set(treeKey, treeEntry);
+    }
+
+    const snapshot = this.finishRepertoireSnapshotFromTrees(treeEntry, options, minEvalDepth);
+    if (this.repertoireSnapshotCache.size >= 6) {
+      this.repertoireSnapshotCache.clear();
+    }
+    this.repertoireSnapshotCache.set(snapKey, snapshot);
+    return snapshot;
+  }
+
+  /**
+   * Non-blocking chunked opening repertoire snapshot builder for mobile UI (Hermes).
+   * Yields to the JS event loop between small game-parse slices and tree/classification
+   * stages so opening the Openings tab or running background analysis never freezes touches.
+   */
+  async getOpeningRepertoireSnapshotAsync(
+    filter?: OpeningRepertoireCohortFilter,
+    options?: RepertoireAnalysisOptions,
+    minEvalDepth = 13,
+    signal?: AbortSignal
+  ): Promise<OpeningRepertoireSnapshot> {
+    const yieldFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const treeKey = this.repertoireFilterCacheKey(filter, options);
+    const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
+    const cachedSnap = this.repertoireSnapshotCache.get(snapKey);
+    if (cachedSnap) {
+      return cachedSnap;
+    }
+
+    let treeEntry = this.repertoireTreeCache.get(treeKey);
+    if (!treeEntry) {
+      const { capped, totalMatchingGames, truncatedGamesCount } =
+        this.collectMatchingImportedGames(filter);
+      const out: RepertoireGameInput[] = [];
+      const recentRatings: number[] = [];
+      let referenceTimestampMs = options?.referenceTimestampMs ?? 0;
+      const CHUNK_SIZE = 25;
+      for (let i = 0; i < capped.length; i += 1) {
+        if (signal?.aborted) {
+          throw new Error("aborted");
+        }
+        const game = capped[i]!;
+        const parsed = this.getCachedRepertoireGame(game);
+        if (parsed) {
+          out.push(parsed);
+          if (options?.referenceTimestampMs === undefined && parsed.playedAtMs > referenceTimestampMs) {
+            referenceTimestampMs = parsed.playedAtMs;
+          }
+          if (parsed.userRating !== undefined && recentRatings.length < 40) {
+            recentRatings.push(parsed.userRating);
+          }
+        }
+        if ((i + 1) % CHUNK_SIZE === 0 && i + 1 < capped.length) {
+          await yieldFrame();
+        }
+      }
+      if (signal?.aborted) {
+        throw new Error("aborted");
+      }
+      let estimatedUserRating = 1400;
+      if (recentRatings.length > 0) {
+        const sorted = [...recentRatings].sort((a, b) => a - b);
+        estimatedUserRating = sorted[Math.floor(sorted.length / 2)] ?? 1400;
+      }
+      const resolvedOptions: RepertoireAnalysisOptions = {
+        ...(options ?? {}),
+        referenceTimestampMs
+      };
+      await yieldFrame();
+      if (signal?.aborted) throw new Error("aborted");
+      const whiteTree = buildOpeningRepertoireTree(out, "w", resolvedOptions);
+      await yieldFrame();
+      if (signal?.aborted) throw new Error("aborted");
+      const blackTree = buildOpeningRepertoireTree(out, "b", resolvedOptions);
+      treeEntry = {
+        whiteTree,
+        blackTree,
+        totalGames: out.length,
+        referenceTimestampMs,
+        totalMatchingGames,
+        truncatedGamesCount,
+        estimatedUserRating
+      };
+      if (this.repertoireTreeCache.size >= 6) {
+        this.repertoireTreeCache.clear();
+      }
+      this.repertoireTreeCache.set(treeKey, treeEntry);
+    }
+
+    await yieldFrame();
+    if (signal?.aborted) throw new Error("aborted");
+    const snapshot = this.finishRepertoireSnapshotFromTrees(treeEntry, options, minEvalDepth);
+    if (this.repertoireSnapshotCache.size >= 6) {
+      this.repertoireSnapshotCache.clear();
+    }
+    this.repertoireSnapshotCache.set(snapKey, snapshot);
+    return snapshot;
   }
 
   getProgressV2Diagnostics(): ProgressV2Diagnostics {

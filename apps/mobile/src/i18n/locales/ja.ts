@@ -1783,5 +1783,6 @@ export const jaMessages = {
   "openings.column.eval": "評価",
   "openings.column.scoreEval": "勝率 · 評価",
   "openings.action.stepBack": "1手戻る",
-  "openings.badge.transposed": "+{{count}}局 手順前後"
+  "openings.badge.transposed": "+{{count}}局 手順前後",
+  "openings.loading": "定跡レパートリーを読み込み中…"
 } as const satisfies LocaleCatalog;

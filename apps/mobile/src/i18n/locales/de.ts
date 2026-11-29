@@ -1813,5 +1813,6 @@ export const deMessages = {
   "openings.column.eval": "Bew.",
   "openings.column.scoreEval": "Quote · Bew.",
   "openings.action.stepBack": "Einen Zug zurück",
-  "openings.badge.transposed": "+{{count}} Zugumstellung"
+  "openings.badge.transposed": "+{{count}} Zugumstellung",
+  "openings.loading": "Eröffnungsrepertoire wird geladen…"
 } as const satisfies LocaleCatalog;

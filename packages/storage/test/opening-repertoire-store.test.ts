@@ -915,3 +915,63 @@ test("Contrastive sibling Arrow Duel pair, Maia-ranked Line Drill replies, and t
   assert.equal(spar.endReason, "spar_target_reached");
   assert.equal(spar.winner, "none");
 });
+
+test("PracticeService caches opening repertoire trees and snapshots across unrelated ply-eval saves and supports async chunked build", async () => {
+  const store = new MemoryStore();
+  const service = new PracticeService(store);
+  const games: ImportedGameDraft[] = [];
+  for (let i = 0; i < 12; i++) {
+    games.push(
+      makeImportedGame(
+        `perf-${i}`,
+        "w",
+        i < 8 ? "w" : "b",
+        "1. d4 d5 2. Nc3 Nf6 3. Bf4 e6 4. e3 c5"
+      )
+    );
+  }
+  service.upsertImportedGames(games, "2026-11-28T10:00:00.000Z");
+
+  let listImportedCalls = 0;
+  const origListImported = store.listImportedGames.bind(store);
+  store.listImportedGames = (filter) => {
+    listImportedCalls += 1;
+    return origListImported(filter);
+  };
+
+  // Cold async build produces identical result and warms cache
+  const snap1 = await service.getOpeningRepertoireSnapshotAsync();
+  assert.equal(snap1.analyzedGames, 12);
+  const callsAfterCold = listImportedCalls;
+  assert.ok(callsAfterCold >= 1);
+
+  // Batch Analysis checkpoint writes game ply evaluations — MUST NOT invalidate cached snapshot or re-query listImportedGames!
+  store.saveGamePlyEvaluations("perf-0", [], { analysisStatus: "partial", analysisCheckpointPly: 12 });
+  const peeked = service.peekCachedOpeningRepertoireSnapshot();
+  assert.equal(peeked, snap1, "peek must return exact cached snapshot across ply evaluation saves");
+  const snap2 = service.getOpeningRepertoireSnapshot();
+  assert.equal(snap2, snap1, "getOpeningRepertoireSnapshot must return cached snapshot in O(1)");
+  assert.equal(listImportedCalls, callsAfterCold, "must NOT re-query listImportedGames during batch analysis");
+
+  // Saving an opening node eval updates analysis & evalCoverage WITHOUT re-querying listImportedGames (reuses cached trees!)
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "e6", "e3", "c5"]),
+    depth: 14,
+    lines: [{ move: "g1f3", score: createRepertoireCpScore(25, "w"), pv: ["g1f3"] }],
+    updatedAt: "2026-11-28T10:05:00.000Z"
+  });
+  const snap3 = service.getOpeningRepertoireSnapshot();
+  assert.notEqual(snap3, snap1);
+  assert.equal(snap3.trees.white, snap1.trees.white, "opening eval update must reuse already-built White tree");
+  assert.equal(snap3.trees.black, snap1.trees.black, "opening eval update must reuse already-built Black tree");
+  assert.equal(listImportedCalls, callsAfterCold, "opening eval update must NOT re-query listImportedGames");
+
+  // Importing a new game invalidates the tree cache and includes the new game
+  service.upsertImportedGames(
+    [makeImportedGame("perf-new", "w", "w", "1. e4 e5 2. Nf3 Nc6")],
+    "2026-11-28T10:10:00.000Z"
+  );
+  const snap4 = service.getOpeningRepertoireSnapshot();
+  assert.equal(snap4.analyzedGames, 13);
+  assert.ok(listImportedCalls > callsAfterCold);
+});

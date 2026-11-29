@@ -1048,12 +1048,23 @@ export function GamesHubScreen({
   const isEmpty = snapshot.allGames.length === 0;
   const batchBusy = batch.state.status === "running";
 
+  const localOpeningNodeAnalysis = useOpeningNodeAnalysis({
+    service,
+    engine: openingController ? null : (analysisEngine ?? null),
+    disabled: Boolean(openingController),
+    suspended: batchBusy,
+    onNodeEvaluated: refreshHub,
+    ...(openingAnalysisStateOverride ? { initialState: openingAnalysisStateOverride } : {})
+  });
+  const openingNodeAnalysis = openingController ?? localOpeningNodeAnalysis;
+  const openingAnalysisBusy = openingNodeAnalysis.state.status === "running";
+
   useUserPuzzleDifficultyBackfill({
     store: service.gameReviewStore,
     practiceService: service,
     puzzles: snapshot.orderedUserPuzzles,
     getEngine: resolveAnalysisEngine,
-    paused: batchBusy,
+    paused: batchBusy || openingAnalysisBusy,
     onPuzzleRated: refreshHub
   });
   const effectiveHubView: GamesHubView =
@@ -1091,15 +1102,6 @@ export function GamesHubScreen({
     onOpeningCohortFilterChange?.(openingCohortFilter);
   }, [onOpeningCohortFilterChange, openingCohortFilter]);
 
-  const localOpeningNodeAnalysis = useOpeningNodeAnalysis({
-    service,
-    engine: openingController ? null : (analysisEngine ?? null),
-    suspended: batchBusy,
-    onNodeEvaluated: refreshHub,
-    ...(openingAnalysisStateOverride ? { initialState: openingAnalysisStateOverride } : {})
-  });
-  const openingNodeAnalysis = openingController ?? localOpeningNodeAnalysis;
-
   const openingSnapshot = useMemo(() => {
     void revision;
     if (effectiveHubView !== "openings" || snapshot.allGames.length === 0) {
@@ -1120,6 +1122,8 @@ export function GamesHubScreen({
 
   // Gently auto-start Phase 2 background analysis once when user enters Openings tab with pending targets
   const autoStartedOpeningKeyRef = useRef<string | null>(null);
+  const openingNodeAnalysisStatus = openingNodeAnalysis.state.status;
+  const startOpeningNodeAnalysis = openingNodeAnalysis.start;
   useEffect(() => {
     if (
       effectiveHubView !== "openings" ||
@@ -1130,7 +1134,7 @@ export function GamesHubScreen({
     ) {
       return;
     }
-    if (openingNodeAnalysis.state.status !== "idle" && openingNodeAnalysis.state.status !== "done") {
+    if (openingNodeAnalysisStatus !== "idle" && openingNodeAnalysisStatus !== "done") {
       return;
     }
     const activeCol = openingColor ?? initialOpeningColor;
@@ -1146,7 +1150,7 @@ export function GamesHubScreen({
     const key = `${openingSnapshot.analyzedGames}:${combined.length}:${combined[0]?.fenKey ?? ""}`;
     if (autoStartedOpeningKeyRef.current === key) return;
     autoStartedOpeningKeyRef.current = key;
-    openingNodeAnalysis.start(combined, openingSnapshot.estimatedUserRating);
+    startOpeningNodeAnalysis(combined, openingSnapshot.estimatedUserRating);
   }, [
     analysisEngine,
     batchBusy,
@@ -1154,8 +1158,9 @@ export function GamesHubScreen({
     initialOpeningColor,
     openingAnalysisStateOverride,
     openingColor,
-    openingNodeAnalysis,
-    openingSnapshot
+    openingNodeAnalysisStatus,
+    openingSnapshot,
+    startOpeningNodeAnalysis
   ]);
   const recommendedPuzzleIds = useMemo(
     () =>
@@ -1649,29 +1654,40 @@ export function GamesHubScreen({
             />
           ) : null}
 
-          {effectiveHubView === "openings" && openingSnapshot ? (
-            <OpeningsHubView
-              adaptiveLayout={adaptiveLayout}
-              analysisState={openingAnalysisStateOverride ?? openingNodeAnalysis.state}
-              blackAnalysis={openingSnapshot.analysis.black}
-              blackTree={openingSnapshot.trees.black}
-              cachedEvalCount={openingSnapshot.cachedEvalCount}
-              canBackfillMaia={openingNodeAnalysis.hasPolicyModel}
-              canRunPhase2={Boolean(analysisEngine)}
-              {...(openingColor !== undefined ? { color: openingColor } : {})}
-              evalCoverage={openingSnapshot.evalCoverage}
-              initialColor={initialOpeningColor}
-              whiteAnalysis={openingSnapshot.analysis.white}
-              whiteTree={openingSnapshot.trees.white}
-              {...(onOpeningColorChange ? { onColorChange: onOpeningColorChange } : {})}
-              onPausePhase2={openingNodeAnalysis.pause}
-              onResumePhase2={openingNodeAnalysis.resume}
-              onRetryPhase2={openingNodeAnalysis.retry}
-              onSelectNode={(selection) => onOpenOpeningNode?.(selection)}
-              onStartPhase2={(targets) =>
-                openingNodeAnalysis.start(targets, openingSnapshot.estimatedUserRating)
-              }
-            />
+          {effectiveHubView === "openings" ? (
+            openingSnapshot ? (
+              <OpeningsHubView
+                adaptiveLayout={adaptiveLayout}
+                analysisState={openingAnalysisStateOverride ?? openingNodeAnalysis.state}
+                blackAnalysis={openingSnapshot.analysis.black}
+                blackTree={openingSnapshot.trees.black}
+                cachedEvalCount={openingSnapshot.cachedEvalCount}
+                canBackfillMaia={openingNodeAnalysis.hasPolicyModel}
+                canRunPhase2={Boolean(analysisEngine)}
+                {...(openingColor !== undefined ? { color: openingColor } : {})}
+                evalCoverage={openingSnapshot.evalCoverage}
+                initialColor={initialOpeningColor}
+                whiteAnalysis={openingSnapshot.analysis.white}
+                whiteTree={openingSnapshot.trees.white}
+                {...(onOpeningColorChange ? { onColorChange: onOpeningColorChange } : {})}
+                onPausePhase2={openingNodeAnalysis.pause}
+                onResumePhase2={openingNodeAnalysis.resume}
+                onRetryPhase2={openingNodeAnalysis.retry}
+                onSelectNode={(selection) => onOpenOpeningNode?.(selection)}
+                onStartPhase2={(targets) =>
+                  openingNodeAnalysis.start(targets, openingSnapshot.estimatedUserRating)
+                }
+              />
+            ) : (
+              <Section testID="openings-loading-card">
+                <View style={styles.openingsLoadingBox}>
+                  <ActivityIndicator color={theme.colors.accent.s600} size="small" />
+                  <AppText tone="secondary" variant="caption">
+                    {t("openings.loading")}
+                  </AppText>
+                </View>
+              </Section>
+            )
           ) : effectiveHubView === "puzzles" ? (
             <View style={styles.puzzlesTabSection} testID="games-puzzles-view">
               {filteredOrderedUserPuzzles.length > 0 ? (
@@ -2823,5 +2839,12 @@ const useStyles = makeStyles((theme) => ({
     borderWidth: 1,
     gap: 10,
     padding: 12
+  },
+  openingsLoadingBox: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 10,
+    justifyContent: "center",
+    paddingVertical: 12
   }
 }));

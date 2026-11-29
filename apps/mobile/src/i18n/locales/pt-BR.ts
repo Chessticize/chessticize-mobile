@@ -1813,5 +1813,6 @@ export const ptBRMessages = {
   "openings.column.eval": "Aval.",
   "openings.column.scoreEval": "Pont. · Aval.",
   "openings.action.stepBack": "Voltar um lance",
-  "openings.badge.transposed": "+{{count}} transposição"
+  "openings.badge.transposed": "+{{count}} transposição",
+  "openings.loading": "Mapeando seu repertório…"
 } as const satisfies LocaleCatalog;

@@ -1782,5 +1782,6 @@ export const zhHantMessages = {
   "openings.column.eval": "評估",
   "openings.column.scoreEval": "勝率 · 評估",
   "openings.action.stepBack": "退回一步",
-  "openings.badge.transposed": "+{{count}} 局易位轉入"
+  "openings.badge.transposed": "+{{count}} 局易位轉入",
+  "openings.loading": "正在整理開局庫…"
 } as const satisfies LocaleCatalog;

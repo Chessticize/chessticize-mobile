@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NativeModules } from "react-native";
 import {
   type GameReviewEngine,
@@ -33,9 +33,11 @@ export interface UseOpeningNodeAnalysisParams {
   /** When true (default), lazily loads on-device Maia-2 if `policyModel` is omitted. */
   useNativePolicyFallback?: boolean;
   suspended?: boolean;
+  /** When true, disables internal listeners and native probes (used when an external controller is injected). */
+  disabled?: boolean;
   depth?: number;
   multiPv?: number;
-  /** Minimum ms between batched `onNodeEvaluated` UI refreshes (default: 1500). */
+  /** Minimum ms between batched `onNodeEvaluated` UI refreshes (default: 2500). */
   refreshThrottleMs?: number;
   onNodeEvaluated?: () => void;
   initialState?: OpeningNodeAnalysisState;
@@ -43,8 +45,9 @@ export interface UseOpeningNodeAnalysisParams {
 
 export const DEFAULT_OPENING_NODE_DEPTH = 13;
 const DEFAULT_OPENING_NODE_MULTIPV = 3;
-const DEFAULT_REFRESH_THROTTLE_MS = 1500;
-const REFRESH_BATCH_SIZE = 5;
+const DEFAULT_REFRESH_THROTTLE_MS = 2500;
+const REFRESH_BATCH_SIZE = 8;
+const PROGRESS_UI_THROTTLE_MS = 250;
 
 function clampMaiaRatingBand(rating: number): number {
   return Math.max(800, Math.min(2000, Math.round(rating / 100) * 100));
@@ -63,6 +66,7 @@ export function useOpeningNodeAnalysis({
   policyModel,
   useNativePolicyFallback = true,
   suspended = false,
+  disabled = false,
   depth = DEFAULT_OPENING_NODE_DEPTH,
   multiPv = DEFAULT_OPENING_NODE_MULTIPV,
   refreshThrottleMs = DEFAULT_REFRESH_THROTTLE_MS,
@@ -92,7 +96,7 @@ export function useOpeningNodeAnalysis({
   const [policyAvailable, setPolicyAvailable] = useState(true);
 
   const resolvePolicyModel = useCallback((): HumanPolicyModel | null => {
-    if (policyUnavailableRef.current) {
+    if (disabled || policyUnavailableRef.current) {
       return null;
     }
     if (policyModel !== undefined) {
@@ -109,12 +113,15 @@ export function useOpeningNodeAnalysis({
       }
     }
     return ownedNativePolicyRef.current ?? null;
-  }, [policyModel, useNativePolicyFallback]);
+  }, [disabled, policyModel, useNativePolicyFallback]);
 
   // Reset availability whenever an explicit policyModel prop changes, and probe the
   // native Maia-2 bridge asynchronously so devices with the bridge but missing model
   // assets never display a dead Maia-backfill Analyze prompt.
   useEffect(() => {
+    if (disabled) {
+      return;
+    }
     policyUnavailableRef.current = false;
     setPolicyAvailable(true);
     if (policyModel !== undefined || !useNativePolicyFallback) {
@@ -144,7 +151,7 @@ export function useOpeningNodeAnalysis({
     return () => {
       cancelled = true;
     };
-  }, [policyModel, useNativePolicyFallback]);
+  }, [disabled, policyModel, useNativePolicyFallback]);
 
   useEffect(() => {
     return () => {
@@ -168,6 +175,19 @@ export function useOpeningNodeAnalysis({
 
     let dirtySinceRefresh = 0;
     let lastRefreshMs = Date.now();
+    let lastProgressUiMs = 0;
+    const publishRunningProgress = (force: boolean) => {
+      const now = Date.now();
+      const finished = cursorRef.current >= queueRef.current.length;
+      if (force || finished || now - lastProgressUiMs >= PROGRESS_UI_THROTTLE_MS) {
+        lastProgressUiMs = now;
+        setState({
+          status: finished ? "done" : "running",
+          completed: cursorRef.current,
+          total: queueRef.current.length
+        });
+      }
+    };
     const flushRefresh = (force: boolean) => {
       if (dirtySinceRefresh === 0) return;
       const now = Date.now();
@@ -206,11 +226,7 @@ export function useOpeningNodeAnalysis({
 
         if (hasFreshStockfish && !needsMaiaBackfill) {
           cursorRef.current += 1;
-          setState({
-            status: "running",
-            completed: cursorRef.current,
-            total: queueRef.current.length
-          });
+          publishRunningProgress(false);
           continue;
         }
 
@@ -297,11 +313,7 @@ export function useOpeningNodeAnalysis({
         }
 
         cursorRef.current += 1;
-        setState({
-          status: cursorRef.current >= queueRef.current.length ? "done" : "running",
-          completed: cursorRef.current,
-          total: queueRef.current.length
-        });
+        publishRunningProgress(false);
       }
 
       flushRefresh(true);
@@ -443,12 +455,16 @@ export function useOpeningNodeAnalysis({
     void runLoop();
   }, [runLoop]);
 
-  return {
-    state,
-    hasPolicyModel: policyAvailable && Boolean(resolvePolicyModel()),
-    start,
-    pause,
-    resume,
-    retry
-  };
+  const hasPolicyModel = !disabled && policyAvailable && Boolean(resolvePolicyModel());
+  return useMemo(
+    () => ({
+      state,
+      hasPolicyModel,
+      start,
+      pause,
+      resume,
+      retry
+    }),
+    [hasPolicyModel, pause, resume, retry, start, state]
+  );
 }
