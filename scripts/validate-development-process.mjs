@@ -286,11 +286,11 @@ const publicLandingCopy = [
   rootReadme
 ].join("\n");
 assert.match(landingPage, /chess puzzle trainer/i);
-assert.match(landingPage, /rating-matched puzzle Sprints/);
+assert.match(landingPage, /Arrow Duel/);
 assert.match(landingPage, /scheduled Review/);
-assert.match(landingPage, /Chess puzzles for focused practice\./);
-assert.match(landingPage, /Tactical Profile/);
-assert.match(landingPage, /early estimate/);
+assert.match(landingPage, /Chess puzzles for sharper intuition\./);
+assert.match(landingPage, /Play with Maia/);
+assert.match(landingPage, /early preview/i);
 assert.doesNotMatch(publicLandingCopy, /\badaptive practice\b/i);
 assert.doesNotMatch(publicLandingCopy, /confident weakness|guaranteed weakness/i);
 assert.doesNotMatch(publicLandingCopy, /<script\b/i);
@@ -324,16 +324,20 @@ assert.match(androidDownloadPageModule, /assets\.length !== 3/);
 assert.match(androidDownloadPageModule, /com\.chessticize\.mobile/);
 assert.match(landingPageAssetGenerator, /--source-root/);
 assert.equal(landingPageAssetManifest.schemaVersion, 2);
-assert.equal(landingPageAssetManifest.sourceCollection, "mobile-1.7-current");
-assert.equal(landingPageAssetManifest.assets.length, 63);
+assert.equal(landingPageAssetManifest.sourceCollection, "mobile-2.0-current");
+assert.equal(landingPageAssetManifest.assets.length, 71);
 assert.ok(
   landingPageAssetManifest.sources.some(
-    ({ appSourceCommit }) => appSourceCommit === "da056ef2a6b1d25f3d854572bd12db316418354b"
+    ({ collection, appSourceCommit }) =>
+      collection === "mobile-2.0/app-store-raw-en" &&
+      appSourceCommit === "86cfced9f025944f0709ed08876096e9a70817cd"
   )
 );
 assert.ok(
   landingPageAssetManifest.sources.some(
-    ({ captureRunnerCommit }) => captureRunnerCommit === "2c0ce5e82c6ed67c608cfd5543120d7ab6d222d6"
+    ({ collection, appSourceCommit }) =>
+      collection === "mobile-2.0/duo-inner" &&
+      appSourceCommit === "86cfced9f025944f0709ed08876096e9a70817cd"
   )
 );
 assert.match(landingPageTest, /verifiable provenance/);
@@ -379,8 +383,8 @@ assert.match(mobileLabWorkflow, /pnpm exec vercel deploy/);
 assert.match(mobileLabWorkflow, /--git-branch="\$GITHUB_REF_NAME"/);
 assert.match(mobileLabWorkflow, /--prebuilt/);
 assert.equal(count(mobileLabWorkflow, "run: pnpm mobile:lab:validate"), 1);
-assert.match(mobileLabWorkflow, /actions\/upload-artifact@v4/);
-assert.match(mobileLabWorkflow, /actions\/download-artifact@v4/);
+assert.match(mobileLabWorkflow, /actions\/upload-artifact@[0-9a-f]{40}\b/);
+assert.match(mobileLabWorkflow, /actions\/download-artifact@[0-9a-f]{40}\b/);
 assert.equal(count(mobileLabWorkflow, "storybook-${{ github.sha }}-${{ github.run_id }}"), 2);
 assert.match(mobileLabWorkflow, /STORYBOOK_PREBUILT: "1"/);
 assert.match(mobileLabWorkflow, /node scripts\/storybook-ci\.mjs verify/);
@@ -610,11 +614,11 @@ for (const rcFreezePolicy of [
   );
 }
 
-assert.equal(releaseVersion.publicVersion, "1.7.0");
-assert.equal(releaseVersion.androidVersionCode, 26);
+assert.equal(releaseVersion.publicVersion, "2.0.0");
+assert.equal(releaseVersion.androidVersionCode, 29);
 assert.deepEqual(developmentVersion, {
   schemaVersion: 1,
-  plannedPublicVersion: "2.0.0"
+  plannedPublicVersion: "2.1.0"
 });
 assert.match(releaseVersioning, /development-version\.json` is the public version/);
 assert.match(releaseVersioning, /release-version\.json` is the exact cross-platform candidate/);
@@ -722,9 +726,74 @@ for (const workflow of [
 ]) {
   assert.match(
     read(workflow),
-    /uses: android-actions\/setup-android@v3\n\s+with:\n(?:\s+#[^\n]*\n)*\s+packages: platform-tools\s*\n/,
+    /uses: android-actions\/setup-android@[0-9a-f]{40}(?:[^\n]*)?\n\s+with:\n(?:\s+#[^\n]*\n)*\s+packages: platform-tools\s*\n/,
     `${workflow} must not request the removed SDK tools package`
   );
+}
+
+// Privileged and secret-bearing workflows must pin external actions to full
+// commit SHAs and pass workflow_dispatch inputs through step env bindings
+// rather than interpolating ${{ inputs.* }} inside shell run blocks.
+for (const workflow of [
+  ".github/workflows/mobile-android-release-candidate.yml",
+  ".github/workflows/mobile-android-github-release.yml",
+  ".github/workflows/mobile-android-source-recovery.yml",
+  ".github/workflows/mobile-lab.yml"
+]) {
+  const source = read(workflow);
+  const actionUses = [...source.matchAll(/^\s*(?:-\s+)?uses:\s+([^\s#]+)/gm)].map(
+    (match) => match[1]
+  );
+  assert.ok(actionUses.length > 0, `${workflow} must declare external actions`);
+  for (const ref of actionUses) {
+    assert.match(
+      ref,
+      /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}$/,
+      `${workflow} must pin action ${ref} to a 40-character commit SHA`
+    );
+  }
+  const lines = source.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const runMatch = lines[i].match(/^(\s+)run:\s*(.*)$/);
+    if (!runMatch) {
+      continue;
+    }
+    const runIndent = runMatch[1].length;
+    const inlineValue = runMatch[2].trim();
+    const runLines = [];
+    if (/^[|>][-+]?$/.test(inlineValue)) {
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const line = lines[j];
+        if (line.trim() === "") {
+          runLines.push(line);
+          continue;
+        }
+        const indent = line.match(/^(\s*)/)[1].length;
+        if (indent <= runIndent) {
+          break;
+        }
+        runLines.push(line);
+      }
+    } else {
+      runLines.push(inlineValue);
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const line = lines[j];
+        if (line.trim() === "") {
+          break;
+        }
+        const indent = line.match(/^(\s*)/)[1].length;
+        if (indent <= runIndent) {
+          break;
+        }
+        runLines.push(line);
+      }
+    }
+    assert.doesNotMatch(
+      runLines.join("\n"),
+      /\$\{\{\s*inputs\./,
+      `${workflow} must pass workflow_dispatch inputs via env instead of interpolating them in run:`
+    );
+  }
 }
 
 console.log("Development process validation passed.");

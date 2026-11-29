@@ -26,7 +26,7 @@ Chessticize ships in **9 languages**:
 ## Native Platform Parity
 
 - **iOS:** Every supported locale must be declared in `apps/mobile/ios/ChessticizeMobile/Info.plist` (`CFBundleLocalizations`), listed in `project.pbxproj` (`knownRegions`), and backed by `apps/mobile/ios/ChessticizeMobile/<locale>.lproj/InfoPlist.strings` in the `InfoPlist.strings` `PBXVariantGroup`. Do not set `CFBundleDisplayName` inside `InfoPlist.strings` so Debug (`Chessticize Dev`) and Release (`Chessticize`) identities stay distinct.
-- **Android:** Every supported locale must be declared in `apps/mobile/android/app/src/main/res/xml/locales_config.xml` (referenced by `AndroidManifest.xml`), and each mapped `values*/strings.xml` directory must define `app_name`, `review_reminders_channel_name`, and `review_reminders_channel_description`. `ReviewReminderNotifications.ensureChannel` reads channel metadata from Android resources and refreshes it on `ACTION_LOCALE_CHANGED`.
+- **Android:** Every supported locale must be declared in `apps/mobile/android/app/src/main/res/xml/locales_config.xml` (referenced by `AndroidManifest.xml`), and each mapped `values*/strings.xml` directory must define `app_name`, `review_reminders_channel_name`, `review_reminders_channel_description`, `batch_analysis_progress_channel_name`, `batch_analysis_progress_channel_description`, `batch_analysis_complete_channel_name`, and `batch_analysis_complete_channel_description`. `ReviewReminderNotifications.ensureChannel` and `BatchAnalysisNotificationHelper.ensureChannels` read channel metadata from Android resources and refresh it on `ACTION_LOCALE_CHANGED`.
 
 ## Rules for Adding or Changing UI Copy
 

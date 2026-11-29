@@ -118,7 +118,7 @@ ${hreflangs}
         ><img src="../assets/app-icon-192.png" width="42" height="42" alt="" /><span>Chessticize</span></a
       >
       <nav aria-label="${esc(loc.primaryNavAria)}">
-        <a href="#review">${esc(n.review)}</a><a href="#practice">${esc(n.focusedPractice)}</a
+        <a href="#practice">${esc(n.focusedPractice)}</a><a href="#game-review">${esc(n.gameReview)}</a
         ><a href="#privacy">${esc(n.privacy)}</a><a href="./support/">${esc(n.support)}</a
         ><a href="${WEB_APP_URL}">${esc(n.playOnline)}</a
         >${headerLocaleMenu}<a class="nav-source" href="${GITHUB_URL}">${esc(n.source)}</a>
@@ -151,15 +151,6 @@ ${hreflangs}
           </figure>
         </div>
       </section>
-      <section id="review" class="review-section section-shell" aria-labelledby="review-title">
-        <div class="section-copy">
-          <h2 id="review-title">${esc(p.reviewTitle)}</h2>
-          <p>${esc(p.reviewBody)}</p>
-        </div>
-        <figure class="phone-frame review-phone">
-          <img src="${locScreenshots}/phone-review.webp" width="660" height="1434" alt="${esc(p.altReview)}" loading="lazy" />
-        </figure>
-      </section>
       <section id="practice" class="practice-section" aria-labelledby="practice-title">
         <div class="section-shell practice-layout">
           <div class="section-copy practice-copy">
@@ -167,11 +158,27 @@ ${hreflangs}
             <p>${esc(p.practiceBody)}</p>
           </div>
           <div class="practice-phones" aria-label="${esc(p.practicePhonesAria)}">
-            <figure class="phone-frame">
-              <img src="${locScreenshots}/phone-tactical-profile.webp" width="660" height="1434" alt="${esc(p.altTacticalProfile)}" loading="lazy" />
-            </figure>
             <figure class="phone-frame focused-run-phone">
-              <img src="${locScreenshots}/phone-focused-run.webp" width="660" height="1434" alt="${esc(p.altFocusedRun)}" loading="lazy" />
+              <img src="${locScreenshots}/phone-review.webp" width="660" height="1434" alt="${esc(p.altReview)}" loading="lazy" />
+            </figure>
+            <figure class="phone-frame">
+              <img src="${locScreenshots}/phone-games-hub.webp" width="660" height="1434" alt="${esc(p.altGamesHub)}" loading="lazy" />
+            </figure>
+          </div>
+        </div>
+      </section>
+      <section id="game-review" class="games-section" aria-labelledby="games-title">
+        <div class="section-shell practice-layout">
+          <div class="section-copy practice-copy">
+            <h2 id="games-title">${esc(p.gamesTitle)}</h2>
+            <p>${esc(p.gamesBody)}</p>
+          </div>
+          <div class="practice-phones" aria-label="${esc(p.gamesPhonesAria)}">
+            <figure class="phone-frame">
+              <img src="${locScreenshots}/phone-game-review.webp" width="660" height="1434" alt="${esc(p.altGameReview)}" loading="lazy" />
+            </figure>
+            <figure class="phone-frame">
+              <img src="${locScreenshots}/phone-maia-play.webp" width="660" height="1434" alt="${esc(p.altMaiaPlay)}" loading="lazy" />
             </figure>
           </div>
         </div>
@@ -187,7 +194,7 @@ ${hreflangs}
           </div>
           <div class="wide-screens" aria-label="${esc(p.wideScreensAria)}">
             <figure class="wide-frame ipad-frame">
-              <img src="${locScreenshots}/ipad-dark-arrow-duel.webp" width="1440" height="1080" alt="${esc(p.altIpad)}" loading="lazy" />
+              <img src="${locScreenshots}/ipad-practice-home.webp" width="1440" height="1080" alt="${esc(p.altIpad)}" loading="lazy" />
             </figure>
             <figure class="wide-frame duo-frame">
               <img src="../assets/screenshots/duo-dark-arrow-duel.webp" width="1440" height="1013" alt="${esc(p.altDuo)}" loading="lazy" />

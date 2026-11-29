@@ -157,8 +157,10 @@ pnpm mobile:verify:android:r8 -- \
 ```
 
 `r8Validation` inherits the non-debuggable release optimization graph and is
-debug-signed only for local emulator installation. It has no INTERNET
-permission, cleartext exception, or Detox keep rules. Its separate
+debug-signed only for local emulator installation. It has no cleartext
+exception or Detox keep rules (from 2.0, `INTERNET` is declared in the shared
+production manifest solely for audited user-triggered HTTPS imports from
+Chess.com and Lichess). Its separate
 instrumentation APK uses a narrow exact-class ABI only for native boundary
 tests. Those test rules are deliberately absent from the production `release`
 build. Therefore also inspect the production `release` mapping directory with
@@ -185,7 +187,7 @@ installed version metadata, native packaging, and the manifest-owned reminder
 and Progress Backup entry points.
 
 Detox cannot attach its ActivityTestRule to this non-debuggable optimized
-target, so it must not be enabled by adding `debuggable`, cleartext, INTERNET,
+target, so it must not be enabled by adding `debuggable`, cleartext,
 Detox keep rules, or a package-wide keep workaround. Build the ordinary exact-
 head `e2e` pair and run the full API 36 matrix separately:
 

@@ -253,7 +253,6 @@ export function GameReviewScreen({
     scanPhase: controller.scanPhase,
     completedPlies: controller.scanProgress.completedPlies,
     totalPlies: controller.scanProgress.totalPlies,
-    scanError: controller.scanError,
     onResume: controller.resumeAnalysis,
     styles,
     t
@@ -577,7 +576,7 @@ export function GameReviewScreen({
       {controller.parseError ? (
         <View style={styles.errorBox} testID="game-review-parse-error">
           <AppText tone="negative" variant="subheadline">
-            {controller.parseError}
+            {t("games.error.invalidPgn")}
           </AppText>
         </View>
       ) : layout.usesSessionRail ? (
@@ -616,7 +615,6 @@ function renderScanBanner({
   scanPhase,
   completedPlies,
   totalPlies,
-  scanError,
   onResume,
   styles,
   t
@@ -624,7 +622,6 @@ function renderScanBanner({
   scanPhase: ReturnType<typeof useGameReviewController>["scanPhase"];
   completedPlies: number;
   totalPlies: number;
-  scanError: string | null;
   onResume: () => void;
   styles: ReturnType<typeof useStyles>;
   t: TranslateFn;
@@ -689,7 +686,7 @@ function renderScanBanner({
     return (
       <View style={styles.scanBanner} testID="game-review-scan-error">
         <AppText style={styles.scanErrorText} tone="negative" variant="footnote">
-          {scanError ?? t("gameReview.status.error")}
+          {t("gameReview.status.error")}
         </AppText>
         <Button
           label={t("gameReview.status.retry")}
@@ -1070,7 +1067,7 @@ function WhyRefutationPanel({
       </View>
       {error ? (
         <AppText tone="negative" variant="footnote">
-          {error}
+          {t("gameReview.engine.unavailable")}
         </AppText>
       ) : loading ? (
         <AppText testID="game-review-why-loading" tone="secondary" variant="footnote">

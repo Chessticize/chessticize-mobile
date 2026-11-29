@@ -11,8 +11,7 @@ import {
   Text,
   View
 } from "react-native";
-import type { MoveResult } from "react-native-chessboard";
-import Chessboard, { type ChessboardRef } from "react-native-chessboard";
+import Chessboard from "react-native-chessboard";
 import {
   GestureHandlerRootView,
   LegacyScrollView,
@@ -27,43 +26,25 @@ import {
   DEFAULT_OPPONENT_REPLY_SECONDS,
   defaultOnboardingGuideProgress,
   defaultSprintConfig,
-  historyAttemptReplayAvailability,
-  selectMistakeReplayItems,
-  isUnclearAttemptEligible,
+  evaluateActiveSprintDeadlines,
+  evaluateSprintClocks,
   isReviewOverdue,
-  markSprintGuideSeen,
-  isPremoveEnabled,
-  markSprintSessionGuidePlanSeen,
   OPPONENT_REPLY_MAX_SECONDS,
-  OPPONENT_REPLY_MIN_SECONDS,
-  pauseSprint as pauseSprintState,
   RATING_FLOOR,
   resetContextualOnboardingGuides,
   resetSprintGuideProgress,
   resolvePuzzleTimingPolicy,
-  resumeSprint as resumeSprintState,
   SERVER_CURATED_THEME_PRESENTATION,
-  sprintHasRunDeadline,
-  sprintSessionGuidePlanFor,
-  supportsArrowDuelOpponentReply,
-  UciEngineArbiter
+  sprintSessionGuidePlanFor
 } from "../../../../packages/core/src/index.ts";
 import type {
-  AttemptEvent,
-  ArrowDuelState,
-  CurrentPuzzleState,
-  PuzzleFeedback,
   PracticeRunRecord,
+  PremoveMode,
+  PuzzleFeedback,
   RepertoireFinding,
-  ReviewQueueItem,
-  ReviewQueueState,
   SessionReplayItem,
-  SprintConfig,
-  SprintGuideKey,
   SprintMode,
   SprintResultSummary,
-  SprintSessionGuidePlan,
-  SprintSessionGuideStep,
   TacticalProfileTaskFamily,
   RepertoireColor,
   SprintState
@@ -74,11 +55,7 @@ import {
   type OpeningRepertoireCohortFilter,
   type PracticeService
 } from "../../../../packages/storage/src/practice-service.ts";
-import {
-  storedUserPuzzleToPuzzle,
-  USER_GAME_RATING_KEY_PREFIX,
-  userPuzzleReviewContextFor
-} from "../../../../packages/storage/src/game-review-store.ts";
+import { userPuzzleReviewContextFor } from "../../../../packages/storage/src/game-review-store.ts";
 import {
   buildContrastiveSiblingDuelFromFinding,
   buildOpeningPuzzleFromFinding,
@@ -89,8 +66,7 @@ import {
 } from "../../../../packages/storage/src/opening-repertoire-store.ts";
 import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES,
-  type GameReviewAutoSyncCooldownMinutes,
-  type ReviewQueueDuePromotionResult
+  type GameReviewAutoSyncCooldownMinutes
 } from "../../../../packages/storage/src/practice-store.ts";
 import type { SimulatedHistoryScenarioId } from "../../../../packages/storage/src/simulation/scenarios.ts";
 import {
@@ -109,17 +85,8 @@ import {
   useThemeChoiceSelection
 } from "./useThemeChoiceSelection.ts";
 import type {
-  ArrowDuelReplyChallengeDesignPreview,
-  ArrowDuelReplyChallengePhase,
-  ArrowDuelReplyChallengePreviewTransition
+  ArrowDuelReplyChallengeDesignPreview
 } from "./arrowDuelReplyChallengePreview.ts";
-import type { ReviewEntry } from "../backend/reviewEntry.ts";
-import {
-  decidePremoveQueue,
-  fenAfterMove,
-  planPremoveReplay,
-  type BoardInputLockMode
-} from "../backend/premove.ts";
 import {
   mobileBackDestination,
   resolveMobileBackIntent,
@@ -146,14 +113,12 @@ import {
 } from "../platform/moveFeedback.ts";
 import { createUiHaptics, UiHapticsProvider } from "../platform/uiHaptics.ts";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { Move, PieceSymbol, Square } from "chess.js";
 import type {
   PracticeRunManagementPresentation
 } from "./practiceRunPresentation.ts";
 import {
   buildPracticeAdaptiveLayout,
-  PRACTICE_UI_PADDING as UI_PADDING,
-  type AdaptiveLayout
+  PRACTICE_UI_PADDING as UI_PADDING
 } from "./adaptivePracticeLayout.ts";
 import { usePracticeViewport } from "./PracticeViewport.tsx";
 import {
@@ -176,12 +141,6 @@ import {
   sessionGuideStepCopy
 } from "./sessionGuideSteps.ts";
 import {
-  boardMoveToUci,
-  consumeSuppressedBoardMove
-} from "./boardMoveSuppression.ts";
-import { usePuzzleEntryPreview } from "./usePuzzleEntryPreview.ts";
-import { puzzleEntryPreviewPlan } from "./puzzleEntryPreview.ts";
-import {
   TacticalProfileFlow
 } from "./TacticalProfileSection.tsx";
 import type { TacticalProfilePresentation } from "./tacticalProfilePresentation.ts";
@@ -203,18 +162,13 @@ import {
   PersonalBestChallengeHub,
   PersonalBestGuide,
   PersonalBestProgressBanner,
-  type PersonalBestChallengeDesignPreview,
-  type PersonalBestChallengeSelection,
-  type PersonalBestPausedRunPresentation
+  type PersonalBestChallengeDesignPreview
 } from "./PersonalBestChallengeDesign.tsx";
 import { SprintResultScreen } from "./SprintResultScreen.tsx";
 import { sprintResultDataFromSession } from "./sprintResultPresentation.ts";
 import { SurvivalResultScreen } from "./SurvivalResultScreen.tsx";
 import { survivalResultDataFromSession } from "./survivalResultPresentation.ts";
-import {
-  buildSurvivalChallengePresentation,
-  survivalSelectionLevel
-} from "./survivalChallengePresentation.tsx";
+import { usePersonalBestController } from "./practice/survival/usePersonalBestController.tsx";
 
 export type {
   PracticeRunDraft,
@@ -245,11 +199,16 @@ export type {
   RunReorderPickupFeedback,
   SprintRulesGuidePresentation
 } from "./practice/home/PracticeHome.tsx";
-import { makeStyles, useBoardAppearance, useTheme, type Theme } from "../theme/index.ts";
+export type {
+  SprintSessionGuideDesignPreview,
+  SprintSessionGuidePresentation
+} from "./practice/session/sessionGuideStage.tsx";
+export { isAppReviewRequestSurfaceBlocked } from "./practice/shared/useAppReviewPrompt.ts";
+import { useAppReviewPrompt } from "./practice/shared/useAppReviewPrompt.ts";
+import { makeStyles, useBoardAppearance, useTheme } from "../theme/index.ts";
 import { LARGE_TITLE_MAX_FONT_SCALE } from "../theme/scales.ts";
 import { chessPieceSpriteFor } from "./practice/shared/chessPieceSprite.ts";
 import {
-  getActiveLocale,
   type SupportedLocale,
   translate,
   useTranslation
@@ -262,8 +221,7 @@ import {
   formatSprintDurationLabel,
   modeLabel,
   replyPreparationInstruction,
-  type SessionFeedback,
-  sleep
+  sprintConfigFor
 } from "./practice/shared/practiceUtils.ts";
 import {
   ReviewReminderPermissionPrompt,
@@ -298,29 +256,17 @@ import {
 import { SIMULATED_HISTORY_SCENARIOS, TestPuzzleSourceControl } from "./practice/home/TestPuzzleSourceControl.tsx";
 import {
   moveSideDisplayName,
-  oppositeMoveSide,
-  sideToMove,
   sideToMoveAccessibilityLabel
 } from "./practice/shared/moveSide.ts";
-import {
-  arrowFromTo,
-  type BoardMove,
-  formatUci,
-  isArrowDuelCandidate,
-  moveResultMatchesExpectedFen
-} from "./practice/shared/boardMove.ts";
 import {
   ArrowCandidateOverlay,
   ArrowDuelWhatIfOverlay,
   BoardCoordinateOverlay,
   BoardInputBlocker,
-  boardMoveSquareTints,
   kingGlyphSizeForBoard,
   LastMoveOverlay,
   MoveFeedbackOverlay,
-  moveFeedbackTint,
-  sessionBoardAccessibilityLabel,
-  useBoardMoveSquareTints
+  sessionBoardAccessibilityLabel
 } from "./practice/session/boardOverlays.tsx";
 import {
   PuzzleTimingIndicator,
@@ -334,32 +280,34 @@ import {
   ErrorPanel,
   PracticePrompt,
   PreviousAttemptNotice,
-  type PreviousAttemptNoticeReason,
   UnclearAttemptPrompt
 } from "./practice/session/PracticePrompt.tsx";
 import {
-  ARROW_DUEL_CORRECT_CHOICE_FEEDBACK_MS,
-  ARROW_DUEL_REPLY_PREPARATION_MS,
-  ARROW_DUEL_UNDO_ANIMATION_MS,
-  BOARD_MOVE_ANIMATION_MS,
-  FEEDBACK_SNAPSHOT_MS,
-  USER_FEEDBACK_BEFORE_AUTO_MS
-} from "./practice/shared/sessionTiming.ts";
+  buildSessionGuideStageNodes,
+  type SessionLayoutNodes,
+  type SprintSessionGuideDesignPreview
+} from "./practice/session/sessionGuideStage.tsx";
+import {
+  useSessionGuideController,
+  type PendingGuidedStart
+} from "./practice/session/useSessionGuideController.tsx";
+import {
+  incompleteUnclearPromptFor,
+  previousAttemptNoticeFor,
+  shouldShowTimeoutSnapshot,
+  useSessionBoardEngine,
+  type PreviousAttemptNoticeState,
+  type UnclearPromptState
+} from "./practice/session/useSessionBoardEngine.tsx";
+import { CHESSBOARD_DURATIONS } from "./practice/shared/sessionTiming.ts";
 import { chessboardColorsFor } from "./practice/shared/chessboardColors.ts";
 import {
-  buildServiceReviewEntry,
   HistoryAttemptReplayUnavailable,
-  type HistoryUnavailableAttempt,
-  type ReviewBackCommand,
-  ReviewSession,
-  withAttemptClarity
+  ReviewSession
 } from "./practice/review/ReviewSession.tsx";
 import { ReviewPanel } from "./practice/review/ReviewPanel.tsx";
-import {
-  GamesHubScreen,
-  type GamesHubView,
-  type MyGamePuzzlesLaunchOptions
-} from "./games/GamesHubScreen.tsx";
+import { useReviewNavigationController } from "./practice/review/useReviewNavigationController.tsx";
+import { GamesHubScreen, type GamesHubView } from "./games/GamesHubScreen.tsx";
 import {
   OpeningNodeScreen,
   useOpeningNodeAnalysis,
@@ -367,7 +315,7 @@ import {
   type OpeningSourceGameMeta
 } from "./openings/index.tsx";
 import { BatchAnalysisBanner } from "./games/BatchAnalysisBanner.tsx";
-import { useGamesBatchAnalysis } from "./games/useGamesBatchAnalysis.ts";
+import { useGamesTabController } from "./games/useGamesTabController.tsx";
 import { GameReviewScreen } from "./gameReview/index.tsx";
 import { MaiaPlayScreen, type MaiaOpeningSeed } from "./maiaPlay/index.tsx";
 import { pickPracticeStyles } from "./practice/shared/practiceStyles.tsx";
@@ -398,6 +346,11 @@ interface Props {
   runEloEditingMovedToHome?: boolean;
   settingsCaptureBottomInset?: number;
   initialTab?: MobileBackPrimaryTab;
+  initialMaiaPlayOpen?: boolean;
+  initialGameReview?: {
+    gameId: string;
+    initialPly?: number;
+  };
   onOpenGameReview?: (gameId: string) => void;
   sprintRulesDesignPreview?: SprintRulesDesignPreview;
   sprintStartDelayMs?: number;
@@ -405,27 +358,6 @@ interface Props {
   systemBack?: MobileSystemBackSource;
   tacticalProfilePresentation?: TacticalProfilePresentation;
 }
-
-type PersonalBestGuideIntent = "first-entry" | "learn-hub";
-
-export type SprintSessionGuidePresentation = SprintRulesGuidePresentation & {
-  arrowDuelReplyChallenge?: boolean;
-  arrowDuelReplyOnboarding?: "choice_then_reply";
-  opponentReplySettingsHint?: boolean;
-  focusedRun?: boolean;
-  maxAttempts?: number;
-  mode: "standard" | "arrow_duel";
-};
-
-export type SprintSessionGuideDesignPreview = {
-  plan: SprintSessionGuidePlan;
-  presentation: SprintSessionGuidePresentation;
-  stepIndex?: number;
-};
-
-type ActiveSessionGuideState = SprintSessionGuideDesignPreview & {
-  stepIndex: number;
-};
 
 export type SprintResultUnclearSummaryPresentation = {
   slowMarkedCount: number;
@@ -493,98 +425,6 @@ export type PracticeDebugTraceEvent = {
   expectedFen?: string | null;
 };
 
-type BoardResetSlide = BoardMove & {
-  durationMs?: number;
-};
-
-type BoardMoveContext = {
-  puzzleId: string | null;
-};
-
-type PendingPremove = {
-  puzzleId: string;
-  move: string;
-  // Set when the board already validated and applied the move internally (it
-  // arrived through onMove while locked). Replay must re-dispatch this stored
-  // result instead of playing the move on the board a second time.
-  result: MoveResult | null;
-  context: BoardMoveContext;
-};
-
-type FeedbackBoardSnapshot = {
-  boardFen: string;
-  currentPuzzle: CurrentPuzzleState;
-  elapsedSeconds?: number;
-  feedback: PuzzleFeedback | null;
-  kind: "feedback" | "timed_out";
-  puzzleId: string;
-};
-
-type UnclearPromptState = {
-  attemptId: string;
-  marked: boolean;
-  puzzleId: string;
-  question: string;
-};
-
-type PreviousAttemptNoticeState = {
-  attemptId: string;
-  puzzleId: string;
-  reason: PreviousAttemptNoticeReason;
-};
-
-function previousAttemptNoticeFor(
-  attempt: AttemptEvent | null | undefined,
-  sprintStatus: SprintState["status"]
-): PreviousAttemptNoticeState | null {
-  if (!attempt || sprintStatus !== "active") {
-    return null;
-  }
-  if (attempt.result === "timed_out" || attempt.result === "wrong") {
-    return {
-      attemptId: attempt.id,
-      puzzleId: attempt.puzzleId,
-      reason: attempt.result
-    };
-  }
-  return attempt.result === "correct"
-    && attempt.timingStatus === "slow"
-    && attempt.unclear === true
-    ? {
-        attemptId: attempt.id,
-        puzzleId: attempt.puzzleId,
-        reason: "slow"
-      }
-    : null;
-}
-
-function incompleteUnclearPromptFor(
-  attempt: Pick<AttemptEvent, "id" | "puzzleId" | "result" | "unclear"> | null | undefined,
-  locale: SupportedLocale = getActiveLocale()
-): UnclearPromptState | null {
-  return attempt?.result === "incomplete"
-    ? {
-        attemptId: attempt.id,
-        marked: Boolean(attempt.unclear),
-        puzzleId: attempt.puzzleId,
-        question: translate(locale, "session.unclear.finalQuestion")
-      }
-    : null;
-}
-
-type PendingGuidedStart =
-  | {
-      kind: "sprint";
-      nextMode: SprintMode;
-      practiceRunId?: string;
-      useCustomTiming: boolean;
-    }
-  | {
-      kind: "focused";
-      taskFamily: TacticalProfileTaskFamily;
-      onUnavailable: (error: unknown) => void;
-    };
-
 type StartingFocusedRun = {
   taskFamily: TacticalProfileTaskFamily;
   onUnavailable: (error: unknown) => void;
@@ -594,36 +434,12 @@ const SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID = "sprint-rules-preview-final-atte
 
 const HISTORY_PAGE_LIMIT = 20;
 
-function shouldShowTimeoutSnapshot(
-  nextState: SprintState,
-  submittedPuzzleId: string | null
-): boolean {
-  return nextState.status !== "active" ||
-    nextState.currentPuzzle?.puzzle.id !== submittedPuzzleId;
-}
 
 const ARROW_DUEL_LOADING_TRANSITION_MS = 200;
-const APP_REVIEW_REQUEST_IDLE_MS = 1_000;
-
-export function isAppReviewRequestSurfaceBlocked(input: {
-  hasError: boolean;
-  hasModalOrGuide: boolean;
-  hasNavigationPreview: boolean;
-  isAnalysisOpen: boolean;
-  isPracticeTab: boolean;
-}): boolean {
-  return !input.isPracticeTab ||
-    input.hasModalOrGuide ||
-    input.isAnalysisOpen ||
-    input.hasNavigationPreview ||
-    input.hasError;
-}
-
 function openFeedbackIssuesInBrowser(url: string): Promise<void> {
   return Linking.openURL(url);
 }
 
-const CHESSBOARD_DURATIONS = { move: BOARD_MOVE_ANIMATION_MS } as const;
 // Space below the last tab content row, added to the tab chrome's bottom inset.
 const CONTENT_BOTTOM_PADDING = 40;
 const CONTENT_GAP = 12;
@@ -652,6 +468,8 @@ export function PracticePocScreen({
   runEloEditingMovedToHome = false,
   settingsCaptureBottomInset,
   initialTab = "practice",
+  initialMaiaPlayOpen = false,
+  initialGameReview,
   onOpenGameReview,
   sprintRulesDesignPreview,
   sprintStartDelayMs = ARROW_DUEL_LOADING_TRANSITION_MS,
@@ -681,7 +499,6 @@ export function PracticePocScreen({
   const appStoreReviewRequestClient = platformCapabilities.appReview.client;
   const progressProtection = platformCapabilities.progressProtection;
   const iCloudSyncClient = platformCapabilities.progressSync.client;
-  const boardRef = useRef<ChessboardRef | null>(null);
   const practiceMainScrollRef = useRef<ScrollView | null>(null);
   const [practiceScrollHandler, setPracticeScrollHandler] = useState<ScrollView | null>(null);
   const setPracticeMainScrollRef = useCallback((scrollView: ScrollView | null) => {
@@ -750,30 +567,7 @@ export function PracticePocScreen({
       return appliedDeltaY;
     }
   }), [practiceScrollGestureRef]);
-  const sessionBoardHandlersRef = useRef<{
-    onIllegalMove: (from: Square, to: Square) => void;
-    onMove: (result: MoveResult) => void;
-  } | null>(null);
-  const sessionBoardCallbacks = useMemo(() => ({
-    onIllegalMove(from: Square, to: Square): void {
-      sessionBoardHandlersRef.current?.onIllegalMove(from, to);
-    },
-    onMove(result: MoveResult): void {
-      sessionBoardHandlersRef.current?.onMove(result);
-    }
-  }), []);
-  const suppressedBoardMovesRef = useRef<string[]>([]);
-  const boardSyncInProgressRef = useRef(false);
-  const boardInputLockedRef = useRef(false);
-  const puzzleEntryPreviewLockedRef = useRef(false);
-  const boardInputLockModeRef = useRef<BoardInputLockMode>("hard");
-  const boardInputLockRevisionRef = useRef(0);
-  const pendingPremoveRef = useRef<PendingPremove | null>(null);
-  const boardVisualFenRef = useRef<string | null>(null);
-  const feedbackSnapshotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const puzzleTimeoutInFlightRef = useRef<string | null>(null);
   const sprintStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingGuidedStartRef = useRef<PendingGuidedStart | null>(null);
   const startingModeRef = useRef<SprintMode | null>(null);
   const startingPracticeRunIdRef = useRef<string | null>(null);
   const startingFocusedRunRef = useRef<StartingFocusedRun | null>(null);
@@ -785,18 +579,11 @@ export function PracticePocScreen({
   const executeMobileBackIntentRef = useRef<(
     (intent: MobileBackIntent, resolvedState: MobileBackState) => boolean
   ) | null>(null);
-  const appReviewCancelledSessionIdsRef = useRef(new Set<string>());
   // Initialized once the service effect runs. Keeping this out of the useRef
   // argument matters because React evaluates that argument on every render.
   const scheduledReviewAttemptCountRef = useRef<number | null>(null);
   const stateRef = useRef<SprintState | null>(null);
-  const boardFenRef = useRef<string | null>(null);
-  const feedbackSnapshotRef = useRef<FeedbackBoardSnapshot | null>(null);
-  const arrowDuelReplyPuzzleElapsedSecondsRef = useRef(0);
-  const arrowDuelReplyChallengeTimeoutHandlerRef = useRef<() => void>(() => undefined);
-  const arrowDuelReplyPreparationContinueRef = useRef<(() => void) | null>(null);
   const nowMsRef = useRef<number>(currentTimeMs());
-  const reviewBackCommandIdRef = useRef(0);
   const { fontScale, height, width } = usePracticeViewport();
   const insets = useSafeAreaInsets();
 
@@ -811,10 +598,6 @@ export function PracticePocScreen({
     () => sprintRulesDesignPreview?.initialResultState
       ?? sprintRulesDesignPreview?.initialActiveState
       ?? null
-  );
-  const [feedback, setFeedback] = useState<SessionFeedback>(null);
-  const [arrowDuelReplyChallengeEnabled, setArrowDuelReplyChallengeEnabled] = useState(
-    () => sprintRulesDesignPreview?.arrowDuelReplyChallenge?.enabled ?? true
   );
   const [arrowDuelOpponentReplyGlobalEnabled, setArrowDuelOpponentReplyGlobalEnabled] =
     useState(
@@ -831,35 +614,7 @@ export function PracticePocScreen({
         service.getSettings().gameReview?.autoSyncCooldownMinutes ??
         DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES
     );
-  const initialArrowDuelReplySeconds = (() => {
-    const configured = sprintRulesDesignPreview?.arrowDuelReplyChallenge?.replySeconds
-      ?? DEFAULT_OPPONENT_REPLY_SECONDS;
-    return Number.isSafeInteger(configured)
-      && configured >= OPPONENT_REPLY_MIN_SECONDS
-      && configured <= OPPONENT_REPLY_MAX_SECONDS
-      ? configured
-      : DEFAULT_OPPONENT_REPLY_SECONDS;
-  })();
-  const [arrowDuelReplySeconds, setArrowDuelReplySeconds] = useState(
-    initialArrowDuelReplySeconds
-  );
-  const [arrowDuelReplySecondsInput, setArrowDuelReplySecondsInput] = useState(
-    String(initialArrowDuelReplySeconds)
-  );
-  const [arrowDuelReplyChallengePhase, setArrowDuelReplyChallengePhase] =
-    useState<ArrowDuelReplyChallengePhase>("choice");
-  const [arrowDuelReplyPromptPhase, setArrowDuelReplyPromptPhase] =
-    useState<ArrowDuelReplyChallengePhase>("choice");
-  const [arrowDuelWhatIfVisible, setArrowDuelWhatIfVisible] = useState(false);
-  const [arrowDuelReplyPreparationAcknowledged, setArrowDuelReplyPreparationAcknowledged] =
-    useState(false);
   const [aggregateRevision, setAggregateRevision] = useState(0);
-  const [reviewQueue, setReviewQueue] = useState<ReviewQueueState[]>([]);
-  const [dueReviewItems, setDueReviewItems] = useState<ReviewQueueItem[]>([]);
-  const [sessionReplayItems, setSessionReplayItems] =
-    useState<SessionReplayItem[]>(() => [
-      ...(sprintRulesDesignPreview?.resultReplayItems ?? [])
-    ]);
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => currentTimeMs());
   const [resumableSprint, setResumableSprint] = useState<SprintState | null>(null);
@@ -868,10 +623,9 @@ export function PracticePocScreen({
     sprint: SprintState;
     start: () => void;
   } | null>(null);
-  const [personalBestGuideIntent, setPersonalBestGuideIntent] = useState<PersonalBestGuideIntent | null>(null);
   const [maiaPlayLaunch, setMaiaPlayLaunch] = useState<
     null | { kind: "standard" } | { kind: "opening_spar"; seed: MaiaOpeningSeed }
-  >(null);
+  >(() => (initialMaiaPlayOpen ? { kind: "standard" } : null));
   const maiaPlayOpen = maiaPlayLaunch !== null;
   const [activeOpeningNode, setActiveOpeningNode] = useState<OpeningNodeSelection | null>(null);
   const [gamesHubView, setGamesHubView] = useState<GamesHubView>("games");
@@ -894,84 +648,6 @@ export function PracticePocScreen({
     },
     []
   );
-  const [personalBestFirstEntryGuideAcknowledged, setPersonalBestFirstEntryGuideAcknowledged] =
-    useState(false);
-  const [personalBestGuideOpponentReplyEnabled, setPersonalBestGuideOpponentReplyEnabled] =
-    useState<boolean | null>(null);
-  const personalBestGuideVisible = personalBestGuideIntent !== null;
-  const [personalBestHubVisible, setPersonalBestHubVisible] = useState(
-    () => personalBestChallengeDesignPreview?.hubInitiallyVisible === true
-      || personalBestChallengeDesignPreview?.sourcePickerInitiallyVisible === true
-      || personalBestChallengeDesignPreview?.recordsInitiallyVisible === true
-  );
-  const [personalBestRecordsVisible, setPersonalBestRecordsVisible] = useState(
-    () => personalBestChallengeDesignPreview?.recordsInitiallyVisible === true
-  );
-  const [personalBestSourcePickerVisible, setPersonalBestSourcePickerVisible] = useState(
-    () => personalBestChallengeDesignPreview?.sourcePickerInitiallyVisible === true
-  );
-  useEffect(() => {
-    if (!personalBestGuideVisible && !personalBestHubVisible && !personalBestRecordsVisible) {
-      return;
-    }
-    practiceMainScrollMetricsRef.current.offsetY = 0;
-    practiceMainScrollRef.current?.scrollTo({ animated: false, y: 0 });
-  }, [personalBestGuideVisible, personalBestHubVisible, personalBestRecordsVisible]);
-  const [personalBestSelectedSetup, setPersonalBestSelectedSetup] = useState<PersonalBestChallengeSelection | null>(null);
-  const survivalPresentationNowMs = Math.floor(nowMs / 60_000) * 60_000;
-  const livePersonalBestPresentation = useMemo<PersonalBestChallengeDesignPreview>(() => {
-    void aggregateRevision;
-    return buildSurvivalChallengePresentation({
-      currentState: state,
-      locale,
-      nowMs: survivalPresentationNowMs,
-      service
-    });
-  }, [aggregateRevision, locale, service, state, survivalPresentationNowMs]);
-  const basePersonalBestPresentation = personalBestChallengeDesignPreview
-    ?? livePersonalBestPresentation;
-  const personalBestPresentation = useMemo<PersonalBestChallengeDesignPreview | undefined>(() => {
-    if (!personalBestSelectedSetup) {
-      return {
-        ...basePersonalBestPresentation,
-        opponentReplyEnabled: arrowDuelOpponentReplyGlobalEnabled
-      };
-    }
-    return {
-      ...basePersonalBestPresentation,
-      band: {
-        currentRating: personalBestSelectedSetup.sourceRating,
-        minRating: personalBestSelectedSetup.band.minRating,
-        maxRating: personalBestSelectedSetup.band.maxRating
-      },
-      bestScore: personalBestSelectedSetup.bestScore,
-      challengeType: personalBestSelectedSetup.challengeType,
-      opponentReplyEnabled: arrowDuelOpponentReplyGlobalEnabled,
-      selectedReferenceRunIds: {
-        ...basePersonalBestPresentation.selectedReferenceRunIds,
-        [personalBestSelectedSetup.challengeType]: personalBestSelectedSetup.sourceId
-      },
-      startState: basePersonalBestPresentation.startStates?.[personalBestSelectedSetup.challengeType]
-        ?? basePersonalBestPresentation.startState
-    };
-  }, [
-    arrowDuelOpponentReplyGlobalEnabled,
-    basePersonalBestPresentation,
-    personalBestSelectedSetup
-  ]);
-  const personalBestGuidePresentation = useMemo<PersonalBestChallengeDesignPreview | undefined>(
-    () => personalBestPresentation && personalBestGuideOpponentReplyEnabled !== null
-      ? {
-          ...personalBestPresentation,
-          opponentReplyEnabled: personalBestGuideOpponentReplyEnabled
-        }
-      : personalBestPresentation,
-    [personalBestGuideOpponentReplyEnabled, personalBestPresentation]
-  );
-  const [boardFen, setBoardFen] = useState<string | null>(null);
-  const [lastBoardMove, setLastBoardMove] = useState<BoardMove | null>(null);
-  const [feedbackPuzzleId, setFeedbackPuzzleId] = useState<string | null>(null);
-  const [feedbackSnapshot, setFeedbackSnapshot] = useState<FeedbackBoardSnapshot | null>(null);
   const [unclearPrompt, setUnclearPrompt] = useState<UnclearPromptState | null>(() => (
     sprintRulesDesignPreview?.initialResultUnclearPrompt
       ? {
@@ -992,10 +668,6 @@ export function PracticePocScreen({
           }
         : null
     ));
-  const [boardInputLocked, setBoardInputLocked] = useState(false);
-  const [boardInputLockMode, setBoardInputLockMode] = useState<BoardInputLockMode>("hard");
-  const [queuedPuzzlePremoveMove, setQueuedPuzzlePremoveMove] = useState<BoardMove | null>(null);
-  const [readyArrowDuelBoardKey, setReadyArrowDuelBoardKey] = useState<string | null>(null);
   const [chessboardDebugEvents, setChessboardDebugEvents] = useState<string[]>([]);
   const {
     applyHistoryThemeIntent,
@@ -1027,11 +699,6 @@ export function PracticePocScreen({
     setHistoryProgressOpen,
     toggleHistoryAttentionReason
   } = useHistoryController();
-  const [historyReviewEntries, setHistoryReviewEntries] = useState<ReviewEntry[]>([]);
-  const [reviewBoardTouchActive, setReviewBoardTouchActive] = useState(false);
-  const [historyUnavailableAttempt, setHistoryUnavailableAttempt] = useState<HistoryUnavailableAttempt | null>(null);
-  const [historyReviewInitialIndex, setHistoryReviewInitialIndex] = useState(0);
-  const [reviewSessionSource, setReviewSessionSource] = useState<ReviewEntry["source"] | null>(null);
   const [customSprintMode, setCustomSprintMode] = useState<"custom" | "arrow_duel">("custom");
   const [customDurationSeconds, setCustomDurationSeconds] = useState(5 * 60);
   const [customPerPuzzleSeconds, setCustomPerPuzzleSeconds] = useState(20);
@@ -1039,147 +706,205 @@ export function PracticePocScreen({
   const [practiceExitConfirmationVisible, setPracticeExitConfirmationVisible] = useState(
     () => personalBestChallengeDesignPreview?.exitConfirmationInitiallyVisible === true
   );
-  const [sprintRulesGuideVisible, setSprintRulesGuideVisible] = useState(
-    () => sprintRulesDesignPreview?.firstRunGuideInitiallyVisible === true
-      || (sprintGuidanceEnabled && !service.getSettings().sprintGuides.rulesSeen)
-  );
-  const [sessionGuide, setSessionGuide] = useState<ActiveSessionGuideState | null>(() => {
-    const preview = sprintRulesDesignPreview?.initialSessionGuide;
-    return preview && preview.plan.steps.length > 0
-      ? { ...preview, stepIndex: preview.stepIndex ?? 0 }
-      : null;
+  const premoveModeRef = useRef<PremoveMode>("off");
+  const {
+    acknowledgeArrowDuelReplyPreparation,
+    arrowDuelBoardRenderKey,
+    arrowDuelPromptSide,
+    arrowDuelReplyChallengeDesign,
+    arrowDuelReplyChallengeDisplayPhase,
+    arrowDuelReplyChallengeEnabled,
+    arrowDuelReplyChallengePreviewVisible,
+    arrowDuelReplyChallengeProductionVisible,
+    arrowDuelReplyChallengeVisible,
+    arrowDuelReplyPreparationAcknowledged,
+    arrowDuelReplyReady,
+    arrowDuelReplySeconds,
+    arrowDuelReplySecondsInput,
+    arrowDuelWhatIfVisible,
+    boardFeedback,
+    boardFlipped,
+    boardGestureEnabled,
+    boardRef,
+    cancelPendingBoardOperations,
+    clearFeedbackSnapshot,
+    clearPuzzleTimeoutInFlight,
+    commitBoardFen,
+    commitBoardInputLocked,
+    displayedArrowDuelPuzzle,
+    displayedBoardFen,
+    displayedLastBoardMove,
+    displayedPuzzle,
+    displayedSideToMove,
+    feedbackSnapshot,
+    getCurrentBoardFen,
+    isBoardSyncInProgress,
+    isPuzzleTimeoutInFlight,
+    isShowingFeedbackSnapshot,
+    markArrowDuelBoardReady,
+    markPuzzleTimeoutInFlight,
+    readyArrowDuelBoardKey,
+    sessionBoardCallbacks,
+    sessionBoardSquareTints,
+    setArrowDuelReplyChallengeEnabled,
+    setArrowDuelReplySeconds,
+    setArrowDuelReplySecondsInput,
+    setFeedback,
+    setFeedbackPuzzleId,
+    setLastBoardMove,
+    showTimeoutSnapshot,
+    submittedMoveForCurrentPuzzle
+  } = useSessionBoardEngine({
+    appTheme,
+    arrowDuelOpponentReplyGlobalEnabled,
+    captureLiveNowIso,
+    commitState,
+    currentTimeMs,
+    emitTrace,
+    playCommittedMoveFeedback,
+    premoveModeRef,
+    refreshState,
+    service,
+    setError,
+    setPreviousAttemptNotice,
+    setUnclearPrompt,
+    sprintGuidanceEnabled,
+    sprintRulesDesignPreview,
+    state,
+    stateRef,
+    t
   });
-  const [sessionGuideTargetRevision, setSessionGuideTargetRevision] = useState(0);
-  const sessionGuideTargetRef = useRef<View>(null);
+  const {
+    acknowledgePersonalBestGuide,
+    closePersonalBestGuide,
+    closePersonalBestHub,
+    continuePersonalBestRunById,
+    leavePersonalBestPaused,
+    openPersonalBestGuideFromHub,
+    openPersonalBestHub,
+    pausePersonalBestChallenge,
+    personalBestGuideIntent,
+    personalBestGuidePresentation,
+    personalBestGuideVisible,
+    personalBestHubVisible,
+    personalBestPresentation,
+    personalBestRecordsVisible,
+    personalBestSelectedSetup,
+    personalBestSourcePickerVisible,
+    resumePersonalBestChallenge,
+    setPersonalBestHubVisible,
+    setPersonalBestRecordsVisible,
+    setPersonalBestSourcePickerVisible,
+    startPersonalBestChallenge,
+    startPersonalBestFromHub
+  } = usePersonalBestController({
+    aggregateRevision,
+    arrowDuelOpponentReplyGlobalEnabled,
+    cancelPendingBoardOperations,
+    captureLiveNowIso,
+    clearFeedbackSnapshot,
+    commitBoardFen,
+    commitBoardInputLocked,
+    commitState,
+    isBoardSyncInProgress,
+    locale,
+    nowMs,
+    pauseActiveSprint,
+    personalBestChallengeDesignPreview,
+    practiceMainScrollMetricsRef,
+    practiceMainScrollRef,
+    refreshState,
+    resetToIdle,
+    service,
+    setError,
+    setFeedback,
+    setFeedbackPuzzleId,
+    setMode,
+    setPracticeExitConfirmationVisible,
+    state,
+    stateRef
+  });
   const sessionRailScrollRef = useRef<ScrollView>(null);
   const practiceRootRef = useRef<View>(null);
   const activeSessionMetricsRef = useRef<View>(null);
   const [activeAbandonAnchor, setActiveAbandonAnchor] = useState<{
     left: number; top: number; width: number; maxHeight: number;
   } | null>(null);
-  const [reviewFiltersExpanded, setReviewFiltersExpanded] = useState(false);
-  const [gamesImportModalOpen, setGamesImportModalOpen] = useState(false);
-  const gamesHubViewRef = useRef<GamesHubView>("games");
-  const [activeGameReviewId, setActiveGameReviewId] = useState<string | null>(null);
-  const [activeGameReviewInitialPly, setActiveGameReviewInitialPly] = useState<number | null>(null);
-  const [gamePracticeEntries, setGamePracticeEntries] = useState<ReviewEntry[]>([]);
-  const [gamePracticeInitialIndex, setGamePracticeInitialIndex] = useState<number>(0);
-  const gamePracticeReturnTabRef = useRef<Tab>("games");
-  const gameReviewArbiterRef = useRef<UciEngineArbiter | null>(null);
-  useEffect(() => {
-    return () => {
-      gameReviewArbiterRef.current?.terminate();
-      gameReviewArbiterRef.current = null;
-    };
-  }, []);
-  const getSharedGameReviewArbiter = useCallback((): UciEngineArbiter | null => {
-    if (gameReviewArbiterRef.current) {
-      return gameReviewArbiterRef.current;
-    }
-    const transport = stockfish.createTransport();
-    if (!transport) {
-      return null;
-    }
-    gameReviewArbiterRef.current = new UciEngineArbiter(transport);
-    return gameReviewArbiterRef.current;
-  }, [stockfish]);
-  const activeReviewGame = useMemo(
-    () => (tab === "games" && activeGameReviewId !== null
-      ? service.getImportedGame(activeGameReviewId) ?? null
-      : null),
-    [activeGameReviewId, service, tab]
-  );
-  function startMyGamePuzzlesSessionForOptions(
-    options?: MyGamePuzzlesLaunchOptions
-  ): void {
-    setError(null);
-    const kindFilter =
-      options?.mode === "arrow_duel"
-        ? "arrow_duel"
-        : options?.mode === "standard"
-          ? "line"
-          : undefined;
-    const rawStoredPuzzles = [
-      ...service.listUserPuzzles({
-        ...(kindFilter ? { puzzleKind: kindFilter } : {}),
-        ...(options?.gameId ? { gameId: options.gameId } : {}),
-        ...(options?.timeClass ? { timeClass: options.timeClass } : {}),
-        ...(options?.themes && options.themes.length > 0 ? { themes: options.themes } : {})
-      }),
-      ...(!options?.gameId && (!options?.timeClass || options.timeClass === "opening")
-        ? service.listOpeningPuzzlesAsUserPuzzles({
-            ...(kindFilter ? { puzzleKind: kindFilter } : {}),
-            ...(options?.themes && options.themes.length > 0 ? { themes: options.themes } : {})
-          })
-        : [])
-    ];
-    let orderedPuzzles = rawStoredPuzzles;
-    if (options?.puzzleIds && options.puzzleIds.length > 0) {
-      const byId = new Map(rawStoredPuzzles.map((puzzle) => [puzzle.id, puzzle]));
-      orderedPuzzles = options.puzzleIds
-        .map((id) => byId.get(id))
-        .filter((item): item is (typeof rawStoredPuzzles)[number] => item !== undefined);
-    } else {
-      const gameOrder = new Map<string, number>();
-      service.listImportedGames().forEach((g, idx) => gameOrder.set(g.id, idx));
-      orderedPuzzles = [...rawStoredPuzzles].sort((left, right) => {
-        const lOrder = gameOrder.get(left.gameId) ?? Number.MAX_SAFE_INTEGER;
-        const rOrder = gameOrder.get(right.gameId) ?? Number.MAX_SAFE_INTEGER;
-        if (lOrder !== rOrder) {
-          return lOrder - rOrder;
-        }
-        return left.gamePly - right.gamePly || left.id.localeCompare(right.id);
-      });
-    }
-    if (orderedPuzzles.length === 0) {
-      return;
-    }
-    const entries = orderedPuzzles.map((stored) => {
-      const mode: "standard" | "arrow_duel" =
-        stored.puzzleKind === "arrow_duel" ? "arrow_duel" : "standard";
-      const puzzle = storedUserPuzzleToPuzzle(stored);
-      return buildServiceReviewEntry(service, {
-        puzzle,
-        mode,
-        ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:${mode}`,
-        source: "history"
-      });
-    });
-    const clampedIndex = Math.max(
-      0,
-      Math.min(options?.initialIndex ?? 0, entries.length - 1)
-    );
-    gamePracticeReturnTabRef.current = tab;
-    setGamePracticeInitialIndex(clampedIndex);
-    setGamePracticeEntries(entries);
-    setTab("games");
-  }
-  function openUserGameSourceInReview(gameId: string): void {
-    if (state?.status === "active") {
-      try {
-        service.pauseSprint(captureLiveNowIso());
-      } catch {
-        // Allow navigating back to the source game even if pause is unavailable.
-      }
-    }
-    setState(null);
-    setTab("games");
-    setActiveGameReviewId(gameId);
-  }
-  const [customRatingEditorOpen, setCustomRatingEditorOpen] = useState(false);
-  const [reviewAnalysisOpen, setReviewAnalysisOpen] = useState(false);
-  const interactiveStockfishActive =
-    reviewAnalysisOpen ||
-    (tab === "games" && gamePracticeEntries.length === 0 && activeReviewGame !== null) ||
-    tab === "analysis";
-  const gamesBatchAnalysis = useGamesBatchAnalysis({
-    store: service.gameReviewStore,
-    practiceService: service,
-    getEngine: getSharedGameReviewArbiter,
-    onGameUpdated: () => {
-      refreshState();
-    },
-    suspended: interactiveStockfishActive
+  const {
+    clearHistoryAttemptUnclear,
+    clearReviewSurfaces,
+    clearSessionReplayUnclear,
+    dispatchReviewBackCommand,
+    dueReviewItems,
+    exitSessionReview,
+    historyReviewEntries,
+    historyReviewInitialIndex,
+    historyUnavailableAttempt,
+    openHistoryReview,
+    openReviewQueue,
+    promoteNextFutureReviewsToDue,
+    refreshReviewQueues,
+    reviewAnalysisOpen,
+    reviewBackCommand,
+    reviewBoardTouchActive,
+    reviewFiltersExpanded,
+    reviewQueue,
+    reviewScheduleChanged,
+    reviewSessionSource,
+    sessionReplayItems,
+    setHistoryReviewEntries,
+    setHistoryUnavailableAttempt,
+    setReviewAnalysisOpen,
+    setReviewBoardTouchActive,
+    setReviewFiltersExpanded,
+    setReviewSessionSource,
+    setSessionReplayItems,
+    showSessionReplay
+  } = useReviewNavigationController({
+    currentTimeMs,
+    historyQuery,
+    initialResultReplayItems: sprintRulesDesignPreview?.resultReplayItems,
+    navigateToTab,
+    nowIso,
+    refreshReviewReminder: (reason, force) => refreshReviewReminder(reason, force),
+    refreshState,
+    resetToIdle,
+    service,
+    setError,
+    stateRef
+  });
+  const {
+    activeGameReviewId,
+    activeGameReviewInitialPly,
+    activeReviewGame,
+    clearGamesActiveSurface,
+    closeGameReview,
+    exitGamePractice,
+    gamePracticeEntries,
+    gamePracticeInitialIndex,
+    gamesBatchAnalysis,
+    gamesHubViewRef,
+    gamesImportModalOpen,
+    getSharedGameReviewArbiter,
+    interactiveStockfishActive,
+    openGamePracticeSourceGame,
+    openGameReview: openInternalGameReview,
+    openUserGameSourceInReview,
+    setActiveGameReviewId,
+    setGamesImportModalOpen,
+    startMyGamePuzzlesSessionForOptions
+  } = useGamesTabController({
+    captureLiveNowIso,
+    initialGameReview,
+    refreshState,
+    reviewAnalysisOpen,
+    service,
+    setError,
+    setState,
+    setTab,
+    state,
+    stockfish,
+    tab
   });
   const openingNodeAnalysis = useOpeningNodeAnalysis({
     service,
@@ -1242,7 +967,7 @@ export function PracticePocScreen({
     },
     [service, t]
   );
-  const [reviewBackCommand, setReviewBackCommand] = useState<ReviewBackCommand | null>(null);
+  const [customRatingEditorOpen, setCustomRatingEditorOpen] = useState(false);
   const [mobileBackPreview, setMobileBackPreview] = useState<MobileBackPreview | null>(null);
   const [seededHistoryStatus, setSeededHistoryStatus] = useState<string | null>(null);
   const seedingHistoryRef = useRef(false);
@@ -1257,6 +982,37 @@ export function PracticePocScreen({
   const customThemeChoices = useThemeChoiceSelection({
     controlledSelection: customThemeSelection?.selectedThemes,
     onControlledSelectionChange: customThemeSelection?.onChange
+  });
+  const {
+    beginFirstUseSessionGuides,
+    continueSessionGuide,
+    dismissSessionGuide,
+    isSessionGuideVisible,
+    saveSprintGuideSeen,
+    sessionGuide,
+    sessionGuidePresentation,
+    sessionGuideStep,
+    sessionGuideTargetRef,
+    sessionGuideTargetRevision,
+    setSessionGuideTargetRevision,
+    setSprintRulesGuideVisible,
+    showPreviousSessionGuideStep,
+    sprintRulesGuideVisible
+  } = useSessionGuideController({
+    arrowDuelTargetCorrect,
+    customDurationSeconds,
+    customPerPuzzleSeconds,
+    customTargetCorrect,
+    navigateToTab,
+    requestFocusedRunStart,
+    selectedSprintThemes: customThemeChoices.namedThemes,
+    service,
+    setSettingsRevision,
+    sprintGuidanceEnabled,
+    sprintRulesDesignPreview,
+    standardTargetCorrect,
+    startSprint,
+    state
   });
   const resolvedHistoryProgressPresentation = useHistoryProgressPresentation({
     enabled: tab === "history" || historyProgressOpen,
@@ -1387,7 +1143,6 @@ export function PracticePocScreen({
   }, [aggregateRevision, isFinished, service, sprintRulesDesignPreview?.resultReplayItems, state]);
   const sprintReplayItems = sprintRulesDesignPreview?.resultReplayItems
     ?? storedSprintReplayItems;
-  const isShowingFeedbackSnapshot = feedbackSnapshot !== null;
   const isSurvivalState = state?.config.survival !== undefined
     || personalBestChallengeDesignPreview?.showActivePresentation === true;
   const isSurvivalPauseVisible = isSurvivalState
@@ -1395,10 +1150,6 @@ export function PracticePocScreen({
     && isPaused;
   const shouldShowSessionBoard = (isActive || isShowingFeedbackSnapshot)
     && !isSurvivalPauseVisible;
-  const sessionGuideStep: SprintSessionGuideStep | undefined = sessionGuide
-    ?.plan.steps[sessionGuide.stepIndex];
-  const sessionGuidePresentation = sessionGuide?.presentation;
-  const isSessionGuideVisible = state === null && sessionGuideStep !== undefined;
 
   useEffect(() => {
     if (!isOpenSession && practiceExitConfirmationVisible) {
@@ -1425,10 +1176,6 @@ export function PracticePocScreen({
   }, [aggregateRevision, selectedConfig.ratingKey, selectedRatingRecord.games, service]);
   const displayedCustomInitialRating = customRatingPlayed ? selectedRatingRecord.rating : customInitialRating;
   stateRef.current = state;
-  boardFenRef.current = boardFen;
-  feedbackSnapshotRef.current = feedbackSnapshot;
-  boardInputLockedRef.current = boardInputLocked;
-  boardInputLockModeRef.current = boardInputLockMode;
   nowMsRef.current = nowMs;
 
   useEffect(() => {
@@ -1501,7 +1248,6 @@ export function PracticePocScreen({
     refreshState,
     setSettingsRevision
   });
-  const premoveModeRef = useRef(premoveMode);
   premoveModeRef.current = premoveMode;
 
   useEffect(() => {
@@ -1561,7 +1307,7 @@ export function PracticePocScreen({
       if (nextState === "background" || nextState === "inactive") {
         const currentSession = stateRef.current;
         if (currentSession && currentSession.status === "won") {
-          appReviewCancelledSessionIdsRef.current.add(currentSession.id);
+          cancelAppReviewSession(currentSession.id);
         }
         refreshReviewReminder("app-background", true);
         if (service.getSettings().sync.iCloudEnabled) {
@@ -1601,49 +1347,34 @@ export function PracticePocScreen({
   }, [currentTimeMs, isActive]);
 
   useEffect(() => {
-    if (!state || state.status !== "active" || state.config.survival !== undefined) {
+    if (!state) {
       return;
     }
 
-    const sprintDeadlineMs = new Date(state.deadlineAt).getTime();
-    const puzzleDeadlineMs = state.currentPuzzleDeadlineAt
-      ? new Date(state.currentPuzzleDeadlineAt).getTime()
-      : null;
-    const opponentReplyClocksPaused =
-      state.currentPuzzle?.kind === "arrow_duel" &&
-      state.currentPuzzle.phase !== "choice";
-    const replyDeadlineMs =
-      state.currentPuzzle?.kind === "arrow_duel" &&
-      state.currentPuzzle.phase === "reply" &&
-      state.currentPuzzle.replyDeadlineAt
-        ? new Date(state.currentPuzzle.replyDeadlineAt).getTime()
-        : null;
-    const replyDeadlineReached = replyDeadlineMs !== null && nowMs >= replyDeadlineMs;
-    const sprintDeadlineReached = !opponentReplyClocksPaused
-      && sprintHasRunDeadline(state.config)
-      && nowMs >= sprintDeadlineMs;
-    const puzzleDeadlineReached =
-      !opponentReplyClocksPaused &&
-      puzzleDeadlineMs !== null &&
-      nowMs >= puzzleDeadlineMs;
-    if (!sprintDeadlineReached && !puzzleDeadlineReached && !replyDeadlineReached) {
+    const {
+      puzzleDeadlineReached,
+      replyDeadlineReached,
+      sprintDeadlineReached,
+      anyReached
+    } = evaluateActiveSprintDeadlines(state, nowMs);
+    if (!anyReached) {
       return;
     }
 
     const settleExpiredTime = () => {
       const submittedPuzzle = state.currentPuzzle;
       const submittedPuzzleId = submittedPuzzle?.puzzle.id ?? null;
-      const submittedFen = submittedPuzzle?.currentFen ?? boardFenRef.current ?? null;
+      const submittedFen = submittedPuzzle?.currentFen ?? getCurrentBoardFen() ?? null;
       if (
         (puzzleDeadlineReached || replyDeadlineReached) &&
         !sprintDeadlineReached &&
         submittedPuzzleId &&
-        puzzleTimeoutInFlightRef.current === submittedPuzzleId
+        isPuzzleTimeoutInFlight(submittedPuzzleId)
       ) {
         return;
       }
       if ((puzzleDeadlineReached || replyDeadlineReached) && !sprintDeadlineReached && submittedPuzzleId) {
-        puzzleTimeoutInFlightRef.current = submittedPuzzleId;
+        markPuzzleTimeoutInFlight(submittedPuzzleId);
         commitBoardInputLocked(
           true,
           replyDeadlineReached ? "arrow-duel-reply-timeout" : "puzzle-timeout",
@@ -1680,7 +1411,7 @@ export function PracticePocScreen({
             Math.floor((advanced.attempt.elapsedMs ?? 0) / 1000)
           );
         } else {
-          puzzleTimeoutInFlightRef.current = null;
+          clearPuzzleTimeoutInFlight();
           clearFeedbackSnapshot();
           commitBoardInputLocked(
             false,
@@ -1697,7 +1428,7 @@ export function PracticePocScreen({
           refreshState();
         }
       } catch (caught) {
-        puzzleTimeoutInFlightRef.current = null;
+        clearPuzzleTimeoutInFlight();
         commitBoardInputLocked(false, "time-advance-error", submittedPuzzleId);
         setError(errorMessage(caught));
       }
@@ -1725,7 +1456,6 @@ export function PracticePocScreen({
       setChessboardDebugEvents((events) => [...events.slice(-7), message]);
     };
     return () => {
-      clearFeedbackSnapshotTimer();
       if (sprintStartTimerRef.current) {
         clearTimeout(sprintStartTimerRef.current);
         sprintStartTimerRef.current = null;
@@ -1776,8 +1506,7 @@ export function PracticePocScreen({
 
   function refreshState(): void {
     service.pruneOrphanedReviewQueue();
-    setReviewQueue(service.listReviewQueue());
-    setDueReviewItems(service.getDueReviewItems(nowIso()));
+    refreshReviewQueues();
     internalRunManagement.refresh();
     setAggregateRevision((current) => current + 1);
     const refreshedSettings = service.getSettings();
@@ -1835,94 +1564,12 @@ export function PracticePocScreen({
     });
   }
 
-  function promoteNextFutureReviewsToDue(): ReviewQueueDuePromotionResult {
-    const result = service.promoteNextFutureReviewsToDue(nowIso());
-    refreshState();
-    refreshReviewReminder("dev-promote-next-due", true);
-    return result;
-  }
 
   function commitState(nextState: SprintState | null): void {
     stateRef.current = nextState;
     setState(nextState);
   }
 
-  function commitBoardFen(nextFen: string | null): void {
-    boardFenRef.current = nextFen;
-    boardVisualFenRef.current = nextFen;
-    setBoardFen(nextFen);
-  }
-
-  function commitFeedbackSnapshot(nextSnapshot: FeedbackBoardSnapshot | null): void {
-    feedbackSnapshotRef.current = nextSnapshot;
-    setFeedbackSnapshot(nextSnapshot);
-  }
-
-  function commitBoardInputLocked(
-    nextLocked: boolean,
-    reason: string,
-    puzzleId?: string | null,
-    mode: BoardInputLockMode = "hard"
-  ): number {
-    const revision = boardInputLockRevisionRef.current + 1;
-    boardInputLockRevisionRef.current = revision;
-    const nextMode = nextLocked ? mode : "hard";
-    if (nextLocked && mode === "hard") {
-      // A hard lock (submit, pause, feedback snapshot) invalidates any premove
-      // captured during a reply animation that never got replayed.
-      pendingPremoveRef.current = null;
-      setQueuedPuzzlePremoveMove(null);
-    }
-    boardInputLockedRef.current = nextLocked;
-    boardInputLockModeRef.current = nextMode;
-    setBoardInputLocked(nextLocked);
-    setBoardInputLockMode(nextMode);
-    emitTrace({
-      type: "board-lock",
-      reason,
-      puzzleId,
-      locked: nextLocked
-    });
-    return revision;
-  }
-
-  function resetBoardToFen(
-    fen: string | null | undefined,
-    reason: string,
-    puzzleId?: string | null,
-    move?: string,
-    slide?: BoardResetSlide | null,
-    targetFlipped?: boolean
-  ): Promise<void> | null {
-    if (!fen) {
-      return null;
-    }
-    let completion: Promise<void> | undefined;
-    if (slide) {
-      completion = boardRef.current?.resetBoard(fen, {
-        lastMove: null,
-        slide: {
-          ...(slide.durationMs === undefined ? {} : { durationMs: slide.durationMs }),
-          from: slide.from as Square,
-          to: slide.to as Square
-        },
-        ...(targetFlipped === undefined ? {} : { flipped: targetFlipped })
-      });
-    } else {
-      completion = boardRef.current?.resetBoard(
-        fen,
-        targetFlipped === undefined ? undefined : { flipped: targetFlipped }
-      );
-    }
-    emitTrace({
-      type: "board-reset",
-      reason,
-      move,
-      puzzleId,
-      submittedFen: fen
-    });
-    return completion ?? null;
-  }
 
   function emitTrace(event: PracticeDebugTraceEvent): void {
     debugTrace?.(event);
@@ -1943,46 +1590,6 @@ export function PracticePocScreen({
     startSprint(run.mode, run.kind === "custom", run.id);
   }
 
-  function sprintGuidePresentationFor(
-    nextMode: SprintMode,
-    useCustomTiming: boolean,
-    practiceRunId?: string
-  ): SprintRulesGuidePresentation & {
-    arrowDuelReplyChallenge?: boolean;
-    arrowDuelReplyOnboarding?: "choice_then_reply";
-    opponentReplySettingsHint?: boolean;
-  } {
-    const config = practiceRunId === undefined
-      ? sprintConfigFor(
-          nextMode,
-          customDurationSeconds,
-          customPerPuzzleSeconds,
-          useCustomTiming,
-          useCustomTiming ? selectedSprintThemes : []
-        )
-      : service.getActivePracticeRun(practiceRunId);
-    const targetOverride = useCustomTiming
-      ? customTargetCorrect
-      : nextMode === "standard"
-        ? standardTargetCorrect
-        : arrowDuelTargetCorrect;
-    const hasOpponentReply = service.effectiveOpponentReplyConfig(
-      nextMode,
-      config.opponentReply
-    )?.enabled === true;
-    return {
-      durationLabel: formatSprintDurationLabel(config.durationSeconds),
-      maxMistakes: config.maxMistakes,
-      targetCorrect: targetOverride ?? config.targetCorrect,
-      ...(hasOpponentReply
-        ? {
-            arrowDuelReplyChallenge: true,
-            arrowDuelReplyOnboarding: "choice_then_reply" as const,
-            opponentReplySettingsHint: true
-          }
-        : {})
-    };
-  }
 
   function saveArrowDuelOpponentReplyGlobalEnabled(enabled: boolean): void {
     setArrowDuelOpponentReplyGlobalEnabled(enabled);
@@ -2025,77 +1632,6 @@ export function PracticePocScreen({
     setSettingsRevision((current) => current + 1);
   }
 
-  function saveSprintGuideSeen(guide: SprintGuideKey): void {
-    const settings = service.getSettings();
-    service.saveSettings({
-      ...settings,
-      sprintGuides: markSprintGuideSeen(settings.sprintGuides, guide)
-    });
-    setSettingsRevision((current) => current + 1);
-  }
-
-  function saveSessionGuidePlanSeen(plan: SprintSessionGuidePlan): void {
-    const settings = service.getSettings();
-    service.saveSettings({
-      ...settings,
-      sprintGuides: markSprintSessionGuidePlanSeen(settings.sprintGuides, plan)
-    });
-    setSettingsRevision((current) => current + 1);
-  }
-
-  function beginFirstUseSessionGuides(
-    nextMode: SprintMode,
-    useCustomTiming: boolean,
-    practiceRunId?: string,
-    pendingStart?: PendingGuidedStart,
-    presentationOverride?: SprintRulesGuidePresentation & {
-      arrowDuelReplyChallenge?: boolean;
-      arrowDuelReplyOnboarding?: "choice_then_reply";
-      focusedRun?: boolean;
-      maxAttempts?: number;
-      opponentReplySettingsHint?: boolean;
-    }
-  ): boolean {
-    if (!sprintGuidanceEnabled || pendingGuidedStartRef.current) {
-      return false;
-    }
-    const progress = service.getSettings().sprintGuides;
-    const focusedRun = presentationOverride?.focusedRun === true;
-    if (sprintSessionGuidePlanFor(progress, nextMode, {
-      focusedRun,
-      opponentReply: true
-    }).steps.length === 0) {
-      return false;
-    }
-    const presentation = presentationOverride ?? sprintGuidePresentationFor(
-      nextMode,
-      useCustomTiming,
-      practiceRunId
-    );
-    const plan = sprintSessionGuidePlanFor(progress, nextMode, {
-      focusedRun,
-      opponentReply: presentation.arrowDuelReplyOnboarding === "choice_then_reply"
-    });
-    if (plan.steps.length === 0) {
-      return false;
-    }
-    pendingGuidedStartRef.current = pendingStart ?? {
-      kind: "sprint",
-      nextMode,
-      useCustomTiming,
-      ...(practiceRunId === undefined ? {} : { practiceRunId })
-    };
-    setSessionGuide({
-      plan,
-      presentation: {
-        ...presentation,
-        mode: nextMode === "arrow_duel" ? "arrow_duel" : "standard"
-      },
-      stepIndex: 0
-    });
-    navigateToTab("practice");
-    return true;
-  }
 
   function startSprint(
     nextMode: SprintMode = mode,
@@ -2439,7 +1975,7 @@ export function PracticePocScreen({
     setFeedbackPuzzleId(null);
     setUnclearPrompt(null);
     setPreviousAttemptNotice(null);
-    pendingPremoveRef.current = null;
+    cancelPendingBoardOperations();
     commitBoardInputLocked(false, "start", started.currentPuzzle?.puzzle.id ?? null);
     clearFeedbackSnapshot();
     navigateToTab("practice");
@@ -2545,6 +2081,7 @@ export function PracticePocScreen({
       setResumableSprint(null);
       setFeedback(null);
       setFeedbackPuzzleId(null);
+      cancelPendingBoardOperations();
       clearFeedbackSnapshot();
       commitBoardInputLocked(false, "abandon", null);
       commitBoardFen(null);
@@ -2578,684 +2115,6 @@ export function PracticePocScreen({
     }
   }
 
-  function pausePersonalBestChallenge(): void {
-    const activeState = stateRef.current;
-    if (activeState?.status === "active") {
-      if (activeState.config.survival && !personalBestChallengeDesignPreview) {
-        pauseActiveSprint("survival");
-        return;
-      }
-      try {
-        const paused = pauseSprintState(activeState, captureLiveNowIso()).state;
-        commitState(paused);
-        commitBoardInputLocked(
-          true,
-          "pause-survival",
-          paused.currentPuzzle?.puzzle.id ?? null
-        );
-        clearFeedbackSnapshot();
-        setFeedback(null);
-        setFeedbackPuzzleId(null);
-        refreshState();
-      } catch (caught) {
-        setError(errorMessage(caught));
-        return;
-      }
-    }
-  }
-
-  function closePersonalBestGuide(): void {
-    const returnsToHub = personalBestGuideIntent === "learn-hub";
-    setPersonalBestGuideIntent(null);
-    setPersonalBestGuideOpponentReplyEnabled(null);
-    if (returnsToHub) {
-      setPersonalBestHubVisible(true);
-    }
-  }
-
-  function acknowledgePersonalBestGuide(): void {
-    const opensHub = personalBestGuideIntent === "first-entry";
-    try {
-      if (!personalBestChallengeDesignPreview) {
-        service.markSurvivalGuideSeen();
-      } else if (opensHub) {
-        setPersonalBestFirstEntryGuideAcknowledged(true);
-      }
-      closePersonalBestGuide();
-      if (opensHub) {
-        setPersonalBestHubVisible(true);
-      }
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  function resumePersonalBestChallenge(nextSprint: SprintState): void {
-    if (nextSprint.status !== "paused") {
-      setPracticeExitConfirmationVisible(false);
-      return;
-    }
-    try {
-      const resumed = nextSprint.config.survival && !personalBestChallengeDesignPreview
-        ? service.resumeSprint(captureLiveNowIso())
-        : resumeSprintState(nextSprint, captureLiveNowIso());
-      commitState(resumed);
-      commitBoardFen(resumed.currentPuzzle?.currentFen ?? null);
-      commitBoardInputLocked(false, "resume-survival", resumed.currentPuzzle?.puzzle.id ?? null);
-      setPracticeExitConfirmationVisible(false);
-      refreshState();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  function leavePersonalBestPaused(): void {
-    try {
-      if (stateRef.current?.config.survival && !personalBestChallengeDesignPreview) {
-        service.leavePausedSurvival();
-      }
-      setPracticeExitConfirmationVisible(false);
-      resetToIdle();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  function selectPersonalBestPausedRun(run: PersonalBestPausedRunPresentation): void {
-    const sourceId = personalBestPresentation?.selectedReferenceRunIds?.[run.challengeType];
-    const source = personalBestPresentation?.referenceRuns?.find((candidate) => (
-      candidate.challengeType === run.challengeType && candidate.id === sourceId
-    ));
-    setPersonalBestSelectedSetup({
-      band: { minRating: run.minRating, maxRating: run.maxRating },
-      bestScore: Math.max(run.score, personalBestPresentation?.levelRecords?.find((record) => (
-        record.challengeType === run.challengeType
-        && record.minRating === run.minRating
-        && record.maxRating === run.maxRating
-      ))?.score ?? -1),
-      challengeType: run.challengeType,
-      sourceId: source?.id ?? sourceId ?? "standard",
-      sourceRating: source?.rating ?? run.minRating
-    });
-  }
-
-  function continuePersonalBestRun(run: PersonalBestPausedRunPresentation): void {
-    try {
-      const nextState = run.resumeState
-        ?? service.resumeSurvival(run.id, captureLiveNowIso());
-      selectPersonalBestPausedRun(run);
-      setPersonalBestSourcePickerVisible(false);
-      setPersonalBestHubVisible(false);
-      setMode(nextState.config.mode);
-      commitState(nextState);
-      commitBoardFen(nextState.currentPuzzle?.currentFen ?? null);
-      commitBoardInputLocked(false, "resume-survival-run", nextState.currentPuzzle?.puzzle.id ?? null);
-      setFeedback(null);
-      setFeedbackPuzzleId(null);
-      clearFeedbackSnapshot();
-      refreshState();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  function startPersonalBestChallenge(
-    selection?: PersonalBestChallengeSelection | null
-  ): void {
-    if (!personalBestPresentation) {
-      return;
-    }
-    const challengeType = personalBestPresentation.challengeType ?? "puzzle";
-    const selectedSourceId = personalBestPresentation.selectedReferenceRunIds?.[challengeType]
-      ?? (challengeType === "arrow_duel" ? "arrow-duel" : "standard");
-    const selectedSource = personalBestPresentation.referenceRuns?.find((source) => (
-      source.challengeType === challengeType && source.id === selectedSourceId
-    ));
-    const effectiveSelection = selection ?? personalBestSelectedSetup ?? {
-      band: {
-        minRating: personalBestPresentation.band.minRating,
-        maxRating: personalBestPresentation.band.maxRating
-      },
-      bestScore: personalBestPresentation.bestScore,
-      challengeType,
-      sourceId: selectedSourceId,
-      sourceRating: selectedSource?.rating ?? personalBestPresentation.band.currentRating
-    };
-    try {
-      if (!personalBestChallengeDesignPreview) {
-        service.markSurvivalGuideSeen();
-      }
-      const startState = personalBestChallengeDesignPreview
-        ? basePersonalBestPresentation.startStates?.[effectiveSelection.challengeType]
-          ?? basePersonalBestPresentation.startState
-        : service.startSurvival({
-            challengeType: effectiveSelection.challengeType,
-            level: survivalSelectionLevel(effectiveSelection),
-            ratingSourceRunId: effectiveSelection.sourceId
-          }, captureLiveNowIso());
-      if (!startState) {
-        return;
-      }
-      setPersonalBestSelectedSetup(effectiveSelection);
-      setPersonalBestGuideIntent(null);
-      setPersonalBestGuideOpponentReplyEnabled(null);
-      setPersonalBestHubVisible(false);
-      setMode(startState.config.mode);
-      commitState(startState);
-      commitBoardFen(startState.currentPuzzle?.currentFen ?? null);
-      commitBoardInputLocked(false, "start-survival", startState.currentPuzzle?.puzzle.id ?? null);
-      setFeedback(null);
-      setFeedbackPuzzleId(null);
-      clearFeedbackSnapshot();
-      refreshState();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  async function onBoardMove(result: MoveResult, context: BoardMoveContext): Promise<void> {
-    const activeState = stateRef.current;
-    const activeFeedbackSnapshot = feedbackSnapshotRef.current;
-    if (activeState?.status !== "active") {
-      emitTrace({
-        type: "move-ignored",
-        reason: "inactive",
-        contextPuzzleId: context.puzzleId
-      });
-      return;
-    }
-    const move = formatUci(result.move);
-    if (activeFeedbackSnapshot) {
-      resetBoardToFen(activeFeedbackSnapshot.boardFen, "feedback-snapshot", activeFeedbackSnapshot.puzzleId, move);
-      emitTrace({
-        type: "move-ignored",
-        reason: "feedback-snapshot",
-        contextPuzzleId: context.puzzleId,
-        puzzleId: activeState.currentPuzzle?.puzzle.id ?? null
-      });
-      return;
-    }
-
-    if (!move) {
-      emitTrace({
-        type: "move-ignored",
-        reason: "empty-move",
-        contextPuzzleId: context.puzzleId,
-        puzzleId: activeState.currentPuzzle?.puzzle.id ?? null
-      });
-      return;
-    }
-    if (consumeSuppressedBoardMove(move, suppressedBoardMovesRef.current)) {
-      emitTrace({
-        type: "move-ignored",
-        reason: "suppressed-auto-move",
-        move,
-        contextPuzzleId: context.puzzleId,
-        puzzleId: activeState.currentPuzzle?.puzzle.id ?? null
-      });
-      return;
-    }
-    if (boardSyncInProgressRef.current || boardInputLockedRef.current || puzzleEntryPreviewLockedRef.current) {
-      if (queuePremoveIfOpen(move, result, context)) {
-        return;
-      }
-      resetBoardToFen(
-        boardVisualFenRef.current ?? activeState.currentPuzzle?.currentFen,
-        "board-locked",
-        activeState.currentPuzzle?.puzzle.id ?? null,
-        move
-      );
-      emitTrace({
-        type: "move-ignored",
-        reason: "board-locked",
-        move,
-        contextPuzzleId: context.puzzleId,
-        puzzleId: activeState.currentPuzzle?.puzzle.id ?? null
-      });
-      return;
-    }
-    setLastBoardMove(null);
-
-    const submittedPuzzleId = activeState.currentPuzzle?.puzzle.id ?? null;
-    if (context.puzzleId !== submittedPuzzleId) {
-      emitTrace({
-        type: "move-ignored",
-        reason: "context-puzzle-mismatch",
-        move,
-        contextPuzzleId: context.puzzleId,
-        puzzleId: submittedPuzzleId
-      });
-      return;
-    }
-    const submittedPuzzle = activeState.currentPuzzle;
-    if (
-      arrowDuelReplyChallengePreviewVisible
-      && submittedPuzzle?.kind === "arrow_duel"
-      && arrowDuelReplyChallengeDesign?.resolveMove
-    ) {
-      try {
-        const transition = arrowDuelReplyChallengeDesign.resolveMove({
-          boardFen: boardFenRef.current,
-          move,
-          phase: arrowDuelReplyChallengePhase,
-          puzzle: submittedPuzzle,
-          resultFen: result.state?.fen ?? null
-        });
-        if (arrowDuelReplyChallengePhase === "choice" && transition.phase === "reply") {
-          await stageArrowDuelReplyPreviewHandoff(
-            transition,
-            submittedPuzzle,
-            submittedPuzzle.puzzle.id,
-            move
-          );
-          const replyStartedAtMs = currentTimeMs();
-          const puzzleStartedAtMs = stateRef.current?.currentPuzzleStartedAt
-            ? new Date(stateRef.current.currentPuzzleStartedAt).getTime()
-            : replyStartedAtMs;
-          arrowDuelReplyPuzzleElapsedSecondsRef.current = Math.max(
-            0,
-            Math.floor((replyStartedAtMs - puzzleStartedAtMs) / 1000)
-          );
-        } else {
-          applyArrowDuelReplyPreviewTransition(
-            transition,
-            submittedPuzzle,
-            submittedPuzzle.puzzle.id,
-            move
-          );
-        }
-      } catch (caught) {
-        commitBoardInputLocked(
-          false,
-          "arrow-duel-reply-preview-result-error",
-          submittedPuzzleId
-        );
-        setError(errorMessage(caught));
-      }
-      return;
-    }
-    const submittedFen = submittedPuzzle?.currentFen ?? boardFenRef.current ?? null;
-    if (
-      submittedPuzzle?.kind === "arrow_duel" &&
-      submittedPuzzle.phase === "choice" &&
-      !isArrowDuelCandidate(submittedPuzzle.candidates, move)
-    ) {
-      if (submittedFen) {
-        boardRef.current?.resetBoard(submittedFen);
-        commitBoardFen(submittedFen);
-      }
-      setFeedback(null);
-      setFeedbackPuzzleId(null);
-      emitTrace({
-        type: "move-ignored",
-        reason: "arrow-duel-non-candidate",
-        move,
-        contextPuzzleId: context.puzzleId,
-        puzzleId: submittedPuzzleId,
-        submittedFen
-      });
-      return;
-    }
-    const submittedMoveFen = submittedFen ? fenAfterMove(submittedFen, move) : null;
-    if (submittedFen && !submittedMoveFen) {
-      if (submittedFen) {
-        boardRef.current?.resetBoard(submittedFen);
-        commitBoardFen(submittedFen);
-      }
-      setFeedback(null);
-      setFeedbackPuzzleId(null);
-      emitTrace({
-        type: "move-ignored",
-        reason: "submitted-move-illegal-for-current-fen",
-        move,
-        puzzleId: submittedPuzzleId,
-        submittedFen
-      });
-      return;
-    }
-    if (!moveResultMatchesExpectedFen(result, submittedMoveFen)) {
-      emitTrace({
-        type: "fen-mismatch",
-        move,
-        puzzleId: submittedPuzzleId,
-        expectedFen: submittedMoveFen,
-        resultFen: result.state?.fen ?? null,
-        submittedFen
-      });
-      boardRef.current?.resetBoard(submittedMoveFen ?? submittedFen ?? undefined);
-    }
-
-    boardVisualFenRef.current = submittedMoveFen ?? result.state?.fen ?? submittedFen;
-    commitBoardInputLocked(true, "user-move", submittedPuzzleId);
-    await submitAcceptedMove({
-      move,
-      nextVisualFen: submittedMoveFen,
-      submittedFen,
-      submittedPuzzle,
-      submittedPuzzleId
-    });
-  }
-
-  async function waitForArrowDuelReplyPreparation(cue: {
-    confirmationRequired: boolean;
-    holdMs: number | null;
-  }): Promise<void> {
-    setArrowDuelReplyPromptPhase("reply");
-    setArrowDuelReplyPreparationAcknowledged(false);
-    try {
-      if (cue.confirmationRequired) {
-        await new Promise<void>((resolve) => {
-          arrowDuelReplyPreparationContinueRef.current = resolve;
-        });
-        return;
-      }
-      await sleep(cue.holdMs ?? ARROW_DUEL_REPLY_PREPARATION_MS);
-    } finally {
-      arrowDuelReplyPreparationContinueRef.current = null;
-    }
-  }
-
-  async function stageArrowDuelReplyPreviewHandoff(
-    transition: ArrowDuelReplyChallengePreviewTransition,
-    submittedPuzzle: ArrowDuelState,
-    submittedPuzzleId: string,
-    submittedMove: string
-  ): Promise<void> {
-    const opponentMoves = (transition.feedbackMoves ?? [])
-      .filter((feedbackMove) => feedbackMove.actor === "opponent")
-      .map((feedbackMove) => feedbackMove.move);
-    const submittedMoveFen = fenAfterMove(submittedPuzzle.currentFen, submittedMove);
-    boardSyncInProgressRef.current = true;
-    const handoffLockRevision = commitBoardInputLocked(
-      true,
-      "arrow-duel-reply-preview-handoff",
-      submittedPuzzleId
-    );
-    playCommittedMoveFeedback("user", submittedMove, submittedPuzzle.currentFen);
-    setFeedback({
-      autoPlayedMoves: [],
-      currentFen: submittedMoveFen ?? submittedPuzzle.currentFen,
-      expectedMove: submittedPuzzle.correctMove,
-      puzzleSolved: false,
-      result: "correct",
-      submittedMove
-    });
-    setFeedbackPuzzleId(submittedPuzzleId);
-    try {
-      await sleep(ARROW_DUEL_CORRECT_CHOICE_FEEDBACK_MS);
-      setFeedback(null);
-      setFeedbackPuzzleId(null);
-      setArrowDuelWhatIfVisible(true);
-      const submittedChoice = arrowFromTo(submittedMove);
-      resetBoardToFen(
-        submittedPuzzle.currentFen,
-        transition.resetReason ?? "arrow-duel-reply-preview-handoff",
-        submittedPuzzleId,
-        submittedMove,
-        submittedChoice
-          ? {
-              durationMs: ARROW_DUEL_UNDO_ANIMATION_MS,
-              from: submittedChoice.to,
-              to: submittedChoice.from
-            }
-          : null
-      );
-      commitBoardFen(submittedPuzzle.currentFen);
-      await waitForArrowDuelReplyPreparation({
-        confirmationRequired: sprintRulesDesignPreview?.arrowDuelReplyChallenge
-          ?.preparationConfirmationRequired === true,
-        holdMs: sprintRulesDesignPreview?.arrowDuelReplyChallenge?.preparationHoldMs
-          ?? ARROW_DUEL_REPLY_PREPARATION_MS
-      });
-      await animateBoardMoves(opponentMoves, transition.boardFen ?? null);
-      if (transition.lastMove !== undefined) {
-        setLastBoardMove(transition.lastMove ? arrowFromTo(transition.lastMove) : null);
-      }
-      setArrowDuelReplyChallengePhase("reply");
-      setArrowDuelWhatIfVisible(false);
-    } finally {
-      setArrowDuelWhatIfVisible(false);
-      boardSyncInProgressRef.current = false;
-      if (boardInputLockRevisionRef.current === handoffLockRevision) {
-        commitBoardInputLocked(
-          false,
-          "arrow-duel-reply-preview-handoff-complete",
-          submittedPuzzleId
-        );
-      }
-    }
-  }
-
-  function applyArrowDuelReplyPreviewTransition(
-    transition: ArrowDuelReplyChallengePreviewTransition,
-    submittedPuzzle: ArrowDuelState,
-    submittedPuzzleId: string,
-    submittedMove: string
-  ): void {
-    for (const feedbackMove of transition.feedbackMoves ?? []) {
-      playCommittedMoveFeedback(
-        feedbackMove.actor,
-        feedbackMove.move,
-        feedbackMove.preMoveFen
-      );
-    }
-    if (transition.boardAction === "reset") {
-      resetBoardToFen(
-        transition.boardFen,
-        transition.resetReason ?? "arrow-duel-reply-preview",
-        submittedPuzzleId,
-        submittedMove
-      );
-      commitBoardFen(transition.boardFen ?? null);
-    } else if (transition.boardAction === "commit") {
-      commitBoardFen(transition.boardFen ?? null);
-    }
-    if (transition.lastMove !== undefined) {
-      setLastBoardMove(transition.lastMove ? arrowFromTo(transition.lastMove) : null);
-    }
-    setArrowDuelReplyChallengePhase(transition.phase);
-    setArrowDuelReplyPromptPhase(transition.phase);
-
-    const completion = transition.completion;
-    if (!completion) {
-      return;
-    }
-    commitBoardInputLocked(true, "arrow-duel-reply-preview-result", submittedPuzzleId);
-    commitState(completion.nextState);
-    if (completion.result === "timed_out") {
-      setFeedback(null);
-      setFeedbackPuzzleId(null);
-      showTimeoutSnapshot(
-        completion.nextState,
-        submittedPuzzle,
-        completion.submittedFen,
-        completion.puzzleElapsedSeconds ?? 0
-      );
-      return;
-    }
-
-    const previewFeedback = completion.feedback
-      ? {
-          ...completion.feedback,
-          currentFen: completion.submittedMoveFen ?? completion.submittedFen,
-          expectedMove: completion.expectedMove,
-          puzzleSolved: completion.result === "correct",
-          result: completion.result,
-          submittedMove: completion.submittedMove ?? submittedPuzzle.wrongMove
-        }
-      : null;
-    setFeedback(previewFeedback);
-    setFeedbackPuzzleId(submittedPuzzleId);
-    syncFeedbackSnapshot(
-      completion.nextState,
-      previewFeedback,
-      submittedPuzzle,
-      completion.submittedFen,
-      submittedPuzzleId
-    );
-    boardVisualFenRef.current = completion.submittedMoveFen;
-    syncBoardAfterMove(completion.nextState, previewFeedback, submittedPuzzleId);
-  }
-
-  async function submitAcceptedMove({
-    move,
-    nextVisualFen,
-    submittedFen,
-    submittedPuzzle,
-    submittedPuzzleId
-  }: {
-    move: string;
-    nextVisualFen: string | null;
-    submittedFen: string | null;
-    submittedPuzzle: CurrentPuzzleState | undefined;
-    submittedPuzzleId: string | null;
-  }): Promise<void> {
-    try {
-      const next = service.submitMove(move, captureLiveNowIso());
-      playCommittedMoveFeedback("user", move, submittedFen);
-      const nextFeedback = (next.feedback as SessionFeedback) ?? null;
-      const nextPreviousAttemptNotice =
-        submittedPuzzle?.kind === "arrow_duel" &&
-        stateRef.current?.config.opponentReply?.enabled
-          ? null
-          : previousAttemptNoticeFor(
-              next.attempt,
-              next.state.status
-            );
-      setPreviousAttemptNotice(nextPreviousAttemptNotice);
-      if (next.attempt) {
-        setUnclearPrompt(incompleteUnclearPromptFor(next.attempt) ?? (
-          !nextPreviousAttemptNotice
-            && isUnclearAttemptEligible(next.attempt)
-            && !next.attempt.unclear
-            ? {
-                attemptId: next.attempt.id,
-                marked: Boolean(next.attempt.unclear),
-                puzzleId: next.attempt.puzzleId,
-                question: t("session.unclear.correctQuestion")
-              }
-            : null
-        ));
-      }
-      commitState(next.state);
-      setFeedback(nextFeedback);
-      setFeedbackPuzzleId(submittedPuzzleId);
-      emitTrace({
-        type: "move-submitted",
-        move,
-        puzzleId: submittedPuzzleId,
-        nextPuzzleId: next.state.currentPuzzle?.puzzle.id ?? null,
-        feedbackResult: nextFeedback?.result,
-        puzzleSolved: nextFeedback?.puzzleSolved,
-        samePuzzle: next.state.currentPuzzle?.puzzle.id === submittedPuzzleId,
-        submittedFen
-      });
-      if (
-        next.attempt?.result === "timed_out" &&
-        submittedPuzzle &&
-        submittedFen &&
-        shouldShowTimeoutSnapshot(next.state, submittedPuzzleId)
-      ) {
-        puzzleTimeoutInFlightRef.current = submittedPuzzleId;
-        resetBoardToFen(
-          submittedFen,
-          "puzzle-timeout-late-move",
-          submittedPuzzleId,
-          move
-        );
-        commitBoardFen(submittedFen);
-        boardVisualFenRef.current = submittedFen;
-        setFeedback(null);
-        setFeedbackPuzzleId(null);
-        showTimeoutSnapshot(
-          next.state,
-          submittedPuzzle,
-          submittedFen,
-          Math.floor((next.attempt.elapsedMs ?? 0) / 1000)
-        );
-        if (next.state.status !== "active") {
-          refreshState();
-        }
-        return;
-      }
-      if (shouldAnimateSamePuzzleReply(next.state, nextFeedback, submittedPuzzleId)) {
-        commitBoardFen(nextVisualFen);
-        await animateSamePuzzleReply(
-          next.state,
-          nextFeedback,
-          submittedFen,
-          nextFeedback?.submittedMove ?? null
-        );
-        return;
-      }
-      syncFeedbackSnapshot(next.state, nextFeedback, submittedPuzzle, submittedFen, submittedPuzzleId);
-      boardVisualFenRef.current = nextVisualFen;
-      syncBoardAfterMove(next.state, nextFeedback, submittedPuzzleId);
-      // The submit result already contains every piece of live sprint UI state.
-      // Rebuilding aggregate History/Review/Home snapshots after each move is
-      // both redundant and O(total stored attempts); refresh them at the sprint
-      // boundary instead.
-      if (next.state.status !== "active") {
-        refreshState();
-      }
-    } catch (caught) {
-      setError(errorMessage(caught));
-      boardSyncInProgressRef.current = false;
-      commitBoardInputLocked(false, "submit-error", submittedPuzzleId);
-    }
-  }
-
-  function onIllegalMove(from: Square, to: Square, context: BoardMoveContext): void {
-    const activeState = stateRef.current;
-    const move = `${from}${to}`;
-    if (boardSyncInProgressRef.current || boardInputLockedRef.current || puzzleEntryPreviewLockedRef.current) {
-      if (queuePremoveIfOpen(move, null, context)) {
-        return;
-      }
-      const activePuzzle = activeState?.status === "active" ? activeState.currentPuzzle : undefined;
-      resetBoardToFen(
-        boardVisualFenRef.current ?? activePuzzle?.currentFen,
-        "board-locked-illegal-move",
-        activePuzzle?.puzzle.id ?? null,
-        move
-      );
-      emitTrace({
-        type: "move-ignored",
-        reason: "board-locked-illegal-move",
-        move,
-        contextPuzzleId: context.puzzleId,
-        puzzleId: activePuzzle?.puzzle.id ?? null,
-        submittedFen: boardVisualFenRef.current ?? activePuzzle?.currentFen ?? null
-      });
-      return;
-    }
-
-    const activePuzzle = activeState?.currentPuzzle;
-    if (!activePuzzle) {
-      return;
-    }
-    if (context.puzzleId !== activePuzzle.puzzle.id) {
-      emitTrace({
-        type: "move-ignored",
-        reason: "illegal-move-context-puzzle-mismatch",
-        move,
-        contextPuzzleId: context.puzzleId,
-        puzzleId: activePuzzle.puzzle.id
-      });
-      return;
-    }
-    setLastBoardMove(null);
-    setFeedback(null);
-    setFeedbackPuzzleId(null);
-    boardRef.current?.resetBoard(activePuzzle.currentFen);
-    commitBoardFen(activePuzzle.currentFen);
-    emitTrace({
-      type: "illegal-move",
-      move,
-      puzzleId: activePuzzle.puzzle.id,
-      submittedFen: activePuzzle.currentFen
-    });
-  }
 
   function resetToIdle(): void {
     commitState(null);
@@ -3267,7 +2126,7 @@ export function PracticePocScreen({
     setPreviousAttemptNotice(null);
     clearFeedbackSnapshot();
     setError(null);
-    pendingPremoveRef.current = null;
+    cancelPendingBoardOperations();
     commitBoardInputLocked(false, "reset", null);
     commitBoardFen(null);
     setLastBoardMove(null);
@@ -3284,7 +2143,7 @@ export function PracticePocScreen({
         resumed.status === "active" &&
         resumed.currentPuzzle?.kind === "arrow_duel" &&
         resumed.currentPuzzle.phase === "reply_handoff" &&
-        boardSyncInProgressRef.current;
+        isBoardSyncInProgress();
       if (
         resumed.status === "active" &&
         resumed.currentPuzzle?.kind === "arrow_duel" &&
@@ -3317,109 +2176,6 @@ export function PracticePocScreen({
     }
   }
 
-  function showSessionReplay(scope: "all" | "mistakes" = "all"): void {
-    const sessionId = stateRef.current?.id;
-    const allReplayItems: SessionReplayItem[] =
-      sprintRulesDesignPreview?.resultReplayItems
-        ? [...sprintRulesDesignPreview.resultReplayItems]
-        : sessionId ? service.getSessionReplay(sessionId) : [];
-    const replayItems = scope === "mistakes"
-      ? selectMistakeReplayItems(allReplayItems)
-      : allReplayItems;
-    resetToIdle();
-    setSessionReplayItems(replayItems);
-    navigateToTab("review");
-  }
-
-  function clearSessionReplayUnclear(attemptId: string): AttemptEvent | null {
-    const currentItem = sessionReplayItems.find((item) => item.attempt.id === attemptId);
-    if (!currentItem) {
-      return null;
-    }
-    const updatedAt = new Date(currentTimeMs()).toISOString();
-    try {
-      const storedAttempt = service.getHistoryAttempt(attemptId);
-      const updatedAttempt = storedAttempt
-        ? withAttemptClarity(
-            currentItem.attempt,
-            service.setAttemptUnclear(attemptId, false, updatedAt)
-          )
-        : withAttemptClarity(currentItem.attempt, {
-            unclear: false,
-            unclearUpdatedAt: updatedAt
-          });
-      setSessionReplayItems((items) => items.map((item) => (
-        item.attempt.id === attemptId
-          ? { ...item, attempt: updatedAttempt }
-          : item
-      )));
-      if (storedAttempt) {
-        refreshState();
-      }
-      return updatedAttempt;
-    } catch (caught) {
-      setError(errorMessage(caught));
-      return null;
-    }
-  }
-
-  function openReviewQueue(): void {
-    setSessionReplayItems([]);
-    navigateToTab("review");
-  }
-
-  function exitSessionReview(): void {
-    setSessionReplayItems([]);
-    navigateToTab("practice");
-  }
-
-  function openHistoryReview(attemptId: string): void {
-    // Computed on demand: the unpaged review view scans the full attempt history,
-    // which is too expensive to rebuild on every render.
-    const historyReviewView = service.getHistoryView(historyQuery(nowIso()));
-    const historyReviewAttempts = historyReviewView.attempts;
-    const selectedAttempt = historyReviewAttempts.find((attempt) => attempt.id === attemptId);
-    if (!selectedAttempt) {
-      return;
-    }
-    const selectedPuzzle = service.getPuzzle(selectedAttempt.puzzleId);
-    const selectedReplayAvailability = historyAttemptReplayAvailability({
-      attempt: selectedAttempt,
-      puzzle: selectedPuzzle
-    });
-    if (selectedReplayAvailability.status === "unavailable") {
-      setHistoryReviewEntries([]);
-      setHistoryUnavailableAttempt({
-        attempt: selectedAttempt,
-        replayAvailability: selectedReplayAvailability
-      });
-      return;
-    }
-    const entries = historyReviewAttempts
-      .map((attempt): ReviewEntry | null => {
-        const puzzle = service.getPuzzle(attempt.puzzleId);
-        const replayAvailability = puzzle
-          ? historyAttemptReplayAvailability({ attempt, puzzle })
-          : { status: "unavailable" as const, reason: "puzzle-unavailable" as const };
-        return puzzle && replayAvailability.status === "available"
-          ? buildServiceReviewEntry(service, {
-              puzzle,
-              mode: replayAvailability.mode,
-              ratingKey: replayAvailability.ratingKey,
-              source: "history",
-              attempt
-            })
-          : null;
-      })
-      .filter((entry): entry is ReviewEntry => Boolean(entry));
-    const nextIndex = Math.max(0, entries.findIndex((entry) => entry.attempt?.id === attemptId));
-    if (entries.length === 0) {
-      return;
-    }
-    setHistoryUnavailableAttempt(null);
-    setHistoryReviewEntries(entries);
-    setHistoryReviewInitialIndex(nextIndex);
-  }
 
   function toggleUnclearPrompt(): void {
     if (!unclearPrompt) {
@@ -3446,639 +2202,22 @@ export function PracticePocScreen({
     }
   }
 
-  function clearHistoryAttemptUnclear(attemptId: string): void {
-    try {
-      const updated = service.setAttemptUnclear(attemptId, false, new Date(currentTimeMs()).toISOString());
-      setHistoryReviewEntries((entries) => entries.map((entry) => entry.attempt?.id === attemptId
-        ? { ...entry, attempt: withAttemptClarity(entry.attempt, updated) }
-        : entry));
-      setHistoryUnavailableAttempt((current) => current?.attempt.id === attemptId
-        ? { ...current, attempt: withAttemptClarity(current.attempt, updated) }
-        : current);
-      refreshState();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
 
-  function reviewScheduleChanged(clearedAttemptId?: string): void {
-    if (clearedAttemptId) {
-      const updated = service.getHistoryAttempt(clearedAttemptId);
-      if (updated) {
-        setHistoryReviewEntries((entries) => entries.map((entry) => entry.attempt?.id === clearedAttemptId
-          ? { ...entry, attempt: withAttemptClarity(entry.attempt, updated) }
-          : entry));
-        setHistoryUnavailableAttempt((current) => current?.attempt.id === clearedAttemptId
-          ? { ...current, attempt: withAttemptClarity(current.attempt, updated) }
-          : current);
-      }
-    }
-    refreshState();
-  }
 
-  function syncBoardAfterMove(
-    nextState: SprintState,
-    nextFeedback: SessionFeedback,
-    submittedPuzzleId: string | null,
-    alreadyAnimated = false
-  ): void {
-    const nextPuzzle = nextState.currentPuzzle;
-    const nextFen = nextPuzzle?.currentFen ?? null;
-    const samePuzzle = nextPuzzle?.puzzle.id === submittedPuzzleId;
-    const autoMoves = nextFeedback?.autoPlayedMoves ?? [];
-
-    if (alreadyAnimated) {
-      return;
-    }
-
-    if (nextState.status === "active" && samePuzzle && autoMoves.length > 0) {
-      void animateBoardMoves(autoMoves, nextFen);
-      return;
-    }
-
-    commitBoardFen(nextFen);
-    setLastBoardMove(null);
-  }
-
-  function shouldAnimateSamePuzzleReply(
-    nextState: SprintState,
-    nextFeedback: SessionFeedback,
-    submittedPuzzleId: string | null
-  ): boolean {
-    const nextPuzzle = nextState.currentPuzzle;
-    const samePuzzle = nextState.status === "active" && nextPuzzle?.puzzle.id === submittedPuzzleId;
-    const autoMoves = nextFeedback?.autoPlayedMoves ?? [];
-    return samePuzzle && autoMoves.length > 0;
-  }
-
-  async function animateSamePuzzleReply(
-    nextState: SprintState,
-    nextFeedback: SessionFeedback,
-    submittedFen: string | null,
-    submittedMove: string | null
-  ): Promise<void> {
-    const nextFen = nextState.currentPuzzle?.currentFen ?? null;
-    const autoMoves = nextFeedback?.autoPlayedMoves ?? [];
-    const puzzleId = nextState.currentPuzzle?.puzzle.id ?? null;
-    const isArrowDuelReplyHandoff =
-      nextState.currentPuzzle?.kind === "arrow_duel" &&
-      nextState.currentPuzzle.phase === "reply_handoff";
-    let arrowDuelReplyBegan = false;
-    boardSyncInProgressRef.current = true;
-    const replyLockRevision = commitBoardInputLocked(
-      true,
-      "opponent-reply",
-      puzzleId,
-      isArrowDuelReplyHandoff || !isPremoveEnabled(premoveModeRef.current) ? "hard" : "premove"
-    );
-    try {
-      try {
-        await sleep(
-          isArrowDuelReplyHandoff
-            ? ARROW_DUEL_CORRECT_CHOICE_FEEDBACK_MS
-            : USER_FEEDBACK_BEFORE_AUTO_MS
-        );
-        setFeedback(null);
-        setFeedbackPuzzleId(null);
-        if (isArrowDuelReplyHandoff && submittedFen) {
-          setArrowDuelWhatIfVisible(true);
-          const submittedChoice = submittedMove ? arrowFromTo(submittedMove) : null;
-          resetBoardToFen(
-            submittedFen,
-            "arrow-duel-reply-handoff",
-            puzzleId,
-            submittedMove ?? undefined,
-            submittedChoice
-              ? {
-                  durationMs: ARROW_DUEL_UNDO_ANIMATION_MS,
-                  from: submittedChoice.to,
-                  to: submittedChoice.from
-                }
-              : null
-          );
-          commitBoardFen(submittedFen);
-        }
-        if (isArrowDuelReplyHandoff) {
-          const cuePresentation = sprintGuidanceEnabled
-            ? arrowDuelReplyCuePresentationFor(service.getSettings().sprintGuides)
-            : {
-                confirmationRequired: false,
-                holdMs: ARROW_DUEL_REPLY_PREPARATION_MS
-              };
-          await waitForArrowDuelReplyPreparation(cuePresentation);
-        }
-        await animateBoardMoves(autoMoves, nextFen);
-        if (isArrowDuelReplyHandoff) {
-          setArrowDuelWhatIfVisible(false);
-        }
-        const activeSprint = service.getActiveSprint();
-        if (
-          nextState.currentPuzzle?.kind === "arrow_duel" &&
-          nextState.currentPuzzle.phase === "reply_handoff" &&
-          activeSprint?.id === nextState.id &&
-          activeSprint.status === "active" &&
-          activeSprint.currentPuzzle?.kind === "arrow_duel" &&
-          activeSprint.currentPuzzle.phase === "reply_handoff" &&
-          activeSprint.currentPuzzle.puzzle.id === puzzleId
-        ) {
-          const replying = service.beginArrowDuelReply(captureLiveNowIso());
-          arrowDuelReplyBegan = true;
-          commitState(replying);
-          setArrowDuelReplyChallengePhase("reply");
-        }
-      } finally {
-        setArrowDuelWhatIfVisible(false);
-        boardSyncInProgressRef.current = false;
-        // A newer lock taken mid-animation (pause, app background) owns the
-        // board until the session is active again. If a mid-animation resume
-        // let this handoff start the reply, it also owns the matching unlock.
-        // Starting the reply clock and releasing the hard lock therefore form
-        // the single boundary where the player can first move.
-        if (
-          boardInputLockRevisionRef.current === replyLockRevision ||
-          (isArrowDuelReplyHandoff && arrowDuelReplyBegan)
-        ) {
-          commitBoardInputLocked(false, "opponent-reply-complete", puzzleId);
-        }
-      }
-      if (!boardInputLockedRef.current) {
-        await replayQueuedPremove(puzzleId);
-      }
-    } finally {
-      // Whatever interrupted the window (animation error, hard lock), no
-      // stale intent may survive to replay against a later position.
-      pendingPremoveRef.current = null;
-      setQueuedPuzzlePremoveMove(null);
-    }
-  }
-
-  // During the opponent-reply animation the board stays interactive. A move
-  // the user makes in that window is queued here and replayed as soon as the
-  // reply settles, so fast play never gets swallowed. Only the latest playable
-  // intent is kept, mirroring premove semantics; junk drags are swallowed
-  // without evicting a queued premove.
-  function queuePremoveIfOpen(move: string, result: MoveResult | null, context: BoardMoveContext): boolean {
-    const activeState = stateRef.current;
-    const isActive = activeState?.status === "active";
-    const activePuzzleId = isActive ? activeState.currentPuzzle?.puzzle.id ?? null : null;
-    const decision = decidePremoveQueue({
-      lockMode: boardInputLockModeRef.current,
-      activePuzzleId,
-      contextPuzzleId: context.puzzleId,
-      replyFen: isActive ? activeState.currentPuzzle?.currentFen ?? null : null,
-      move,
-      boardApplied: result !== null
-    });
-    if (decision.action === "not-open") {
-      return false;
-    }
-    if (decision.action === "ignore") {
-      emitTrace({
-        type: "move-ignored",
-        reason: "premove-illegal-intent",
-        move,
-        contextPuzzleId: context.puzzleId,
-        puzzleId: activePuzzleId
-      });
-      return true;
-    }
-    pendingPremoveRef.current = { puzzleId: activePuzzleId as string, move: decision.move, result, context };
-    setQueuedPuzzlePremoveMove(arrowFromTo(decision.move));
-    emitTrace({
-      type: "premove-queued",
-      reason: result ? "board-applied" : "pending-board",
-      move: decision.move,
-      contextPuzzleId: context.puzzleId,
-      puzzleId: activePuzzleId
-    });
-    return true;
-  }
-
-  async function replayQueuedPremove(puzzleId: string | null): Promise<void> {
-    // A premove played through the board fires onMove while this function
-    // re-holds the premove lock; that echo re-queues as a board-applied
-    // intent which the next pass dispatches. The cap guards against a user
-    // replacing the intent on every pass.
-    for (let pass = 0; pass < 4; pass += 1) {
-      const pending = pendingPremoveRef.current;
-      pendingPremoveRef.current = null;
-      setQueuedPuzzlePremoveMove(null);
-      const activeState = stateRef.current;
-      const isActive = activeState?.status === "active";
-      const replyFen = isActive ? activeState.currentPuzzle?.currentFen ?? null : null;
-      const plan = planPremoveReplay({
-        pending: pending
-          ? { puzzleId: pending.puzzleId, move: pending.move, boardApplied: pending.result !== null }
-          : null,
-        activePuzzleId: isActive ? activeState.currentPuzzle?.puzzle.id ?? null : null,
-        replyFen,
-        boardFenNow: boardRef.current?.getState?.().fen ?? null
-      });
-      if (plan.action === "none") {
-        return;
-      }
-      if (plan.action === "drop") {
-        if (plan.reason === "not-legal" && plan.resetFen) {
-          resetBoardToFen(plan.resetFen, "premove-not-legal", puzzleId, pending?.move);
-          commitBoardFen(plan.resetFen);
-        }
-        emitTrace({
-          type: "move-ignored",
-          reason: plan.reason === "stale" ? "premove-stale" : "premove-not-legal",
-          move: pending?.move,
-          puzzleId
-        });
-        return;
-      }
-      emitTrace({
-        type: "premove-replay",
-        reason: plan.action === "dispatch-result" ? "board-applied" : "pending-board",
-        move: pending?.move,
-        puzzleId
-      });
-      if (plan.action === "dispatch-result" && pending?.result) {
-        // The board accepted this move mid-animation, so its internal
-        // position already includes it. The drop can race the reply
-        // animation's square commits, so re-sync the sprites to the
-        // post-premove position, and align the fen prop with it — the board
-        // hard-resets whenever the fen prop changes, so leaving the reply
-        // fen pending would rewind the premove at the next render. The
-        // dispatch below re-enters the normal submit path synchronously, so
-        // no gesture can slip in while the board is unlocked.
-        resetBoardToFen(plan.appliedFen, "premove-replay", puzzleId, pending.move);
-        commitBoardFen(plan.appliedFen);
-        await onBoardMove(pending.result, pending.context);
-        return;
-      }
-      if (plan.action !== "play") {
-        return;
-      }
-      // The drop happened before the reply reached the board's internal
-      // state, so the board never applied it. Play it through the board while
-      // re-holding the premove lock — the replay animation must not leave the
-      // board open to unlocked gesture handlers mid-flight.
-      if (plan.resyncFen) {
-        resetBoardToFen(plan.resyncFen, "premove-resync", puzzleId, plan.move);
-      }
-      if (plan.appliedFen) {
-        // Align the fen prop with the post-premove position before the board
-        // applies it, so the fen-change hard reset cannot rewind the replayed
-        // move while its animation is still settling. appliedFen is null for
-        // bare promotion intents, whose dialog collects the piece here.
-        commitBoardFen(plan.appliedFen);
-      }
-      const boardMove = arrowFromTo(plan.move);
-      let played: Move | undefined;
-      boardSyncInProgressRef.current = true;
-      commitBoardInputLocked(true, "premove-replay", puzzleId, "premove");
-      try {
-        played = boardMove
-          ? await boardRef.current?.move({
-            from: boardMove.from as Square,
-            to: boardMove.to as Square,
-            ...(boardMove.promotion ? { promotion: boardMove.promotion as PieceSymbol } : {})
-          })
-          : undefined;
-      } finally {
-        boardSyncInProgressRef.current = false;
-        if (boardInputLockModeRef.current === "premove") {
-          commitBoardInputLocked(false, "premove-replay-complete", puzzleId);
-        }
-      }
-      if (!played) {
-        resetBoardToFen(replyFen, "premove-not-legal", puzzleId, plan.move);
-        commitBoardFen(replyFen);
-        emitTrace({
-          type: "move-ignored",
-          reason: "premove-not-legal",
-          move: plan.move,
-          puzzleId
-        });
-        return;
-      }
-      if (boardInputLockedRef.current) {
-        // A hard lock landed during the replay animation; its owner controls
-        // the board now.
-        return;
-      }
-      // The board applied the replayed move and its onMove echo queued a
-      // board-applied intent (or the user replaced it); dispatch on the next
-      // pass.
-    }
-    if (pendingPremoveRef.current) {
-      emitTrace({
-        type: "move-ignored",
-        reason: "premove-replay-limit",
-        move: pendingPremoveRef.current.move,
-        puzzleId
-      });
-      pendingPremoveRef.current = null;
-      setQueuedPuzzlePremoveMove(null);
-    }
-  }
-
-  function syncFeedbackSnapshot(
-    nextState: SprintState,
-    nextFeedback: SessionFeedback,
-    submittedPuzzle: CurrentPuzzleState | undefined,
-    submittedFen: string | null,
-    submittedPuzzleId: string | null
-  ): void {
-    clearFeedbackSnapshotTimer();
-    const nextPuzzle = nextState.currentPuzzle;
-    const samePuzzle = nextPuzzle?.puzzle.id === submittedPuzzleId;
-    if (!nextFeedback || !submittedPuzzle || !submittedFen || samePuzzle) {
-      commitFeedbackSnapshot(null);
-      commitBoardInputLocked(false, "feedback-snapshot-clear", nextPuzzle?.puzzle.id ?? null);
-      emitTrace({
-        type: "feedback-snapshot",
-        reason: "clear",
-        puzzleId: submittedPuzzleId,
-        nextPuzzleId: nextPuzzle?.puzzle.id ?? null,
-        samePuzzle
-      });
-      return;
-    }
-
-    commitFeedbackSnapshot({
-      boardFen: submittedFen,
-      currentPuzzle: submittedPuzzle,
-      feedback: nextFeedback,
-      kind: "feedback",
-      puzzleId: submittedPuzzle.puzzle.id
-    });
-    emitTrace({
-      type: "feedback-snapshot",
-      reason: "show",
-      move: nextFeedback.submittedMove,
-      puzzleId: submittedPuzzle.puzzle.id,
-      nextPuzzleId: nextPuzzle?.puzzle.id ?? null,
-      feedbackResult: nextFeedback.result,
-      puzzleSolved: nextFeedback.puzzleSolved,
-      samePuzzle
-    });
-    feedbackSnapshotTimerRef.current = setTimeout(() => {
-      const current = feedbackSnapshotRef.current;
-      if (current?.puzzleId === submittedPuzzle.puzzle.id) {
-        // The session board is keyed to the Sprint, not the puzzle, so it owns
-        // one native chess instance across puzzle advances. Synchronize that
-        // instance before revealing the next puzzle. Relying on the fen-prop
-        // effect alone leaves the stable native board holding the submitted
-        // position during the render that changes puzzle orientation/state.
-        const completion = resetBoardToFen(
-          puzzleEntryPreviewPlan(nextPuzzle)?.initialFen ?? nextPuzzle?.currentFen,
-          "feedback-snapshot-complete",
-          nextPuzzle?.puzzle.id ?? null,
-          undefined,
-          undefined,
-          nextPuzzle ? shouldFlipBoard(nextPuzzle) : undefined
-        );
-        const revealNextPuzzle = (): void => {
-          const activeSnapshot = feedbackSnapshotRef.current;
-          if (activeSnapshot?.puzzleId !== submittedPuzzle.puzzle.id) {
-            return;
-          }
-          commitFeedbackSnapshot(null);
-          commitBoardInputLocked(false, "feedback-snapshot-complete", nextPuzzle?.puzzle.id ?? null);
-        };
-        if (completion) {
-          void completion.then(revealNextPuzzle);
-        } else {
-          revealNextPuzzle();
-        }
-      }
-      feedbackSnapshotTimerRef.current = null;
-    }, FEEDBACK_SNAPSHOT_MS);
-  }
-
-  function showTimeoutSnapshot(
-    nextState: SprintState,
-    timedOutPuzzle: CurrentPuzzleState,
-    timedOutFen: string,
-    elapsedSeconds: number
-  ): void {
-    clearFeedbackSnapshotTimer();
-    const nextPuzzle = nextState.currentPuzzle;
-    commitFeedbackSnapshot({
-      boardFen: timedOutFen,
-      currentPuzzle: timedOutPuzzle,
-      elapsedSeconds,
-      feedback: null,
-      kind: "timed_out",
-      puzzleId: timedOutPuzzle.puzzle.id
-    });
-    emitTrace({
-      type: "feedback-snapshot",
-      reason: "puzzle-timeout-show",
-      puzzleId: timedOutPuzzle.puzzle.id,
-      nextPuzzleId: nextPuzzle?.puzzle.id ?? null
-    });
-    feedbackSnapshotTimerRef.current = setTimeout(() => {
-      const current = feedbackSnapshotRef.current;
-      if (current?.kind === "timed_out" && current.puzzleId === timedOutPuzzle.puzzle.id) {
-        const completion = resetBoardToFen(
-          puzzleEntryPreviewPlan(nextPuzzle)?.initialFen ?? nextPuzzle?.currentFen,
-          "puzzle-timeout-complete",
-          nextPuzzle?.puzzle.id ?? null,
-          undefined,
-          undefined,
-          nextPuzzle ? shouldFlipBoard(nextPuzzle) : undefined
-        );
-        const revealNextPuzzle = (): void => {
-          const activeSnapshot = feedbackSnapshotRef.current;
-          if (
-            activeSnapshot?.kind !== "timed_out"
-            || activeSnapshot.puzzleId !== timedOutPuzzle.puzzle.id
-          ) {
-            return;
-          }
-          commitBoardFen(nextPuzzle?.currentFen ?? null);
-          commitFeedbackSnapshot(null);
-          puzzleTimeoutInFlightRef.current = null;
-          commitBoardInputLocked(false, "puzzle-timeout-complete", nextPuzzle?.puzzle.id ?? null);
-        };
-        if (completion) {
-          void completion.then(revealNextPuzzle);
-        } else {
-          revealNextPuzzle();
-        }
-      }
-      feedbackSnapshotTimerRef.current = null;
-    }, FEEDBACK_SNAPSHOT_MS);
-  }
-
-  function clearFeedbackSnapshot(): void {
-    clearFeedbackSnapshotTimer();
-    puzzleTimeoutInFlightRef.current = null;
-    commitFeedbackSnapshot(null);
-  }
-
-  function clearFeedbackSnapshotTimer(): void {
-    if (feedbackSnapshotTimerRef.current) {
-      clearTimeout(feedbackSnapshotTimerRef.current);
-      feedbackSnapshotTimerRef.current = null;
-    }
-  }
-
-  async function animateBoardMoves(moves: string[], finalFen: string | null): Promise<void> {
-    const parsedMoves = moves.map(arrowFromTo).filter((move): move is BoardMove => Boolean(move));
-    if (!boardRef.current || parsedMoves.length === 0) {
-      commitBoardFen(finalFen);
-      setLastBoardMove(parsedMoves[parsedMoves.length - 1] ?? null);
-      return;
-    }
-
-    for (const move of parsedMoves) {
-      const suppressedMove = boardMoveToUci(move);
-      const preMoveFen = boardRef.current.getState().fen;
-      suppressedBoardMovesRef.current.push(suppressedMove);
-      const playedMove = await boardRef.current.move({
-        from: move.from as Square,
-        to: move.to as Square,
-        ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
-      });
-      if (!playedMove) {
-        consumeSuppressedBoardMove(suppressedMove, suppressedBoardMovesRef.current);
-        commitBoardFen(finalFen);
-      } else {
-        playCommittedMoveFeedback("opponent", suppressedMove, preMoveFen);
-      }
-      setLastBoardMove(move);
-    }
-    commitBoardFen(finalFen);
-  }
-
-  const currentPuzzle = state?.currentPuzzle;
-  const arrowDuelReplyChallengeDesign =
-    sprintRulesDesignPreview?.arrowDuelReplyChallenge;
   const arrowDuelOpponentReplyGlobalSettingDesign =
     sprintRulesDesignPreview?.arrowDuelOpponentReplyGlobalSetting;
   const opponentReplySettingsHint = isSurvivalState
     ? undefined
     : t("session.prompt.optionalSettingsHint");
-  const arrowDuelReplyAutoTimeoutMs = arrowDuelReplyChallengeDesign?.autoTimeoutMs;
-  const arrowDuelReplyChallengePreviewVisible = Boolean(
-    arrowDuelReplyChallengeDesign?.enabled
-      && arrowDuelReplyChallengeDesign.resolveMove
-      && arrowDuelReplyChallengeEnabled
-      && arrowDuelOpponentReplyGlobalEnabled
-      && currentPuzzle?.kind === "arrow_duel"
-  );
-  const arrowDuelReplyChallengeProductionVisible = Boolean(
-    !arrowDuelReplyChallengePreviewVisible &&
-      state?.config.opponentReply?.enabled &&
-      currentPuzzle?.kind === "arrow_duel" &&
-      supportsArrowDuelOpponentReply(currentPuzzle.puzzle)
-  );
-  const displayedArrowDuelPuzzle =
-    feedbackSnapshot?.currentPuzzle.kind === "arrow_duel"
-      ? feedbackSnapshot.currentPuzzle
-      : currentPuzzle?.kind === "arrow_duel"
-        ? currentPuzzle
-        : undefined;
-  const arrowDuelReplyChallengeVisible =
-    arrowDuelReplyChallengePreviewVisible ||
-    arrowDuelReplyChallengeProductionVisible;
-  const arrowDuelReplyChallengeDisplayPhase: ArrowDuelReplyChallengePhase =
-    arrowDuelReplyChallengePreviewVisible
-      ? arrowDuelReplyPromptPhase
-      : displayedArrowDuelPuzzle?.phase === "reply" || (
-          displayedArrowDuelPuzzle?.phase === "reply_handoff" &&
-          arrowDuelReplyPromptPhase === "reply"
-        )
-        ? "reply"
-        : "choice";
-  const arrowDuelReplyReady = arrowDuelReplyChallengePreviewVisible
-    ? arrowDuelReplyChallengePhase === "reply"
-    : displayedArrowDuelPuzzle?.phase === "reply";
-  useEffect(() => {
-    arrowDuelReplyPuzzleElapsedSecondsRef.current = 0;
-    setArrowDuelReplyChallengePhase("choice");
-    setArrowDuelReplyPromptPhase("choice");
-    setArrowDuelWhatIfVisible(false);
-    setArrowDuelReplyPreparationAcknowledged(false);
-  }, [currentPuzzle?.puzzle.id]);
-  arrowDuelReplyChallengeTimeoutHandlerRef.current = () => {
-    const timeoutPuzzle = stateRef.current?.currentPuzzle;
-    const resolveTimeout = sprintRulesDesignPreview?.arrowDuelReplyChallenge?.resolveTimeout;
-    if (timeoutPuzzle?.kind !== "arrow_duel" || !resolveTimeout) {
-      return;
-    }
-    try {
-      applyArrowDuelReplyPreviewTransition(
-        resolveTimeout({
-          boardFen: boardFenRef.current,
-          phase: arrowDuelReplyChallengePhase,
-          puzzle: timeoutPuzzle,
-          puzzleElapsedSeconds: arrowDuelReplyPuzzleElapsedSecondsRef.current
-        }),
-        timeoutPuzzle,
-        timeoutPuzzle.puzzle.id,
-        ""
-      );
-    } catch (caught) {
-      commitBoardInputLocked(
-        false,
-        "arrow-duel-reply-preview-result-error",
-        timeoutPuzzle.puzzle.id
-      );
-      setError(errorMessage(caught));
-    }
-  };
-  useEffect(() => {
-    if (
-      !arrowDuelReplyChallengePreviewVisible
-      || arrowDuelReplyChallengePhase !== "reply"
-      || arrowDuelReplyAutoTimeoutMs === undefined
-    ) {
-      return undefined;
-    }
-    const timer = setTimeout(() => {
-      arrowDuelReplyChallengeTimeoutHandlerRef.current();
-    }, arrowDuelReplyAutoTimeoutMs);
-    return () => clearTimeout(timer);
-  }, [
-    arrowDuelReplyAutoTimeoutMs,
-    arrowDuelReplyChallengePhase,
-    arrowDuelReplyChallengePreviewVisible
-  ]);
-  const opponentReplyPauseStartedAt =
-    arrowDuelReplyChallengeProductionVisible &&
-    currentPuzzle?.kind === "arrow_duel" &&
-    currentPuzzle.phase !== "choice"
-      ? currentPuzzle.replyPauseStartedAt
-      : undefined;
-  const effectiveSessionNowMs = opponentReplyPauseStartedAt
-    ? new Date(opponentReplyPauseStartedAt).getTime()
-    : state?.status === "paused" && state.pausedAt
-      ? new Date(state.pausedAt).getTime()
-      : nowMs;
-  const sprintElapsedMs = state
-    ? Math.max(
-        0,
-        effectiveSessionNowMs -
-          new Date(state.startedAt).getTime() -
-          (state.totalPausedMs ?? 0)
-      )
-    : 0;
-  const remainingMs = state
-    ? Math.max(0, new Date(state.deadlineAt).getTime() - effectiveSessionNowMs)
-    : 0;
-  // An untimed Focused Run has no Run deadline, so its clock counts up. It
-  // keeps counting through an Arrow Duel reply, which only pauses countdowns.
-  const isUntimedRun = state?.config.runClock === "untimed";
-  const untimedRunElapsedMs = state && isUntimedRun
-    ? Math.max(
-        0,
-        (state.completedAt
-          ? new Date(state.completedAt).getTime()
-          : state.status === "paused" && state.pausedAt
-            ? new Date(state.pausedAt).getTime()
-            : nowMs) -
-          new Date(state.startedAt).getTime() -
-          (state.totalPausedMs ?? 0)
-      )
-    : 0;
+  const {
+    effectiveSessionNowMs,
+    isUntimedRun,
+    remainingMs,
+    sprintElapsedMs,
+    untimedRunElapsedMs
+  } = evaluateSprintClocks(state, nowMs, {
+    opponentReplyPauseActive: arrowDuelReplyChallengeProductionVisible
+  });
   const timerText = formatDuration(Math.max(0, Math.floor(
     (isUntimedRun ? untimedRunElapsedMs : remainingMs) / 1000
   )));
@@ -4105,40 +2244,6 @@ export function PracticePocScreen({
       : t("session.prompt.arrowDuelWhatIfFallbackDetail", {
           count: arrowDuelReplySecondsRemaining
         });
-  const currentBoardFen = boardFen ?? currentPuzzle?.currentFen ?? null;
-  const displayedPuzzle = feedbackSnapshot?.currentPuzzle ?? currentPuzzle;
-  const sessionEntryPreview = usePuzzleEntryPreview({
-    boardRef,
-    currentPuzzle: feedbackSnapshot ? undefined : currentPuzzle,
-    entryKey: !feedbackSnapshot && isActive && state && currentPuzzle
-      ? `${state.id}:${state.currentPuzzleIndex}:${currentPuzzle.puzzle.id}`
-      : null,
-    onCommittedMove: (move, preMoveFen) => {
-      playCommittedMoveFeedback("opponent", move, preMoveFen);
-    },
-    onLastMove: setLastBoardMove,
-    suppressedMovesRef: suppressedBoardMovesRef
-  });
-  puzzleEntryPreviewLockedRef.current = sessionEntryPreview.locked;
-  const displayedBoardFen = sessionEntryPreview.displayFen
-    ?? feedbackSnapshot?.boardFen
-    ?? currentBoardFen;
-  sessionBoardHandlersRef.current = {
-    onIllegalMove(from, to) {
-      onIllegalMove(from, to, {
-        puzzleId: displayedPuzzle?.puzzle.id ?? null
-      });
-    },
-    onMove(result) {
-      void onBoardMove(result, {
-        puzzleId: displayedPuzzle?.puzzle.id ?? null
-      });
-    }
-  };
-  const boardFlipped = displayedPuzzle ? shouldFlipBoard(displayedPuzzle) : false;
-  const feedbackForCurrentPuzzle = feedbackPuzzleId && currentPuzzle?.puzzle.id === feedbackPuzzleId ? feedback : null;
-  const boardFeedback = feedbackSnapshot?.feedback ?? feedbackForCurrentPuzzle;
-  const boardPremoveWindow = boardInputLocked && boardInputLockMode === "premove";
   // Drags aimed at an active board must pan pieces, never the page. Freeze the
   // surrounding Sprint scroll for the whole session and the fixed Review board
   // in landscape. Review and replay keep their portrait actions scrollable, so
@@ -4150,40 +2255,6 @@ export function PracticePocScreen({
   const practiceScrollLocked = shouldShowSessionBoard
     || (adaptiveLayout.usesSessionRail && reviewBoardVisible)
     || reviewBoardTouchActive;
-  const boardGestureEnabled = Boolean(
-    isActive
-      && !isShowingFeedbackSnapshot
-      && !sessionEntryPreview.locked
-      && (!boardInputLocked || boardPremoveWindow)
-  );
-  const displayedSideToMove = displayedBoardFen ? sideToMove(displayedBoardFen) : null;
-  const arrowDuelPromptSide = displayedArrowDuelPuzzle
-    ? arrowDuelReplyChallengeDisplayPhase === "reply"
-      ? oppositeMoveSide(sideToMove(displayedArrowDuelPuzzle.puzzle.initialFen))
-      : sideToMove(displayedArrowDuelPuzzle.puzzle.initialFen)
-    : displayedSideToMove;
-  const submittedMoveForCurrentPuzzle =
-    boardFeedback?.submittedMove && boardFeedback.submittedMove !== "__illegal__"
-      ? arrowFromTo(boardFeedback.submittedMove)
-      : null;
-  const displayedLastBoardMove = feedbackSnapshot || boardFeedback ? null : lastBoardMove;
-  const sessionBoardSquareTints = useBoardMoveSquareTints(
-    queuedPuzzlePremoveMove ?? submittedMoveForCurrentPuzzle ?? displayedLastBoardMove,
-    queuedPuzzlePremoveMove
-      ? appTheme.colors.board.premoveSquare
-      : submittedMoveForCurrentPuzzle
-        ? moveFeedbackTint(appTheme, boardFeedback?.result ?? "wrong")
-        : appTheme.colors.board.lastMoveSquare
-  );
-  const arrowDuelBoardRenderKey =
-    displayedPuzzle?.kind === "arrow_duel" && state && displayedBoardFen
-      ? `${state.id}:${displayedPuzzle.puzzle.id}:${displayedBoardFen}`
-      : null;
-  const markArrowDuelBoardReady = useCallback(() => {
-    if (arrowDuelBoardRenderKey) {
-      setReadyArrowDuelBoardKey(arrowDuelBoardRenderKey);
-    }
-  }, [arrowDuelBoardRenderKey]);
   const historyRatingKeys = useMemo(() => {
     void aggregateRevision;
     return activeRunManagementPresentation
@@ -4306,7 +2377,10 @@ export function PracticePocScreen({
     topTransient: topBackTransient
   };
   const predictiveBackEnabled = resolveMobileBackIntent(mobileBackState, "button").kind !== "delegate-platform";
-  const appReviewRequestBlocked = isAppReviewRequestSurfaceBlocked({
+  const { cancelAppReviewSession } = useAppReviewPrompt({
+    appStoreReviewRequestClient,
+    appVersion: platformCapabilities.applicationMetadata.versionName,
+    currentTimeMs,
     hasError: error !== null,
     hasModalOrGuide: topBackTransient !== null
       || personalBestGuideVisible
@@ -4314,130 +2388,13 @@ export function PracticePocScreen({
       || personalBestRecordsVisible,
     hasNavigationPreview: mobileBackPreview !== null,
     isAnalysisOpen: reviewAnalysisOpen,
-    isPracticeTab: tab === "practice"
-  });
-
-  useEffect(() => {
-    const current = state;
-    const cancelledSessionIds = appReviewCancelledSessionIdsRef.current;
-    if (
-      !appStoreReviewRequestClient ||
-      !current ||
-      current.status !== "won" ||
-      !isFinished ||
-      isShowingFeedbackSnapshot ||
-      appReviewRequestBlocked ||
-      cancelledSessionIds.has(current.id)
-    ) {
-      return undefined;
-    }
-
-    const appVersion =
-      platformCapabilities.applicationMetadata.versionName;
-    if (!service.getAppReviewRequestEligibility(
-      current.id,
-      appVersion,
-      currentTimeMs()
-    ).eligible) {
-      return undefined;
-    }
-
-    let requestStarted = false;
-    const sessionId = current.id;
-    const timer = setTimeout(() => {
-      const currentState = stateRef.current;
-      if (
-        cancelledSessionIds.has(sessionId) ||
-        currentState?.id !== sessionId ||
-        currentState.status !== "won"
-      ) {
-        return;
-      }
-      const attemptedAtMs = currentTimeMs();
-      if (!service.getAppReviewRequestEligibility(
-        sessionId,
-        appVersion,
-        attemptedAtMs
-      ).eligible) {
-        return;
-      }
-
-      requestStarted = true;
-      void appStoreReviewRequestClient.requestReview().then((requested) => {
-        if (!requested) {
-          return;
-        }
-        try {
-          service.recordAppReviewRequestAttempt(
-            appVersion,
-            new Date(attemptedAtMs).toISOString()
-          );
-        } catch {
-          // The native request already happened. Local suppression failure must
-          // not alter or block the completed puzzle result.
-        }
-      }).catch(() => {});
-    }, APP_REVIEW_REQUEST_IDLE_MS);
-
-    return () => {
-      clearTimeout(timer);
-      if (!requestStarted) {
-        cancelledSessionIds.add(sessionId);
-      }
-    };
-  }, [
-    appReviewRequestBlocked,
-    appStoreReviewRequestClient,
-    currentTimeMs,
     isFinished,
+    isPracticeTab: tab === "practice",
     isShowingFeedbackSnapshot,
-    platformCapabilities.applicationMetadata.versionName,
     service,
-    state
-  ]);
-
-  function dismissSessionGuide(): void {
-    pendingGuidedStartRef.current = null;
-    setSessionGuide(null);
-  }
-
-  function showPreviousSessionGuideStep(): void {
-    setSessionGuide((current) => current && current.stepIndex > 0
-      ? { ...current, stepIndex: current.stepIndex - 1 }
-      : current);
-  }
-
-  function continueSessionGuide(): void {
-    if (!sessionGuide) {
-      return;
-    }
-    if (sessionGuide.stepIndex < sessionGuide.plan.steps.length - 1) {
-      setSessionGuide({ ...sessionGuide, stepIndex: sessionGuide.stepIndex + 1 });
-      return;
-    }
-    if (sprintGuidanceEnabled) {
-      saveSessionGuidePlanSeen(sessionGuide.plan);
-    }
-    setSessionGuide(null);
-    const pendingStart = pendingGuidedStartRef.current;
-    pendingGuidedStartRef.current = null;
-    if (pendingStart) {
-      if (pendingStart.kind === "focused") {
-        requestFocusedRunStart(pendingStart.taskFamily, pendingStart.onUnavailable);
-        return;
-      }
-      startSprint(
-        pendingStart.nextMode,
-        pendingStart.useCustomTiming,
-        pendingStart.practiceRunId
-      );
-      return;
-    }
-    if (sessionGuide.presentation.focusedRun) {
-      return;
-    }
-    startSprint(sessionGuide.presentation.mode);
-  }
+    state,
+    stateRef
+  });
 
   function executeMobileBackIntent(
     intent: MobileBackIntent,
@@ -4479,16 +2436,14 @@ export function PracticePocScreen({
         }
         return true;
       case "close-analysis":
-        reviewBackCommandIdRef.current += 1;
-        setReviewBackCommand({ id: reviewBackCommandIdRef.current, kind: intent.kind });
+        dispatchReviewBackCommand(intent.kind);
         return true;
       case "return-to-owner":
         if (resolvedState.detail?.kind === "review-session") {
           if (historyUnavailableAttempt) {
             setHistoryUnavailableAttempt(null);
           } else {
-            reviewBackCommandIdRef.current += 1;
-            setReviewBackCommand({ id: reviewBackCommandIdRef.current, kind: intent.kind });
+            dispatchReviewBackCommand(intent.kind);
           }
         } else if (resolvedState.detail?.kind === "stockfish-diagnostics") {
           navigateToTab("settings");
@@ -4516,9 +2471,7 @@ export function PracticePocScreen({
         setPracticeExitConfirmationVisible(true);
         return true;
       case "return-to-practice":
-        setSessionReplayItems([]);
-        setHistoryReviewEntries([]);
-        setHistoryUnavailableAttempt(null);
+        clearReviewSurfaces();
         navigateToTab("practice");
         return true;
       case "delegate-platform":
@@ -4913,10 +2866,7 @@ export function PracticePocScreen({
                 service.acknowledgeArrowDuelReplyCue();
                 setSettingsRevision((current) => current + 1);
               }
-              setArrowDuelReplyPreparationAcknowledged(true);
-              const continueReply = arrowDuelReplyPreparationContinueRef.current;
-              arrowDuelReplyPreparationContinueRef.current = null;
-              continueReply?.();
+              acknowledgeArrowDuelReplyPreparation();
             }}
             testIDPrefix="arrow-duel"
             title={explicitReplySideCopy && arrowDuelPromptSide
@@ -5331,8 +3281,7 @@ export function PracticePocScreen({
               }}
               onOpenGameReview={(savedGameId) => {
                 setMaiaPlayLaunch(null);
-                setActiveGameReviewInitialPly(null);
-                setActiveGameReviewId(savedGameId);
+                openInternalGameReview(savedGameId, null);
                 setTab("games");
                 refreshState();
               }}
@@ -5348,14 +3297,10 @@ export function PracticePocScreen({
               moveFeedbackClient={moveFeedbackClient}
               practiceService={service}
               store={service.gameReviewStore}
-              onBack={() => {
-                setActiveGameReviewId(null);
-                setActiveGameReviewInitialPly(null);
-              }}
+              onBack={closeGameReview}
               onDeleteGame={(gameId) => {
                 service.deleteImportedGame(gameId);
-                setActiveGameReviewId(null);
-                setActiveGameReviewInitialPly(null);
+                closeGameReview();
                 refreshState();
               }}
               onPracticeGamePuzzles={(gameId, options) => {
@@ -5489,8 +3434,7 @@ export function PracticePocScreen({
                   }}
                   onNodeChange={handleOpeningNodeChange}
                   onOpenGameReview={(gameId, ply) => {
-                    setActiveGameReviewInitialPly(ply ?? null);
-                    setActiveGameReviewId(gameId);
+                    openInternalGameReview(gameId, ply ?? null);
                   }}
                   onSparWithMaia={(seed) => {
                     setMaiaPlayLaunch({
@@ -5608,8 +3552,7 @@ export function PracticePocScreen({
                 onCancel={gamesBatchAnalysis.cancel}
                 onDismiss={gamesBatchAnalysis.dismiss}
                 onOpenGames={() => {
-                  setGamePracticeEntries([]);
-                  setActiveGameReviewId(null);
+                  clearGamesActiveSurface();
                   setTab("games");
                 }}
                 onPause={gamesBatchAnalysis.pause}
@@ -5631,56 +3574,16 @@ export function PracticePocScreen({
                     initialSelection={personalBestSelectedSetup}
                     presentation={personalBestPresentation}
                     sourcePickerVisible={personalBestSourcePickerVisible}
-                    onClose={() => {
-                      setPersonalBestSourcePickerVisible(false);
-                      setPersonalBestHubVisible(false);
-                    }}
+                    onClose={closePersonalBestHub}
                     onCloseRecords={() => setPersonalBestRecordsVisible(false)}
-                    onContinue={(runId) => {
-                      const pausedRun = personalBestPresentation.pausedRuns?.find((run) => run.id === runId);
-                      if (!pausedRun) {
-                        return;
-                      }
-                      continuePersonalBestRun(pausedRun);
-                    }}
-                    onHowItWorks={(selection) => {
-                      const { opponentReplyEnabled, ...selectedSetup } = selection;
-                      setPersonalBestSelectedSetup(selectedSetup);
-                      setPersonalBestGuideOpponentReplyEnabled(
-                        opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
-                      );
-                      if (!personalBestChallengeDesignPreview) {
-                        service.saveSurvivalRatingSourcePreference(
-                          selection.challengeType,
-                          selection.sourceId
-                        );
-                      }
-                      setPersonalBestHubVisible(false);
-                      setPersonalBestGuideIntent("learn-hub");
-                    }}
+                    onContinue={continuePersonalBestRunById}
+                    onHowItWorks={openPersonalBestGuideFromHub}
                     onOpenRecords={() => {
                       setPersonalBestRecordsVisible(true);
                     }}
                     onSourcePickerVisibilityChange={setPersonalBestSourcePickerVisible}
                     recordsVisible={personalBestRecordsVisible}
-                    onStart={(selection) => {
-                      const selectedSetup: PersonalBestChallengeSelection = {
-                        band: selection.band,
-                        bestScore: selection.bestScore,
-                        challengeType: selection.challengeType,
-                        sourceId: selection.sourceId,
-                        sourceRating: selection.sourceRating
-                      };
-                      setPersonalBestSelectedSetup(selectedSetup);
-                      if (!personalBestChallengeDesignPreview) {
-                        service.saveSurvivalRatingSourcePreference(
-                          selection.challengeType,
-                          selection.sourceId
-                        );
-                      }
-                      setPersonalBestHubVisible(false);
-                      startPersonalBestChallenge(selectedSetup);
-                    }}
+                    onStart={startPersonalBestFromHub}
                   />
                 ) : null}
                 {personalBestGuideVisible && personalBestGuidePresentation ? (
@@ -5844,24 +3747,7 @@ export function PracticePocScreen({
                       }
                     }}
                     onOpenSprintRulesGuide={() => setSprintRulesGuideVisible(true)}
-                    onOpenPersonalBestHub={(run) => {
-                      if (run) {
-                        selectPersonalBestPausedRun(run);
-                      }
-                      const showFirstEntryGuide = personalBestChallengeDesignPreview
-                        ? personalBestChallengeDesignPreview.homeGuideOnFirstEntry === true
-                          && !personalBestFirstEntryGuideAcknowledged
-                        : !service.getSurvivalPreferences().guideSeen;
-                      if (showFirstEntryGuide) {
-                        setPersonalBestGuideOpponentReplyEnabled(
-                          run?.opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
-                        );
-                        setPersonalBestHubVisible(false);
-                        setPersonalBestGuideIntent("first-entry");
-                        return;
-                      }
-                      setPersonalBestHubVisible(true);
-                    }}
+                    onOpenPersonalBestHub={openPersonalBestHub}
                     onSelectMode={setMode}
                     onStartMode={(nextMode) => startSprint(nextMode)}
                     onResumeSprint={resumeSprint}
@@ -6165,23 +4051,10 @@ export function PracticePocScreen({
                   systemBackCommand={reviewBackCommand}
                   onAnalysisActiveChange={setReviewAnalysisOpen}
                   onBoardTouchActiveChange={setReviewBoardTouchActive}
-                  onComplete={() => {
-                    setGamePracticeEntries([]);
-                    setTab(gamePracticeReturnTabRef.current);
-                    refreshState();
-                  }}
-                  onOpenSourceGame={(gameId, gamePly) => {
-                    setGamePracticeEntries([]);
-                    setActiveGameReviewInitialPly(gamePly ?? null);
-                    setActiveGameReviewId(gameId);
-                    setTab("games");
-                  }}
+                  onComplete={exitGamePractice}
+                  onOpenSourceGame={openGamePracticeSourceGame}
                   onReviewEnrollmentChanged={reviewScheduleChanged}
-                  onReturnToOwner={() => {
-                    setGamePracticeEntries([]);
-                    setTab(gamePracticeReturnTabRef.current);
-                    refreshState();
-                  }}
+                  onReturnToOwner={exitGamePractice}
                   replayTerminology
                   reviewScheduleControlVisible
                   stockfish={stockfish}
@@ -6216,8 +4089,7 @@ export function PracticePocScreen({
                     if (onOpenGameReview) {
                       onOpenGameReview(gameId);
                     } else {
-                      setActiveGameReviewInitialPly(null);
-                      setActiveGameReviewId(gameId);
+                      openInternalGameReview(gameId, null);
                     }
                   }}
                   onPracticeMyGamePuzzles={(options) => {
@@ -6517,303 +4389,6 @@ export function PracticePocScreen({
   );
 }
 
-type SessionLayoutNodes = {
-  board: React.ReactNode;
-  bottomFeedback: React.ReactNode;
-  error: React.ReactNode;
-  paused: React.ReactNode;
-  prompt: React.ReactNode;
-  score: React.ReactNode;
-  status: React.ReactNode;
-  timing: React.ReactNode;
-};
-
-const SESSION_GUIDE_DEMO_FEN = "7k/8/5KQ1/8/8/8/8/8 w - - 0 1";
-const SESSION_GUIDE_DEMO_CURRENT_PUZZLE: CurrentPuzzleState = {
-  autoPlayedMoves: [],
-  currentFen: SESSION_GUIDE_DEMO_FEN,
-  cursor: 0,
-  kind: "line",
-  playedMoves: [],
-  puzzle: {
-    id: "session-guide-qg7-mate",
-    initialFen: SESSION_GUIDE_DEMO_FEN,
-    rating: 800,
-    solutionMoves: ["g6g7"],
-    source: "synthetic",
-    themes: ["mateIn1"]
-  },
-  solved: false
-};
-const ARROW_DUEL_GUIDE_DEMO_CURRENT_PUZZLE: ArrowDuelState = {
-  candidates: ["g6g7", "g6e8"],
-  correctMove: "g6g7",
-  currentFen: SESSION_GUIDE_DEMO_FEN,
-  kind: "arrow_duel",
-  phase: "choice",
-  puzzle: {
-    id: "arrow-duel-guide-qg7-mate",
-    initialFen: SESSION_GUIDE_DEMO_FEN,
-    rating: 800,
-    solutionMoves: ["g6e8"],
-    source: "synthetic",
-    stockfishBestMove: "g6g7",
-    stockfishEval: 900,
-    stockfishEvalAfterFirstMove: 120,
-    themes: ["mateIn1"]
-  },
-  solved: false,
-  wrongMove: "g6e8"
-};
-const ARROW_DUEL_REPLY_GUIDE_DEMO_FEN = "4Q2k/8/5K2/8/8/8/8/8 b - - 1 1";
-const ARROW_DUEL_REPLY_GUIDE_DEMO_CURRENT_PUZZLE: ArrowDuelState = {
-  ...ARROW_DUEL_GUIDE_DEMO_CURRENT_PUZZLE,
-  currentFen: ARROW_DUEL_REPLY_GUIDE_DEMO_FEN,
-  phase: "reply",
-  puzzle: {
-    ...ARROW_DUEL_GUIDE_DEMO_CURRENT_PUZZLE.puzzle,
-    solutionMoves: ["g6e8", "h8h7"]
-  }
-};
-// Seconds shown on the puzzle timer: amber on the slow-timer step only.
-const SESSION_GUIDE_SLOW_ELAPSED_SECONDS = 40;
-const SESSION_GUIDE_TIMEOUT_SECONDS = 60;
-
-function sessionGuideDemoState(
-  presentation: SprintSessionGuidePresentation,
-  currentPuzzle: CurrentPuzzleState
-): SprintState {
-  const mode = presentation.mode;
-  return {
-    bestStreak: 0,
-    config: {
-      ...defaultSprintConfig(mode),
-      maxMistakes: presentation.maxMistakes,
-      targetCorrect: presentation.targetCorrect,
-      ...(presentation.focusedRun
-        ? {
-            maxAttempts: presentation.maxAttempts ?? presentation.targetCorrect,
-            ratingPolicy: "unrated" as const,
-            runClock: "untimed" as const,
-            tacticalFocus: {
-              taskFamily: mode === "arrow_duel" ? "arrow_duel" as const : "line" as const,
-              themes: ["fork"],
-              mixedControlCount: 5,
-              ratingAnchor: 1087,
-              minRating: 987,
-              maxRating: 1187
-            }
-          }
-        : {})
-    },
-    correctCount: 0,
-    currentPuzzle,
-    currentPuzzleIndex: 0,
-    currentStreak: 0,
-    deadlineAt: "2026-01-01T00:05:00.000Z",
-    hasUserSubmittedMove: false,
-    id: "session-guide-demo",
-    mistakeCount: 0,
-    puzzles: [currentPuzzle.puzzle],
-    ratingBefore: RATING_FLOOR,
-    startedAt: "2026-01-01T00:00:00.000Z",
-    status: "active"
-  };
-}
-
-const ARROW_DUEL_REPLY_GUIDE_LAST_MOVE: BoardMove = { from: "g6", to: "e8" };
-
-// Builds the session layout slots for one first-use guide step from the same
-// components the live session uses. The frozen example never starts a clock or
-// accepts moves; the current step's target carries `targetRef`.
-function buildSessionGuideStageNodes({
-  adaptiveLayout,
-  appTheme,
-  boardSize,
-  locale,
-  pieceSprite,
-  presentation,
-  step,
-  styles,
-  targetRef,
-  onExit,
-  onTargetLayout
-}: {
-  adaptiveLayout: AdaptiveLayout;
-  appTheme: Theme;
-  boardSize: number;
-  locale: SupportedLocale;
-  pieceSprite: ReturnType<typeof chessPieceSpriteFor>;
-  presentation: SprintSessionGuidePresentation;
-  step: SprintSessionGuideStep;
-  styles: ReturnType<typeof useStyles>;
-  targetRef: React.RefObject<View | null>;
-  onExit: () => void;
-  onTargetLayout: () => void;
-}): SessionLayoutNodes {
-  const usesRail = adaptiveLayout.usesSessionRail;
-  const isArrowDuel = presentation.mode === "arrow_duel";
-  const isReplyStep = step === "arrow_duel_reply";
-  const replyChallenge = presentation.arrowDuelReplyOnboarding === "choice_then_reply";
-  const currentPuzzle: CurrentPuzzleState = isArrowDuel
-    ? isReplyStep
-      ? ARROW_DUEL_REPLY_GUIDE_DEMO_CURRENT_PUZZLE
-      : ARROW_DUEL_GUIDE_DEMO_CURRENT_PUZZLE
-    : SESSION_GUIDE_DEMO_CURRENT_PUZZLE;
-  const guideState = sessionGuideDemoState(presentation, currentPuzzle);
-  const slotWidth = adaptiveLayout.sessionColumnWidth;
-  const targetsBoard = step === "arrow_duel_choice" || step === "arrow_duel_reply";
-  const settingsHint = presentation.opponentReplySettingsHint
-    ? translate(locale, "session.prompt.optionalSettingsHint")
-    : undefined;
-  const noop = (): void => undefined;
-
-  const timing = (
-    <PuzzleTimingIndicator
-      elapsedSeconds={step === "slow_timer" ? SESSION_GUIDE_SLOW_ELAPSED_SECONDS : 0}
-      phase={step === "slow_timer" ? "slow" : "normal"}
-      targetRef={step === "slow_timer" ? targetRef : undefined}
-      timeoutSeconds={SESSION_GUIDE_TIMEOUT_SECONDS}
-      onTargetLayout={step === "slow_timer" ? onTargetLayout : undefined}
-    />
-  );
-  const score = <SessionScoreStrip compact={usesRail} state={guideState} />;
-  const board = (
-    <View key="session-board" style={styles.boardWrapper}>
-      <View
-        accessible
-        accessibilityLabel={isArrowDuel
-          ? isReplyStep
-            ? translate(locale, "screen.guideBoard.arrowDuelReplyA11y")
-            : translate(locale, "screen.guideBoard.arrowDuelChoiceA11y")
-          : translate(locale, "screen.guideBoard.standardA11y")}
-        accessibilityRole="image"
-        collapsable={false}
-        ref={targetsBoard ? targetRef : undefined}
-        style={[styles.boardSurface, { height: boardSize, width: boardSize }]}
-        testID="practice-session-guide-board"
-        onLayout={targetsBoard ? onTargetLayout : undefined}
-      >
-        <Chessboard
-          key={currentPuzzle.currentFen}
-          fen={currentPuzzle.currentFen}
-          gestureEnabled={false}
-          draggableColor={null}
-          boardSize={boardSize}
-          flipped={false}
-          withLetters={false}
-          withNumbers={false}
-          durations={CHESSBOARD_DURATIONS}
-          spriteSource={pieceSprite}
-          colors={chessboardColorsFor(appTheme)}
-          squareHighlights={isReplyStep
-            ? boardMoveSquareTints(ARROW_DUEL_REPLY_GUIDE_LAST_MOVE, appTheme.colors.board.lastMoveSquare)
-            : undefined}
-        />
-        <BoardCoordinateOverlay boardSize={boardSize} flipped={false} />
-        <BoardInputBlocker />
-        {isArrowDuel && !isReplyStep && currentPuzzle.kind === "arrow_duel" ? (
-          <ArrowCandidateOverlay
-            boardSize={boardSize}
-            candidates={currentPuzzle.candidates}
-            flipped={false}
-            testID="practice-arrow-duel-guide-candidates"
-          />
-        ) : null}
-        {isReplyStep ? (
-          <LastMoveOverlay
-            boardSize={boardSize}
-            move={ARROW_DUEL_REPLY_GUIDE_LAST_MOVE}
-            overlayTestID="practice-arrow-duel-guide-reply-last-move"
-          />
-        ) : null}
-      </View>
-      {!usesRail ? (
-        <View
-          style={[styles.sessionBoardDetails, { width: adaptiveLayout.sessionColumnWidth }]}
-          testID="session-board-details"
-        >
-          {timing}
-          {score}
-        </View>
-      ) : null}
-    </View>
-  );
-
-  return {
-    board,
-    bottomFeedback: step === "mark_unclear" ? (
-      <View
-        collapsable={false}
-        style={[
-          styles.activeSessionBottomFeedback,
-          usesRail && !adaptiveLayout.sessionCentersRow
-            ? styles.activeSessionRailBottomFeedback
-            : null,
-          { width: slotWidth }
-        ]}
-      >
-        <UnclearAttemptPrompt
-          marked={false}
-          question={translate(locale, "session.unclear.defaultQuestion")}
-          targetRef={targetRef}
-          onTargetLayout={onTargetLayout}
-          onToggle={noop}
-        />
-      </View>
-    ) : null,
-    error: null,
-    paused: null,
-    prompt: (
-      <View
-        style={[styles.practicePromptStack, { width: slotWidth }]}
-        testID="practice-session-guide-prompt"
-      >
-        {isArrowDuel && replyChallenge && currentPuzzle.kind === "arrow_duel" ? (
-          <ArrowDuelReplyChallengePrompt
-            currentPuzzle={currentPuzzle}
-            explicitReplySideCopy
-            frameHeight={adaptiveLayout.promptFrameHeight}
-            hideSideGlyph={slotWidth < 240}
-            kingPieceSize={kingGlyphSizeForBoard(boardSize)}
-            phase={isReplyStep ? "reply" : "choice"}
-            promptSide={isReplyStep ? "b" : "w"}
-            replyReady
-            replySeconds={DEFAULT_OPPONENT_REPLY_SECONDS}
-            rootTestID="practice-prompt"
-            settingsHint={settingsHint}
-            testIDPrefix="practice-arrow-duel-guide"
-          />
-        ) : (
-          <PracticePrompt
-            currentPuzzle={currentPuzzle}
-            frameHeight={adaptiveLayout.promptFrameHeight}
-            kingPieceSize={kingGlyphSizeForBoard(boardSize)}
-            mode={presentation.mode}
-          />
-        )}
-      </View>
-    ),
-    score: usesRail ? score : null,
-    status: (
-      <SessionStatusBar
-        closeAccessibilityLabel={translate(locale, "screen.guideExitA11y")}
-        compactMetrics={usesRail}
-        confirmAbandon={false}
-        metricsRef={step === "session_progress" ? targetRef : undefined}
-        mode={presentation.mode}
-        state={guideState}
-        timerText={presentation.durationLabel}
-        onClose={onExit}
-        onConfirmAbandonChange={noop}
-        onMetricsLayout={step === "session_progress" ? onTargetLayout : undefined}
-        onPause={noop}
-      />
-    ),
-    timing: usesRail ? timing : null
-  };
-}
-
 function bundledCoreCustomEligiblePuzzleCount(theme: string | undefined): number {
   const manifest = getBundledCorePackManifest();
   if (!theme) {
@@ -6860,42 +4435,10 @@ function screenSubtitleFor(tab: Tab, locale: SupportedLocale): string | null {
   return null;
 }
 
-function sprintConfigFor(
-  mode: SprintMode,
-  customDurationSeconds: number,
-  customPerPuzzleSeconds: number,
-  useCustomTiming = mode === "custom",
-  themes: readonly string[] = []
-): SprintConfig {
-  if (!useCustomTiming) {
-    return defaultSprintConfig(mode);
-  }
-  const input: {
-    mode: SprintMode;
-    durationSeconds: number;
-    perPuzzleSeconds: number;
-    themes?: readonly string[];
-  } = {
-    mode,
-    durationSeconds: customDurationSeconds,
-    perPuzzleSeconds: customPerPuzzleSeconds
-  };
-  if (themes.length > 0) {
-    input.themes = themes;
-  }
-  return buildSprintConfig(input);
-}
-
 function readRating(service: PracticeService, ratingKey: string): number {
   return service.getRating(ratingKey).rating;
 }
 
-function shouldFlipBoard(currentPuzzle: CurrentPuzzleState): boolean {
-  const perspectiveFen = currentPuzzle.kind === "arrow_duel"
-    ? currentPuzzle.puzzle.initialFen
-    : currentPuzzle.currentFen;
-  return sideToMove(perspectiveFen) === "b";
-}
 
 const useStyles = makeStyles((theme) => ({
   ...pickPracticeStyles(theme, ["historyPanel", "historyPanelWide", "reviewDueHiddenMetric"]),
@@ -7039,112 +4582,6 @@ const useStyles = makeStyles((theme) => ({
     ...theme.typography.largeTitle,
     color: theme.colors.text.primary
   },
-  historyResetButton: {
-    alignItems: "center",
-    borderColor: theme.colors.border.strong,
-    borderRadius: 8,
-    borderWidth: 1,
-    justifyContent: "center",
-    minHeight: 38,
-    paddingHorizontal: 12
-  },
-  historyResetButtonText: {
-    color: theme.colors.text.secondary,
-    fontSize: 12,
-    fontWeight: "800"
-  },
-  reviewFilterButton: {
-    alignItems: "center",
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border.strong,
-    borderRadius: 8,
-    borderWidth: 1,
-    height: 38,
-    justifyContent: "center",
-    width: 38
-  },
-  reviewFilterButtonActive: {
-    backgroundColor: theme.colors.accent.s50,
-    borderColor: theme.colors.accent.s600
-  },
-  filterGlyph: {
-    gap: 4,
-    width: 17
-  },
-  filterGlyphLine: {
-    borderRadius: 999,
-    height: 2,
-    position: "relative",
-    width: 17
-  },
-  filterGlyphKnob: {
-    borderRadius: 999,
-    height: 5,
-    position: "absolute",
-    top: -1.5,
-    width: 5
-  },
-  filterGlyphKnobLeft: {
-    left: 1
-  },
-  filterGlyphKnobMiddle: {
-    left: 6
-  },
-  filterGlyphKnobRight: {
-    right: 1
-  },
-  reviewDueTitle: {
-    color: theme.colors.text.ink,
-    fontSize: 15,
-    fontWeight: "800"
-  },
-  reviewForecastCount: {
-    color: theme.colors.text.ink,
-    fontSize: 16,
-    fontWeight: "900"
-  },
-  reviewForecastLabel: {
-    color: theme.colors.text.tertiary,
-    fontSize: 10,
-    fontWeight: "700",
-    textAlign: "center"
-  },
-  reviewItemCard: {
-    alignItems: "center",
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border.default,
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: 10,
-    minHeight: 82,
-    paddingHorizontal: 12,
-    paddingVertical: 10
-  },
-  reviewRetryBadge: {
-    alignItems: "center",
-    backgroundColor: theme.colors.accent.fill,
-    borderRadius: 999,
-    height: 28,
-    justifyContent: "center",
-    width: 28
-  },
-  reviewRetryGlyph: {
-    color: theme.colors.text.onAccent,
-    fontSize: 20,
-    fontWeight: "800",
-    lineHeight: 22,
-    textAlign: "center"
-  },
-  reviewItemCopy: {
-    flex: 1,
-    gap: 2
-  },
-  reviewStartButton: {
-    flexBasis: "auto",
-    flexGrow: 0,
-    flexShrink: 0
-  },
   activeSessionAdaptiveLayout: {
     alignSelf: "center",
     alignItems: "center",
@@ -7250,10 +4687,6 @@ const useStyles = makeStyles((theme) => ({
     fontSize: 18,
     fontWeight: "700"
   },
-  positive: {
-    color: theme.colors.positive.s700,
-    fontWeight: "700"
-  },
   simulationBadge: {
     backgroundColor: theme.colors.warning.s100,
     borderColor: theme.colors.warning.s500,
@@ -7265,215 +4698,6 @@ const useStyles = makeStyles((theme) => ({
     overflow: "hidden",
     paddingHorizontal: 10,
     paddingVertical: 4
-  },
-  filterButtonContent: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 4
-  },
-  historyQuickFilterRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 4,
-    paddingRight: 4
-  },
-  historyQuickChipTarget: {
-    alignItems: "center",
-    flexShrink: 0,
-    justifyContent: "center",
-    minHeight: 44
-  },
-  historyQuickChip: {
-    alignItems: "center",
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border.strong,
-    borderRadius: 999,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: 4,
-    minHeight: 34,
-    paddingHorizontal: 8
-  },
-  historyQuickChipActive: {
-    backgroundColor: theme.colors.accent.fill,
-    borderColor: theme.colors.accent.s600
-  },
-  historyQuickChipCompact: {
-    paddingHorizontal: 6
-  },
-  historyQuickChipCheck: {
-    color: theme.colors.text.onAccent,
-    fontSize: 11,
-    fontWeight: "900"
-  },
-  historyQuickChipText: {
-    color: theme.colors.text.strong,
-    fontSize: 12,
-    fontWeight: "800"
-  },
-  historyQuickChipTextActive: {
-    color: theme.colors.text.onAccent
-  },
-  historyQuickFacetGroup: {
-    alignItems: "center",
-    flexDirection: "row",
-    flexShrink: 0,
-    gap: 4
-  },
-  historyQuickFacetDivider: {
-    backgroundColor: theme.colors.fillMuted,
-    height: 20,
-    marginHorizontal: 1,
-    width: StyleSheet.hairlineWidth
-  },
-  historyQuickFacetLabel: {
-    color: theme.colors.text.tertiary,
-    fontSize: 11,
-    fontWeight: "800"
-  },
-  historyChart: {
-    alignItems: "flex-end",
-    backgroundColor: theme.colors.surfaceRaised,
-    borderColor: theme.colors.border.default,
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: 5,
-    height: 76,
-    paddingHorizontal: 10,
-    paddingVertical: 8
-  },
-  historyChartColumn: {
-    flex: 1,
-    justifyContent: "flex-end"
-  },
-  historyChartBar: {
-    backgroundColor: theme.colors.accent.fill,
-    borderRadius: 4,
-    minHeight: 4
-  },
-  historyAttemptCard: {
-    alignItems: "center",
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border.default,
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: 10,
-    minHeight: 78,
-    paddingHorizontal: 12,
-    paddingVertical: 10
-  },
-  historyResultBadge: {
-    alignItems: "center",
-    borderRadius: 999,
-    height: 28,
-    justifyContent: "center",
-    width: 28
-  },
-  historyResultWrong: {
-    backgroundColor: theme.colors.danger.s600
-  },
-  historyResultCorrect: {
-    backgroundColor: theme.colors.positive.s600
-  },
-  historyResultIncomplete: {
-    backgroundColor: theme.colors.text.tertiary
-  },
-  historyResultUnknown: {
-    backgroundColor: theme.colors.text.tertiary
-  },
-  historyResultUnknownText: {
-    color: theme.colors.text.onTone,
-    fontSize: 16,
-    fontWeight: "800"
-  },
-  historyAttemptCopy: {
-    flex: 1,
-    gap: 3
-  },
-  historyUnclearBadge: {
-    alignItems: "center",
-    backgroundColor: theme.colors.warning.s50,
-    borderColor: theme.colors.warning.s500,
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 4
-  },
-  historyUnclearBadgeText: {
-    color: theme.colors.warning.s700,
-    fontSize: 10,
-    fontWeight: "900"
-  },
-  historyTimingBadge: {
-    alignItems: "center",
-    borderRadius: 8,
-    borderWidth: 1,
-    paddingHorizontal: 6,
-    paddingVertical: 4
-  },
-  historyTimingBadgeSlow: {
-    backgroundColor: theme.colors.warning.s50,
-    borderColor: theme.colors.warning.s500
-  },
-  historyTimingBadgeText: {
-    fontSize: 10,
-    fontWeight: "900"
-  },
-  historyTimingBadgeTextSlow: {
-    color: theme.colors.warning.s700
-  },
-  historyAttemptChevron: {
-    alignItems: "center",
-    height: 32,
-    justifyContent: "center",
-    width: 14
-  },
-  historyReviewState: {
-    fontSize: 12,
-    fontWeight: "900",
-    textAlign: "right"
-  },
-  historyRatingDelta: {
-    fontSize: 12,
-    fontWeight: "900",
-    textAlign: "right"
-  },
-  switchButton: {
-    alignItems: "center",
-    borderColor: theme.colors.border.strong,
-    borderRadius: 999,
-    borderWidth: 1,
-    height: 30,
-    justifyContent: "center",
-    width: 52
-  },
-  switchButtonActive: {
-    backgroundColor: theme.colors.accent.fill,
-    borderColor: theme.colors.accent.s600
-  },
-  switchGlyph: {
-    height: 24,
-    justifyContent: "center",
-    position: "relative",
-    width: 46
-  },
-  switchGlyphKnob: {
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border.strong,
-    borderRadius: 999,
-    borderWidth: 1,
-    height: 22,
-    left: 1,
-    position: "absolute",
-    width: 22
-  },
-  switchGlyphKnobEnabled: {
-    borderColor: theme.colors.surface,
-    left: 23
   },
   debugLog: {
     color: theme.colors.text.strong,

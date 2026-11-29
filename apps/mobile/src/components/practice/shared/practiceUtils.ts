@@ -1,4 +1,11 @@
-import type { PuzzleFeedback, SprintConfig, SprintMode, SupportedLocale } from "../../../../../../packages/core/src/index.ts";
+import {
+  buildSprintConfig,
+  defaultSprintConfig,
+  type PuzzleFeedback,
+  type SprintConfig,
+  type SprintMode,
+  type SupportedLocale
+} from "../../../../../../packages/core/src/index.ts";
 import { getActiveLocale, translate } from "../../../i18n/translate.ts";
 
 export const ANALYSIS_DEPTH = 20;
@@ -128,3 +135,30 @@ export function sleep(ms: number): Promise<void> {
 // buttons: a one-word headline label outgrows half a phone row, and the
 // shared Button wraps labels rather than shrinking them.
 export const STACKED_ACTIONS_FONT_SCALE = 1.5;
+
+export function sprintConfigFor(
+  mode: SprintMode,
+  customDurationSeconds: number,
+  customPerPuzzleSeconds: number,
+  useCustomTiming = mode === "custom",
+  themes: readonly string[] = []
+): SprintConfig {
+  if (!useCustomTiming) {
+    return defaultSprintConfig(mode);
+  }
+  const input: {
+    mode: SprintMode;
+    durationSeconds: number;
+    perPuzzleSeconds: number;
+    themes?: readonly string[];
+  } = {
+    mode,
+    durationSeconds: customDurationSeconds,
+    perPuzzleSeconds: customPerPuzzleSeconds
+  };
+  if (themes.length > 0) {
+    input.themes = themes;
+  }
+  return buildSprintConfig(input);
+}
+

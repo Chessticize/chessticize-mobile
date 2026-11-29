@@ -801,7 +801,7 @@ describe('Android GitHub release automation', () => {
     expect(mirrorWorkflow).toContain('id-token: write');
     expect(mirrorWorkflow).toContain('Mirror Play-signed universal APK');
     expect(mirrorWorkflow).not.toContain('environment:');
-    expect(mirrorWorkflow).toContain('google-github-actions/auth@v3');
+    expect(mirrorWorkflow).toMatch(/google-github-actions\/auth@[0-9a-f]{40}\b/);
     expect(mirrorWorkflow).toContain('GOOGLE_WORKLOAD_IDENTITY_PROVIDER');
     expect(mirrorWorkflow).toContain('ANDROID_PUBLISHER_SERVICE_ACCOUNT_JSON');
     expect(mirrorWorkflow).toContain('ANDROID_PLAY_APP_SIGNING_CERT_SHA256');
@@ -933,8 +933,12 @@ describe('Android GitHub release automation', () => {
       );
       const validationPosition = mirrorWorkflow.indexOf('--operation validate-identity');
       const sourceDownloadPosition = mirrorWorkflow.indexOf('gh release download');
-      const workloadIdentityPosition = mirrorWorkflow.indexOf('google-github-actions/auth@v3');
-      const fallbackIdentityPosition = mirrorWorkflow.lastIndexOf('google-github-actions/auth@v3');
+      const authMatches = [
+        ...mirrorWorkflow.matchAll(/google-github-actions\/auth@[0-9a-f]{40}\b/g),
+      ];
+      expect(authMatches).toHaveLength(2);
+      const workloadIdentityPosition = authMatches[0].index;
+      const fallbackIdentityPosition = authMatches[1].index;
       expect(validationPosition).toBeGreaterThan(-1);
       expect(validationPosition).toBeLessThan(sourceDownloadPosition);
       expect(validationPosition).toBeLessThan(workloadIdentityPosition);
@@ -1115,14 +1119,24 @@ describe('Android GitHub release automation', () => {
         path.join(repoRoot, '.github/workflows/mobile-android-source-recovery.yml'),
         'utf8',
       );
-      const downloadStart = recoveryWorkflow.indexOf(
+      const downloadStepStart = recoveryWorkflow.indexOf(
+        '- name: Download and authenticate the retained signed candidate',
+      );
+      const downloadStepEnd = recoveryWorkflow.indexOf(
+        '- name: Publish exact corresponding source',
+        downloadStepStart,
+      );
+      const downloadStep = recoveryWorkflow.slice(downloadStepStart, downloadStepEnd);
+      const downloadStart = downloadStep.indexOf(
         'bash apps/mobile/scripts/download-android-release-artifact.sh',
       );
-      const downloadEnd = recoveryWorkflow.indexOf('\n\n', downloadStart);
-      const downloadInvocation = recoveryWorkflow.slice(downloadStart, downloadEnd);
+      const downloadInvocation = downloadStep.slice(downloadStart);
+      expect(downloadStep).toContain('PUBLIC_VERSION: ${{ inputs.public_version }}');
+      expect(downloadStep).toContain('VERSION_CODE: ${{ inputs.version_code }}');
       expect(downloadInvocation).toContain('"$RUNNER_TEMP/candidate-release-version.json"');
-      expect(downloadInvocation).toContain('"${{ inputs.public_version }}"');
-      expect(downloadInvocation).toContain('"${{ inputs.version_code }}"');
+      expect(downloadInvocation).toContain('"$PUBLIC_VERSION"');
+      expect(downloadInvocation).toContain('"$VERSION_CODE"');
+      expect(downloadInvocation).not.toContain('${{ inputs.');
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }

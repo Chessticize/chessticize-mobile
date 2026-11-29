@@ -1230,9 +1230,6 @@ function resolveRepoPath(value, repoRoot) {
 function inspectReleaseManifest(manifest) {
   const value = String(manifest);
   const errors = [];
-  if (value.includes('android.permission.INTERNET')) {
-    errors.push('Production AAB unexpectedly requests android.permission.INTERNET.');
-  }
   if (/android:debuggable="true"/.test(value)) {
     errors.push('Production AAB is debuggable.');
   }

@@ -75,7 +75,7 @@ describe('Android R8 release optimization', () => {
     expect(validationBlock?.[1]).toContain('initWith release');
     expect(validationBlock?.[1]).not.toContain('debuggable true');
     expect(validationBlock?.[1]).not.toContain('usesCleartextTraffic: true');
-    expect(mainManifest).not.toContain('android.permission.INTERNET');
+    expect(mainManifest).toContain('android.permission.INTERNET');
     expect(build).toMatch(/release[\s\S]*manifestPlaceholders = \[usesCleartextTraffic: false\]/);
     expect(validationBlock?.[1]).toContain('signingConfig signingConfigs.debug');
     expect(validationBlock?.[1]).not.toContain('detox/proguard-rules-app.pro');

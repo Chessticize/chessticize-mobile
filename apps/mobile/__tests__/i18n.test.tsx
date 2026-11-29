@@ -250,6 +250,10 @@ describe("i18n runtime & locale catalogs", () => {
       expect(xml).toContain('<string name="app_name">Chessticize</string>');
       expect(xml).toContain('<string name="review_reminders_channel_name">');
       expect(xml).toContain('<string name="review_reminders_channel_description">');
+      expect(xml).toContain('<string name="batch_analysis_progress_channel_name">');
+      expect(xml).toContain('<string name="batch_analysis_progress_channel_description">');
+      expect(xml).toContain('<string name="batch_analysis_complete_channel_name">');
+      expect(xml).toContain('<string name="batch_analysis_complete_channel_description">');
     }
   });
 });

@@ -22,7 +22,11 @@ const ANDROID_QUALIFIERS_BY_LOCALE = {
 const REQUIRED_ANDROID_STRINGS = [
   "app_name",
   "review_reminders_channel_name",
-  "review_reminders_channel_description"
+  "review_reminders_channel_description",
+  "batch_analysis_progress_channel_name",
+  "batch_analysis_progress_channel_description",
+  "batch_analysis_complete_channel_name",
+  "batch_analysis_complete_channel_description"
 ];
 
 export function extractPlaceholders(template) {

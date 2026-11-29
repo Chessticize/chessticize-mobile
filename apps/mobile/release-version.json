@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "publicVersion": "1.7.0",
-  "iosPublicVersion": "1.7.0",
-  "androidVersionCode": 26,
+  "publicVersion": "2.0.0",
+  "iosPublicVersion": "2.0.0",
+  "androidVersionCode": 29,
   "iosBuildNumber": 1
 }

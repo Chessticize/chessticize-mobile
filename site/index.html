@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Chessticize is a free, private chess puzzle trainer for focused offline practice."
+      content="Chessticize is a free, open-source, offline-first chess puzzle trainer for Puzzle Sprints, Arrow Duel, and scheduled Review—plus puzzles from your own games, offline Stockfish Game Review, and Maia play."
     />
     <meta name="theme-color" content="#f7fbff" />
     <link rel="canonical" href="https://chessticize.com/" />
@@ -24,16 +24,16 @@
     <link rel="icon" href="./assets/app-icon-192.png" sizes="192x192" />
     <link rel="stylesheet" href="./styles.css" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Chessticize — Chess Puzzle Practice" />
+    <meta property="og:title" content="Chessticize — Chess Puzzles & Arrow Duel for Tactical Intuition" />
     <meta
       property="og:description"
-      content="Short puzzle Sprints, Arrow Duel, and scheduled Review for private, offline chess practice."
+      content="Build tactical intuition with free offline Puzzle Sprints, Arrow Duel, and scheduled Review—plus puzzles from your own games, Stockfish Game Review, and Maia play."
     />
     <meta
       property="og:image"
       content="https://chessticize.com/assets/screenshots/phone-practice-home.webp"
     />
-    <title>Chessticize — Focused chess puzzle practice</title>
+    <title>Chessticize — Chess puzzles &amp; Arrow Duel for tactical intuition</title>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -47,7 +47,7 @@
         /><span>Chessticize</span></a
       >
       <nav aria-label="Primary navigation">
-        <a href="#review">Review</a><a href="#practice">Focused practice</a
+        <a href="#practice">Puzzles &amp; Review</a><a href="#game-review">Extras</a
         ><a href="#privacy">Privacy</a><a href="./support/">Support</a
         ><a href="https://app.chessticize.com">Play online</a
         ><!-- header-locale:start --><details class="locale-menu"><summary aria-label="Language: English"><svg class="locale-globe" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>English</span><svg class="locale-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><ul class="locale-menu-list" aria-label="Language"><li><a href="./" lang="en" aria-current="page">English</a></li><li><a href="./zh-Hans/" lang="zh-Hans">简体中文</a></li><li><a href="./zh-Hant/" lang="zh-Hant">繁體中文</a></li><li><a href="./ja/" lang="ja">日本語</a></li><li><a href="./ko/" lang="ko">한국어</a></li><li><a href="./es/" lang="es">Español</a></li><li><a href="./de/" lang="de">Deutsch</a></li><li><a href="./fr/" lang="fr">Français</a></li><li><a href="./pt-BR/" lang="pt-BR">Português (Brasil)</a></li></ul></details><!-- header-locale:end --><a
@@ -60,12 +60,12 @@
     <main id="main">
       <section id="puzzle-story" class="hero section-shell" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <h1 id="hero-title">Chess puzzles for focused practice.</h1>
+          <h1 id="hero-title">Chess puzzles for sharper intuition.</h1>
           <p class="hero-lede">
-            Solve short, rating-matched puzzle Sprints. Compare moves in Arrow
-            Duel, then revisit missed puzzles with scheduled Review.
+            Solve short puzzle Sprints, compare moves in Arrow Duel, and lock in
+            mistakes with Review—including your own games.
           </p>
-          <p class="hero-fact">Free. Offline. No ads or account.</p>
+          <p class="hero-fact">Free. Offline-first. No ads or account.</p>
           <div class="install-actions" aria-label="Install Chessticize">
             <a
               class="store-badge-link"
@@ -98,14 +98,14 @@
         </div>
         <div
           class="hero-phones"
-          aria-label="Chessticize on iPhone: Practice and Arrow Duel"
+          aria-label="Chessticize on iPhone: Practice Home and Arrow Duel"
         >
           <figure class="phone-frame">
             <img
               src="./assets/screenshots/phone-practice-home.webp"
               width="660"
               height="1434"
-              alt="Chessticize Practice home on iPhone"
+              alt="Chessticize Practice Home on iPhone with Sprint, Arrow Duel, and five-tab navigation"
               fetchpriority="high"
             />
           </figure>
@@ -121,31 +121,6 @@
         </div>
       </section>
       <section
-        id="review"
-        class="review-section section-shell"
-        aria-labelledby="review-title"
-      >
-        <div class="section-copy">
-          <h2 id="review-title">
-            Scheduled Review brings back the puzzles worth another look.
-          </h2>
-          <p>
-            Missed and unclear puzzles come back when they are due. Replay a
-            position freely when you want to see the line again without changing
-            its Review schedule.
-          </p>
-        </div>
-        <figure class="phone-frame review-phone">
-          <img
-            src="./assets/screenshots/phone-review.webp"
-            width="660"
-            height="1434"
-            alt="Chessticize Review showing scheduled puzzles due on iPhone"
-            loading="lazy"
-          />
-        </figure>
-      </section>
-      <section
         id="practice"
         class="practice-section"
         aria-labelledby="practice-title"
@@ -153,32 +128,72 @@
         <div class="section-shell practice-layout">
           <div class="section-copy practice-copy">
             <h2 id="practice-title">
-              Focused Runs start with an early estimate, then your choices.
+              Make every mistake count—even your own games.
             </h2>
             <p>
-              Preview a Focused Run from an early estimate in your Tactical
-              Profile, or choose the themes, pace, and difficulty yourself.
+              Missed puzzles return when due in scheduled Review. Import
+              Chess.com, Lichess, or PGN games to turn your real blunders into
+              personal puzzles too.
             </p>
           </div>
           <div
             class="practice-phones"
-            aria-label="Tactical Profile and Focused Run on iPhone"
+            aria-label="Scheduled Review and My Game Puzzles on iPhone"
           >
-            <figure class="phone-frame">
+            <figure class="phone-frame focused-run-phone">
               <img
-                src="./assets/screenshots/phone-tactical-profile.webp"
+                src="./assets/screenshots/phone-review.webp"
                 width="660"
                 height="1434"
-                alt="Chessticize Tactical Profile on iPhone, including the early estimate disclosure"
+                alt="Chessticize Review showing scheduled puzzles due on iPhone"
                 loading="lazy"
               />
             </figure>
-            <figure class="phone-frame focused-run-phone">
+            <figure class="phone-frame">
               <img
-                src="./assets/screenshots/phone-focused-run.webp"
+                src="./assets/screenshots/phone-games-hub.webp"
                 width="660"
                 height="1434"
-                alt="Chessticize Focused Run preview on iPhone"
+                alt="Chessticize Games tab on iPhone with imported games and extracted personal puzzles"
+                loading="lazy"
+              />
+            </figure>
+          </div>
+        </div>
+      </section>
+      <section
+        id="game-review"
+        class="games-section"
+        aria-labelledby="games-title"
+      >
+        <div class="section-shell practice-layout">
+          <div class="section-copy practice-copy">
+            <h2 id="games-title">Built-in extras: Game Review and Maia.</h2>
+            <p>
+              Analyze imported games offline with Stockfish—free and
+              unlimited—or play a full offline game against Maia
+              (early preview).
+            </p>
+          </div>
+          <div
+            class="practice-phones"
+            aria-label="Offline Stockfish Game Review and Play with Maia on iPhone"
+          >
+            <figure class="phone-frame">
+              <img
+                src="./assets/screenshots/phone-game-review.webp"
+                width="660"
+                height="1434"
+                alt="Chessticize offline Stockfish Game Review on iPhone"
+                loading="lazy"
+              />
+            </figure>
+            <figure class="phone-frame">
+              <img
+                src="./assets/screenshots/phone-maia-play.webp"
+                width="660"
+                height="1434"
+                alt="Chessticize Play with Maia offline game on iPhone in dark appearance"
                 loading="lazy"
               />
             </figure>
@@ -196,10 +211,9 @@
               Private practice with more room for the board.
             </h2>
             <p>
-              Chessticize works offline on mobile with no ads or Chessticize
-              account. On iPhone and iPad, optional private iCloud Sync can keep
-              your progress together across your Apple devices and can be turned
-              off at any time.
+              Puzzles, PGN, Stockfish, and Maia run offline with no ads or
+              account. Optional Chess.com and Lichess imports use only your
+              public username, and iCloud Sync stays private on Apple devices.
             </p>
             <div class="inline-links">
               <a
@@ -217,10 +231,10 @@
           >
             <figure class="wide-frame ipad-frame">
               <img
-                src="./assets/screenshots/ipad-dark-arrow-duel.webp"
+                src="./assets/screenshots/ipad-practice-home.webp"
                 width="1440"
                 height="1080"
-                alt="Chessticize Arrow Duel board on iPad in dark appearance"
+                alt="Chessticize Practice Home on iPad in landscape"
                 loading="lazy"
               />
             </figure>
@@ -263,7 +277,7 @@
               alt=""
             /><span>Chessticize</span></a
           >
-          <p>Private, offline, ad-free chess puzzle practice.</p>
+          <p>Free, private, offline-first chess puzzles and Arrow Duel.</p>
         </div>
         <nav aria-label="Footer navigation">
           <a href="https://apps.apple.com/us/app/chessticize/id6788610123"

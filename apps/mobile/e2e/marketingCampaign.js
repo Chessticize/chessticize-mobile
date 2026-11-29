@@ -3,10 +3,13 @@ function resolveMarketingCampaign(story, campaignId) {
   if (!requested) {
     return story;
   }
-  const campaign = story.releaseCampaign;
-  if (!campaign || requested !== campaign.id) {
+  const campaign =
+    story.releaseCampaign?.id === requested
+      ? story.releaseCampaign
+      : story.campaigns?.[requested];
+  if (!campaign) {
     throw new Error(
-      `CHESSTICIZE_MARKETING_CAMPAIGN must name ${campaign?.id ?? 'an approved campaign'}.`
+      `CHESSTICIZE_MARKETING_CAMPAIGN must name ${story.releaseCampaign?.id ?? 'an approved campaign'}.`
     );
   }
   const frames = campaign.frames

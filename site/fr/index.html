@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Chessticize est un entraîneur tactique gratuit et privé conçu pour pratiquer hors ligne." />
+    <meta name="description" content="Chessticize est un entraîneur de problèmes d'échecs gratuit, open source et hors ligne : Sprints, Duel de flèches et Révision planifiée, plus les problèmes de vos parties, l'Analyse Stockfish hors ligne et Maia." />
     <meta name="theme-color" content="#f7fbff" />
     <link rel="canonical" href="https://chessticize.com/fr/" />
     <link rel="alternate" hreflang="en" href="https://chessticize.com/" />
@@ -19,10 +19,10 @@
     <link rel="icon" href="../assets/app-icon-192.png" sizes="192x192" />
     <link rel="stylesheet" href="../styles.css" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Chessticize — Problèmes d’échecs" />
-    <meta property="og:description" content="Sprints tactiques courts, Duel de Flèches et Révision programmée pour pratiquer hors ligne." />
+    <meta property="og:title" content="Chessticize — Problèmes d'échecs &amp; Duel de flèches" />
+    <meta property="og:description" content="Affûtez votre intuition avec Sprints, Duel de flèches et Révision hors ligne gratuits — plus vos parties en problèmes, Analyse Stockfish et Maia." />
     <meta property="og:image" content="https://chessticize.com/assets/screenshots/fr/phone-practice-home.webp" />
-    <title>Chessticize — Entraînement ciblé aux problèmes d’échecs</title>
+    <title>Chessticize — Problèmes d'échecs &amp; Duel de flèches pour l'intuition</title>
   </head>
   <body>
     <a class="skip-link" href="#main">Aller au contenu</a>
@@ -31,7 +31,7 @@
         ><img src="../assets/app-icon-192.png" width="42" height="42" alt="" /><span>Chessticize</span></a
       >
       <nav aria-label="Navigation principale">
-        <a href="#review">Révision</a><a href="#practice">Pratique ciblée</a
+        <a href="#practice">Problèmes &amp; Révision</a><a href="#game-review">Bonus</a
         ><a href="#privacy">Confidentialité</a><a href="./support/">Assistance</a
         ><a href="https://app.chessticize.com">Jouer en ligne</a
         ><details class="locale-menu"><summary aria-label="Langue: Français"><svg class="locale-globe" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>Français</span><svg class="locale-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><ul class="locale-menu-list" aria-label="Langue"><li><a href="../" lang="en">English</a></li><li><a href="../zh-Hans/" lang="zh-Hans">简体中文</a></li><li><a href="../zh-Hant/" lang="zh-Hant">繁體中文</a></li><li><a href="../ja/" lang="ja">日本語</a></li><li><a href="../ko/" lang="ko">한국어</a></li><li><a href="../es/" lang="es">Español</a></li><li><a href="../de/" lang="de">Deutsch</a></li><li><a href="../fr/" lang="fr" aria-current="page">Français</a></li><li><a href="../pt-BR/" lang="pt-BR">Português (Brasil)</a></li></ul></details><a class="nav-source" href="https://github.com/Chessticize/chessticize-mobile">Code source</a>
@@ -40,9 +40,9 @@
     <main id="main">
       <section id="puzzle-story" class="hero section-shell" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <h1 id="hero-title">Des problèmes d’échecs pour s’entraîner avec clarté.</h1>
-          <p class="hero-lede">Enchaînez des Sprints courts adaptés à votre Elo. Comparez les coups dans Duel de Flèches, puis revenez sur vos erreurs avec la Révision programmée.</p>
-          <p class="hero-fact">Gratuit. Hors ligne. Sans pub ni compte.</p>
+          <h1 id="hero-title">Des problèmes pour aiguiser votre intuition.</h1>
+          <p class="hero-lede">Résolvez de courts Sprints, comparez les coups en Duel de flèches et ancrez vos erreurs avec la Révision — y compris vos propres parties.</p>
+          <p class="hero-fact">Gratuit. Hors ligne d'abord. Sans pub ni compte.</p>
           <div class="install-actions" aria-label="Installer Chessticize">
             <a class="store-badge-link" href="https://apps.apple.com/us/app/chessticize/id6788610123" aria-label="Télécharger Chessticize sur l’App Store"
               ><img class="store-badge store-badge-apple" src="../assets/download-on-the-app-store.svg" width="120" height="40" alt=""
@@ -55,36 +55,43 @@
             >
           </div>
         </div>
-        <div class="hero-phones" aria-label="Chessticize sur iPhone : Pratique et Duel de Flèches">
+        <div class="hero-phones" aria-label="Chessticize sur iPhone : Accueil Pratique et Duel de flèches">
           <figure class="phone-frame">
-            <img src="../assets/screenshots/fr/phone-practice-home.webp" width="660" height="1434" alt="Accueil Pratique de Chessticize sur iPhone" fetchpriority="high" />
+            <img src="../assets/screenshots/fr/phone-practice-home.webp" width="660" height="1434" alt="Accueil Pratique de Chessticize 2.0 sur iPhone avec navigation à cinq onglets" fetchpriority="high" />
           </figure>
           <figure class="phone-frame">
-            <img src="../assets/screenshots/fr/phone-dark-arrow-duel.webp" width="660" height="1434" alt="Problème Duel de Flèches de Chessticize sur iPhone en mode sombre" fetchpriority="high" />
+            <img src="../assets/screenshots/fr/phone-dark-arrow-duel.webp" width="660" height="1434" alt="Problème Duel de Flèches en mode sombre sur iPhone" fetchpriority="high" />
           </figure>
         </div>
-      </section>
-      <section id="review" class="review-section section-shell" aria-labelledby="review-title">
-        <div class="section-copy">
-          <h2 id="review-title">La Révision programmée ramène les problèmes qui méritent un second regard.</h2>
-          <p>Les problèmes manqués ou peu clairs reviennent au bon moment. Rejouez librement une position pour revoir la variante sans modifier votre calendrier de Révision.</p>
-        </div>
-        <figure class="phone-frame review-phone">
-          <img src="../assets/screenshots/fr/phone-review.webp" width="660" height="1434" alt="Écran Révision de Chessticize affichant les problèmes dus sur iPhone" loading="lazy" />
-        </figure>
       </section>
       <section id="practice" class="practice-section" aria-labelledby="practice-title">
         <div class="section-shell practice-layout">
           <div class="section-copy practice-copy">
-            <h2 id="practice-title">Les Séries Ciblées partent d’une estimation initiale, puis de vos choix.</h2>
-            <p>Prévisualisez une Série Ciblée issue d’une estimation initiale dans votre Profil Tactique, ou choisissez vous-même thèmes, rythme et niveau.</p>
+            <h2 id="practice-title">Tirez parti de chaque erreur, même vos parties.</h2>
+            <p>Les problèmes manqués reviennent au bon moment en Révision. Importez vos parties Chess.com, Lichess ou PGN pour vous entraîner sur vos propres gaffes.</p>
           </div>
-          <div class="practice-phones" aria-label="Profil Tactique et Série Ciblée sur iPhone">
-            <figure class="phone-frame">
-              <img src="../assets/screenshots/fr/phone-tactical-profile.webp" width="660" height="1434" alt="Profil Tactique de Chessticize sur iPhone avec la mention d’estimation initiale" loading="lazy" />
-            </figure>
+          <div class="practice-phones" aria-label="Révision planifiée et problèmes de vos parties sur iPhone">
             <figure class="phone-frame focused-run-phone">
-              <img src="../assets/screenshots/fr/phone-focused-run.webp" width="660" height="1434" alt="Aperçu de Série Ciblée de Chessticize sur iPhone" loading="lazy" />
+              <img src="../assets/screenshots/fr/phone-review.webp" width="660" height="1434" alt="File de Révision Chessticize sur iPhone affichant les problèmes du jour" loading="lazy" />
+            </figure>
+            <figure class="phone-frame">
+              <img src="../assets/screenshots/fr/phone-games-hub.webp" width="660" height="1434" alt="Onglet Parties de Chessticize sur iPhone avec parties importées et bouton problèmes personnels" loading="lazy" />
+            </figure>
+          </div>
+        </div>
+      </section>
+      <section id="game-review" class="games-section" aria-labelledby="games-title">
+        <div class="section-shell practice-layout">
+          <div class="section-copy practice-copy">
+            <h2 id="games-title">Bonus intégrés : Analyse et Maia.</h2>
+            <p>Analysez vos parties hors ligne gratuitement et sans limite avec Stockfish, ou jouez une partie complète hors ligne contre Maia (aperçu).</p>
+          </div>
+          <div class="practice-phones" aria-label="Analyse Stockfish hors ligne et Jouer contre Maia sur iPhone">
+            <figure class="phone-frame">
+              <img src="../assets/screenshots/fr/phone-game-review.webp" width="660" height="1434" alt="Analyse de partie Stockfish hors ligne sur iPhone" loading="lazy" />
+            </figure>
+            <figure class="phone-frame">
+              <img src="../assets/screenshots/fr/phone-maia-play.webp" width="660" height="1434" alt="Partie hors ligne contre Maia en mode sombre sur iPhone" loading="lazy" />
             </figure>
           </div>
         </div>
@@ -92,15 +99,15 @@
       <section id="privacy" class="private-section" aria-labelledby="private-title">
         <div class="section-shell private-layout">
           <div class="section-copy private-copy">
-            <h2 id="private-title">Une pratique privée avec plus de place pour l’échiquier.</h2>
-            <p>Chessticize fonctionne hors ligne sur mobile, sans publicité ni compte. Sur iPhone et iPad, la synchronisation iCloud privée en option rassemble votre progression entre vos appareils Apple et peut être désactivée à tout moment.</p>
+            <h2 id="private-title">Pratique privée, plus d’espace pour l’échiquier.</h2>
+            <p>Problèmes, PGN, Stockfish et Maia fonctionnent hors ligne sans pub ni compte. Les imports optionnels n’utilisent que votre pseudo public, et iCloud reste privé sur Apple.</p>
             <div class="inline-links">
               <a href="https://github.com/Chessticize/chessticize-mobile/blob/main/docs/PRIVACY_POLICY.md">Lire la politique de confidentialité</a><a href="https://github.com/Chessticize/chessticize-mobile/blob/main/LICENSE">Lire la licence GPL</a>
             </div>
           </div>
           <div class="wide-screens" aria-label="Chessticize sur iPad et iPhone Duo">
             <figure class="wide-frame ipad-frame">
-              <img src="../assets/screenshots/fr/ipad-dark-arrow-duel.webp" width="1440" height="1080" alt="Échiquier Duel de Flèches de Chessticize sur iPad en mode sombre" loading="lazy" />
+              <img src="../assets/screenshots/fr/ipad-practice-home.webp" width="1440" height="1080" alt="Accueil Pratique de Chessticize sur iPad en paysage" loading="lazy" />
             </figure>
             <figure class="wide-frame duo-frame">
               <img src="../assets/screenshots/duo-dark-arrow-duel.webp" width="1440" height="1013" alt="Échiquier Duel de Flèches de Chessticize sur l’écran intérieur de l’iPhone Duo" loading="lazy" />
@@ -122,7 +129,7 @@
           <a class="brand footer-brand" href="./"
             ><img src="../assets/app-icon-192.png" width="36" height="36" alt="" /><span>Chessticize</span></a
           >
-          <p>Entraînement privé, hors ligne et sans publicité aux problèmes d’échecs.</p>
+          <p>Problèmes d'échecs et Duel de flèches gratuits, privés et hors ligne.</p>
         </div>
         <nav aria-label="Navigation de pied de page">
           <a href="https://apps.apple.com/us/app/chessticize/id6788610123">App Store</a><a href="https://play.google.com/store/apps/details?id=com.chessticize.mobile">Google Play</a

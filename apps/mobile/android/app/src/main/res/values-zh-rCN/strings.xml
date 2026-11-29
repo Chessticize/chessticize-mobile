@@ -2,4 +2,8 @@
     <string name="app_name">Chessticize</string>
     <string name="review_reminders_channel_name">复习提醒</string>
     <string name="review_reminders_channel_description">当 Chessticize 中有待复习题目时提醒你</string>
+    <string name="batch_analysis_progress_channel_name">对局分析进度</string>
+    <string name="batch_analysis_progress_channel_description">在 Chessticize 分析导入的对局时显示进度</string>
+    <string name="batch_analysis_complete_channel_name">对局分析完成</string>
+    <string name="batch_analysis_complete_channel_description">后台对局分析完成时通知你</string>
 </resources>

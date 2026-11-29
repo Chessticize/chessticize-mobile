@@ -2,4 +2,8 @@
     <string name="app_name">Chessticize</string>
     <string name="review_reminders_channel_name">復習リマインダー</string>
     <string name="review_reminders_channel_description">Chessticize で復習時期になったパズルをお知らせします</string>
+    <string name="batch_analysis_progress_channel_name">対局解析の進行状況</string>
+    <string name="batch_analysis_progress_channel_description">Chessticize がインポートした対局を解析している間の進行状況を表示します</string>
+    <string name="batch_analysis_complete_channel_name">対局解析の完了</string>
+    <string name="batch_analysis_complete_channel_description">バックグラウンドの対局解析が完了したときにお知らせします</string>
 </resources>

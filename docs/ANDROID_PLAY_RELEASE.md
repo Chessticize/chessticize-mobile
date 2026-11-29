@@ -566,19 +566,27 @@ Android 1.6.3 build 25 relaxes in-app review prompt eligibility (including unrat
 
 Android 1.7.0 build 26 adds full 9-language localization (with localized Android notification channels, `ACTION_LOCALE_CHANGED` refresh, and per-app locale configuration), customizable Light and Dark board color schemes plus classic chess piece sets, reorganized Settings, and a localized Third-Party Notices link in Settings About. Because Android native resources and the notification-channel module changed, verify the Android build, resource packaging, third-party notices, and source identity on this candidate before submission.
 
+## Android 2.0.0 candidate preparation
+
+Build 27 (`android-v2.0.0-build-27`, commit `b540f27125fb621a4c098892882736790d27d149`, workflow run [`46217696191`](https://github.com/Chessticize/chessticize-mobile/actions/runs/46217696191)) is an immutable failed-validation candidate and was never distributed or uploaded to Play: `Verify exact signed artifact` failed because `com.microsoft.onnxruntime:onnxruntime-android:1.20.0` packaged a 4 KB ELF LOAD-aligned `libonnxruntime4j_jni.so`. Do not move or reuse its tag or version code.
+
+Build 28 (`android-v2.0.0-build-28`, commit `cecd662fc2653f383f5af52d027a762d08e3fd27`, workflow run [`46219958249`](https://github.com/Chessticize/chessticize-mobile/actions/runs/46219958249)) is an immutable failed-build candidate and was never distributed or uploaded to Play: `:app:signReleaseBundle` ran out of Gradle JVM heap/metaspace under `-Xmx2048m -XX:MaxMetaspaceSize=512m`. Do not move or reuse its tag or version code.
+
+Android 2.0.0 build 29 raises Gradle's JVM budget (`-Xmx4096m -XX:MaxMetaspaceSize=1024m`) on top of `onnxruntime-android:1.22.0` (16 KB ELF LOAD alignment on both `arm64-v8a` and `x86_64`, `minSdkVersion=24`) and ships Games Hub, offline Stockfish Game Review with "Why?" refutations, personal My Game Puzzles extraction, Play with Maia (Early preview) backed by bundled ONNX Maia-2 INT8 inference, Core Pack v6 Arrow Duel ratings, SQLite migrations through schema v36, Android foreground-service background batch analysis with localized notification channels, optional Chess.com/Lichess public game imports (`android.permission.INTERNET`, audited by `mobile-data-egress-audit`), calibrated Beta-Binomial in-game blindspot detection, and configurable premoves. Verify the protected production-signed AAB, R8 optimization, 16 KB alignment, packaged GPL/third-party notices, and exact source identity on this candidate before Play submission.
+
 ## Canonical identity
 
 - Application ID: `com.chessticize.mobile`
-- Public version: `apps/mobile/release-version.json` (`1.7.0`)
-- Android version code: `apps/mobile/release-version.json` (`26`)
+- Public version: `apps/mobile/release-version.json` (`2.0.0`)
+- Android version code: `apps/mobile/release-version.json` (`29`)
 - iOS build number: `apps/mobile/release-version.json` (`1`, independent from Android)
 - Open-development target: `apps/mobile/development-version.json`
   (Debug/E2E only, independent of the Android store identity)
 - Supported ABIs: `arm64-v8a`, `x86_64`
 - Target SDK: API 36
-- Required source tag before any Play track upload: `android-v1.7.0-build-26`
+- Required source tag before any Play track upload: `android-v2.0.0-build-29`
 
-Android `versionCode` must increase for every later Play upload. This coordinated release also allocates iOS 1.7.0 build 1. Settings reads `versionName`
+Android `versionCode` must increase for every later Play upload. This coordinated release also allocates iOS 2.0.0 build 1. Settings reads `versionName`
 and `versionCode` from the installed Android artifact and the corresponding bundle
 keys on iOS; no user-visible version fallback is hardcoded in JavaScript.
 Prepare candidate identities only on the coordinated release branch and advance

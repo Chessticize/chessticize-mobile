@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Chessticize ist ein kostenloser, privater Schachaufgaben-Trainer für fokussiertes Offline-Training." />
+    <meta name="description" content="Chessticize ist ein kostenloser Open-Source-Schach-Taktiktrainer mit Sprints, Pfeilduell und geplanter Wiederholung – plus Aufgaben aus deinen Partien, kostenloser Offline-Stockfish-Partieanalyse und Maia." />
     <meta name="theme-color" content="#f7fbff" />
     <link rel="canonical" href="https://chessticize.com/de/" />
     <link rel="alternate" hreflang="en" href="https://chessticize.com/" />
@@ -19,10 +19,10 @@
     <link rel="icon" href="../assets/app-icon-192.png" sizes="192x192" />
     <link rel="stylesheet" href="../styles.css" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Chessticize — Schachaufgaben trainieren" />
-    <meta property="og:description" content="Kurze Aufgaben-Sprints, Pfeilduell und geplante Wiederholung für privates Offline-Training." />
+    <meta property="og:title" content="Chessticize — Schachaufgaben &amp; Pfeilduell für Taktik-Intuition" />
+    <meta property="og:description" content="Schärfe deine Intuition mit kostenlosen Offline-Sprints, Pfeilduell und Wiederholung – plus Aufgaben aus deinen Partien, Stockfish-Analyse und Maia." />
     <meta property="og:image" content="https://chessticize.com/assets/screenshots/de/phone-practice-home.webp" />
-    <title>Chessticize — Gezieltes Schachaufgaben-Training</title>
+    <title>Chessticize — Schachaufgaben &amp; Pfeilduell für scharfe Intuition</title>
   </head>
   <body>
     <a class="skip-link" href="#main">Zum Inhalt springen</a>
@@ -31,7 +31,7 @@
         ><img src="../assets/app-icon-192.png" width="42" height="42" alt="" /><span>Chessticize</span></a
       >
       <nav aria-label="Hauptnavigation">
-        <a href="#review">Wiederholen</a><a href="#practice">Gezieltes Training</a
+        <a href="#practice">Aufgaben &amp; Wiederholung</a><a href="#game-review">Extras</a
         ><a href="#privacy">Datenschutz</a><a href="./support/">Support</a
         ><a href="https://app.chessticize.com">Online spielen</a
         ><details class="locale-menu"><summary aria-label="Sprache: Deutsch"><svg class="locale-globe" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>Deutsch</span><svg class="locale-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><ul class="locale-menu-list" aria-label="Sprache"><li><a href="../" lang="en">English</a></li><li><a href="../zh-Hans/" lang="zh-Hans">简体中文</a></li><li><a href="../zh-Hant/" lang="zh-Hant">繁體中文</a></li><li><a href="../ja/" lang="ja">日本語</a></li><li><a href="../ko/" lang="ko">한국어</a></li><li><a href="../es/" lang="es">Español</a></li><li><a href="../de/" lang="de" aria-current="page">Deutsch</a></li><li><a href="../fr/" lang="fr">Français</a></li><li><a href="../pt-BR/" lang="pt-BR">Português (Brasil)</a></li></ul></details><a class="nav-source" href="https://github.com/Chessticize/chessticize-mobile">Quellcode</a>
@@ -40,9 +40,9 @@
     <main id="main">
       <section id="puzzle-story" class="hero section-shell" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <h1 id="hero-title">Schachaufgaben für gezieltes Training.</h1>
-          <p class="hero-lede">Löse kurze, wertungsangepasste Aufgaben-Sprints. Vergleiche Züge im Pfeilduell und festige Fehler mit geplanter Wiederholung.</p>
-          <p class="hero-fact">Kostenlos. Offline. Ohne Werbung und Konto.</p>
+          <h1 id="hero-title">Schachaufgaben für schärfere Intuition.</h1>
+          <p class="hero-lede">Löse kurze Sprints, vergleiche Züge im Pfeilduell und festige Fehler mit Wiederholung – auch aus deinen eigenen Partien.</p>
+          <p class="hero-fact">Kostenlos. Offline-first. Keine Werbung, kein Konto.</p>
           <div class="install-actions" aria-label="Chessticize installieren">
             <a class="store-badge-link" href="https://apps.apple.com/us/app/chessticize/id6788610123" aria-label="Chessticize im App Store laden"
               ><img class="store-badge store-badge-apple" src="../assets/download-on-the-app-store.svg" width="120" height="40" alt=""
@@ -55,36 +55,43 @@
             >
           </div>
         </div>
-        <div class="hero-phones" aria-label="Chessticize auf dem iPhone: Training und Pfeilduell">
+        <div class="hero-phones" aria-label="Chessticize auf dem iPhone: Trainings-Start und Pfeilduell">
           <figure class="phone-frame">
-            <img src="../assets/screenshots/de/phone-practice-home.webp" width="660" height="1434" alt="Chessticize Trainingsstart auf dem iPhone" fetchpriority="high" />
+            <img src="../assets/screenshots/de/phone-practice-home.webp" width="660" height="1434" alt="Chessticize 2.0 Trainings-Startseite auf dem iPhone mit Fünf-Tab-Navigation" fetchpriority="high" />
           </figure>
           <figure class="phone-frame">
-            <img src="../assets/screenshots/de/phone-dark-arrow-duel.webp" width="660" height="1434" alt="Chessticize Pfeilduell-Aufgabe auf dem iPhone im Dunkelmodus" fetchpriority="high" />
+            <img src="../assets/screenshots/de/phone-dark-arrow-duel.webp" width="660" height="1434" alt="Pfeilduell-Schachaufgabe im Dunkelmodus auf dem iPhone" fetchpriority="high" />
           </figure>
         </div>
-      </section>
-      <section id="review" class="review-section section-shell" aria-labelledby="review-title">
-        <div class="section-copy">
-          <h2 id="review-title">Geplante Wiederholung holt wichtige Aufgaben rechtzeitig zurück.</h2>
-          <p>Verfehlte und unklare Aufgaben erscheinen wieder, sobald sie fällig sind. Spiele Stellungen jederzeit frei nach, ohne deinen Wiederholungsplan zu verändern.</p>
-        </div>
-        <figure class="phone-frame review-phone">
-          <img src="../assets/screenshots/de/phone-review.webp" width="660" height="1434" alt="Chessticize Wiederholung mit fälligen Aufgaben auf dem iPhone" loading="lazy" />
-        </figure>
       </section>
       <section id="practice" class="practice-section" aria-labelledby="practice-title">
         <div class="section-shell practice-layout">
           <div class="section-copy practice-copy">
-            <h2 id="practice-title">Fokus-Läufe beginnen mit einer frühen Schätzung — du entscheidest.</h2>
-            <p>Sieh dir einen Fokus-Lauf aus der frühen Schätzung in deinem Taktikprofil an oder wähle Motive, Tempo und Schwierigkeit selbst.</p>
+            <h2 id="practice-title">Mach jeden Fehler wertvoll – auch deine Partien.</h2>
+            <p>Verpasste Aufgaben kehren rechtzeitig in der Wiederholung zurück. Importiere Chess.com-, Lichess- oder PGN-Partien für Aufgaben aus eigenen Fehlern.</p>
           </div>
-          <div class="practice-phones" aria-label="Taktikprofil und Fokus-Lauf auf dem iPhone">
-            <figure class="phone-frame">
-              <img src="../assets/screenshots/de/phone-tactical-profile.webp" width="660" height="1434" alt="Chessticize Taktikprofil auf dem iPhone mit Hinweis auf die frühe Schätzung" loading="lazy" />
-            </figure>
+          <div class="practice-phones" aria-label="Geplante Wiederholung und Aufgaben aus deinen Partien auf dem iPhone">
             <figure class="phone-frame focused-run-phone">
-              <img src="../assets/screenshots/de/phone-focused-run.webp" width="660" height="1434" alt="Chessticize Fokus-Lauf-Vorschau auf dem iPhone" loading="lazy" />
+              <img src="../assets/screenshots/de/phone-review.webp" width="660" height="1434" alt="Chessticize Wiederholen-Warteschlange auf dem iPhone" loading="lazy" />
+            </figure>
+            <figure class="phone-frame">
+              <img src="../assets/screenshots/de/phone-games-hub.webp" width="660" height="1434" alt="Partien-Tab von Chessticize auf dem iPhone mit importierten Partien und Aufgaben-Button" loading="lazy" />
+            </figure>
+          </div>
+        </div>
+      </section>
+      <section id="game-review" class="games-section" aria-labelledby="games-title">
+        <div class="section-shell practice-layout">
+          <div class="section-copy practice-copy">
+            <h2 id="games-title">Integrierte Extras: Partieanalyse und Maia.</h2>
+            <p>Analysiere importierte Partien kostenlos und unbegrenzt offline mit Stockfish – oder spiele komplett offline gegen Maia (Vorabversion).</p>
+          </div>
+          <div class="practice-phones" aria-label="Offline-Stockfish-Partieanalyse und Gegen Maia spielen auf dem iPhone">
+            <figure class="phone-frame">
+              <img src="../assets/screenshots/de/phone-game-review.webp" width="660" height="1434" alt="Lokale Stockfish-Partieanalyse auf dem iPhone" loading="lazy" />
+            </figure>
+            <figure class="phone-frame">
+              <img src="../assets/screenshots/de/phone-maia-play.webp" width="660" height="1434" alt="Offline-Partie gegen Maia im Dunkelmodus auf dem iPhone" loading="lazy" />
             </figure>
           </div>
         </div>
@@ -92,15 +99,15 @@
       <section id="privacy" class="private-section" aria-labelledby="private-title">
         <div class="section-shell private-layout">
           <div class="section-copy private-copy">
-            <h2 id="private-title">Privates Training mit mehr Platz fürs Brett.</h2>
-            <p>Chessticize läuft mobil offline, ohne Werbung oder Konto. Auf iPhone und iPad kann die optionale private iCloud-Synchronisierung deinen Fortschritt zwischen Apple-Geräten zusammenführen und lässt sich jederzeit abschalten.</p>
+            <h2 id="private-title">Privates Training mit mehr Raum für das Brett.</h2>
+            <p>Aufgaben, PGN, Stockfish und Maia laufen offline ohne Werbung oder Konto. Optionale Importe nutzen nur deinen öffentlichen Namen, iCloud-Sync bleibt privat auf Apple-Geräten.</p>
             <div class="inline-links">
               <a href="https://github.com/Chessticize/chessticize-mobile/blob/main/docs/PRIVACY_POLICY.md">Datenschutzerklärung lesen</a><a href="https://github.com/Chessticize/chessticize-mobile/blob/main/LICENSE">GPL-Lizenz lesen</a>
             </div>
           </div>
           <div class="wide-screens" aria-label="Chessticize auf iPad und iPhone Duo">
             <figure class="wide-frame ipad-frame">
-              <img src="../assets/screenshots/de/ipad-dark-arrow-duel.webp" width="1440" height="1080" alt="Chessticize Pfeilduell-Brett auf dem iPad im Dunkelmodus" loading="lazy" />
+              <img src="../assets/screenshots/de/ipad-practice-home.webp" width="1440" height="1080" alt="Chessticize Trainings-Startseite auf dem iPad im Querformat" loading="lazy" />
             </figure>
             <figure class="wide-frame duo-frame">
               <img src="../assets/screenshots/duo-dark-arrow-duel.webp" width="1440" height="1013" alt="Chessticize Pfeilduell-Brett auf dem Innendisplay des iPhone Duo" loading="lazy" />
@@ -122,7 +129,7 @@
           <a class="brand footer-brand" href="./"
             ><img src="../assets/app-icon-192.png" width="36" height="36" alt="" /><span>Chessticize</span></a
           >
-          <p>Privates, werbefreies Offline-Schachaufgabentraining.</p>
+          <p>Kostenlose, private Offline-Schachaufgaben und Pfeilduell.</p>
         </div>
         <nav aria-label="Fußzeilennavigation">
           <a href="https://apps.apple.com/us/app/chessticize/id6788610123">App Store</a><a href="https://play.google.com/store/apps/details?id=com.chessticize.mobile">Google Play</a

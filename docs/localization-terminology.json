@@ -39,6 +39,21 @@
       }
     },
     {
+      "id": "tab-games",
+      "key": "tabs.games",
+      "translations": {
+        "en": "Games",
+        "zh-Hans": "对局",
+        "zh-Hant": "對局",
+        "ja": "対局",
+        "ko": "대국",
+        "es": "Partidas",
+        "de": "Partien",
+        "fr": "Parties",
+        "pt-BR": "Partidas"
+      }
+    },
+    {
       "id": "tab-history",
       "key": "tabs.history",
       "translations": {

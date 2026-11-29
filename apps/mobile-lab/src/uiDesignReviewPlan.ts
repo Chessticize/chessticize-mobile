@@ -3,7 +3,7 @@ import { LAB_DEVICE_VIEWPORTS } from "./labDeviceFrame.ts";
 export type ReviewViewportKey = keyof typeof LAB_DEVICE_VIEWPORTS;
 export type ReviewThemeKey = "light" | "dark";
 export type ReviewTextSizeKey = "default" | "largest";
-export type ReviewTier = "standard" | "full" | "copy";
+export type ReviewTier = "standard" | "full" | "audit" | "copy";
 
 export type ReviewCaptureVariant = {
   name: string;
@@ -27,6 +27,34 @@ export type UiReviewCliOptions = {
   out?: string;
 };
 
+// Curated primary screens for `--tier audit` (full-app layout sweep without exploding
+// into 120+ micro-state stories). Every ID must stay in `scenarioRegistry.ts`.
+export const AUDIT_PRIMARY_STORY_IDS = [
+  "practice--home",
+  "practice--active-session",
+  "practice--arrow-duel-prompt",
+  "practice--personal-best-hub",
+  "practice--built-in-run-editor",
+  "practice--first-sprint-guide",
+  "sprint-result-redesign--passed",
+  "review--due-queue",
+  "review--review-session",
+  "history--populated-history",
+  "history--tactical-progress",
+  "history--attempt-detail",
+  "games--populated",
+  "games--import-modal",
+  "game-review--key-moment-arrow-duel",
+  "settings--ios-sync",
+  "settings--board-appearance",
+  "release-notes--welcome-onboarding-overview"
+] as const;
+
+export const AUDIT_DARK_ANCHOR_VIEWPORTS = [
+  "phonePortrait",
+  "ipad13Landscape"
+] as const satisfies readonly ReviewViewportKey[];
+
 export const TIER_VIEWPORTS: Record<ReviewTier, readonly ReviewViewportKey[]> = {
   standard: [
     "phonePortrait",
@@ -37,14 +65,33 @@ export const TIER_VIEWPORTS: Record<ReviewTier, readonly ReviewViewportKey[]> = 
   full: [
     "phonePortrait",
     "compactPhone",
+    "phoneLandscape",
     "ipad11Portrait",
     "ipad11Landscape",
+    "ipad13Portrait",
+    "ipad13Landscape",
     "duoOuter",
     "duoInnerPortrait",
     "duoInnerLandscape",
     "splitViewThird",
     "stageManagerShort",
     "androidPhonePortrait",
+    "androidTabletPortrait",
+    "androidTabletLandscape"
+  ],
+  audit: [
+    "phonePortrait",
+    "compactPhone",
+    "phoneLandscape",
+    "ipad13Portrait",
+    "ipad13Landscape",
+    "duoOuter",
+    "duoInnerPortrait",
+    "duoInnerLandscape",
+    "splitViewThird",
+    "stageManagerShort",
+    "androidPhonePortrait",
+    "androidTabletPortrait",
     "androidTabletLandscape"
   ],
   copy: [
@@ -73,8 +120,8 @@ export function parseUiReviewArgs(argv: string[]): UiReviewCliOptions {
     const arg = argv[index]!;
     if (arg === "--tier") {
       const value = requireValue(argv, ++index, "--tier");
-      if (value !== "standard" && value !== "full" && value !== "copy") {
-        throw new Error(`Unknown --tier "${value}". Expected standard, full, or copy.`);
+      if (value !== "standard" && value !== "full" && value !== "audit" && value !== "copy") {
+        throw new Error(`Unknown --tier "${value}". Expected standard, full, audit, or copy.`);
       }
       tier = value;
     } else if (arg === "--only") {
@@ -144,7 +191,7 @@ export function parseUiReviewArgs(argv: string[]): UiReviewCliOptions {
 export function buildUiReviewVariants(options: UiReviewCliOptions): ReviewCaptureVariant[] {
   const viewports = options.viewports ?? [...TIER_VIEWPORTS[options.tier]];
   const themes: ReviewThemeKey[] = options.themes
-    ?? (options.tier === "copy" ? ["light"] : ["light", "dark"]);
+    ?? ((options.tier === "copy" || options.tier === "audit") ? ["light"] : ["light", "dark"]);
   const locales = options.locales
     ?? (options.tier === "copy" ? [...DEFAULT_COPY_LOCALES] : ["en"]);
 
@@ -174,6 +221,17 @@ export function buildUiReviewVariants(options: UiReviewCliOptions): ReviewCaptur
     }
   }
 
+  // Full-app audit keeps all 13 device poses fast in light mode while still
+  // running WCAG AA + grouped-surface dark audits on phone & wide tablet anchors.
+  if (options.tier === "audit" && !options.themes) {
+    const primaryLocale = locales[0] ?? "en";
+    for (const viewport of AUDIT_DARK_ANCHOR_VIEWPORTS) {
+      if (viewports.includes(viewport)) {
+        addVariant(viewport, "dark", "default", primaryLocale);
+      }
+    }
+  }
+
   if (options.includeLargeText) {
     const axViewports: ReviewViewportKey[] = options.tier === "full"
       ? ["phonePortrait", "compactPhone"]
@@ -192,9 +250,16 @@ export function buildUiReviewVariants(options: UiReviewCliOptions): ReviewCaptur
 export function selectReviewStoryIds(
   registryIds: readonly string[],
   indexedIds: ReadonlySet<string>,
-  onlySubstrings: readonly string[]
+  onlySubstrings: readonly string[],
+  tier: ReviewTier = "standard"
 ): string[] {
   const filters = onlySubstrings.map((entry) => entry.toLowerCase());
+  if (filters.length === 0 && tier === "audit") {
+    const registrySet = new Set(registryIds);
+    return AUDIT_PRIMARY_STORY_IDS.filter(
+      (storyId) => registrySet.has(storyId) && indexedIds.has(storyId)
+    );
+  }
   return registryIds.filter((storyId) => (
     indexedIds.has(storyId)
     && (filters.length === 0 || filters.some((needle) => storyId.toLowerCase().includes(needle)))
@@ -207,7 +272,7 @@ export function usageText(): string {
     "",
     "Options:",
     "  --only <csv>          Story ID substring filter(s), e.g. practice--home,review--panel",
-    "  --tier <name>         standard (default) | full | copy",
+    "  --tier <name>         standard (default) | full | audit | copy",
     "  --viewports <csv>     Override viewport keys from labDeviceFrame.ts",
     "  --themes <csv>        Override themes: light,dark",
     "  --locales <csv>       Locales to capture (copy tier defaults to en,de,ja,zh-Hans)",

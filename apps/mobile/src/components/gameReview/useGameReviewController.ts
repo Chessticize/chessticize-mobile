@@ -76,10 +76,10 @@ export function useGameReviewController({
   }>(() => {
     try {
       return { parsedGame: parsePgnGame(game.pgn), parseError: null };
-    } catch (error) {
+    } catch {
       return {
         parsedGame: null,
-        parseError: error instanceof Error ? error.message : "Invalid PGN"
+        parseError: "invalid_pgn"
       };
     }
   }, [game.pgn]);
@@ -422,12 +422,11 @@ export function useGameReviewController({
         }
         setAnalysisStatus("complete");
         setScanPhase("complete");
-      } catch (error) {
+      } catch {
         if (cancelled || controller.signal.aborted) {
           return;
         }
-        const message = error instanceof Error ? error.message : "Engine analysis failed";
-        setScanError(message);
+        setScanError("engine_analysis_failed");
         setScanPhase("error");
         if (latestEvalsRef.current.length > 0) {
           persistCheckpoint(latestEvalsRef.current, "partial");
@@ -680,14 +679,12 @@ export function useGameReviewController({
           setFreeAnalysisLoading(false);
         }
       })
-      .catch((error) => {
+      .catch(() => {
         if (cancelled || controller.signal.aborted) {
           return;
         }
         setFreeAnalysisLoading(false);
-        setFreeAnalysisError(
-          error instanceof Error ? error.message : "Engine analysis unavailable"
-        );
+        setFreeAnalysisError("engine_unavailable");
       });
 
     return () => {
@@ -1336,13 +1333,13 @@ export function useGameReviewController({
         setWhyStep(legalMoves.length > 0 ? 1 : 0);
         setWhyAutoPlaying(legalMoves.length > 1);
       })
-      .catch((error) => {
+      .catch(() => {
         if (controller.signal.aborted) {
           return;
         }
         setWhyLoading(false);
         setWhyAutoPlaying(false);
-        setWhyError(error instanceof Error ? error.message : "Engine unavailable");
+        setWhyError("engine_unavailable");
       });
   }, [clearExploration, closeWhyRefutation, currentPlyEval, engine, freeAnalysisDepth, userPuzzles, whyOpen]);
 

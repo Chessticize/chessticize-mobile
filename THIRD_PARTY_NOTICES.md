@@ -171,7 +171,7 @@ published win-chances curve:
   - Source: https://github.com/CSSLab/maia2
   - Notes: Quantized INT8 human-move policy weights (`maia2-rapid-int8.onnx` on Android, compiled `maia2-rapid-int8.mlmodelc` on iOS) and canonical 1,880-move vocabulary used for on-device personal game puzzle difficulty estimation.
 
-- **ONNX Runtime Android** (`com.microsoft.onnxruntime:onnxruntime-android:1.20.0`)
+- **ONNX Runtime Android** (`com.microsoft.onnxruntime:onnxruntime-android:1.22.0`)
   - Authors: Microsoft Corporation
   - License: MIT License (https://github.com/microsoft/onnxruntime/blob/main/LICENSE)
   - Source: https://github.com/microsoft/onnxruntime

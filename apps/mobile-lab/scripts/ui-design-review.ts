@@ -63,7 +63,7 @@ async function main(): Promise<void> {
   }
 
   const indexed = readIndexedStoryIds(staticDir);
-  const storyIds = selectReviewStoryIds(registryStoryIds(), indexed, options.only);
+  const storyIds = selectReviewStoryIds(registryStoryIds(), indexed, options.only, options.tier);
   if (storyIds.length === 0) {
     throw new Error(
       options.only.length > 0

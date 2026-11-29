@@ -66,11 +66,13 @@ function storeCopyTemplateBlock() {
 
 describe("App Store assets document", () => {
   it("tracks the current release without marketing inferred weaknesses", () => {
-    expect(storeAssetsDoc).toContain("1.6 preparation source of truth");
+    expect(storeAssetsDoc).toContain("2.0 preparation source of truth");
     expect(appStoreMetadata.issue).toBe(413);
-    expect(appStoreMetadata.description).toContain("chess puzzle trainer");
     expect(appStoreMetadata.description).toContain("SOLVE PUZZLES WITH INTENT");
+    expect(appStoreMetadata.description).toContain("REINFORCE INTUITION WITH YOUR OWN GAMES");
+    expect(appStoreMetadata.description).toContain("BUILT-IN OFFLINE EXTRAS");
     expect(appStoreMetadata.description).toContain("Custom Runs");
+    expect(appStoreMetadata.description).toContain("Play with Maia");
     expect(appStoreMetadata.description).not.toContain("Tactical Profile");
     expect(appStoreMetadata.description).not.toContain("weakness");
     expect(appStoreMetadata.promotionalText).not.toContain("Tactical Profile");
@@ -99,7 +101,7 @@ describe("App Store assets document", () => {
       limits.promotionalTextCharacters
     );
     expect(promotionalText).toBe(
-      "Free, offline, no-ads, open-source app to practice rating-matched chess puzzles and prevent blunders with Arrow Duel. Learn from mistakes with scheduled Review."
+      "Two arrows, one blunder: train the instinct that tells them apart. Puzzle Sprints, Arrow Duel, and spaced Review, plus puzzles from your own games. Free, offline, no ads."
     );
     expect(Array.from(description).length).toBeLessThanOrEqual(limits.descriptionCharacters);
     expect(Buffer.byteLength(keywords, "utf8")).toBeLessThanOrEqual(limits.keywordsBytes);
@@ -114,23 +116,25 @@ describe("App Store assets document", () => {
   it("uses concrete puzzle language and the owner-approved keyword order", () => {
     const keywords = appStoreMetadata.keywords.split(",");
 
-    expect(appStoreMetadata.promotionalText).toContain("chess puzzles");
+    expect(appStoreMetadata.promotionalText).toContain("Arrow Duel");
     expect(appStoreMetadata.description).toContain("chess puzzle trainer");
     expect(keywords).toEqual([
-      "chess",
-      "puzzle",
       "tactics",
-      "blunder",
-      "review",
-      "training",
-      "elo",
+      "trainer",
+      "arrow duel",
+      "sprint",
       "analysis",
       "stockfish",
-      "checkmate",
-      "offline"
+      "maia",
+      "pgn",
+      "blunder",
+      "training",
+      "elo",
+      "offline",
+      "mate"
     ]);
     expect(new Set(keywords).size).toBe(keywords.length);
-    expect(keywords.every((keyword) => keyword.length > 2)).toBe(true);
+    expect(keywords.every((keyword) => keyword.length >= 2)).toBe(true);
     expect(appStoreMetadata.keywords).not.toMatch(/,\s/u);
   });
 

@@ -30,11 +30,7 @@ import java.lang.ref.WeakReference
 internal object BatchAnalysisNotificationContract {
   const val EVENT_NAME = "BackgroundBatchAnalysisEvent"
   const val CHANNEL_PROGRESS_ID = "batch_game_analysis"
-  const val CHANNEL_PROGRESS_NAME = "Game analysis progress"
-  const val CHANNEL_PROGRESS_DESCRIPTION = "Shows progress while Chessticize analyzes imported games"
   const val CHANNEL_COMPLETE_ID = "batch_game_analysis_complete"
-  const val CHANNEL_COMPLETE_NAME = "Game analysis complete"
-  const val CHANNEL_COMPLETE_DESCRIPTION = "Notifies when background game analysis finishes"
 
   const val NOTIFICATION_ID_PROGRESS = 183
   const val NOTIFICATION_ID_COMPLETE = 184
@@ -89,27 +85,24 @@ internal object BatchAnalysisNotificationHelper {
       return
     }
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    if (manager.getNotificationChannel(BatchAnalysisNotificationContract.CHANNEL_PROGRESS_ID) == null) {
-      val progressChannel = NotificationChannel(
-        BatchAnalysisNotificationContract.CHANNEL_PROGRESS_ID,
-        BatchAnalysisNotificationContract.CHANNEL_PROGRESS_NAME,
-        NotificationManager.IMPORTANCE_LOW,
-      ).apply {
-        description = BatchAnalysisNotificationContract.CHANNEL_PROGRESS_DESCRIPTION
-        setShowBadge(false)
-      }
-      manager.createNotificationChannel(progressChannel)
+    val progressChannel = NotificationChannel(
+      BatchAnalysisNotificationContract.CHANNEL_PROGRESS_ID,
+      context.getString(R.string.batch_analysis_progress_channel_name),
+      NotificationManager.IMPORTANCE_LOW,
+    ).apply {
+      description = context.getString(R.string.batch_analysis_progress_channel_description)
+      setShowBadge(false)
     }
-    if (manager.getNotificationChannel(BatchAnalysisNotificationContract.CHANNEL_COMPLETE_ID) == null) {
-      val completeChannel = NotificationChannel(
-        BatchAnalysisNotificationContract.CHANNEL_COMPLETE_ID,
-        BatchAnalysisNotificationContract.CHANNEL_COMPLETE_NAME,
-        NotificationManager.IMPORTANCE_DEFAULT,
-      ).apply {
-        description = BatchAnalysisNotificationContract.CHANNEL_COMPLETE_DESCRIPTION
-      }
-      manager.createNotificationChannel(completeChannel)
+    manager.createNotificationChannel(progressChannel)
+
+    val completeChannel = NotificationChannel(
+      BatchAnalysisNotificationContract.CHANNEL_COMPLETE_ID,
+      context.getString(R.string.batch_analysis_complete_channel_name),
+      NotificationManager.IMPORTANCE_DEFAULT,
+    ).apply {
+      description = context.getString(R.string.batch_analysis_complete_channel_description)
     }
+    manager.createNotificationChannel(completeChannel)
   }
 
   fun canPostNotifications(context: Context): Boolean {
@@ -341,6 +334,7 @@ class BackgroundBatchAnalysisModule(
   private var cancelLabel = "Cancel"
 
   init {
+    BatchAnalysisNotificationHelper.ensureChannels(reactContext)
     BatchAnalysisEventBus.attach(reactContext)
   }
 
