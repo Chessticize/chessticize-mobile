@@ -11303,6 +11303,76 @@ describe("PracticePocScreen", () => {
       event.type === "board-reset" && event.reason === "premove-not-legal"
     )).toHaveLength(resetCountBefore);
     expect(findByTestId(renderer, "paused-session-panel")).toBeTruthy();
+
+    // Resuming after the stale replay settled must clear sync state so the user's next legal move is accepted.
+    press(renderer, "paused-session-resume");
+    expect(() => findByTestId(renderer, "paused-session-panel")).toThrow();
+    await boardMove(renderer, "e6f7");
+    expect(trace.some((event) =>
+      event.type === "move-submitted" &&
+      event.move === "e6f7"
+    )).toBe(true);
+    await settleFeedbackSnapshot();
+  });
+
+  it("ignores a stale premove replay rejection after a newer lock is acquired", async () => {
+    const trace: PracticeDebugTraceEvent[] = [];
+    const renderer = renderStandardSequenceScreen({ debugTrace: (event) => trace.push(event) });
+
+    startStandardSprint(renderer);
+    await boardMove(renderer, "e2e6");
+
+    act(() => {
+      findByTestId(renderer, "mock-chessboard").props.onIllegalMove("e6", "f7");
+    });
+
+    let rejectDeferredReplayMove: ((error: Error) => void) | null = null;
+    const mockImperativeMove = findByTestId(renderer, "mock-chessboard").props.mockImperativeMove as jest.Mock;
+    const originalImpl = mockImperativeMove.getMockImplementation();
+    let imperativeCallCount = 0;
+    mockImperativeMove.mockImplementation((move: unknown) => {
+      imperativeCallCount += 1;
+      if (imperativeCallCount === 2) {
+        return new Promise((_resolve, reject) => {
+          rejectDeferredReplayMove = reject;
+        });
+      }
+      return originalImpl?.(move);
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(250);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(rejectDeferredReplayMove).not.toBeNull();
+
+    // Pause acquires a newer lock revision while the replay move is still pending.
+    press(renderer, "session-pause");
+    expect(findByTestId(renderer, "paused-session-panel")).toBeTruthy();
+
+    // Rejecting the stale move must not unlock the paused board or surface a stale submit-error.
+    await act(async () => {
+      rejectDeferredReplayMove?.(new Error("stale native board failure"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(trace.some((event) =>
+      event.type === "board-lock" &&
+      (event.reason === "premove-replay-complete" || event.reason === "submit-error")
+    )).toBe(false);
+    expect(() => findByTestId(renderer, "practice-error-panel")).toThrow();
+    expect(findByTestId(renderer, "paused-session-panel")).toBeTruthy();
+
+    // Resuming must still allow the next legal move cleanly.
+    press(renderer, "paused-session-resume");
+    await boardMove(renderer, "e6f7");
+    expect(trace.some((event) =>
+      event.type === "move-submitted" &&
+      event.move === "e6f7"
+    )).toBe(true);
+    await settleFeedbackSnapshot();
   });
 
   it("pauses Sprint and puzzle clocks during reply, then times out without redundant copy", async () => {

@@ -227,6 +227,8 @@ export function useSessionBoardEngine({
   }), []);
   const suppressedBoardMovesRef = useRef<string[]>([]);
   const boardOperationGenerationRef = useRef(0);
+  const boardSyncOwnerRef = useRef<number | null>(null);
+  const nextBoardSyncOwnerRef = useRef(0);
   const boardSyncInProgressRef = useRef(false);
   const boardInputLockedRef = useRef(false);
   const puzzleEntryPreviewLockedRef = useRef(false);
@@ -441,6 +443,7 @@ export function useSessionBoardEngine({
       && submittedPuzzle?.kind === "arrow_duel"
       && arrowDuelReplyChallengeDesign?.resolveMove
     ) {
+      const previewGeneration = boardOperationGenerationRef.current;
       try {
         const transition = arrowDuelReplyChallengeDesign.resolveMove({
           boardFen: boardFenRef.current,
@@ -456,6 +459,9 @@ export function useSessionBoardEngine({
             submittedPuzzle.puzzle.id,
             move
           );
+          if (boardOperationGenerationRef.current !== previewGeneration) {
+            return;
+          }
           const replyStartedAtMs = currentTimeMs();
           const puzzleStartedAtMs = stateRef.current?.currentPuzzleStartedAt
             ? new Date(stateRef.current.currentPuzzleStartedAt).getTime()
@@ -473,11 +479,16 @@ export function useSessionBoardEngine({
           );
         }
       } catch (caught) {
-        commitBoardInputLocked(
-          false,
-          "arrow-duel-reply-preview-result-error",
-          submittedPuzzleId
-        );
+        if (boardOperationGenerationRef.current !== previewGeneration) {
+          return;
+        }
+        if (stateRef.current?.status === "active" && !boardSyncInProgressRef.current) {
+          commitBoardInputLocked(
+            false,
+            "arrow-duel-reply-preview-result-error",
+            submittedPuzzleId
+          );
+        }
         setError(errorMessage(caught));
       }
       return;
@@ -534,13 +545,14 @@ export function useSessionBoardEngine({
     }
 
     boardVisualFenRef.current = submittedMoveFen ?? result.state?.fen ?? submittedFen;
-    commitBoardInputLocked(true, "user-move", submittedPuzzleId);
+    const userMoveLockRevision = commitBoardInputLocked(true, "user-move", submittedPuzzleId);
     await submitAcceptedMove({
       move,
       nextVisualFen: submittedMoveFen,
       submittedFen,
       submittedPuzzle,
-      submittedPuzzleId
+      submittedPuzzleId,
+      userMoveLockRevision
     });
   }
 
@@ -550,17 +562,21 @@ export function useSessionBoardEngine({
   }): Promise<void> {
     setArrowDuelReplyPromptPhase("reply");
     setArrowDuelReplyPreparationAcknowledged(false);
-    try {
-      if (cue.confirmationRequired) {
+    if (cue.confirmationRequired) {
+      let resolver: (() => void) | null = null;
+      try {
         await new Promise<void>((resolve) => {
+          resolver = resolve;
           arrowDuelReplyPreparationContinueRef.current = resolve;
         });
-        return;
+      } finally {
+        if (resolver && arrowDuelReplyPreparationContinueRef.current === resolver) {
+          arrowDuelReplyPreparationContinueRef.current = null;
+        }
       }
-      await sleep(cue.holdMs ?? ARROW_DUEL_REPLY_PREPARATION_MS);
-    } finally {
-      arrowDuelReplyPreparationContinueRef.current = null;
+      return;
     }
+    await sleep(cue.holdMs ?? ARROW_DUEL_REPLY_PREPARATION_MS);
   }
 
   async function stageArrowDuelReplyPreviewHandoff(
@@ -575,7 +591,7 @@ export function useSessionBoardEngine({
     const submittedMoveFen = fenAfterMove(submittedPuzzle.currentFen, submittedMove);
     const opGeneration = boardOperationGenerationRef.current;
     const isOwned = (): boolean => boardOperationGenerationRef.current === opGeneration;
-    boardSyncInProgressRef.current = true;
+    const syncOwner = beginBoardSync();
     const handoffLockRevision = commitBoardInputLocked(
       true,
       "arrow-duel-reply-preview-handoff",
@@ -632,10 +648,15 @@ export function useSessionBoardEngine({
       }
       setArrowDuelReplyChallengePhase("reply");
       setArrowDuelWhatIfVisible(false);
+    } catch (caught) {
+      if (!isOwned() || boardInputLockRevisionRef.current !== handoffLockRevision) {
+        return;
+      }
+      throw caught;
     } finally {
+      endBoardSync(syncOwner);
       if (isOwned()) {
         setArrowDuelWhatIfVisible(false);
-        boardSyncInProgressRef.current = false;
         if (boardInputLockRevisionRef.current === handoffLockRevision) {
           commitBoardInputLocked(
             false,
@@ -723,14 +744,17 @@ export function useSessionBoardEngine({
     nextVisualFen,
     submittedFen,
     submittedPuzzle,
-    submittedPuzzleId
+    submittedPuzzleId,
+    userMoveLockRevision
   }: {
     move: string;
     nextVisualFen: string | null;
     submittedFen: string | null;
     submittedPuzzle: CurrentPuzzleState | undefined;
     submittedPuzzleId: string | null;
+    userMoveLockRevision: number;
   }): Promise<void> {
+    const submitGeneration = boardOperationGenerationRef.current;
     try {
       const next = service.submitMove(move, captureLiveNowIso());
       playCommittedMoveFeedback("user", move, submittedFen);
@@ -820,9 +844,13 @@ export function useSessionBoardEngine({
         refreshState();
       }
     } catch (caught) {
+      if (boardOperationGenerationRef.current !== submitGeneration) {
+        return;
+      }
       setError(errorMessage(caught));
-      boardSyncInProgressRef.current = false;
-      commitBoardInputLocked(false, "submit-error", submittedPuzzleId);
+      if (boardInputLockRevisionRef.current === userMoveLockRevision) {
+        commitBoardInputLocked(false, "submit-error", submittedPuzzleId);
+      }
     }
   }
 
@@ -930,7 +958,7 @@ export function useSessionBoardEngine({
       stateRef.current?.id === nextState.id &&
       (stateRef.current.currentPuzzle?.puzzle.id ?? null) === puzzleId;
     let arrowDuelReplyBegan = false;
-    boardSyncInProgressRef.current = true;
+    const syncOwner = beginBoardSync();
     const replyLockRevision = commitBoardInputLocked(
       true,
       "opponent-reply",
@@ -1001,10 +1029,18 @@ export function useSessionBoardEngine({
           commitState(replying);
           setArrowDuelReplyChallengePhase("reply");
         }
+      } catch (caught) {
+        if (
+          !isOwned() ||
+          boardInputLockRevisionRef.current !== replyLockRevision
+        ) {
+          return;
+        }
+        throw caught;
       } finally {
+        endBoardSync(syncOwner);
         if (boardOperationGenerationRef.current === opGeneration) {
           setArrowDuelWhatIfVisible(false);
-          boardSyncInProgressRef.current = false;
           // A newer lock taken mid-animation (pause, app background) owns the
           // board until the session is active again. If a mid-animation resume
           // let this handoff start the reply, it also owns the matching unlock.
@@ -1149,7 +1185,7 @@ export function useSessionBoardEngine({
       const boardMove = arrowFromTo(plan.move);
       let played: Move | undefined;
       const replayGeneration = boardOperationGenerationRef.current;
-      boardSyncInProgressRef.current = true;
+      const syncOwner = beginBoardSync();
       const replayLockRevision = commitBoardInputLocked(true, "premove-replay", puzzleId, "premove");
       let replayCompleted = false;
       try {
@@ -1160,12 +1196,22 @@ export function useSessionBoardEngine({
             ...(boardMove.promotion ? { promotion: boardMove.promotion as PieceSymbol } : {})
           })
           : undefined;
+      } catch (caught) {
+        if (
+          boardOperationGenerationRef.current !== replayGeneration ||
+          boardInputLockRevisionRef.current !== replayLockRevision
+        ) {
+          // Another lock or run transition took ownership before this rejection;
+          // ignore the stale board-move error rather than unwinding to submit-error.
+          return;
+        }
+        throw caught;
       } finally {
+        endBoardSync(syncOwner);
         if (
           boardOperationGenerationRef.current === replayGeneration &&
           boardInputLockRevisionRef.current === replayLockRevision
         ) {
-          boardSyncInProgressRef.current = false;
           commitBoardInputLocked(false, "premove-replay-complete", puzzleId);
           replayCompleted = true;
         }
@@ -1552,8 +1598,24 @@ export function useSessionBoardEngine({
     }
   }, [arrowDuelBoardRenderKey]);
 
+  function beginBoardSync(): number {
+    const owner = nextBoardSyncOwnerRef.current + 1;
+    nextBoardSyncOwnerRef.current = owner;
+    boardSyncOwnerRef.current = owner;
+    boardSyncInProgressRef.current = true;
+    return owner;
+  }
+
+  function endBoardSync(owner: number): void {
+    if (boardSyncOwnerRef.current === owner) {
+      boardSyncOwnerRef.current = null;
+      boardSyncInProgressRef.current = false;
+    }
+  }
+
   function cancelPendingBoardOperations(): void {
     boardOperationGenerationRef.current += 1;
+    boardSyncOwnerRef.current = null;
     boardSyncInProgressRef.current = false;
     suppressedBoardMovesRef.current = [];
     pendingPremoveRef.current = null;
