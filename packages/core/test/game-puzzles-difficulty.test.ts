@@ -259,6 +259,97 @@ test("estimateGamePuzzleDifficulty takes min(R_refute, R_verify) on overlapping 
   );
 });
 
+test("estimateGamePuzzleDifficulty still rates R_refute on big-advantage tactical blunders that stay >= +50 (Magus_Insanus m26)", async () => {
+  // Real Magus_Insanus m26: Black is +867 and walks into 27.Rb8+ Kd7 28.Rxg8 (-784 cp, loses a full Rook),
+  // yet still remains +83 (>= +50). Because punishmentLine wins a clean Rook (+5), R_refute MUST run so
+  // the obvious 1-move skewer is not masked by rating the quiet king move 26...Kc8 as a ~2100 puzzle.
+  const decisionFen = "3k2r1/pR6/2p1p3/2b1n2p/3pP3/3P4/PPP4P/7K b - - 2 26";
+  const probedFens = new Set<string>();
+  const stubEngine: PuzzleExtractionEngine = {
+    async analyze(req) {
+      probedFens.add(req.fen);
+      if (req.fen === decisionFen) {
+        // Many Black moves win, so 26...Kc8 looks subtle with a tiny MultiPV gap
+        const found = (req.nodes ?? 0) >= 128000;
+        const m = found ? "d8c8" : "g8g7";
+        return [
+          { multipv: 1, depth: req.depth ?? 16, move: m, pv: [m], score: { kind: "cp", whiteCentipawns: -867, sideToMoveCentipawns: 867 } },
+          { multipv: 2, depth: req.depth ?? 16, move: "g8f8", pv: ["g8f8"], score: { kind: "cp", whiteCentipawns: -820, sideToMoveCentipawns: 820 } }
+        ];
+      }
+      // Post-26...Nf3: obvious 1-move skewer 27.Rb8+ found immediately at depth 1 with huge gap
+      return [
+        { multipv: 1, depth: req.depth ?? 16, move: "b7b8", pv: ["b7b8", "d8d7", "b8g8"], score: { kind: "cp", whiteCentipawns: -83, sideToMoveCentipawns: -83 } },
+        { multipv: 2, depth: req.depth ?? 16, move: "h2h3", pv: ["h2h3"], score: { kind: "cp", whiteCentipawns: -1500, sideToMoveCentipawns: -1500 } }
+      ];
+    }
+  };
+
+  const skewerDuel = {
+    puzzleKind: "arrow_duel" as const,
+    initialFen: decisionFen,
+    solutionMoves: ["e5f3", "b7b8", "d8d7", "b8g8"],
+    arrowDuel: {
+      bestMove: "d8c8",
+      blunderMove: "e5f3",
+      bestEvalWhite: -867,
+      blunderEvalWhite: -83,
+      punishmentLine: ["b7b8", "d8d7", "b8g8"],
+      decisionFen
+    }
+  };
+
+  const duelEst = await estimateGamePuzzleDifficulty(skewerDuel, stubEngine);
+  const verifyOnlyEst = await estimateGamePuzzleDifficulty(
+    { puzzleKind: "line", initialFen: decisionFen, solutionMoves: ["", "d8c8"] },
+    stubEngine
+  );
+  assert.ok(probedFens.has(decisionFen), "Expected verify route on decisionFen");
+  assert.ok(probedFens.size >= 2, "Expected R_refute post-blunder FEN to be probed despite blunderEvalMover=+83 >= +50");
+  assert.ok(
+    duelEst.rating < verifyOnlyEst.rating - 400,
+    `Expected R_refute skewer rating (${duelEst.rating}) to be much lower than verify-only quiet king move (${verifyOnlyEst.rating})`
+  );
+});
+
+test("estimateGamePuzzleDifficulty does not probe R_refute when blunder >= +50 is only an equal-material trade", async () => {
+  // White has +500 with a tactic, instead trades knights (Nxc6 bxc6 -> 0 net material gain for Black) leaving +80.
+  const decisionFen = "r1bqkb1r/pppp1ppp/2n2n2/4N3/2B1P3/8/PPPP1PPP/RNBQK2R w KQkq - 0 5";
+  const probedFens = new Set<string>();
+  const stubEngine: PuzzleExtractionEngine = {
+    async analyze(req) {
+      probedFens.add(req.fen);
+      return [
+        { multipv: 1, depth: req.depth ?? 12, move: "c4f7", pv: ["c4f7"], score: { kind: "cp", whiteCentipawns: 500, sideToMoveCentipawns: 500 } },
+        { multipv: 2, depth: req.depth ?? 12, move: "e5c6", pv: ["e5c6"], score: { kind: "cp", whiteCentipawns: 80, sideToMoveCentipawns: 80 } }
+      ];
+    }
+  };
+
+  await estimateGamePuzzleDifficulty(
+    {
+      puzzleKind: "arrow_duel",
+      initialFen: decisionFen,
+      solutionMoves: ["e5c6", "d7c6"],
+      arrowDuel: {
+        bestMove: "c4f7",
+        blunderMove: "e5c6",
+        bestEvalWhite: 500,
+        blunderEvalWhite: 80,
+        punishmentLine: ["d7c6"],
+        decisionFen
+      }
+    },
+    stubEngine
+  );
+
+  assert.ok(probedFens.has(decisionFen), "Expected decisionFen to be probed");
+  assert.ok(
+    ![...probedFens].some((fen) => fen.includes("2N2n2")),
+    "Equal-material recapture (0 net material gain) with blunder >= +50 must not probe R_refute"
+  );
+});
+
 test("isWithinReviewDifficultyBand uses calibrated v2 filterRating (<= benchmark + 300), keeps equality, and keeps pred>ceiling when filterRating<=ceiling", () => {
   assert.equal(DEFAULT_MAX_REVIEW_ABOVE_USER_RATING, 300);
   assert.equal(SF_HEURISTIC_V2_MAX_REVIEW_ABOVE_USER_RATING, 400);

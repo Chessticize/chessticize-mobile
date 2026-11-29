@@ -1098,16 +1098,61 @@ function ratingSourceForModel(
 }
 
 /**
+ * Checks whether an Arrow Duel `punishmentLine` represents a concrete tactical
+ * refutation (net material gain >= 2 pawns for the punisher relative to the
+ * pre-blunder decision position, or checkmate) rather than a quiet defensive
+ * holding move or an equal-material recapture in a pure missed-win position.
+ */
+function punishmentWinsMaterialOrMate(
+  decisionFen: string,
+  blunderMove: string,
+  punishmentLine: readonly string[]
+): boolean {
+  if (!blunderMove || punishmentLine.length === 0) {
+    return false;
+  }
+  let board: Chess;
+  try {
+    board = new Chess(decisionFen);
+  } catch {
+    return false;
+  }
+  const punisher: "w" | "b" = board.turn() === "w" ? "b" : "w";
+  const matBefore = boardMaterial(board, punisher).diff;
+  if (!tryPlayUci(board, blunderMove)) {
+    return false;
+  }
+  let playedAnyPunishment = false;
+  for (const uci of punishmentLine) {
+    if (!tryPlayUci(board, uci)) {
+      break;
+    }
+    playedAnyPunishment = true;
+  }
+  if (!playedAnyPunishment) {
+    return false;
+  }
+  if (board.isCheckmate()) {
+    return true;
+  }
+  const matAfter = boardMaterial(board, punisher).diff;
+  return matAfter - matBefore >= 2;
+}
+
+/**
  * Estimates offline difficulty rating for an extracted personal-game puzzle (`line` or `arrow_duel`).
  *
  * Uses `maia2_sf_v2` (400–3200) when `humanPolicy` is provided; gracefully falls back to `sf_heuristic_v2`.
  * For Arrow Duels, a solver succeeds by EITHER spotting why `blunderMove` gets refuted (`R_refute`)
  * OR spotting why `bestMove` wins (`R_verify`):
  * - Pure defensive blunders (`blunderEvalMover <= -150 && bestEvalMover < 150`): rate `R_refute` only.
- * - Pure missed wins (`blunderEvalMover >= 50` or no refutation): rate `R_verify` only.
- * - Overlapping thrown-win / dual-reason duels (`-150 < blunderEvalMover < 50`, or losing blunder when
- *   `bestEvalMover >= 150`): rate both applicable routes and take `min(R_refute, R_verify)` so an
- *   obvious tactical refutation is never masked by a subtle quiet best move (or vice versa).
+ * - Pure missed wins (`blunderEvalMover >= 50` without a concrete tactical material/mate punishment):
+ *   rate `R_verify` only.
+ * - Overlapping thrown-win / dual-reason duels (`-150 < blunderEvalMover < 50`, losing blunder when
+ *   `bestEvalMover >= 150`, OR a large-advantage tactical blunder that drops >= 200 cp and hands
+ *   the opponent >= 2 pawns of net material or mate even if `blunderEvalMover >= 50`): rate both
+ *   applicable routes and take `min(R_refute, R_verify)` so an obvious tactical refutation (e.g. a
+ *   1-move rook skewer while up two pieces) is never masked by a subtle quiet best move.
  */
 export async function estimateGamePuzzleDifficulty(
   puzzle: Pick<ExtractedGamePuzzle, "puzzleKind" | "initialFen" | "solutionMoves" | "arrowDuel">,
@@ -1173,8 +1218,17 @@ export async function estimateGamePuzzleDifficulty(
     const blunderEvalMover =
       mover === "w" ? puzzle.arrowDuel.blunderEvalWhite : -puzzle.arrowDuel.blunderEvalWhite;
     const hasRefutation = puzzle.arrowDuel.punishmentLine.length > 0;
+    const isTacticalMaterialRefutation =
+      hasRefutation &&
+      bestEvalMover - blunderEvalMover >= 200 &&
+      punishmentWinsMaterialOrMate(
+        decisionFen,
+        puzzle.arrowDuel.blunderMove,
+        puzzle.arrowDuel.punishmentLine
+      );
 
-    const shouldRateRefute = hasRefutation && blunderEvalMover < 50;
+    const shouldRateRefute =
+      hasRefutation && (blunderEvalMover < 50 || isTacticalMaterialRefutation);
     const shouldRateVerify = !hasRefutation || blunderEvalMover > -150 || bestEvalMover >= 150;
 
     const results: Array<{ rating: number; ratingSource: UserGamePuzzleRatingSource }> = [];
