@@ -81,11 +81,12 @@ one-time account setup and deployment runbook.
 
 ## Automated UI design review capture
 
-`pnpm mobile:ui:review` builds `storybook-static` (unless `--skip-build` is passed), renders selected stories at 2x scale across a preset multi-viewport tier (`standard`, `full`, or `copy`) with light/dark themes, simulated AX5 (`textSize:largest`), optional locales, and the WCAG AA / dark-surface audit (`lab-audit-page.js`), then writes PNGs and `manifest.json` under git-ignored `scratch/ui-review/`:
+`pnpm mobile:ui:review` builds `storybook-static` (unless `--skip-build` is passed), renders selected stories at 2x scale across a preset multi-viewport tier (`standard`, `full`, `audit`, or `copy`) with light/dark themes, simulated AX5 (`textSize:largest`), optional locales, and the WCAG AA / dark-surface audit (`lab-audit-page.js`), then writes PNGs and `manifest.json` under git-ignored `scratch/ui-review/`:
 
 ```sh
 pnpm mobile:ui:review --only "practice--home"
 pnpm mobile:ui:review --tier full --only "settings"
+pnpm mobile:ui:review --tier audit
 pnpm mobile:ui:review --tier copy --only "games--hub"
 ```
 
