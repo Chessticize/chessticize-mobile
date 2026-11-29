@@ -585,3 +585,45 @@ test("recomputeMaiaRatingFromGames converges identically across all out-of-order
     assert.deepEqual(recomputed, expected);
   }
 });
+
+test("createMaiaGameState supports custom initialFen sparring, forces casual, and emits SetUp/FEN PGN", async () => {
+  const { buildMaiaGamePgn, initialPlyFromFen, isCustomMaiaInitialFen, parsePgnGame } = await import(
+    "../src/index.ts"
+  );
+  // Position after 1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Nf6 5. Ng5 (Black to move, move 5)
+  const alienFen = "rnbqkb1r/pp2pppp/2p2n2/6N1/3P4/8/PPP2PPP/R1BQKBNR b KQkq - 2 5";
+  assert.equal(initialPlyFromFen(alienFen), 9);
+  assert.equal(isCustomMaiaInitialFen(alienFen), true);
+
+  const state = createMaiaGameState({
+    id: "spar-alien-1",
+    preferences: {
+      ...DEFAULT_MAIA_SETUP_PREFERENCES,
+      rated: true,
+      colorPreference: "b"
+    },
+    userRating: 1450,
+    initialFen: alienFen,
+    nowMs: 1_700_000_000_000,
+    nowIso: "2026-11-28T10:00:00.000Z"
+  });
+
+  assert.equal(state.rated, false, "custom FEN sparring must always be casual/unrated");
+  assert.equal(state.initialFen, alienFen);
+  assert.equal(state.currentFen, alienFen);
+
+  const after1 = applyMaiaGameMove(state, "c6c5", { nowMs: 1_700_000_005_000 }).state;
+  const after2 = applyMaiaGameMove(after1, "g1f3", { nowMs: 1_700_000_008_000 }).state;
+  const pgn = buildMaiaGamePgn(after2, "You");
+
+  assert.match(pgn, /\[SetUp "1"\]/);
+  assert.match(pgn, new RegExp(`\\[FEN "${alienFen.replace(/\//g, "\\/")}"\\]`));
+  assert.match(pgn, /5\.\.\. c5/);
+  assert.match(pgn, /6\. N1f3/);
+
+  const reparsed = parsePgnGame(pgn);
+  assert.equal(reparsed.initialFen, alienFen);
+  assert.equal(reparsed.plies.length, 2);
+  assert.equal(reparsed.plies[0]?.san, "c5");
+  assert.equal(reparsed.plies[1]?.san, "N1f3");
+});

@@ -480,12 +480,32 @@ export function isMaiaPromotionMove(fen: string, from: string, to: string): bool
   );
 }
 
+/**
+ * Derive the 0-based ply index represented by a FEN's fullmove number and active turn.
+ * Standard starting position -> 0; after 1. e4 (black to move) -> 1; move 5 black to move -> 9.
+ */
+export function initialPlyFromFen(fen: string): number {
+  const parts = fen.trim().split(/\s+/);
+  const turn = parts[1] === "b" ? "b" : "w";
+  const parsedFullmove = Number.parseInt(parts[5] ?? "1", 10);
+  const fullmove = Number.isFinite(parsedFullmove) && parsedFullmove >= 1 ? parsedFullmove : 1;
+  return (fullmove - 1) * 2 + (turn === "b" ? 1 : 0);
+}
+
+export function isCustomMaiaInitialFen(fen: string): boolean {
+  const normalized = fen.trim().split(/\s+/).slice(0, 4).join(" ");
+  const standard = STANDARD_STARTING_FEN.split(/\s+/).slice(0, 4).join(" ");
+  return normalized !== standard;
+}
+
 export function createMaiaGameState(input: {
   id: string;
   preferences: MaiaSetupPreferences;
   userRating: number;
   /** When true, Maia's rating matches the user's current rating (clamped to Maia bounds) instead of preferences.opponentRating. */
   matchUserRating?: boolean;
+  /** Optional custom starting FEN (e.g. opening blind-spot sparring). Forces `rated: false`. */
+  initialFen?: string;
   nowMs?: number;
   nowIso?: string;
   rng?: () => number;
@@ -495,6 +515,14 @@ export function createMaiaGameState(input: {
   const nowMs = input.nowMs ?? Date.now();
   const nowIso = input.nowIso ?? new Date(nowMs).toISOString();
   const rng = input.rng ?? Math.random;
+
+  let resolvedInitialFen = STANDARD_STARTING_FEN;
+  let customInitialFen = false;
+  if (input.initialFen && input.initialFen.trim().length > 0) {
+    const validated = new Chess(input.initialFen.trim());
+    resolvedInitialFen = validated.fen();
+    customInitialFen = isCustomMaiaInitialFen(resolvedInitialFen);
+  }
 
   const userColor: GameColor =
     prefs.colorPreference === "random"
@@ -520,13 +548,13 @@ export function createMaiaGameState(input: {
     startedAt: nowIso,
     timeControl: prefs.timeControl,
     timeClass,
-    rated: prefs.rated,
+    rated: customInitialFen ? false : prefs.rated,
     userColor,
     userRatingBefore,
     maiaRating,
     thinkingPace: prefs.thinkingPace,
-    initialFen: STANDARD_STARTING_FEN,
-    currentFen: STANDARD_STARTING_FEN,
+    initialFen: resolvedInitialFen,
+    currentFen: resolvedInitialFen,
     moves: [],
     clocksMs,
     // Chess clocks begin ticking once the first move has been played (or immediately for timed games);
@@ -1015,10 +1043,15 @@ export function buildMaiaGamePgn(
     `[Termination "${pgnTerminationLabel(state.endReason)}"]`
   ];
 
+  if (isCustomMaiaInitialFen(state.initialFen)) {
+    headers.push(`[SetUp "1"]`, `[FEN "${state.initialFen}"]`);
+  }
+
+  const startPlyOffset = initialPlyFromFen(state.initialFen);
   const tokens: string[] = [];
   for (let i = 0; i < state.moves.length; i += 1) {
     const move = state.moves[i]!;
-    const moveNumber = Math.floor(i / 2) + 1;
+    const moveNumber = Math.floor((startPlyOffset + i) / 2) + 1;
     if (move.color === "w") {
       tokens.push(`${moveNumber}. ${move.san}`);
     } else if (i === 0) {

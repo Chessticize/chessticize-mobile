@@ -24,6 +24,7 @@ import type {
   SurvivalBestRecord,
   SurvivalPreferences
 } from "../../core/src/index.ts";
+import type { StoredOpeningNodeEval } from "./opening-repertoire-store.ts";
 import { CompositePuzzleSource } from "./composite-puzzle-source.ts";
 import type {
   GameListFilter,
@@ -569,6 +570,22 @@ export class PackBackedPracticeStore implements PracticeStore {
 
   clearActiveMaiaGame(): void {
     this.userStore.clearActiveMaiaGame();
+  }
+
+  getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined {
+    return this.userStore.getOpeningNodeEval(fenKey);
+  }
+
+  listOpeningNodeEvals(fenKeys?: readonly string[]): StoredOpeningNodeEval[] {
+    return this.userStore.listOpeningNodeEvals(fenKeys);
+  }
+
+  upsertOpeningNodeEval(record: StoredOpeningNodeEval): void {
+    this.userStore.upsertOpeningNodeEval(record);
+  }
+
+  deleteOpeningNodeEvals(): void {
+    this.userStore.deleteOpeningNodeEvals();
   }
 }
 

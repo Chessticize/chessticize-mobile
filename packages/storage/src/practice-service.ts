@@ -1,5 +1,6 @@
 import {
   acknowledgeArrowDuelReplyCue,
+  analyzeOpeningRepertoire,
   appendSurvivalPuzzleBatch,
   applyMaiaGameRatingResult,
   abandonSprint as abandonSprintCore,
@@ -10,6 +11,7 @@ import {
   assertValidManualRating,
   assertValidPracticeRunRating,
   buildImportedGameDraftFromMaiaGame,
+  buildOpeningRepertoireTree,
   buildSessionReplay,
   buildSprintConfig,
   sprintHasRunDeadline,
@@ -27,6 +29,7 @@ import {
   DEFAULT_VOLATILITY,
   evaluateAppReviewRequestEligibility,
   isAttemptMistake,
+  isCustomMaiaInitialFen,
   MAIA_TIME_CLASSES,
   maiaGameOutcomeForUser,
   namedThemesForSelection,
@@ -35,6 +38,7 @@ import {
   practiceRunSprintConfig,
   renamePracticeRun,
   reorderPracticeRuns,
+  repertoireGameFromPgn,
   resolveEffectiveOpponentReplyConfig,
   resolveOpponentReplyConfig,
   resolvePuzzleTimingPolicy,
@@ -62,6 +66,7 @@ import type {
   AttemptResult,
   CustomSprintConfigRecord,
   ExtractedGamePuzzle,
+  GamePlatform,
   HistoryQuery,
   HistoryView,
   ImportedGameDraft,
@@ -69,11 +74,18 @@ import type {
   MaiaRatingRecord,
   MaiaSetupPreferences,
   MaiaTimeClass,
+  OpeningRepertoireAnalysisResult,
+  OpeningRepertoireTree,
   OpponentReplyConfig,
   Puzzle,
   PracticeRunRecord,
   PuzzleTimingPolicy,
   RatingRecord,
+  RepertoireAnalysisOptions,
+  RepertoireGameInput,
+  RepertoireGameOutcome,
+  RepertoireNodeEvalInput,
+  RepertoireNodeMaiaInput,
   ReviewContext,
   ReviewQueueItem,
   ReviewQueueState,
@@ -105,6 +117,11 @@ import {
   type UpsertImportedGamesResult,
   type UserPuzzleFilter
 } from "./game-review-store.ts";
+import {
+  toRepertoireNodeEvalInput,
+  toRepertoireNodeMaiaInput,
+  type StoredOpeningNodeEval
+} from "./opening-repertoire-store.ts";
 import type { AttemptHistoryRow, HistoryFilter } from "./query-types.ts";
 import type {
   ClearSyncedHistoryResult,
@@ -577,7 +594,8 @@ export class PracticeService {
   completeMaiaGame(
     state: MaiaGameState,
     userLabel = "You",
-    now = new Date().toISOString()
+    now = new Date().toISOString(),
+    options?: { ephemeral?: boolean }
   ): {
     state: MaiaGameState;
     savedGameId?: string;
@@ -586,9 +604,12 @@ export class PracticeService {
     return this.store.transaction(() => {
       const nowIso = state.endedAt ?? now;
       const currentRating = this.getMaiaRating(state.timeClass, nowIso);
+      const keepActiveSlot = options?.ephemeral ?? isCustomMaiaInitialFen(state.initialFen);
 
       if (state.status === "aborted") {
-        this.store.clearActiveMaiaGame();
+        if (!keepActiveSlot) {
+          this.store.clearActiveMaiaGame();
+        }
         return { state, ratingRecord: currentRating };
       }
 
@@ -598,7 +619,7 @@ export class PracticeService {
         endedAt: nowIso
       };
 
-      if (state.rated) {
+      if (state.rated && !isCustomMaiaInitialFen(state.initialFen)) {
         const outcome = maiaGameOutcomeForUser(state);
         const applied = applyMaiaGameRatingResult(
           currentRating,
@@ -617,7 +638,7 @@ export class PracticeService {
 
       const draft = buildImportedGameDraftFromMaiaGame(nextState, userLabel);
       this.store.upsertImportedGames([draft], nowIso);
-      if (state.rated) {
+      if (state.rated && !isCustomMaiaInitialFen(state.initialFen)) {
         const outcome = maiaGameOutcomeForUser(state);
         this.store.upsertMaiaRatedGame({
           gameId: draft.id,
@@ -628,7 +649,9 @@ export class PracticeService {
           ...(currentRating.games === 0 ? { initialRatingAnchor: currentRating.rating } : {})
         });
       }
-      this.store.clearActiveMaiaGame();
+      if (!keepActiveSlot) {
+        this.store.clearActiveMaiaGame();
+      }
 
       nextState = {
         ...nextState,
@@ -641,6 +664,105 @@ export class PracticeService {
         ratingRecord: nextRatingRecord
       };
     });
+  }
+
+  getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined {
+    return this.store.getOpeningNodeEval(fenKey);
+  }
+
+  listOpeningNodeEvals(fenKeys?: readonly string[]): StoredOpeningNodeEval[] {
+    return this.store.listOpeningNodeEvals(fenKeys);
+  }
+
+  saveOpeningNodeEval(record: StoredOpeningNodeEval): void {
+    this.store.upsertOpeningNodeEval(record);
+  }
+
+  clearOpeningNodeEvals(): void {
+    this.store.deleteOpeningNodeEvals();
+  }
+
+  private loadRepertoireGames(filter?: {
+    platform?: GamePlatform;
+    timeClass?: string;
+    username?: string;
+    limit?: number;
+  }): RepertoireGameInput[] {
+    const games = this.store.listImportedGames({
+      ...(filter?.platform !== undefined ? { platform: filter.platform } : {}),
+      ...(filter?.timeClass !== undefined ? { timeClass: filter.timeClass } : {}),
+      limit: filter?.limit ?? 2000
+    });
+    const wantedUsername = filter?.username?.trim().toLowerCase();
+    const out: RepertoireGameInput[] = [];
+    for (const game of games) {
+      if (wantedUsername && game.username.trim().toLowerCase() !== wantedUsername) {
+        continue;
+      }
+      const playedAtMs = Date.parse(game.playedAt);
+      if (!Number.isFinite(playedAtMs)) continue;
+      const outcome: RepertoireGameOutcome =
+        game.winner === "none" ? "draw" : game.winner === game.userColor ? "win" : "loss";
+      const userRating = game.userColor === "w" ? game.white.rating : game.black.rating;
+      const parsed = repertoireGameFromPgn({
+        id: game.id,
+        pgn: game.pgn,
+        userColor: game.userColor,
+        outcome,
+        playedAtMs,
+        timeClass: game.timeClass,
+        ...(userRating !== undefined ? { userRating } : {}),
+        ...(game.eco ? { eco: game.eco } : {}),
+        ...(game.opening ? { openingName: game.opening } : {})
+      });
+      if (parsed) {
+        out.push(parsed);
+      }
+    }
+    return out;
+  }
+
+  getOpeningRepertoireSnapshot(
+    filter?: {
+      platform?: GamePlatform;
+      timeClass?: string;
+      username?: string;
+      limit?: number;
+    },
+    options?: RepertoireAnalysisOptions
+  ): {
+    analysis: OpeningRepertoireAnalysisResult;
+    trees: { white: OpeningRepertoireTree; black: OpeningRepertoireTree };
+    cachedEvalCount: number;
+  } {
+    const repertoireGames = this.loadRepertoireGames(filter);
+    const cachedRecords = this.store.listOpeningNodeEvals();
+    const nodeEvals: RepertoireNodeEvalInput[] = cachedRecords.map(toRepertoireNodeEvalInput);
+    const nodeMaiaPolicies: RepertoireNodeMaiaInput[] = [];
+    for (const record of cachedRecords) {
+      const maia = toRepertoireNodeMaiaInput(record);
+      if (maia) nodeMaiaPolicies.push(maia);
+    }
+
+    const analysis = analyzeOpeningRepertoire({
+      games: repertoireGames,
+      nodeEvals,
+      nodeMaiaPolicies,
+      ...(options ? { options } : {})
+    });
+    const treeOpts = {
+      ...options,
+      referenceTimestampMs: analysis.referenceTimestampMs
+    };
+    const trees = {
+      white: buildOpeningRepertoireTree(repertoireGames, "w", treeOpts),
+      black: buildOpeningRepertoireTree(repertoireGames, "b", treeOpts)
+    };
+    return {
+      analysis,
+      trees,
+      cachedEvalCount: cachedRecords.length
+    };
   }
 
   getProgressV2Diagnostics(): ProgressV2Diagnostics {

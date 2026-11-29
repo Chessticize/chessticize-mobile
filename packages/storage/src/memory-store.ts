@@ -57,6 +57,7 @@ import type {
   SurvivalBestRecord,
   SurvivalPreferences
 } from "../../core/src/index.ts";
+import type { StoredOpeningNodeEval } from "./opening-repertoire-store.ts";
 import { selectUserGamePuzzlesFromStore } from "./composite-puzzle-source.ts";
 import {
   extractedGamePuzzleToStoredUserPuzzle,
@@ -168,6 +169,7 @@ export class MemoryStore implements PracticeStore {
     DEFAULT_MAIA_SETUP_PREFERENCES
   );
   private activeMaiaGame: MaiaGameState | undefined;
+  private openingNodeEvals = new Map<string, StoredOpeningNodeEval>();
   private settings = defaultPracticeSettings();
   private appReviewRequestAttempt: AppReviewRequestAttempt | undefined;
   private tacticalProfileSourceRevision = 0;
@@ -1862,6 +1864,36 @@ export class MemoryStore implements PracticeStore {
 
   clearActiveMaiaGame(): void {
     this.activeMaiaGame = undefined;
+  }
+
+  getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined {
+    const existing = this.openingNodeEvals.get(fenKey);
+    return existing ? (JSON.parse(JSON.stringify(existing)) as StoredOpeningNodeEval) : undefined;
+  }
+
+  listOpeningNodeEvals(fenKeys?: readonly string[]): StoredOpeningNodeEval[] {
+    if (fenKeys !== undefined) {
+      if (fenKeys.length === 0) return [];
+      const wanted = new Set(fenKeys);
+      return [...this.openingNodeEvals.values()]
+        .filter((entry) => wanted.has(entry.fenKey))
+        .sort((a, b) => a.fenKey.localeCompare(b.fenKey))
+        .map((entry) => JSON.parse(JSON.stringify(entry)) as StoredOpeningNodeEval);
+    }
+    return [...this.openingNodeEvals.values()]
+      .sort((a, b) => a.fenKey.localeCompare(b.fenKey))
+      .map((entry) => JSON.parse(JSON.stringify(entry)) as StoredOpeningNodeEval);
+  }
+
+  upsertOpeningNodeEval(record: StoredOpeningNodeEval): void {
+    this.openingNodeEvals.set(
+      record.fenKey,
+      JSON.parse(JSON.stringify(record)) as StoredOpeningNodeEval
+    );
+  }
+
+  deleteOpeningNodeEvals(): void {
+    this.openingNodeEvals.clear();
   }
 
   private isPuzzleReferencedByHistoryOrReview(puzzleId: string): boolean {

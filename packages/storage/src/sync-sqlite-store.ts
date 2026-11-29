@@ -64,6 +64,7 @@ import type {
   PracticeRunKind,
   PracticeRunRecord,
   RatingRecord,
+  RepertoireEngineLine,
   ReviewContext,
   ReviewQueueItem,
   ReviewQueueState,
@@ -76,6 +77,7 @@ import type {
   SurvivalPreferences
 } from "../../core/src/index.ts";
 import type { AttemptHistoryRow, HistoryFilter, PuzzleSelectionFilter } from "./query-types.ts";
+import type { StoredOpeningNodeEval } from "./opening-repertoire-store.ts";
 import type {
   ClearSyncedHistoryResult,
   ExportedSprintSession,
@@ -547,7 +549,7 @@ export interface SyncSQLiteStoreOptions {
   randomId: () => string;
 }
 
-export const CURRENT_SCHEMA_VERSION = 36;
+export const CURRENT_SCHEMA_VERSION = 37;
 const MAX_SQL_ID_FILTER_VALUES = 400;
 
 interface SQLiteMigration {
@@ -592,7 +594,8 @@ const SQLITE_MIGRATIONS: readonly SQLiteMigration[] = [
   { from: 32, to: 33, apply: migrateV32ToV33 },
   { from: 33, to: 34, apply: migrateV33ToV34 },
   { from: 34, to: 35, apply: migrateV34ToV35 },
-  { from: 35, to: 36, apply: migrateV35ToV36 }
+  { from: 35, to: 36, apply: migrateV35ToV36 },
+  { from: 36, to: 37, apply: migrateV36ToV37 }
 ];
 
 export class SyncSQLiteStore implements PracticeStore {
@@ -3870,6 +3873,78 @@ export class SyncSQLiteStore implements PracticeStore {
     this.db.prepare("DELETE FROM maia_active_game WHERE singleton_id = 1").run();
   }
 
+  getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT fen_key, depth, lines_json, maia_rating_band, maia_move_probs_json, updated_at
+         FROM opening_node_evals
+         WHERE fen_key = ?`
+      )
+      .get(fenKey) as Record<string, unknown> | undefined;
+    return row ? decodeOpeningNodeEvalRow(row) : undefined;
+  }
+
+  listOpeningNodeEvals(fenKeys?: readonly string[]): StoredOpeningNodeEval[] {
+    if (fenKeys === undefined) {
+      const rows = this.db
+        .prepare(
+          `SELECT fen_key, depth, lines_json, maia_rating_band, maia_move_probs_json, updated_at
+           FROM opening_node_evals
+           ORDER BY fen_key ASC`
+        )
+        .all() as Record<string, unknown>[];
+      const results: StoredOpeningNodeEval[] = [];
+      for (const row of rows) {
+        const decoded = decodeOpeningNodeEvalRow(row);
+        if (decoded) results.push(decoded);
+      }
+      return results;
+    }
+    if (fenKeys.length === 0) {
+      return [];
+    }
+    const uniqueKeys = [...new Set(fenKeys)];
+    const results: StoredOpeningNodeEval[] = [];
+    for (let i = 0; i < uniqueKeys.length; i += MAX_SQL_ID_FILTER_VALUES) {
+      const chunk = uniqueKeys.slice(i, i + MAX_SQL_ID_FILTER_VALUES);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(
+          `SELECT fen_key, depth, lines_json, maia_rating_band, maia_move_probs_json, updated_at
+           FROM opening_node_evals
+           WHERE fen_key IN (${placeholders})
+           ORDER BY fen_key ASC`
+        )
+        .all(...chunk) as Record<string, unknown>[];
+      for (const row of rows) {
+        const decoded = decodeOpeningNodeEvalRow(row);
+        if (decoded) results.push(decoded);
+      }
+    }
+    return results.sort((a, b) => a.fenKey.localeCompare(b.fenKey));
+  }
+
+  upsertOpeningNodeEval(record: StoredOpeningNodeEval): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO opening_node_evals (
+           fen_key, depth, lines_json, maia_rating_band, maia_move_probs_json, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        record.fenKey,
+        Math.max(0, Math.round(record.depth)),
+        JSON.stringify(record.lines),
+        record.maiaRatingBand ?? null,
+        record.maiaMoveProbabilities ? JSON.stringify(record.maiaMoveProbabilities) : null,
+        record.updatedAt
+      );
+  }
+
+  deleteOpeningNodeEvals(): void {
+    this.db.prepare("DELETE FROM opening_node_evals").run();
+  }
+
   private deleteUnreferencedUserPuzzleCacheRow(puzzleId: string): void {
     const referenced = this.db
       .prepare(
@@ -6450,6 +6525,43 @@ function migrateV35ToV36(db: SyncSqliteDatabase): void {
     "ALTER TABLE app_settings ADD COLUMN premove_mode TEXT NOT NULL DEFAULT 'single' " +
       "CHECK (premove_mode IN ('off', 'single', 'multiple'))"
   );
+}
+
+function migrateV36ToV37(db: SyncSqliteDatabase): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS opening_node_evals (
+      fen_key TEXT PRIMARY KEY,
+      depth INTEGER NOT NULL CHECK (depth >= 0),
+      lines_json TEXT NOT NULL,
+      maia_rating_band INTEGER,
+      maia_move_probs_json TEXT,
+      updated_at TEXT NOT NULL
+    );
+  `);
+}
+
+function decodeOpeningNodeEvalRow(row: Record<string, unknown>): StoredOpeningNodeEval | undefined {
+  if (typeof row.fen_key !== "string" || typeof row.lines_json !== "string") {
+    return undefined;
+  }
+  try {
+    const lines = JSON.parse(row.lines_json) as RepertoireEngineLine[];
+    if (!Array.isArray(lines)) return undefined;
+    const maiaMoveProbabilities =
+      typeof row.maia_move_probs_json === "string"
+        ? (JSON.parse(row.maia_move_probs_json) as Record<string, number>)
+        : undefined;
+    return {
+      fenKey: row.fen_key,
+      depth: typeof row.depth === "number" ? row.depth : 0,
+      lines,
+      ...(typeof row.maia_rating_band === "number" ? { maiaRatingBand: row.maia_rating_band } : {}),
+      ...(maiaMoveProbabilities ? { maiaMoveProbabilities } : {}),
+      updatedAt: typeof row.updated_at === "string" ? row.updated_at : new Date(0).toISOString()
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function migrateV21ToV22(db: SyncSqliteDatabase): void {
