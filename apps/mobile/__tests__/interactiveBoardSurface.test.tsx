@@ -185,4 +185,54 @@ describe("InteractiveBoardSurface", () => {
       renderer.unmount();
     });
   });
+
+  it("preserves relative sibling z-order between timeout and what-if overlays for Practice vs Review", () => {
+    const collectOverlayOrder = (whatIfAboveTimeout?: boolean): string[] => {
+      let renderer!: TestRenderer.ReactTestRenderer;
+      act(() => {
+        renderer = TestRenderer.create(
+          <ThemeProvider>
+            <View testID="host-frame">
+              <InteractiveBoardSurface
+                arrowDuelWhatIf={{
+                  detail: "Find the reply",
+                  testIDPrefix: "duel"
+                }}
+                boardSize={320}
+                chessboardKey="z-order-1"
+                draggableColor={null}
+                durations={{ move: 200 }}
+                fen="7k/8/5KQ1/8/8/8/8/8 w - - 0 1"
+                flipped={false}
+                gestureEnabled={false}
+                inputBlocked
+                spriteSource={1}
+                timeoutOverlay={{
+                  testID: "timeout-overlay",
+                  title: "Timed out"
+                }}
+                {...(whatIfAboveTimeout !== undefined ? { whatIfAboveTimeout } : {})}
+              />
+            </View>
+          </ThemeProvider>
+        );
+      });
+      const order = renderer.root
+        .findAll((node) =>
+          typeof node.type === "string"
+          && (node.props.testID === "timeout-overlay" || node.props.testID === "duel-what-if-overlay")
+        )
+        .map((node) => String(node.props.testID));
+      act(() => {
+        renderer.unmount();
+      });
+      return order;
+    };
+
+    // Review default: what-if first, timeout second (timeout paints on top at zIndex 60).
+    expect(collectOverlayOrder(false)).toEqual(["duel-what-if-overlay", "timeout-overlay"]);
+    expect(collectOverlayOrder(undefined)).toEqual(["duel-what-if-overlay", "timeout-overlay"]);
+    // Practice: timeout first, what-if second (what-if paints on top at zIndex 60).
+    expect(collectOverlayOrder(true)).toEqual(["timeout-overlay", "duel-what-if-overlay"]);
+  });
 });

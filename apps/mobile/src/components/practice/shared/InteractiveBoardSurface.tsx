@@ -49,6 +49,7 @@ export interface InteractiveBoardSurfaceProps {
   spriteSource: ChessboardProps["spriteSource"];
   squareHighlights?: ChessboardProps["squareHighlights"];
   timeoutOverlay?: InteractiveBoardTimeoutOverlay;
+  whatIfAboveTimeout?: boolean;
 }
 
 /**
@@ -95,10 +96,43 @@ export function InteractiveBoardSurface({
   showMoveFeedback = false,
   spriteSource,
   squareHighlights,
-  timeoutOverlay
+  timeoutOverlay,
+  whatIfAboveTimeout = false
 }: InteractiveBoardSurfaceProps): React.JSX.Element {
   const appTheme = useTheme();
   const styles = useStyles();
+
+  const arrowDuelWhatIfNode = arrowDuelWhatIf ? (
+    <ArrowDuelWhatIfOverlay
+      {...arrowDuelWhatIf}
+      compactTitle={boardSize < 300}
+      veryCompactTitle={boardSize < 250}
+    />
+  ) : null;
+
+  const timeoutOverlayNode = timeoutOverlay ? (
+    <View
+      {...(timeoutOverlay.accessible ? { accessible: true } : {})}
+      {...(timeoutOverlay.accessibilityLabel
+        ? { accessibilityLabel: timeoutOverlay.accessibilityLabel }
+        : {})}
+      accessibilityLiveRegion="assertive"
+      accessibilityRole="alert"
+      style={styles.puzzleTimeoutOverlay}
+      testID={timeoutOverlay.testID}
+    >
+      <Text
+        style={timeoutOverlay.titleVariant === "review"
+          ? styles.reviewTimeoutOverlayTitle
+          : styles.practiceTimeoutOverlayTitle}
+      >
+        {timeoutOverlay.title}
+      </Text>
+      {timeoutOverlay.detail ? (
+        <Text style={styles.puzzleTimeoutOverlayDetail}>{timeoutOverlay.detail}</Text>
+      ) : null}
+    </View>
+  ) : null;
 
   return (
     <>
@@ -149,37 +183,8 @@ export function InteractiveBoardSurface({
         <MoveFeedbackOverlay boardSize={boardSize} />
       ) : null}
 
-      {arrowDuelWhatIf ? (
-        <ArrowDuelWhatIfOverlay
-          {...arrowDuelWhatIf}
-          compactTitle={boardSize < 300}
-          veryCompactTitle={boardSize < 250}
-        />
-      ) : null}
-
-      {timeoutOverlay ? (
-        <View
-          {...(timeoutOverlay.accessible ? { accessible: true } : {})}
-          {...(timeoutOverlay.accessibilityLabel
-            ? { accessibilityLabel: timeoutOverlay.accessibilityLabel }
-            : {})}
-          accessibilityLiveRegion="assertive"
-          accessibilityRole="alert"
-          style={styles.puzzleTimeoutOverlay}
-          testID={timeoutOverlay.testID}
-        >
-          <Text
-            style={timeoutOverlay.titleVariant === "review"
-              ? styles.reviewTimeoutOverlayTitle
-              : styles.practiceTimeoutOverlayTitle}
-          >
-            {timeoutOverlay.title}
-          </Text>
-          {timeoutOverlay.detail ? (
-            <Text style={styles.puzzleTimeoutOverlayDetail}>{timeoutOverlay.detail}</Text>
-          ) : null}
-        </View>
-      ) : null}
+      {whatIfAboveTimeout ? timeoutOverlayNode : arrowDuelWhatIfNode}
+      {whatIfAboveTimeout ? arrowDuelWhatIfNode : timeoutOverlayNode}
 
       {children}
     </>

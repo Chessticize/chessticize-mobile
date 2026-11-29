@@ -393,6 +393,7 @@ export function PracticeSessionStage({
                 titleVariant: "practice"
               }
             : undefined}
+          whatIfAboveTimeout
         >
           {displayedPuzzle?.kind === "arrow_duel"
             && !boardFeedback
