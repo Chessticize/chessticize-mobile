@@ -383,8 +383,8 @@ assert.match(mobileLabWorkflow, /pnpm exec vercel deploy/);
 assert.match(mobileLabWorkflow, /--git-branch="\$GITHUB_REF_NAME"/);
 assert.match(mobileLabWorkflow, /--prebuilt/);
 assert.equal(count(mobileLabWorkflow, "run: pnpm mobile:lab:validate"), 1);
-assert.match(mobileLabWorkflow, /actions\/upload-artifact@v4/);
-assert.match(mobileLabWorkflow, /actions\/download-artifact@v4/);
+assert.match(mobileLabWorkflow, /actions\/upload-artifact@[0-9a-f]{40}\b/);
+assert.match(mobileLabWorkflow, /actions\/download-artifact@[0-9a-f]{40}\b/);
 assert.equal(count(mobileLabWorkflow, "storybook-${{ github.sha }}-${{ github.run_id }}"), 2);
 assert.match(mobileLabWorkflow, /STORYBOOK_PREBUILT: "1"/);
 assert.match(mobileLabWorkflow, /node scripts\/storybook-ci\.mjs verify/);
@@ -726,9 +726,74 @@ for (const workflow of [
 ]) {
   assert.match(
     read(workflow),
-    /uses: android-actions\/setup-android@v3\n\s+with:\n(?:\s+#[^\n]*\n)*\s+packages: platform-tools\s*\n/,
+    /uses: android-actions\/setup-android@[0-9a-f]{40}(?:[^\n]*)?\n\s+with:\n(?:\s+#[^\n]*\n)*\s+packages: platform-tools\s*\n/,
     `${workflow} must not request the removed SDK tools package`
   );
+}
+
+// Privileged and secret-bearing workflows must pin external actions to full
+// commit SHAs and pass workflow_dispatch inputs through step env bindings
+// rather than interpolating ${{ inputs.* }} inside shell run blocks.
+for (const workflow of [
+  ".github/workflows/mobile-android-release-candidate.yml",
+  ".github/workflows/mobile-android-github-release.yml",
+  ".github/workflows/mobile-android-source-recovery.yml",
+  ".github/workflows/mobile-lab.yml"
+]) {
+  const source = read(workflow);
+  const actionUses = [...source.matchAll(/^\s*(?:-\s+)?uses:\s+([^\s#]+)/gm)].map(
+    (match) => match[1]
+  );
+  assert.ok(actionUses.length > 0, `${workflow} must declare external actions`);
+  for (const ref of actionUses) {
+    assert.match(
+      ref,
+      /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}$/,
+      `${workflow} must pin action ${ref} to a 40-character commit SHA`
+    );
+  }
+  const lines = source.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const runMatch = lines[i].match(/^(\s+)run:\s*(.*)$/);
+    if (!runMatch) {
+      continue;
+    }
+    const runIndent = runMatch[1].length;
+    const inlineValue = runMatch[2].trim();
+    const runLines = [];
+    if (/^[|>][-+]?$/.test(inlineValue)) {
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const line = lines[j];
+        if (line.trim() === "") {
+          runLines.push(line);
+          continue;
+        }
+        const indent = line.match(/^(\s*)/)[1].length;
+        if (indent <= runIndent) {
+          break;
+        }
+        runLines.push(line);
+      }
+    } else {
+      runLines.push(inlineValue);
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const line = lines[j];
+        if (line.trim() === "") {
+          break;
+        }
+        const indent = line.match(/^(\s*)/)[1].length;
+        if (indent <= runIndent) {
+          break;
+        }
+        runLines.push(line);
+      }
+    }
+    assert.doesNotMatch(
+      runLines.join("\n"),
+      /\$\{\{\s*inputs\./,
+      `${workflow} must pass workflow_dispatch inputs via env instead of interpolating them in run:`
+    );
+  }
 }
 
 console.log("Development process validation passed.");
