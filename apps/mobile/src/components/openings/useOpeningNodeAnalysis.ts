@@ -54,6 +54,8 @@ export interface UseOpeningNodeAnalysisParams {
   /** When true (default), lazily loads on-device Maia-2 if `policyModel` is omitted. */
   useNativePolicyFallback?: boolean;
   suspended?: boolean;
+  /** Optional settle delay (ms) before auto-resuming after `suspended` clears so Back transitions stay 120fps. */
+  resumeAfterSuspendDelayMs?: number;
   /** When true, disables internal listeners and native probes (used when an external controller is injected). */
   disabled?: boolean;
   /** Optional platform bridge for Android Foreground Service / iOS BGContinuedProcessingTask & beginBackgroundTask. */
@@ -121,6 +123,7 @@ export function useOpeningNodeAnalysis({
   policyModel,
   useNativePolicyFallback = true,
   suspended = false,
+  resumeAfterSuspendDelayMs = 0,
   disabled = false,
   backgroundBridge,
   onBeforeStartOrResume,
@@ -883,9 +886,34 @@ export function useOpeningNodeAnalysis({
       !pausedByLockRef.current &&
       queueRef.current.length > completedFensRef.current.size
     ) {
+      if (resumeAfterSuspendDelayMs > 0) {
+        const timer = setTimeout(() => {
+          if (
+            mountedRef.current &&
+            pausedByInteractiveRef.current &&
+            !pausedRef.current &&
+            !pausedByBackgroundRef.current &&
+            !pausedByLockRef.current &&
+            !suspendedRef.current &&
+            queueRef.current.length > completedFensRef.current.size
+          ) {
+            resumeInternal(false);
+          }
+        }, resumeAfterSuspendDelayMs);
+        return () => {
+          clearTimeout(timer);
+        };
+      }
       resumeInternal(false);
     }
-  }, [abortAllActiveWorkers, disabled, effectiveEngineAvailable, resumeInternal, suspended]);
+  }, [
+    abortAllActiveWorkers,
+    disabled,
+    effectiveEngineAvailable,
+    resumeAfterSuspendDelayMs,
+    resumeInternal,
+    suspended
+  ]);
 
   // Native background bridge events (Android notification actions, iOS lock/unlock, OS expiration)
   useEffect(() => {

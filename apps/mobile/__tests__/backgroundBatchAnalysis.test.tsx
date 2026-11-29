@@ -104,7 +104,17 @@ describe("BackgroundBatchAnalysis native bridge", () => {
     Object.defineProperty(Platform, "OS", { value: originalPlatform, configurable: true });
   });
 
-  it("returns null when native module is absent", () => {
+  it("returns null when native module is absent or on iOS (in-app foreground execution only)", () => {
+    expect(createNativeBackgroundBatchAnalysisBridge()).toBeNull();
+    Object.defineProperty(Platform, "OS", { value: "ios", configurable: true });
+    (NativeModules as Record<string, unknown>).BackgroundBatchAnalysis = {
+      start: jest.fn(),
+      updateProgress: jest.fn(),
+      finish: jest.fn(),
+      stop: jest.fn(),
+      addListener: jest.fn(),
+      removeListeners: jest.fn()
+    };
     expect(createNativeBackgroundBatchAnalysisBridge()).toBeNull();
   });
 

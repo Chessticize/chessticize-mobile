@@ -24,6 +24,13 @@ export interface OpeningNodeSelection {
   finding?: RepertoireFinding;
 }
 
+export interface OpeningsHubUiState {
+  watchlistOpen: boolean;
+  resolvedOpen: boolean;
+  showAllLeaks: boolean;
+  showAllBlindSpots: boolean;
+}
+
 export interface OpeningsHubViewProps {
   whiteAnalysis: ColorRepertoireAnalysis;
   blackAnalysis: ColorRepertoireAnalysis;
@@ -37,6 +44,8 @@ export interface OpeningsHubViewProps {
   color?: RepertoireColor;
   initialColor?: RepertoireColor;
   onColorChange?: (color: RepertoireColor) => void;
+  persistedUiState?: OpeningsHubUiState;
+  onPersistedUiStateChange?: (next: OpeningsHubUiState) => void;
   adaptiveLayout?: AdaptiveLayout;
   analysisState?: OpeningNodeAnalysisState;
   canRunPhase2?: boolean;
@@ -78,6 +87,8 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
   color: controlledColor,
   initialColor = "w",
   onColorChange,
+  persistedUiState,
+  onPersistedUiStateChange,
   adaptiveLayout,
   analysisState,
   canRunPhase2 = false,
@@ -114,16 +125,46 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
 
   const [internalColor, setInternalColor] = useState<RepertoireColor>(initialColor);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [watchlistOpen, setWatchlistOpen] = useState(false);
-  const [resolvedOpen, setResolvedOpen] = useState(false);
-  const [showAllLeaks, setShowAllLeaks] = useState(false);
-  const [showAllBlindSpots, setShowAllBlindSpots] = useState(false);
+  const [watchlistOpen, setWatchlistOpenState] = useState(persistedUiState?.watchlistOpen ?? false);
+  const [resolvedOpen, setResolvedOpenState] = useState(persistedUiState?.resolvedOpen ?? false);
+  const [showAllLeaks, setShowAllLeaksState] = useState(persistedUiState?.showAllLeaks ?? false);
+  const [showAllBlindSpots, setShowAllBlindSpotsState] = useState(
+    persistedUiState?.showAllBlindSpots ?? false
+  );
+
+  const emitUiState = (patch: Partial<OpeningsHubUiState>) => {
+    onPersistedUiStateChange?.({
+      watchlistOpen: patch.watchlistOpen ?? watchlistOpen,
+      resolvedOpen: patch.resolvedOpen ?? resolvedOpen,
+      showAllLeaks: patch.showAllLeaks ?? showAllLeaks,
+      showAllBlindSpots: patch.showAllBlindSpots ?? showAllBlindSpots
+    });
+  };
+  const setWatchlistOpen = (updater: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof updater === "function" ? updater(watchlistOpen) : updater;
+    setWatchlistOpenState(next);
+    emitUiState({ watchlistOpen: next });
+  };
+  const setResolvedOpen = (updater: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof updater === "function" ? updater(resolvedOpen) : updater;
+    setResolvedOpenState(next);
+    emitUiState({ resolvedOpen: next });
+  };
+  const setShowAllLeaks = (next: boolean) => {
+    setShowAllLeaksState(next);
+    emitUiState({ showAllLeaks: next });
+  };
+  const setShowAllBlindSpots = (next: boolean) => {
+    setShowAllBlindSpotsState(next);
+    emitUiState({ showAllBlindSpots: next });
+  };
 
   const activeColor = controlledColor ?? internalColor;
   const setActiveColor = (next: RepertoireColor) => {
     setInternalColor(next);
-    setShowAllLeaks(false);
-    setShowAllBlindSpots(false);
+    setShowAllLeaksState(false);
+    setShowAllBlindSpotsState(false);
+    emitUiState({ showAllLeaks: false, showAllBlindSpots: false });
     onColorChange?.(next);
   };
 

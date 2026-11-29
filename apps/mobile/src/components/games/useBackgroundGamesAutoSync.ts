@@ -30,10 +30,11 @@ export function linkedAccountsNeedingAutoSync(
   });
 }
 
-const INITIAL_LAUNCH_DELAY_MS = 2500;
-const FOREGROUND_RESUME_DELAY_MS = 1500;
-const INTER_ACCOUNT_YIELD_MS = 80;
-const BACKGROUND_SYNC_MAX_GAMES = 50;
+const INITIAL_LAUNCH_DELAY_MS = 3500;
+const FOREGROUND_RESUME_DELAY_MS = 2000;
+const INTER_ACCOUNT_YIELD_MS = 100;
+const BACKGROUND_INITIAL_SYNC_MAX_GAMES = 50;
+const BACKGROUND_INCREMENTAL_SYNC_MAX_GAMES = 25;
 
 export interface UseBackgroundGamesAutoSyncParams {
   service: PracticeService;
@@ -124,17 +125,20 @@ export function useBackgroundGamesAutoSync({
             break;
           }
           const account = staleAccounts[i]!;
+          const maxGames = account.lastSyncedAt
+            ? BACKGROUND_INCREMENTAL_SYNC_MAX_GAMES
+            : BACKGROUND_INITIAL_SYNC_MAX_GAMES;
           try {
             const drafts =
               account.platform === "chess_com"
                 ? await importChessComGames(client, {
                     username: account.username,
-                    maxGames: BACKGROUND_SYNC_MAX_GAMES,
+                    maxGames,
                     ...(account.lastSyncedAt ? { since: account.lastSyncedAt } : {})
                   })
                 : await importLichessGames(client, {
                     username: account.username,
-                    maxGames: BACKGROUND_SYNC_MAX_GAMES,
+                    maxGames,
                     ...(account.lastSyncedAt ? { since: account.lastSyncedAt } : {})
                   });
             if (!mountedRef.current) {

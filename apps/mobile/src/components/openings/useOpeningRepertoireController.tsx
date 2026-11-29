@@ -25,7 +25,7 @@ import type {
 import { useTranslation } from "../../i18n/index.ts";
 import type { GamesHubView } from "../games/GamesHubScreen.tsx";
 import type { OpeningSourceGameMeta } from "./OpeningNodeScreen.tsx";
-import type { OpeningNodeSelection } from "./OpeningsHubView.tsx";
+import type { OpeningNodeSelection, OpeningsHubUiState } from "./OpeningsHubView.tsx";
 
 export interface OpeningPuzzleIdentity {
   id: string;
@@ -235,6 +235,12 @@ export function useOpeningRepertoireController({
   const [activeOpeningNode, setActiveOpeningNode] = useState<OpeningNodeSelection | null>(null);
   const [gamesHubView, setGamesHubView] = useState<GamesHubView>("games");
   const [openingColor, setOpeningColor] = useState<RepertoireColor>("w");
+  const [openingsHubUiState, setOpeningsHubUiState] = useState<OpeningsHubUiState>({
+    watchlistOpen: false,
+    resolvedOpen: false,
+    showAllLeaks: false,
+    showAllBlindSpots: false
+  });
   const [openingCohortFilter, setOpeningCohortFilter] = useState<OpeningRepertoireCohortFilter>({
     excludeBotGames: true
   });
@@ -261,18 +267,21 @@ export function useOpeningRepertoireController({
   const openingSnapshot = openingsActive ? (cachedOpeningSnapshot ?? asyncOpeningSnapshot) : null;
   const openingSnapshotLoading = openingsActive && openingSnapshot === null;
 
-  // Quietly pre-hydrate the persistent SQLite snapshot + eval cache into RAM shortly after
-  // entering the Games tab so tapping Openings or any Blind Spot / Leak feels instantaneous.
+  // Staggered idle pre-hydration of persistent SQLite snapshot + eval cache into RAM after
+  // entering the Games tab so neither initial scroll nor tapping Openings/Blind Spots hitches.
   useEffect(() => {
     if (!isGamesTab || openingsActive) {
       return;
     }
-    const timer = setTimeout(() => {
+    const snapTimer = setTimeout(() => {
       service.peekCachedOpeningRepertoireSnapshot(openingCohortFilter);
+    }, 450);
+    const evalsTimer = setTimeout(() => {
       service.getOpeningNodeEvalsMap();
-    }, 180);
+    }, 700);
     return () => {
-      clearTimeout(timer);
+      clearTimeout(snapTimer);
+      clearTimeout(evalsTimer);
     };
   }, [isGamesTab, openingCohortFilter, openingRevision, openingsActive, service]);
 
@@ -488,6 +497,7 @@ export function useOpeningRepertoireController({
     openOpeningNode,
     openingCachedEvals,
     openingColor,
+    openingsHubUiState,
     openingInspectorOpen,
     openingLoadProgress,
     openingSnapshot,
@@ -496,6 +506,7 @@ export function useOpeningRepertoireController({
     savePuzzlesForActiveNode,
     setGamesHubView,
     setOpeningColor,
+    setOpeningsHubUiState,
     toggleActiveFindingReview
   };
 }

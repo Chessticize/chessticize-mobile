@@ -8,6 +8,7 @@ import { PracticeService } from "../../../packages/storage/src/practice-service.
 import { GamesHubScreen, type GamesHubScreenProps } from "../../mobile/src/components/games/GamesHubScreen.tsx";
 import type { GamesBatchAnalysisState } from "../../mobile/src/components/games/useGamesBatchAnalysis.ts";
 import type { GamesImportTab } from "../../mobile/src/components/games/GamesImportModal.tsx";
+import type { OpeningNodeAnalysisState } from "../../mobile/src/components/openings/index.tsx";
 import { useTheme } from "../../mobile/src/theme/index.ts";
 import { usePracticeViewport } from "../../mobile/src/components/PracticeViewport.tsx";
 
@@ -179,6 +180,7 @@ interface GamesStoryHostProps {
   initialImportTab?: GamesImportTab;
   initialError?: string | null;
   initialBatchState?: GamesBatchAnalysisState;
+  openingAnalysisStateOverride?: OpeningNodeAnalysisState;
 }
 
 function GamesStoryHost({
@@ -186,7 +188,8 @@ function GamesStoryHost({
   importModalVisible,
   initialImportTab,
   initialError,
-  initialBatchState
+  initialBatchState,
+  openingAnalysisStateOverride
 }: GamesStoryHostProps): React.JSX.Element {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -204,7 +207,8 @@ function GamesStoryHost({
     ...(importModalVisible !== undefined ? { importModalVisible } : {}),
     ...(initialImportTab !== undefined ? { initialImportTab } : {}),
     ...(initialError !== undefined ? { initialError } : {}),
-    ...(initialBatchState !== undefined ? { initialBatchState } : {})
+    ...(initialBatchState !== undefined ? { initialBatchState } : {}),
+    ...(openingAnalysisStateOverride !== undefined ? { openingAnalysisStateOverride } : {})
   };
 
   return (
@@ -288,6 +292,19 @@ export const BatchPausedInBackground: Story = {
       generatedPuzzles: 2,
       errorMessage: null,
       pausedByBackground: true
+    }
+  }
+};
+
+export const OpeningAnalysisRunning: Story = {
+  name: "Opening analysis cross-subtab strip",
+  args: {
+    mode: "populated",
+    openingAnalysisStateOverride: {
+      status: "running",
+      completed: 14,
+      total: 42,
+      targetColor: "w"
     }
   }
 };
