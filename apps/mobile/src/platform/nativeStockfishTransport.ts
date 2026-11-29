@@ -4,6 +4,7 @@ import type { UciEngineTransport } from "../../../../packages/core/src/index.ts"
 
 const STOCKFISH_LINE_EVENT = "StockfishEngineLine";
 const STOCKFISH_WORKER_LINE_EVENT = "StockfishWorkerLine";
+const STOCKFISH_BATCH_LIMIT_EVENT = "StockfishBatchLimitChanged";
 
 type NativeStockfishEngineModule = {
   start: () => Promise<boolean | void>;
@@ -15,12 +16,40 @@ type NativeStockfishEngineModule = {
   terminateWorker?: (workerId: number) => void;
 };
 
+type StockfishLinePayload = {
+  line?: string;
+  lines?: readonly string[];
+};
+
+type StockfishWorkerLinePayload = StockfishLinePayload & {
+  workerId?: number;
+};
+
 let singletonTransport: UciEngineTransport | null = null;
 let singletonEmitter: NativeEventEmitter | null = null;
 let singletonEmitterModule: NativeStockfishEngineModule | null = null;
+let workerRouterSubscription: { remove: () => void } | null = null;
+const workerListenersById = new Map<number, Set<(line: string) => void>>();
 let prewarmPromise: Promise<boolean> | null = null;
 let prewarmReady = false;
 let singletonNativeStart: (() => Promise<boolean | void>) | null = null;
+
+function dispatchLinePayload(
+  payload: StockfishLinePayload,
+  listener: (line: string) => void
+): void {
+  if (Array.isArray(payload.lines)) {
+    for (const line of payload.lines) {
+      if (typeof line === "string") {
+        listener(line);
+      }
+    }
+    return;
+  }
+  if (typeof payload.line === "string") {
+    listener(payload.line);
+  }
+}
 
 function getNativeStockfishModule(): NativeStockfishEngineModule | null {
   const nativeModule = NativeModules?.NativeStockfishEngine as NativeStockfishEngineModule | undefined;
@@ -30,12 +59,42 @@ function getNativeStockfishModule(): NativeStockfishEngineModule | null {
   return nativeModule;
 }
 
+function resetWorkerRouter(): void {
+  workerRouterSubscription?.remove();
+  workerRouterSubscription = null;
+  workerListenersById.clear();
+}
+
 function getStockfishEmitter(nativeModule: NativeStockfishEngineModule): NativeEventEmitter {
   if (!singletonEmitter || singletonEmitterModule !== nativeModule) {
+    resetWorkerRouter();
     singletonEmitter = new NativeEventEmitter(nativeModule as never);
     singletonEmitterModule = nativeModule;
   }
   return singletonEmitter;
+}
+
+function ensureWorkerRouter(nativeModule: NativeStockfishEngineModule): void {
+  const emitter = getStockfishEmitter(nativeModule);
+  if (workerRouterSubscription) {
+    return;
+  }
+  workerRouterSubscription = emitter.addListener(
+    STOCKFISH_WORKER_LINE_EVENT,
+    (event: StockfishWorkerLinePayload) => {
+      const workerId = event.workerId;
+      if (typeof workerId !== "number") {
+        return;
+      }
+      const listeners = workerListenersById.get(workerId);
+      if (!listeners || listeners.size === 0) {
+        return;
+      }
+      for (const listener of listeners) {
+        dispatchLinePayload(event, listener);
+      }
+    }
+  );
 }
 
 export function createNativeStockfishTransport(): UciEngineTransport | null {
@@ -53,10 +112,8 @@ export function createNativeStockfishTransport(): UciEngineTransport | null {
     start: () => nativeModule.start() as Promise<void>,
     send: (command: string) => nativeModule.send(command),
     onLine: (listener: (line: string) => void) => {
-      const subscription = emitter.addListener(STOCKFISH_LINE_EVENT, (event: { line?: string }) => {
-        if (typeof event.line === "string") {
-          listener(event.line);
-        }
+      const subscription = emitter.addListener(STOCKFISH_LINE_EVENT, (event: StockfishLinePayload) => {
+        dispatchLinePayload(event, listener);
       });
       return () => subscription.remove();
     },
@@ -64,6 +121,7 @@ export function createNativeStockfishTransport(): UciEngineTransport | null {
       prewarmPromise = null;
       prewarmReady = false;
       singletonTransport = null;
+      resetWorkerRouter();
       singletonEmitter = null;
       singletonEmitterModule = null;
       singletonNativeStart = null;
@@ -92,26 +150,61 @@ export function createNativeStockfishWorkerTransport(
 
   const threads = Math.max(1, Math.floor(options.threads ?? 1));
   const hashMb = Math.max(1, Math.floor(options.hashMb ?? 16));
-  const emitter = getStockfishEmitter(nativeModule);
 
   return {
     start: () => nativeModule.startWorker!(workerId, threads, hashMb) as Promise<void>,
     send: (command: string) => nativeModule.sendToWorker!(workerId, command),
     onLine: (listener: (line: string) => void) => {
-      const subscription = emitter.addListener(
-        STOCKFISH_WORKER_LINE_EVENT,
-        (event: { workerId?: number; line?: string }) => {
-          if (event.workerId === workerId && typeof event.line === "string") {
-            listener(event.line);
+      ensureWorkerRouter(nativeModule);
+      let bucket = workerListenersById.get(workerId);
+      if (!bucket) {
+        bucket = new Set();
+        workerListenersById.set(workerId, bucket);
+      }
+      bucket.add(listener);
+      return () => {
+        const current = workerListenersById.get(workerId);
+        if (current) {
+          current.delete(listener);
+          if (current.size === 0) {
+            workerListenersById.delete(workerId);
           }
         }
-      );
-      return () => subscription.remove();
+        if (workerListenersById.size === 0 && workerRouterSubscription) {
+          workerRouterSubscription.remove();
+          workerRouterSubscription = null;
+        }
+      };
     },
     terminate: () => {
+      workerListenersById.delete(workerId);
+      if (workerListenersById.size === 0 && workerRouterSubscription) {
+        workerRouterSubscription.remove();
+        workerRouterSubscription = null;
+      }
       nativeModule.terminateWorker!(workerId);
     }
   };
+}
+
+export function subscribeNativeStockfishBatchLimit(
+  listener: (recommendedWorkers: number) => void
+): () => void {
+  const nativeModule = getNativeStockfishModule();
+  if (!nativeModule) {
+    return () => undefined;
+  }
+  const emitter = getStockfishEmitter(nativeModule);
+  const subscription = emitter.addListener(
+    STOCKFISH_BATCH_LIMIT_EVENT,
+    (event: { recommendedWorkers?: number }) => {
+      const count = event?.recommendedWorkers;
+      if (typeof count === "number" && Number.isFinite(count) && count >= 1) {
+        listener(Math.min(4, Math.floor(count)));
+      }
+    }
+  );
+  return () => subscription.remove();
 }
 
 export async function getRecommendedNativeStockfishBatchWorkers(): Promise<number> {

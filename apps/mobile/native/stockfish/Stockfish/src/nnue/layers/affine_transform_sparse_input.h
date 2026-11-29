@@ -247,8 +247,58 @@ class AffineTransformSparseInput {
         return h;
     }
 
+#if defined(USE_NEON_DOTPROD_RUNTIME) && defined(__APPLE__) && defined(__aarch64__) \
+  && !defined(USE_NEON_DOTPROD) && (USE_NEON >= 8)
+    __attribute__((noinline, target("dotprod"))) void
+    propagate_neon_dotprod(const InputType* input, OutputType* output) const {
+        using invec_t                        = int8x16_t;
+        using outvec_t                       = int32x4_t;
+        constexpr IndexType OutputSimdWidth  = sizeof(outvec_t) / sizeof(OutputType);
+        constexpr IndexType NumChunks        = ceil_to_multiple<IndexType>(InputDimensions, 8) / ChunkSize;
+        constexpr IndexType NumAccums        = OutputDimensions / OutputSimdWidth;
+
+        std::uint16_t nnz[NumChunks];
+        IndexType     count;
+
+        const auto input32 = reinterpret_cast<const std::int32_t*>(input);
+        find_nnz<NumChunks>(input32, nnz, count);
+
+        const outvec_t* biasvec = reinterpret_cast<const outvec_t*>(biases);
+        outvec_t        acc[NumAccums];
+        for (IndexType k = 0; k < NumAccums; ++k)
+            acc[k] = biasvec[k];
+
+        const auto*        start      = nnz;
+        const auto*        end        = nnz + count;
+        const std::int8_t* weights_cp = weights;
+
+        while (start < end)
+        {
+            const std::ptrdiff_t i   = *start++;
+            const invec_t        in  = vreinterpretq_s8_u32(vdupq_n_u32(input32[i]));
+            const auto           col =
+              reinterpret_cast<const invec_t*>(&weights_cp[i * OutputDimensions * ChunkSize]);
+            for (IndexType k = 0; k < NumAccums; ++k)
+                acc[k] = vdotq_s32(acc[k], in, col[k]);
+        }
+
+        outvec_t* outptr = reinterpret_cast<outvec_t*>(output);
+        for (IndexType k = 0; k < NumAccums; ++k)
+            outptr[k] = acc[k];
+    }
+#endif
+
     // Forward propagation
     void propagate(const InputType* input, OutputType* output) const {
+
+#if defined(USE_NEON_DOTPROD_RUNTIME) && defined(__APPLE__) && defined(__aarch64__) \
+  && !defined(USE_NEON_DOTPROD) && (USE_NEON >= 8)
+        if (SIMD::has_runtime_neon_dotprod())
+        {
+            propagate_neon_dotprod(input, output);
+            return;
+        }
+#endif
 
 #if (USE_SSSE3 | (USE_NEON >= 8))
     #if defined(USE_AVX512)

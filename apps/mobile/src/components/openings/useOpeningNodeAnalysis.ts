@@ -56,6 +56,10 @@ export interface UseOpeningNodeAnalysisParams {
   acquireBatchEngines?: () => Promise<readonly GameReviewEngine[]>;
   /** Releases batch worker engines acquired via `acquireBatchEngines` on pause/finish/unmount. */
   releaseBatchEngines?: () => void;
+  /** Optional live thermal/low-power concurrency limit (1..4). */
+  getMaxActiveWorkers?: () => number;
+  /** Optional live subscription for thermal/low-power concurrency changes. */
+  subscribeMaxActiveWorkers?: (listener: (limit: number) => void) => () => void;
   policyModel?: HumanPolicyModel | null;
   /** When true (default), lazily loads on-device Maia-2 if `policyModel` is omitted. */
   useNativePolicyFallback?: boolean;
@@ -212,6 +216,8 @@ export function useOpeningNodeAnalysis({
   getEngine,
   acquireBatchEngines,
   releaseBatchEngines,
+  getMaxActiveWorkers,
+  subscribeMaxActiveWorkers,
   policyModel,
   useNativePolicyFallback = true,
   suspended = false,
@@ -257,6 +263,10 @@ export function useOpeningNodeAnalysis({
   acquireBatchEnginesRef.current = acquireBatchEngines;
   const releaseBatchEnginesRef = useRef(releaseBatchEngines);
   releaseBatchEnginesRef.current = releaseBatchEngines;
+  const getMaxActiveWorkersRef = useRef(getMaxActiveWorkers);
+  getMaxActiveWorkersRef.current = getMaxActiveWorkers;
+  const subscribeMaxActiveWorkersRef = useRef(subscribeMaxActiveWorkers);
+  subscribeMaxActiveWorkersRef.current = subscribeMaxActiveWorkers;
   const onBeforeStartOrResumeRef = useRef(onBeforeStartOrResume);
   onBeforeStartOrResumeRef.current = onBeforeStartOrResume;
   const activeAbortControllersRef = useRef<Set<AbortController>>(new Set());
@@ -773,13 +783,52 @@ export function useOpeningNodeAnalysis({
     };
 
     const deferredTranspositionTargets: RepertoireEvalTarget[] = [];
+    const budgetWaiters = new Set<() => void>();
+    const wakeBudgetWaiters = (): void => {
+      for (const wake of [...budgetWaiters]) {
+        wake();
+      }
+    };
+    const unsubscribeBudget = subscribeMaxActiveWorkersRef.current?.(() => {
+      wakeBudgetWaiters();
+    });
+    const waitForWorkerBudget = async (workerSlot: number): Promise<boolean> => {
+      if (workerSlot === 0) {
+        return true;
+      }
+      while (true) {
+        if (shouldStop() || fatalErrorBox.value !== null || nextBundleIndex >= bundles.length) {
+          return false;
+        }
+        const maxActive = Math.max(1, getMaxActiveWorkersRef.current?.() ?? activeWorkers.length);
+        if (workerSlot < maxActive) {
+          return true;
+        }
+        await new Promise<void>((resolve) => {
+          const onWake = () => {
+            clearTimeout(timer);
+            budgetWaiters.delete(onWake);
+            resolve();
+          };
+          const timer = setTimeout(onWake, 250);
+          budgetWaiters.add(onWake);
+        });
+      }
+    };
 
-    const runStockfishWorker = async (workerEngine: GameReviewEngine): Promise<void> => {
+    const runStockfishWorker = async (
+      workerEngine: GameReviewEngine,
+      workerSlot: number
+    ): Promise<void> => {
       let skippedInBurst = 0;
 
       while (!shouldStop() && fatalErrorBox.value === null) {
+        if (!(await waitForWorkerBudget(workerSlot))) {
+          return;
+        }
         const bundle = claimNextBundle();
         if (!bundle) {
+          wakeBudgetWaiters();
           return;
         }
 
@@ -1049,9 +1098,9 @@ export function useOpeningNodeAnalysis({
 
     try {
       await Promise.all([
-        Promise.all(activeWorkers.map((workerEngine) => runStockfishWorker(workerEngine))).then(
-          () => runTranspositionSweep()
-        ),
+        Promise.all(
+          activeWorkers.map((workerEngine, slot) => runStockfishWorker(workerEngine, slot))
+        ).then(() => runTranspositionSweep()),
         runMaiaLane()
       ]);
 
@@ -1113,6 +1162,8 @@ export function useOpeningNodeAnalysis({
         stopBackgroundSession();
       }
     } finally {
+      unsubscribeBudget?.();
+      wakeBudgetWaiters();
       flushPendingWrites(true);
       flushPendingWritesRef.current = null;
       runningRef.current = false;

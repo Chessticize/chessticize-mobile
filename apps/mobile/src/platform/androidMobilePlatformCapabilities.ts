@@ -20,6 +20,7 @@ import {
   createNativeStockfishWorkerTransport,
   getRecommendedNativeStockfishBatchWorkers,
   prewarmNativeStockfishTransport,
+  subscribeNativeStockfishBatchLimit,
 } from './nativeStockfishTransport.ts';
 import {
   createNativeReviewReminderNotificationClient,
@@ -67,6 +68,7 @@ export function composeAndroidMobilePlatformCapabilities(
       prewarm: prewarmNativeStockfishTransport,
       createWorkerTransport: createNativeStockfishWorkerTransport,
       getRecommendedBatchWorkers: getRecommendedNativeStockfishBatchWorkers,
+      subscribeBatchLimit: subscribeNativeStockfishBatchLimit,
     },
     reminders: {
       platform: 'android',

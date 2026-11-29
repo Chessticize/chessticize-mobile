@@ -1,5 +1,12 @@
 package com.chessticize.mobile
 
+import android.app.ActivityManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.PowerManager
 import android.system.Os
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.LifecycleEventListener
@@ -17,10 +24,13 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 
 private const val STOCKFISH_LINE_EVENT = "StockfishEngineLine"
 private const val STOCKFISH_WORKER_LINE_EVENT = "StockfishWorkerLine"
+private const val STOCKFISH_BATCH_LIMIT_EVENT = "StockfishBatchLimitChanged"
+private const val FLAGSHIP_MIN_MEMORY_BYTES = 5_500L * 1024L * 1024L
 private const val STOCKFISH_NNUE_ASSET_DIRECTORY = "stockfish"
 private const val STOCKFISH_NNUE_STORAGE_DIRECTORY = "stockfish-nnue"
 private val STOCKFISH_NNUE_FILE_PATTERN = Regex("^nn-([a-f0-9]{12})\\.nnue$")
@@ -48,9 +58,123 @@ class NativeStockfishEngineModule(
     }
   private var nativeHandle: Long = 0
   private val workers = ConcurrentHashMap<Int, WorkerSlot>()
+  private val lastEmittedBatchLimit = AtomicInteger(-1)
+  private var thermalListener: Any? = null
+  private var powerSaveReceiver: BroadcastReceiver? = null
 
   init {
     reactContext.addLifecycleEventListener(this)
+    registerThermalAndPowerMonitors(reactContext)
+  }
+
+  private fun computeRecommendedBatchWorkers(): Int {
+    val cores = Runtime.getRuntime().availableProcessors()
+    val totalMemBytes = runCatching {
+      val am = reactApplicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+      val memInfo = ActivityManager.MemoryInfo()
+      if (am != null) {
+        am.getMemoryInfo(memInfo)
+        memInfo.totalMem
+      } else {
+        0L
+      }
+    }.getOrDefault(0L)
+
+    val baseWorkers = when {
+      cores >= 8 && totalMemBytes >= FLAGSHIP_MIN_MEMORY_BYTES -> 4
+      cores >= 6 -> 3
+      cores >= 4 -> 2
+      else -> 1
+    }
+
+    val powerManager =
+      reactApplicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        ?: return baseWorkers
+
+    if (powerManager.isPowerSaveMode) {
+      return 1
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val thermal = powerManager.currentThermalStatus
+      if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) {
+        return 1
+      }
+      if (thermal >= PowerManager.THERMAL_STATUS_MODERATE) {
+        return minOf(baseWorkers, 2)
+      }
+    }
+
+    return baseWorkers
+  }
+
+  @Suppress("DEPRECATION")
+  private fun maybeEmitBatchLimitChanged() {
+    val next = computeRecommendedBatchWorkers()
+    val prev = lastEmittedBatchLimit.getAndSet(next)
+    if (prev == next || prev < 0) {
+      return
+    }
+    runCatching {
+      val payload = WritableNativeMap().apply { putInt("recommendedWorkers", next) }
+      reactApplicationContext
+        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        .emit(STOCKFISH_BATCH_LIMIT_EVENT, payload)
+    }
+  }
+
+  private fun registerThermalAndPowerMonitors(context: ReactApplicationContext) {
+    lastEmittedBatchLimit.set(computeRecommendedBatchWorkers())
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      runCatching {
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (powerManager != null) {
+          val listener = PowerManager.OnThermalStatusChangedListener {
+            maybeEmitBatchLimitChanged()
+          }
+          powerManager.addThermalStatusListener(listener)
+          thermalListener = listener
+        }
+      }
+    }
+    runCatching {
+      val receiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+          if (intent?.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
+            maybeEmitBatchLimitChanged()
+          }
+        }
+      }
+      val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      } else {
+        @Suppress("UnspecifiedRegisterReceiverFlag")
+        context.registerReceiver(receiver, filter)
+      }
+      powerSaveReceiver = receiver
+    }
+  }
+
+  private fun unregisterThermalAndPowerMonitors() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val listener = thermalListener as? PowerManager.OnThermalStatusChangedListener
+      thermalListener = null
+      if (listener != null) {
+        runCatching {
+          val powerManager =
+            reactApplicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+          powerManager?.removeThermalStatusListener(listener)
+        }
+      }
+    }
+    val receiver = powerSaveReceiver
+    powerSaveReceiver = null
+    if (receiver != null) {
+      runCatching {
+        reactApplicationContext.unregisterReceiver(receiver)
+      }
+    }
   }
 
   override fun getName(): String = "NativeStockfishEngine"
@@ -92,8 +216,9 @@ class NativeStockfishEngineModule(
   fun getRecommendedBatchWorkers(promise: Promise) {
     engineExecutor.execute {
       try {
-        ensureNativeLibraryLoaded()
-        promise.resolve(nativeRecommendedBatchWorkers())
+        val recommended = computeRecommendedBatchWorkers()
+        lastEmittedBatchLimit.set(recommended)
+        promise.resolve(recommended)
       } catch (_: Throwable) {
         val cores = Runtime.getRuntime().availableProcessors()
         promise.resolve(if (cores >= 6) 3 else if (cores >= 4) 2 else 1)
@@ -220,6 +345,7 @@ class NativeStockfishEngineModule(
 
   override fun invalidate() {
     reactApplicationContext.removeLifecycleEventListener(this)
+    unregisterThermalAndPowerMonitors()
     enqueueDestroy()
     engineExecutor.shutdown()
     super.invalidate()

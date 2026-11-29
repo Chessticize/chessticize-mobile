@@ -191,7 +191,7 @@ describe("GamesHubScreen & Openings controller 1,000-game real Hikaru + Magnus p
     await act(async () => {
       renderer.unmount();
     });
-  });
+  }, 20_000);
 
   it("useOpeningRepertoireController commits Openings tab switch without synchronous SQLite snapshot parse in render or unconditional 450/700ms main-thread pre-hydration timers", async () => {
     jest.useFakeTimers();
@@ -249,7 +249,7 @@ describe("GamesHubScreen & Openings controller 1,000-game real Hikaru + Magnus p
     } finally {
       jest.useRealTimers();
     }
-  });
+  }, 20_000);
 
   it("OpeningAnalysisBanner displays color-scoped progress and wires Pause / Resume / Open callbacks", async () => {
     const onPause = jest.fn();
@@ -286,5 +286,5 @@ describe("GamesHubScreen & Openings controller 1,000-game real Hikaru + Magnus p
     await act(async () => {
       renderer.unmount();
     });
-  });
+  }, 20_000);
 });

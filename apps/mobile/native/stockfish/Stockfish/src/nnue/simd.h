@@ -33,6 +33,10 @@
 
 #elif defined(USE_NEON)
     #include <arm_neon.h>
+    #if defined(USE_NEON_DOTPROD_RUNTIME) && defined(__APPLE__) && defined(__aarch64__) \
+      && !defined(USE_NEON_DOTPROD)
+        #include <sys/sysctl.h>
+    #endif
 #endif
 
 #include "../types.h"
@@ -346,6 +350,22 @@ fused(const typename VecWrapper::type& in, const T& operand, const Ts&... operan
 dotprod_m128_add_dpbusd_epi32(int32x4_t& acc, int8x16_t a, int8x16_t b) {
 
     acc = vdotq_s32(acc, a, b);
+}
+#elif defined(USE_NEON_DOTPROD_RUNTIME) && defined(__APPLE__) && defined(__aarch64__)
+
+inline bool has_runtime_neon_dotprod() noexcept {
+    static const bool supported = []() noexcept {
+        int    val = 0;
+        size_t len = sizeof(val);
+        if (sysctlbyname("hw.optional.arm.FEAT_DotProd", &val, &len, nullptr, 0) == 0 && val != 0)
+            return true;
+        val = 0;
+        len = sizeof(val);
+        if (sysctlbyname("hw.optional.armv8_2_dotprod", &val, &len, nullptr, 0) == 0 && val != 0)
+            return true;
+        return false;
+    }();
+    return supported;
 }
 #endif
 

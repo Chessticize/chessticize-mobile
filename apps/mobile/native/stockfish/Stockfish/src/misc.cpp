@@ -261,6 +261,8 @@ std::string compiler_info() {
 #endif
 #if defined(USE_NEON_DOTPROD)
     compiler += " NEON_DOTPROD";
+#elif defined(USE_NEON_DOTPROD_RUNTIME) && defined(__APPLE__) && defined(__aarch64__)
+    compiler += " NEON_DOTPROD_RUNTIME";
 #elif defined(USE_NEON)
     compiler += " NEON";
 #endif

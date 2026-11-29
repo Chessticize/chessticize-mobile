@@ -3,7 +3,8 @@ import {
   createNativeStockfishTransport,
   createNativeStockfishWorkerTransport,
   getRecommendedNativeStockfishBatchWorkers,
-  prewarmNativeStockfishTransport
+  prewarmNativeStockfishTransport,
+  subscribeNativeStockfishBatchLimit
 } from "../src/platform/nativeStockfishTransport";
 
 type StockfishLineListener = (event: { line?: string }) => void;
@@ -261,5 +262,74 @@ describe("native Stockfish transport", () => {
     expect(w2Lines).toEqual(["bestmove d2d4"]);
     expect(terminateWorker).toHaveBeenCalledWith(1);
     expect(terminateWorker).toHaveBeenCalledWith(2);
+  });
+
+  it("shares one native StockfishWorkerLine listener across workers, unpacks batched lines, and relays StockfishBatchLimitChanged", () => {
+    let workerSubscriptionCount = 0;
+    const workerListeners = new Set<(event: { workerId?: number; line?: string; lines?: string[] }) => void>();
+    const limitListeners = new Set<(event: { recommendedWorkers?: number }) => void>();
+
+    (NativeModules as Record<string, unknown>).NativeStockfishEngine = {
+      start: jest.fn(async () => true),
+      send: jest.fn(),
+      terminate: jest.fn(),
+      startWorker: jest.fn(async () => true),
+      sendToWorker: jest.fn(),
+      terminateWorker: jest.fn(),
+      getRecommendedBatchWorkers: jest.fn(async () => 4),
+      __addListener: (eventName: string, listener: (event: Record<string, unknown>) => void) => {
+        if (eventName === "StockfishWorkerLine") {
+          workerSubscriptionCount += 1;
+          workerListeners.add(listener as never);
+          return { remove: () => workerListeners.delete(listener as never) };
+        }
+        if (eventName === "StockfishBatchLimitChanged") {
+          limitListeners.add(listener as never);
+          return { remove: () => limitListeners.delete(listener as never) };
+        }
+        return { remove: () => undefined };
+      }
+    };
+
+    const w1 = createNativeStockfishWorkerTransport(1);
+    const w2 = createNativeStockfishWorkerTransport(2);
+    const w3 = createNativeStockfishWorkerTransport(3);
+    const received1: string[] = [];
+    const received2: string[] = [];
+    const unsub1 = w1!.onLine((line) => received1.push(line));
+    const unsub2 = w2!.onLine((line) => received2.push(line));
+    const unsub3 = w3!.onLine(() => undefined);
+
+    // All three workers share a single NativeEventEmitter subscription
+    expect(workerSubscriptionCount).toBe(1);
+
+    for (const listener of workerListeners) {
+      listener({
+        workerId: 1,
+        lines: ["info depth 13 multipv 1 score cp 20 pv e2e4", "bestmove e2e4"]
+      });
+      listener({ workerId: 2, line: "bestmove d2d4" });
+    }
+
+    expect(received1).toEqual([
+      "info depth 13 multipv 1 score cp 20 pv e2e4",
+      "bestmove e2e4"
+    ]);
+    expect(received2).toEqual(["bestmove d2d4"]);
+
+    const limits: number[] = [];
+    const unsubLimit = subscribeNativeStockfishBatchLimit((limit) => limits.push(limit));
+    for (const listener of limitListeners) {
+      listener({ recommendedWorkers: 2 });
+      listener({ recommendedWorkers: 1 });
+      listener({ recommendedWorkers: 8 }); // clamped to 4
+    }
+    expect(limits).toEqual([2, 1, 4]);
+
+    unsubLimit();
+    unsub1();
+    unsub2();
+    unsub3();
+    expect(workerListeners.size).toBe(0);
   });
 });
