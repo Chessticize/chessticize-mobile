@@ -335,7 +335,7 @@ export function GamesHubScreen({
     void revision;
     void batch.state.completedGames;
     void batchCompleted;
-    const allGames = service.listImportedGames();
+    const allGames = service.listImportedGames({ omitPgn: true });
     const linkedAccounts = service.listLinkedAccounts();
     const userPuzzles = [
       ...service.listUserPuzzles(),

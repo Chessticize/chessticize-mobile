@@ -15,8 +15,7 @@ import {
   type OpeningRepertoireTree,
   type RepertoireBreadcrumbStep,
   type RepertoireColor,
-  type RepertoireFinding,
-  type RepertoireQuadrant
+  type RepertoireFinding
 } from "../../../../../packages/core/src/index.ts";
 import type { StoredOpeningNodeEval } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import { useTranslation } from "../../i18n/index.ts";
@@ -26,11 +25,17 @@ import { usePracticeViewport } from "../PracticeViewport.tsx";
 import { EvalBar } from "../gameReview/EvalBar.tsx";
 import { formatEvalLabel } from "../gameReview/gameReviewHelpers.ts";
 import { ArrowHint, BoardCoordinateOverlay } from "../practice/session/boardOverlays.tsx";
-import { CollapsibleRegion } from "../practice/shared/CollapsibleRegion.tsx";
+import { boardSurfaceFrameStyle } from "../practice/shared/InteractiveBoardSurface.tsx";
 import { chessboardColorsFor } from "../practice/shared/chessboardColors.ts";
 import { chessPieceSpriteFor } from "../practice/shared/chessPieceSprite.ts";
-import { AppText, Badge, Button, Icon, Section, SegmentedControl } from "../ui/index.tsx";
-import { OpeningWinRateBar } from "./OpeningWinRateBar.tsx";
+import { AppText, Badge, Button, Icon, Section } from "../ui/index.tsx";
+import {
+  OpeningNodeContinuationsSection,
+  type OpeningSourceGameMeta
+} from "./OpeningNodeContinuationsSection.tsx";
+import { OpeningNodeDiagnosticPanel } from "./OpeningNodeDiagnosticPanel.tsx";
+
+export type { OpeningSourceGameMeta };
 
 export type OpeningNodeBoardProps = {
   fen: string;
@@ -45,11 +50,6 @@ export type OpeningNodeBoardProps = {
 };
 
 export type OpeningNodeBoardComponent = React.ComponentType<OpeningNodeBoardProps>;
-
-export interface OpeningSourceGameMeta {
-  label: string;
-  result?: string;
-}
 
 export interface OpeningNodeScreenProps {
   color: RepertoireColor;
@@ -94,7 +94,11 @@ function uciEndpoints(uci?: string): { from: string; to: string } | null {
   return { from: uci.slice(0, 2), to: uci.slice(2, 4) };
 }
 
-function formatEnginePvSan(fullFen: string, pv: readonly string[] | undefined, fallbackMove: string): string {
+function formatEnginePvSan(
+  fullFen: string,
+  pv: readonly string[] | undefined,
+  fallbackMove: string
+): string {
   const moves = pv && pv.length > 0 ? pv.slice(0, 6) : [fallbackMove];
   try {
     const chess = new Chess(fullFen);
@@ -121,31 +125,6 @@ function formatDiffPieceToken(token: string): string {
   const piece = token[1];
   const square = token.slice(2);
   return piece === "P" ? square : `${piece}${square}`;
-}
-
-function quadrantBadgeInfo(
-  quadrant: RepertoireQuadrant
-): {
-  key:
-    | "openings.quadrant.activeLeak"
-    | "openings.quadrant.workingTrap"
-    | "openings.quadrant.blindSpot"
-    | "openings.quadrant.coreStrength"
-    | "openings.quadrant.resolved";
-  tone: "negative" | "warning" | "positive" | "neutral" | "accent";
-} {
-  switch (quadrant) {
-    case "active_leak":
-      return { key: "openings.quadrant.activeLeak", tone: "negative" };
-    case "working_trap":
-      return { key: "openings.quadrant.workingTrap", tone: "neutral" };
-    case "practical_blind_spot":
-      return { key: "openings.quadrant.blindSpot", tone: "warning" };
-    case "core_strength":
-      return { key: "openings.quadrant.coreStrength", tone: "positive" };
-    case "resolved_habit":
-      return { key: "openings.quadrant.resolved", tone: "accent" };
-  }
 }
 
 export function OpeningNodeScreen({
@@ -398,7 +377,8 @@ export function OpeningNodeScreen({
           if (matchingEdge) {
             const nextPly = breadcrumbs.length;
             const moveNum = Math.floor((nextPly - 1) / 2) + 1;
-            const label = (nextPly - 1) % 2 === 0 ? `${moveNum}. ${matchingEdge.san}` : matchingEdge.san;
+            const label =
+              (nextPly - 1) % 2 === 0 ? `${moveNum}. ${matchingEdge.san}` : matchingEdge.san;
             setBreadcrumbs((prev) => [
               ...prev,
               {
@@ -491,13 +471,15 @@ export function OpeningNodeScreen({
       ? node.moves
       : node.moves.slice(0, 8)
     : [];
-  const hasVisibleLeakDot = visibleContinuations.some(
-    (edge) => (subtreeSummary[edge.toFenKey]?.activeLeaks ?? 0) > 0
-  );
-  const hasVisibleBlindSpotDot = visibleContinuations.some((edge) => {
-    const summary = subtreeSummary[edge.toFenKey];
-    return Boolean(summary && summary.activeLeaks === 0 && summary.blindSpots > 0);
-  });
+
+  const siblingDiffChips = useMemo(() => {
+    const diff = resolvedNodeFinding?.negativeTransferSibling?.boardDiff;
+    if (!showingSibling || !diff) return [];
+    return [
+      ...diff.addedPieces.slice(0, 3).map((tok) => `+ ${formatDiffPieceToken(tok)}`),
+      ...diff.removedPieces.slice(0, 3).map((tok) => `- ${formatDiffPieceToken(tok)}`)
+    ];
+  }, [resolvedNodeFinding, showingSibling]);
 
   const boardStage = (
     <View style={styles.boardStage}>
@@ -531,7 +513,7 @@ export function OpeningNodeScreen({
         ) : null}
 
         <View
-          style={[styles.boardFrame, { width: boardSize, height: boardSize }]}
+          style={boardSurfaceFrameStyle(theme, boardSize)}
           testID="opening-node-board-frame"
         >
           <BoardComponent
@@ -584,22 +566,6 @@ export function OpeningNodeScreen({
       </View>
     </View>
   );
-
-  const quadrantBadge = resolvedNodeFinding
-    ? (() => {
-        const info = quadrantBadgeInfo(resolvedNodeFinding.quadrant);
-        return { label: t(info.key), tone: info.tone };
-      })()
-    : null;
-
-  const siblingDiffChips = useMemo(() => {
-    const diff = resolvedNodeFinding?.negativeTransferSibling?.boardDiff;
-    if (!showingSibling || !diff) return [];
-    return [
-      ...diff.addedPieces.slice(0, 3).map((tok) => `+ ${formatDiffPieceToken(tok)}`),
-      ...diff.removedPieces.slice(0, 3).map((tok) => `- ${formatDiffPieceToken(tok)}`)
-    ];
-  }, [resolvedNodeFinding, showingSibling]);
 
   const detailRail = (
     <View style={styles.detailColumn}>
@@ -694,212 +660,23 @@ export function OpeningNodeScreen({
         </View>
       ) : null}
 
-      {resolvedNodeFinding ? (
-        <View style={styles.diagnosticBlock} testID="opening-diagnostic-summary">
-          <ScrollView
-            contentContainerStyle={styles.pillRow}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-          >
-            {quadrantBadge ? (
-              <Badge label={quadrantBadge.label} tone={quadrantBadge.tone} />
-            ) : null}
-            {resolvedNodeFinding.playedSan ? (
-              <Badge
-                label={t("openings.metric.played", { move: resolvedNodeFinding.playedSan })}
-                tone={
-                  resolvedNodeFinding.quadrant === "active_leak"
-                    ? "negative"
-                    : resolvedNodeFinding.quadrant === "working_trap"
-                      ? "neutral"
-                      : "positive"
-                }
-              />
-            ) : null}
-            {resolvedNodeFinding.bestSan && !showingSibling ? (
-              <Badge
-                label={t("openings.metric.best", { move: resolvedNodeFinding.bestSan })}
-                tone="positive"
-              />
-            ) : null}
-            <Badge
-              label={`${Math.round(
-                showingSibling
-                  ? (resolvedNodeFinding.negativeTransferSibling?.siblingScorePct ?? 50)
-                  : resolvedNodeFinding.actualScorePct
-              )}% · ${t("openings.metric.games", {
-                count: showingSibling
-                  ? (resolvedNodeFinding.negativeTransferSibling?.siblingMoveCount ?? 0)
-                  : resolvedNodeFinding.moveCount
-              })}`}
-              tone="neutral"
-            />
-            {!showingSibling && resolvedNodeFinding.effectivePunishProb !== undefined ? (
-              <Badge
-                label={t("openings.metric.punished", {
-                  pct: Math.round(resolvedNodeFinding.effectivePunishProb * 100)
-                })}
-                tone={resolvedNodeFinding.effectivePunishProb >= 0.35 ? "negative" : "neutral"}
-              />
-            ) : null}
-          </ScrollView>
-
-          {!showingSibling && resolvedNodeFinding.refutationPvSan ? (
-            <AppText numberOfLines={2} style={styles.refutationLine} variant="caption">
-              {t("openings.metric.refutation", { line: resolvedNodeFinding.refutationPvSan })}
-            </AppText>
-          ) : null}
-
-          {showingSibling && siblingDiffChips.length > 0 ? (
-            <ScrollView
-              contentContainerStyle={styles.pillRow}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              testID="opening-sibling-diff"
-            >
-              {siblingDiffChips.map((chip) => (
-                <Badge key={chip} label={chip} tone="accent" />
-              ))}
-            </ScrollView>
-          ) : null}
-        </View>
-      ) : null}
-
-      {hasSibling ? (
-        <SegmentedControl
-          accessibilityLabel={t("openings.sibling.compare")}
-          onChange={setSiblingMode}
-          options={[
-            { label: t("openings.sibling.thisLine"), testID: "opening-sibling-current", value: "current" },
-            { label: t("openings.sibling.compare"), testID: "opening-sibling-winning", value: "sibling" }
-          ]}
-          semantics="radio"
-          testID="opening-sibling-toggle"
-          value={siblingMode}
-        />
-      ) : null}
-
-      {canArrowDuel || canToggleReview || canSparMaia ? (
-        layout.isLargeText ? (
-          <View style={styles.actionBarStacked} testID="opening-reinforcement-bar">
-            {canArrowDuel ? (
-              <Button
-                icon="arrowDuel"
-                label={t("openings.action.arrowDuel")}
-                size="compact"
-                stretch
-                testID="opening-action-arrow-duel"
-                variant="primary"
-                onPress={() => onLaunchArrowDuel!(resolvedNodeFinding!)}
-              />
-            ) : null}
-            {canToggleReview ? (
-              <Button
-                icon="review"
-                label={currentInReview ? t("openings.action.inReview") : t("openings.action.addToReview")}
-                size="compact"
-                stretch
-                testID="opening-action-review"
-                variant={currentInReview ? "plain" : "secondary"}
-                onPress={() => onToggleReview!(resolvedNodeFinding!)}
-              />
-            ) : null}
-            {canSparMaia ? (
-              <Button
-                icon="play"
-                label={t("openings.action.sparMaia")}
-                size="compact"
-                stretch
-                testID="opening-action-spar-maia"
-                variant="secondary"
-                onPress={handleSparWithMaiaPress}
-              />
-            ) : null}
-          </View>
-        ) : !layout.usesSessionRail && canArrowDuel && (canToggleReview || canSparMaia) ? (
-          <View style={styles.actionBarStacked} testID="opening-reinforcement-bar">
-            <Button
-              icon="arrowDuel"
-              label={t("openings.action.arrowDuel")}
-              size="compact"
-              stretch
-              testID="opening-action-arrow-duel"
-              variant="primary"
-              onPress={() => onLaunchArrowDuel!(resolvedNodeFinding!)}
-            />
-            <View style={styles.actionBarRow}>
-              {canToggleReview ? (
-                <View style={styles.actionFlex}>
-                  <Button
-                    icon="review"
-                    label={currentInReview ? t("openings.action.inReview") : t("openings.action.addToReview")}
-                    size="compact"
-                    stretch
-                    testID="opening-action-review"
-                    variant={currentInReview ? "plain" : "secondary"}
-                    onPress={() => onToggleReview!(resolvedNodeFinding!)}
-                  />
-                </View>
-              ) : null}
-              {canSparMaia ? (
-                <View style={styles.actionFlex}>
-                  <Button
-                    icon="play"
-                    label={t("openings.action.sparMaia")}
-                    size="compact"
-                    stretch
-                    testID="opening-action-spar-maia"
-                    variant="secondary"
-                    onPress={handleSparWithMaiaPress}
-                  />
-                </View>
-              ) : null}
-            </View>
-          </View>
-        ) : (
-          <View style={styles.actionBarRow} testID="opening-reinforcement-bar">
-            {canArrowDuel ? (
-              <View style={styles.actionFlex}>
-                <Button
-                  icon="arrowDuel"
-                  label={t("openings.action.arrowDuel")}
-                  size="compact"
-                  stretch
-                  testID="opening-action-arrow-duel"
-                  variant="primary"
-                  onPress={() => onLaunchArrowDuel!(resolvedNodeFinding!)}
-                />
-              </View>
-            ) : null}
-            {canToggleReview ? (
-              <View style={styles.actionFlex}>
-                <Button
-                  icon="review"
-                  label={currentInReview ? t("openings.action.inReview") : t("openings.action.addToReview")}
-                  size="compact"
-                  stretch
-                  testID="opening-action-review"
-                  variant={currentInReview ? "plain" : "secondary"}
-                  onPress={() => onToggleReview!(resolvedNodeFinding!)}
-                />
-              </View>
-            ) : null}
-            {canSparMaia ? (
-              <View style={styles.actionFlex}>
-                <Button
-                  icon="play"
-                  label={t("openings.action.sparMaia")}
-                  size="compact"
-                  stretch
-                  testID="opening-action-spar-maia"
-                  variant="secondary"
-                  onPress={handleSparWithMaiaPress}
-                />
-              </View>
-            ) : null}
-          </View>
-        )
-      ) : null}
+      <OpeningNodeDiagnosticPanel
+        canArrowDuel={canArrowDuel}
+        canSparMaia={canSparMaia}
+        canToggleReview={canToggleReview}
+        currentInReview={currentInReview}
+        hasSibling={hasSibling}
+        isLargeText={layout.isLargeText}
+        resolvedNodeFinding={resolvedNodeFinding}
+        showingSibling={showingSibling}
+        siblingDiffChips={siblingDiffChips}
+        siblingMode={siblingMode}
+        usesSessionRail={layout.usesSessionRail}
+        onLaunchArrowDuel={onLaunchArrowDuel}
+        onSiblingModeChange={setSiblingMode}
+        onSparWithMaiaPress={handleSparWithMaiaPress}
+        onToggleReview={onToggleReview}
+      />
 
       {/* Live Stockfish MultiPV Study Panel */}
       {engineEnabled && engine ? (
@@ -917,7 +694,7 @@ export function OpeningNodeScreen({
             <Pressable
               key={`${line.move}-${idx}`}
               accessibilityRole="button"
-              style={({ pressed }) => [styles.engineRow, pressed ? styles.contRowPressed : null]}
+              style={({ pressed }) => [styles.engineRow, pressed ? styles.rowPressed : null]}
               testID={`opening-engine-line-${idx}`}
               onPress={() => playMoveOnBoard(line.move)}
             >
@@ -934,189 +711,31 @@ export function OpeningNodeScreen({
         </Section>
       ) : null}
 
-      {/* Branch Continuations with Distribution (% + count) + Win Rate (W/D/L + %) + Weakness Dots */}
-      {!showingSibling ? (
-        node && node.moves.length > 0 ? (
-          <Section
-            header={continuationsHeader}
-            headerAccessory={
-              transposedGames > 0 ? (
-                <Badge
-                  label={t("openings.badge.transposed", { count: transposedGames })}
-                  testID="opening-transposition-badge"
-                  tone="accent"
-                />
-              ) : undefined
-            }
-            rows
-            testID="opening-continuations"
-          >
-            <View style={styles.contHeaderBand} testID="opening-continuations-column-header">
-              <View style={styles.contColumnHeaderRow}>
-                <AppText numberOfLines={1} style={styles.contColumnHeaderLeft} variant="caption">
-                  {t("openings.column.move")}
-                </AppText>
-                <AppText numberOfLines={1} style={styles.contColumnHeaderRight} variant="caption">
-                  {visibleContinuations.some((edge) => Boolean(evalByFen?.get(edge.toFenKey)?.lines[0]?.score))
-                    ? t("openings.column.scoreEval")
-                    : t("openings.column.score")}
-                </AppText>
-              </View>
-              {hasVisibleLeakDot || hasVisibleBlindSpotDot ? (
-                <View style={styles.dotLegendRow} testID="opening-continuations-dot-legend">
-                  {hasVisibleLeakDot ? (
-                    <View style={styles.dotLegendItem}>
-                      <View
-                        style={[styles.dotIndicator, { backgroundColor: theme.colors.danger.s500 }]}
-                      />
-                      <AppText style={styles.dotLegendLabel} variant="caption">
-                        {t("openings.quadrant.activeLeak")}
-                      </AppText>
-                    </View>
-                  ) : null}
-                  {hasVisibleBlindSpotDot ? (
-                    <View style={styles.dotLegendItem}>
-                      <View
-                        style={[styles.dotIndicator, { backgroundColor: theme.colors.warning.s500 }]}
-                      />
-                      <AppText style={styles.dotLegendLabel} variant="caption">
-                        {t("openings.quadrant.blindSpot")}
-                      </AppText>
-                    </View>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-            {visibleContinuations.map((edge) => {
-              const sharePct =
-                totalBranchVisits > 0 ? Math.round((100 * edge.count) / totalBranchVisits) : 0;
-              const childEval = evalByFen?.get(edge.toFenKey)?.lines[0]?.score;
-              const childSubtree = subtreeSummary[edge.toFenKey];
-              return (
-                <Pressable
-                  key={edge.uci}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [styles.contRow, pressed ? styles.contRowPressed : null]}
-                  testID={`opening-cont-${edge.uci}`}
-                  onPress={() => playMoveOnBoard(edge.uci)}
-                >
-                  <View style={styles.contLeftBlock}>
-                    <View style={styles.contLeftTop}>
-                      <AppText variant="headline">{edge.san}</AppText>
-                      <AppText style={styles.contShare} variant="caption">
-                        {`${sharePct}%`}
-                      </AppText>
-                      <AppText style={styles.contCount} variant="caption">
-                        {t("openings.metric.games", { count: edge.count })}
-                      </AppText>
-                    </View>
-                    <View style={styles.branchShareTrack}>
-                      <View
-                        style={[
-                          styles.branchShareFill,
-                          { width: `${Math.max(4, Math.min(100, sharePct))}%` }
-                        ]}
-                      />
-                    </View>
-                  </View>
-                  <View style={styles.contRight}>
-                    {childSubtree && childSubtree.activeLeaks > 0 ? (
-                      <View
-                        style={[styles.dotIndicator, { backgroundColor: theme.colors.danger.s500 }]}
-                        testID={`opening-cont-leak-dot-${edge.uci}`}
-                      />
-                    ) : childSubtree && childSubtree.blindSpots > 0 ? (
-                      <View
-                        style={[styles.dotIndicator, { backgroundColor: theme.colors.warning.s500 }]}
-                        testID={`opening-cont-blindspot-dot-${edge.uci}`}
-                      />
-                    ) : null}
-                    <OpeningWinRateBar draws={edge.draws} losses={edge.losses} wins={edge.wins} />
-                    <AppText style={styles.contScore} variant="caption">
-                      {`${Math.round(edge.scorePct)}%`}
-                    </AppText>
-                    {childEval ? <Badge label={formatEvalLabel(childEval)} tone="neutral" /> : null}
-                    <Icon color={theme.colors.text.tertiary} name="chevronRight" size={16} />
-                  </View>
-                </Pressable>
-              );
-            })}
-            {!showAllContinuations && node.moves.length > 8 ? (
-              <Pressable
-                accessibilityRole="button"
-                style={styles.expandRow}
-                testID="opening-continuations-show-all"
-                onPress={() => setShowAllContinuations(true)}
-              >
-                <AppText style={styles.expandText} variant="caption">
-                  {t("openings.action.showAll", { count: node.moves.length })}
-                </AppText>
-              </Pressable>
-            ) : null}
-          </Section>
-        ) : (
-          <Section testID="opening-continuations-empty">
-            <AppText style={styles.emptyStudyHint} variant="caption">
-              {t("openings.continuations.empty")}
-            </AppText>
-          </Section>
-        )
-      ) : null}
-
-      {sampleGameIds.length > 0 && onOpenGameReview && !isExploring ? (
-        <Section rows testID="opening-source-games">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: sourceGamesOpen }}
-            style={styles.sourceHeader}
-            testID="opening-source-games-toggle"
-            onPress={() => setSourceGamesOpen((prev) => !prev)}
-          >
-            <AppText variant="headline">
-              {t("openings.section.sourceGames", { count: sampleGameIds.length })}
-            </AppText>
-            <Icon
-              color={theme.colors.text.tertiary}
-              name={sourceGamesOpen ? "chevronUp" : "chevronDown"}
-              size={16}
-            />
-          </Pressable>
-          <CollapsibleRegion contentTestID="opening-source-games-content" expanded={sourceGamesOpen}>
-            {sampleGameIds.map((gameId, idx) => {
-              const meta = resolveSourceGame?.(gameId);
-              const targetPly = resolvedNodeFinding?.ply ?? node?.minPly;
-              return (
-                <Pressable
-                  key={gameId}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [styles.contRow, pressed ? styles.contRowPressed : null]}
-                  testID={`opening-source-game-${idx}`}
-                  onPress={() => onOpenGameReview(gameId, targetPly)}
-                >
-                  <AppText numberOfLines={1} style={styles.sourceId} variant="caption">
-                    {meta?.label ?? gameId}
-                  </AppText>
-                  <View style={styles.contRight}>
-                    {meta?.result ? <Badge label={meta.result} tone="neutral" /> : null}
-                    <Icon color={theme.colors.text.tertiary} name="chevronRight" size={16} />
-                  </View>
-                </Pressable>
-              );
-            })}
-          </CollapsibleRegion>
-        </Section>
-      ) : null}
+      <OpeningNodeContinuationsSection
+        continuationsHeader={continuationsHeader}
+        evalByFen={evalByFen}
+        isExploring={isExploring}
+        resolveSourceGame={resolveSourceGame}
+        sampleGameIds={sampleGameIds}
+        showAllContinuations={showAllContinuations}
+        showingSibling={showingSibling}
+        sourceGamesOpen={sourceGamesOpen}
+        subtreeSummary={subtreeSummary}
+        targetPly={resolvedNodeFinding?.ply ?? node?.minPly}
+        totalBranchVisits={totalBranchVisits}
+        totalMovesCount={node?.moves.length ?? 0}
+        transposedGames={transposedGames}
+        visibleContinuations={visibleContinuations}
+        onOpenGameReview={onOpenGameReview}
+        onSelectMove={playMoveOnBoard}
+        onShowAllContinuations={() => setShowAllContinuations(true)}
+        onToggleSourceGames={() => setSourceGamesOpen((prev) => !prev)}
+      />
     </View>
   );
 
   return (
-    <View
-      style={[
-        styles.screen,
-        { paddingTop: Math.max(insets.top, 12), paddingBottom: Math.max(insets.bottom, 12) }
-      ]}
-      testID="opening-node-screen"
-    >
+    <View style={styles.screen} testID="opening-node-screen">
       <View style={styles.header}>
         {layout.isLargeText ? (
           <Pressable
@@ -1172,22 +791,31 @@ export function OpeningNodeScreen({
         </AppText>
       ) : null}
 
-      {layout.usesSessionRail ? (
-        <View style={styles.landscapeBody}>
-          <View style={styles.landscapeBoardPane}>{boardStage}</View>
-          <ScrollView
-            contentContainerStyle={styles.landscapeRailContent}
-            style={styles.landscapeRail}
-          >
-            {detailRail}
-          </ScrollView>
+      {/* Keep boardStage under the exact same parent ScrollView -> View -> View slot across
+          portrait and landscape/iPad rail layouts so Skia Chessboard never remounts on rotation. */}
+      <ScrollView
+        contentContainerStyle={
+          layout.usesSessionRail ? styles.landscapeScrollContent : styles.portraitContent
+        }
+        scrollEnabled={!layout.usesSessionRail}
+        style={styles.bodyScroll}
+      >
+        <View style={layout.usesSessionRail ? styles.landscapeBody : styles.portraitBody}>
+          <View style={layout.usesSessionRail ? styles.landscapeBoardPane : undefined}>
+            {boardStage}
+          </View>
+          {layout.usesSessionRail ? (
+            <ScrollView
+              contentContainerStyle={styles.landscapeRailContent}
+              style={styles.landscapeRail}
+            >
+              {detailRail}
+            </ScrollView>
+          ) : (
+            detailRail
+          )}
         </View>
-      ) : (
-        <ScrollView contentContainerStyle={styles.portraitContent}>
-          {boardStage}
-          {detailRail}
-        </ScrollView>
-      )}
+      </ScrollView>
     </View>
   );
 }
@@ -1195,6 +823,7 @@ export function OpeningNodeScreen({
 const useStyles = makeStyles((theme) => ({
   screen: {
     flex: 1,
+    paddingTop: 6,
     backgroundColor: theme.colors.surface
   },
   header: {
@@ -1202,7 +831,7 @@ const useStyles = makeStyles((theme) => ({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 12,
-    paddingBottom: 8,
+    paddingBottom: 6,
     gap: 8
   },
   headerTitle: {
@@ -1229,11 +858,21 @@ const useStyles = makeStyles((theme) => ({
     alignItems: "center",
     justifyContent: "center"
   },
+  bodyScroll: {
+    flex: 1
+  },
   portraitContent: {
     paddingHorizontal: 16,
-    paddingBottom: 32,
+    paddingBottom: 32
+  },
+  portraitBody: {
+    width: "100%",
     gap: 16,
     alignItems: "center"
+  },
+  landscapeScrollContent: {
+    flexGrow: 1,
+    height: "100%"
   },
   landscapeBody: {
     flex: 1,
@@ -1259,11 +898,6 @@ const useStyles = makeStyles((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: 8
-  },
-  boardFrame: {
-    position: "relative",
-    overflow: "hidden",
-    borderRadius: 6
   },
   detailColumn: {
     width: "100%",
@@ -1322,29 +956,6 @@ const useStyles = makeStyles((theme) => ({
     alignItems: "center",
     justifyContent: "space-between"
   },
-  diagnosticBlock: {
-    gap: 6
-  },
-  pillRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6
-  },
-  refutationLine: {
-    color: theme.colors.text.secondary
-  },
-  actionBarRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8
-  },
-  actionFlex: {
-    flex: 1
-  },
-  actionBarStacked: {
-    flexDirection: "column",
-    gap: 8
-  },
   engineRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1353,121 +964,11 @@ const useStyles = makeStyles((theme) => ({
     minHeight: 44,
     gap: 10
   },
+  rowPressed: {
+    backgroundColor: theme.colors.surfaceSunken
+  },
   enginePv: {
     flex: 1,
     color: theme.colors.text.primary
-  },
-  contRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    minHeight: 52,
-    gap: 10
-  },
-  contHeaderBand: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    gap: 5
-  },
-  contColumnHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10
-  },
-  contColumnHeaderLeft: {
-    flex: 1,
-    color: theme.colors.text.secondary,
-    fontWeight: "600"
-  },
-  contColumnHeaderRight: {
-    color: theme.colors.text.secondary,
-    fontWeight: "600",
-    paddingRight: 24
-  },
-  contRowPressed: {
-    backgroundColor: theme.colors.surfaceSunken
-  },
-  contLeftBlock: {
-    flex: 1,
-    gap: 4
-  },
-  contLeftTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8
-  },
-  contShare: {
-    color: theme.colors.text.secondary
-  },
-  contCount: {
-    color: theme.colors.text.tertiary
-  },
-  branchShareTrack: {
-    height: 3,
-    borderRadius: theme.shape.capsule,
-    backgroundColor: theme.colors.surfaceSunken,
-    overflow: "hidden",
-    maxWidth: 120
-  },
-  branchShareFill: {
-    height: "100%",
-    backgroundColor: theme.colors.accent.s400
-  },
-  contRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8
-  },
-  dotIndicator: {
-    width: 7,
-    height: 7,
-    borderRadius: 4
-  },
-  dotLegendRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: 12
-  },
-  dotLegendItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6
-  },
-  dotLegendLabel: {
-    color: theme.colors.text.tertiary
-  },
-  contScore: {
-    minWidth: 34,
-    textAlign: "right",
-    color: theme.colors.text.secondary
-  },
-  expandRow: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 12,
-    minHeight: 44
-  },
-  expandText: {
-    color: theme.colors.accent.s600,
-    fontWeight: "600"
-  },
-  emptyStudyHint: {
-    color: theme.colors.text.secondary
-  },
-  sourceHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    minHeight: 48
-  },
-  sourceId: {
-    flex: 1,
-    color: theme.colors.text.secondary
   }
 }));

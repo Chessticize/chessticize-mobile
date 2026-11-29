@@ -347,6 +347,8 @@ function OpeningNodeInspectorStoryShell({
 }: {
   mode: "leak" | "trap" | "browser";
 }): React.JSX.Element {
+  const insets = useSafeAreaInsets();
+  const theme = useTheme();
   const service = useMemo(() => createPopulatedOpeningsService(true), []);
   const snapshot = useMemo(() => service.getOpeningRepertoireSnapshot(), [service]);
   const evalByFen = useMemo(
@@ -365,7 +367,16 @@ function OpeningNodeInspectorStoryShell({
       : (finding?.fenKey ?? snapshot.trees.white.startFenKey);
 
   return (
-    <View style={{ flex: 1 }}>
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: theme.colors.surface,
+        paddingTop: insets.top,
+        paddingBottom: insets.bottom,
+        paddingLeft: insets.left,
+        paddingRight: insets.right
+      }}
+    >
       <OpeningNodeScreen
         analysis={snapshot.analysis.white}
         BoardComponent={LabBoardAdapter}

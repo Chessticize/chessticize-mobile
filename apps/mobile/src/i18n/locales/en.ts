@@ -1766,7 +1766,7 @@ export const enMessages = {
   "openings.section.strengths": "Core Strengths",
   "openings.section.workingTraps": "Watchlist ({{count}})",
   "openings.section.continuations": "Continuations",
-  "openings.section.sourceGames": "Played in {{count}} games",
+  "openings.section.sourceGames": "Recent games ({{count}})",
   "openings.metric.games": {"one":"{{count}} game","other":"{{count}} games"},
   "openings.metric.best": "Best {{move}}",
   "openings.metric.played": "Played {{move}}",
@@ -1815,6 +1815,9 @@ export const enMessages = {
   "openings.summary.overall": "Overall ({{color}})",
   "openings.summary.leaks": {"one":"{{count}} leak","other":"{{count}} leaks"},
   "openings.summary.blindSpots": {"one":"{{count}} blind spot","other":"{{count}} blind spots"},
+  "openings.help.toggleA11y": "How Openings works",
+  "openings.help.title": "How Openings works",
+  "openings.help.body": "Active Leaks are ranked by impact (frequency × win-rate loss × opponent punishment rate). Blind Spots flag equal or better positions where your practical win rate drops below baseline. Tap Overall to browse move-by-move from move 1; red dots mark leaks and amber dots mark blind spots. Win Rate counts a draw as half a win.",
   "openings.action.stepBack": "Step back one move",
   "openings.badge.transposed": "+{{count}} transposed",
   "openings.loading": "Mapping your opening repertoire…"

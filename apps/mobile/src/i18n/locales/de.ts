@@ -1766,7 +1766,7 @@ export const deMessages = {
   "openings.section.strengths": "Stärken",
   "openings.section.workingTraps": "Beobachtungsliste ({{count}})",
   "openings.section.continuations": "Fortsetzungen",
-  "openings.section.sourceGames": "In {{count}} Partien gespielt",
+  "openings.section.sourceGames": "Letzte Partien ({{count}})",
   "openings.metric.games": {"one":"{{count}} Partie","other":"{{count}} Partien"},
   "openings.metric.best": "Bester {{move}}",
   "openings.metric.played": "Gespielt {{move}}",
@@ -1815,6 +1815,9 @@ export const deMessages = {
   "openings.summary.overall": "Gesamt ({{color}})",
   "openings.summary.leaks": {"one":"{{count}} Schwachstelle","other":"{{count}} Schwachstellen"},
   "openings.summary.blindSpots": {"one":"{{count}} blinder Fleck","other":"{{count}} blinde Flecken"},
+  "openings.help.toggleA11y": "So funktionieren Eröffnungen",
+  "openings.help.title": "So funktionieren Eröffnungen",
+  "openings.help.body": "Aktive Schwachstellen sind nach Einfluss sortiert (Häufigkeit × Punktverlust × Bestrafungsrate der Gegner). Blinde Flecken markieren gleiche oder bessere Stellungen mit schwacher praktischer Ausbeute. Tippe auf Gesamt, um ab Zug 1 den Baum zu durchsuchen; rote Punkte zeigen Schwachstellen, gelbe blinde Flecken. Remis zählt bei der Siegquote als halber Sieg.",
   "openings.action.stepBack": "Einen Zug zurück",
   "openings.badge.transposed": "+{{count}} Zugumstellung",
   "openings.loading": "Eröffnungsrepertoire wird geladen…"

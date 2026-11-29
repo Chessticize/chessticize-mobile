@@ -1766,7 +1766,7 @@ export const ptBRMessages = {
   "openings.section.strengths": "Pontos fortes",
   "openings.section.workingTraps": "Observação ({{count}})",
   "openings.section.continuations": "Continuações",
-  "openings.section.sourceGames": "Jogada em {{count}} partidas",
+  "openings.section.sourceGames": "Partidas recentes ({{count}})",
   "openings.metric.games": {"one":"{{count}} partida","other":"{{count}} partidas"},
   "openings.metric.best": "Melhor {{move}}",
   "openings.metric.played": "Jogou {{move}}",
@@ -1815,6 +1815,9 @@ export const ptBRMessages = {
   "openings.summary.overall": "Geral ({{color}})",
   "openings.summary.leaks": {"one":"{{count}} falha","other":"{{count}} falhas"},
   "openings.summary.blindSpots": {"one":"{{count}} ponto cego","other":"{{count}} pontos cegos"},
+  "openings.help.toggleA11y": "Como funcionam as Aberturas",
+  "openings.help.title": "Como funcionam as Aberturas",
+  "openings.help.body": "Falhas Ativas são ordenadas por impacto (frequência × perda de pontuação × punição do oponente). Pontos Cegos marcam posições iguais ou melhores com baixo desempenho prático. Toque em Geral para navegar na árvore desde o lance 1; pontos vermelhos indicam falhas e âmbar pontos cegos. A taxa de vitórias conta empate como meia vitória.",
   "openings.action.stepBack": "Voltar um lance",
   "openings.badge.transposed": "+{{count}} transposição",
   "openings.loading": "Mapeando seu repertório…"

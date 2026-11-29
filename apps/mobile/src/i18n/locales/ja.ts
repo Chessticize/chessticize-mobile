@@ -1736,7 +1736,7 @@ export const jaMessages = {
   "openings.section.strengths": "得意ライン",
   "openings.section.workingTraps": "経過観察 ({{count}})",
   "openings.section.continuations": "分岐",
-  "openings.section.sourceGames": "{{count}}局で出現",
+  "openings.section.sourceGames": "最近の対局（{{count}}）",
   "openings.metric.games": {"other":"{{count}}局"},
   "openings.metric.best": "最善 {{move}}",
   "openings.metric.played": "実戦 {{move}}",
@@ -1785,6 +1785,9 @@ export const jaMessages = {
   "openings.summary.overall": "全体（{{color}}）",
   "openings.summary.leaks": {"other":"弱点 {{count}}"},
   "openings.summary.blindSpots": {"other":"盲点 {{count}}"},
+  "openings.help.toggleA11y": "序盤分析の見方",
+  "openings.help.title": "序盤分析の見方",
+  "openings.help.body": "頻出の弱点は影響度順（出現頻度 × 勝率低下 × 相手の咎め率）に並びます。実践的な盲点は互角以上なのに実戦勝率が低い局面です。上の「全体」から1手目より手順ツリーを探索でき、赤点は弱点・黄点は盲点を示します。勝率は引き分けを0.5勝として計算します。",
   "openings.action.stepBack": "1手戻る",
   "openings.badge.transposed": "+{{count}}局 手順前後",
   "openings.loading": "定跡レパートリーを読み込み中…"

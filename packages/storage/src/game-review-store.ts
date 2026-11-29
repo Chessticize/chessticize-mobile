@@ -111,6 +111,8 @@ export interface GameListFilter {
   analysisStatus?: GameAnalysisStatus | "analyzed" | "unanalyzed";
   limit?: number;
   offset?: number;
+  /** When true, omits the large raw `pgn` blob (returning `""`) for fast list-only queries. */
+  omitPgn?: boolean;
 }
 
 export interface UserPuzzleFilter {

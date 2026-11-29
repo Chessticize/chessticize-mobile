@@ -2606,9 +2606,16 @@ export class SyncSQLiteStore implements PracticeStore {
     if (filter?.offset !== undefined) {
       paginationParams.push(Math.max(0, Math.trunc(filter.offset)));
     }
+    const selectCols = filter?.omitPgn
+      ? `id, platform, username, user_color, played_at, time_control, time_class,
+         rated, url, white_username, white_rating, white_is_ai, black_username,
+         black_rating, black_is_ai, winner, termination, eco, opening, '' AS pgn,
+         analysis_status, analysis_checkpoint_ply, white_accuracy, black_accuracy,
+         puzzle_count, created_at, updated_at`
+      : "*";
     const rows = this.db
       .prepare(
-        `SELECT *
+        `SELECT ${selectCols}
          FROM imported_games
          ${whereSql}
          ORDER BY played_at DESC, id DESC${limitClause}`

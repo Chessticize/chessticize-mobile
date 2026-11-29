@@ -1766,7 +1766,7 @@ export const frMessages = {
   "openings.section.strengths": "Points forts",
   "openings.section.workingTraps": "À surveiller ({{count}})",
   "openings.section.continuations": "Suites",
-  "openings.section.sourceGames": "Jouée dans {{count}} parties",
+  "openings.section.sourceGames": "Parties récentes ({{count}})",
   "openings.metric.games": {"one":"{{count}} partie","other":"{{count}} parties"},
   "openings.metric.best": "Meilleur {{move}}",
   "openings.metric.played": "Joué {{move}}",
@@ -1815,6 +1815,9 @@ export const frMessages = {
   "openings.summary.overall": "Total ({{color}})",
   "openings.summary.leaks": {"one":"{{count}} faille","other":"{{count}} failles"},
   "openings.summary.blindSpots": {"one":"{{count}} angle mort","other":"{{count}} angles morts"},
+  "openings.help.toggleA11y": "Fonctionnement des Ouvertures",
+  "openings.help.title": "Fonctionnement des Ouvertures",
+  "openings.help.body": "Les Failles Actives sont classées par impact (fréquence × perte de score × taux de punition adverse). Les Angles Morts signalent des positions égales ou meilleures où vos résultats pratiques chutent. Touchez Total pour parcourir l’arbre dès le 1er coup ; les points rouges indiquent les failles et les points ambre les angles morts. Le taux de victoires compte une nulle comme une demi-victoire.",
   "openings.action.stepBack": "Reculer d’un coup",
   "openings.badge.transposed": "+{{count}} transposition",
   "openings.loading": "Préparation du répertoire…"

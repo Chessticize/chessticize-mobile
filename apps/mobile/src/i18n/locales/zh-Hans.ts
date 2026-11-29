@@ -1735,7 +1735,7 @@ export const zhHansMessages = {
   "openings.section.strengths": "核心强项",
   "openings.section.workingTraps": "观察名单（{{count}}）",
   "openings.section.continuations": "后续变化",
-  "openings.section.sourceGames": "出现于 {{count}} 局对局",
+  "openings.section.sourceGames": "近期对局（{{count}}）",
   "openings.metric.games": {"other":"{{count}} 局"},
   "openings.metric.best": "最佳 {{move}}",
   "openings.metric.played": "常走 {{move}}",
@@ -1784,6 +1784,9 @@ export const zhHansMessages = {
   "openings.summary.overall": "总计（{{color}}）",
   "openings.summary.leaks": {"other":"{{count}} 个漏洞"},
   "openings.summary.blindSpots": {"other":"{{count}} 个盲区"},
+  "openings.help.toggleA11y": "查看开局分析说明",
+  "openings.help.title": "开局分析说明",
+  "openings.help.body": "高频漏着按影响优先级排序（出现频率 × 胜率损失 × 对手惩罚率）；实战盲点标出局面不亏但实战胜率显著偏低的位置。点上方「总计」可从第 1 步逛开局树，红点表示漏着，黄点表示盲点。胜率按国际象棋标准计算（和棋算半胜）。",
   "openings.action.stepBack": "回退一步",
   "openings.badge.transposed": "+{{count}} 局易位转入",
   "openings.loading": "正在整理开局库…"

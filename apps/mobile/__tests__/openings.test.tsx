@@ -23,8 +23,11 @@ import {
   buildServiceReviewEntry,
   ReviewSession
 } from "../src/components/practice/review/ReviewSession.tsx";
+import { PracticeViewportProvider } from "../src/components/PracticeViewport.tsx";
 import {
+  isOpeningFindingEnrolledInReview,
   OpeningNodeScreen,
+  toggleOpeningFindingReview,
   useOpeningNodeAnalysis,
   type OpeningNodeAnalysisController,
   type OpeningNodeBoardComponent,
@@ -626,5 +629,125 @@ describe("Openings Repertoire UI (#807)", () => {
     await act(async () => {
       renderer.unmount();
     });
+  });
+
+  test("OpeningsHubView toggles the How Openings works help card via the ? info button", async () => {
+    const service = buildSeededService();
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <GamesHubScreen
+          initialHubView="openings"
+          nowMs={NOW_MS}
+          service={service}
+          onOpenGameReview={() => undefined}
+          onOpenOpeningNode={() => undefined}
+        />
+      );
+    });
+
+    expect(queryByTestId(renderer.root, "openings-how-it-works-card")).toBeNull();
+    await act(async () => {
+      findByTestId(renderer.root, "openings-how-it-works-toggle").props.onPress();
+    });
+    expect(queryByTestId(renderer.root, "openings-how-it-works-card")).not.toBeNull();
+    await act(async () => {
+      findByTestId(renderer.root, "openings-how-it-works-toggle").props.onPress();
+    });
+    expect(queryByTestId(renderer.root, "openings-how-it-works-card")).toBeNull();
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("OpeningNodeScreen keeps BoardComponent mounted when toggling between portrait and landscape rail", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const evalByFen = new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
+
+    let mountCount = 0;
+    let unmountCount = 0;
+    const CountingBoard: OpeningNodeBoardComponent = () => {
+      React.useEffect(() => {
+        mountCount += 1;
+        return () => {
+          unmountCount += 1;
+        };
+      }, []);
+      return React.createElement(View, { testID: "counting-opening-board" });
+    };
+
+    const renderWithViewport = (width: number, height: number) => (
+      <PracticeViewportProvider value={{ width, height, fontScale: 1 }}>
+        <OpeningNodeScreen
+          analysis={snapshot.analysis.white}
+          BoardComponent={CountingBoard}
+          color="w"
+          evalByFen={evalByFen}
+          initialFenKey={snapshot.trees.white.startFenKey}
+          tree={snapshot.trees.white}
+          onBack={() => undefined}
+        />
+      </PracticeViewportProvider>
+    );
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(renderWithViewport(390, 844));
+    });
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+
+    // Rotate to iPad / wide landscape rail layout: board MUST NOT remount!
+    await act(async () => {
+      renderer.update(renderWithViewport(1024, 768));
+    });
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+
+    // Rotate back to portrait: board still MUST NOT remount!
+    await act(async () => {
+      renderer.update(renderWithViewport(390, 844));
+    });
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+    expect(unmountCount).toBe(1);
+  });
+
+  test("toggleOpeningFindingReview enrolls and unenrolls an active leak cleanly via controller helper", () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const leak = snapshot.analysis.white.activeLeaks[0]!;
+    const evalByFen = new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
+
+    expect(isOpeningFindingEnrolledInReview(service, leak)).toBe(false);
+    const enrolled = toggleOpeningFindingReview({
+      service,
+      finding: leak,
+      tree: snapshot.trees.white,
+      analysis: snapshot.analysis.white,
+      evalByFen,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: NOW_ISO
+    });
+    expect(enrolled).toBe("enrolled");
+    expect(isOpeningFindingEnrolledInReview(service, leak)).toBe(true);
+
+    const removed = toggleOpeningFindingReview({
+      service,
+      finding: leak,
+      tree: snapshot.trees.white,
+      analysis: snapshot.analysis.white,
+      evalByFen,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: NOW_ISO
+    });
+    expect(removed).toBe("removed");
+    expect(isOpeningFindingEnrolledInReview(service, leak)).toBe(false);
   });
 });

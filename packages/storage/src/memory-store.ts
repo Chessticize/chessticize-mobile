@@ -1223,7 +1223,13 @@ export class MemoryStore implements PracticeStore {
       filter?.limit === undefined
         ? filtered.slice(offset)
         : filtered.slice(offset, offset + Math.max(0, Math.trunc(filter.limit)));
-    return sliced.map(cloneStoredImportedGame);
+    return sliced.map((game) => {
+      const cloned = cloneStoredImportedGame(game);
+      if (filter?.omitPgn) {
+        cloned.pgn = "";
+      }
+      return cloned;
+    });
   }
 
   countImportedGames(filter?: Omit<GameListFilter, "limit" | "offset">): number {

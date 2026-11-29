@@ -1735,7 +1735,7 @@ export const koMessages = {
   "openings.section.strengths": "핵심 강점",
   "openings.section.workingTraps": "관찰 목록 ({{count}})",
   "openings.section.continuations": "후속 수",
-  "openings.section.sourceGames": "{{count}}국에서 출현",
+  "openings.section.sourceGames": "최근 대국 ({{count}})",
   "openings.metric.games": {"other":"{{count}}국"},
   "openings.metric.best": "최선 {{move}}",
   "openings.metric.played": "실전 {{move}}",
@@ -1784,6 +1784,9 @@ export const koMessages = {
   "openings.summary.overall": "전체 ({{color}})",
   "openings.summary.leaks": {"other":"약점 {{count}}개"},
   "openings.summary.blindSpots": {"other":"사각지대 {{count}}개"},
+  "openings.help.toggleA11y": "오프닝 분석 안내",
+  "openings.help.title": "오프닝 분석 안내",
+  "openings.help.body": "반복 약점은 영향도(빈도 × 승률 손실 × 상대 응징률) 순으로 정렬됩니다. 실전 사각지대는 형세가 나쁘지 않은데 실전 승률이 크게 떨어지는 국면입니다. 상단 전체 카드를 눌러 1수부터 트리를 탐색할 수 있으며 빨간 점은 약점, 노란 점은 사각지대입니다. 승률은 무승부를 0.5승으로 계산합니다.",
   "openings.action.stepBack": "한 수 뒤로",
   "openings.badge.transposed": "+{{count}}국 수순 전환",
   "openings.loading": "오프닝 레퍼토리를 정리하는 중…"

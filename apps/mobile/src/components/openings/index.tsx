@@ -17,3 +17,14 @@ export {
   type OpeningNodeAnalysisState,
   type UseOpeningNodeAnalysisParams
 } from "./useOpeningNodeAnalysis.ts";
+export {
+  isOpeningFindingEnrolledInReview,
+  openingPuzzleIdentityFor,
+  saveOpeningPuzzlesForFinding,
+  toggleOpeningFindingReview,
+  useOpeningRepertoireController,
+  type OpeningPuzzleIdentity,
+  type SaveOpeningPuzzlesParams,
+  type ToggleOpeningFindingReviewParams,
+  type UseOpeningRepertoireControllerParams
+} from "./useOpeningRepertoireController.tsx";

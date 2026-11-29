@@ -1735,7 +1735,7 @@ export const zhHantMessages = {
   "openings.section.strengths": "核心強項",
   "openings.section.workingTraps": "觀察名單（{{count}}）",
   "openings.section.continuations": "後續變化",
-  "openings.section.sourceGames": "出現於 {{count}} 局對局",
+  "openings.section.sourceGames": "近期對局（{{count}}）",
   "openings.metric.games": {"other":"{{count}} 局"},
   "openings.metric.best": "最佳 {{move}}",
   "openings.metric.played": "常走 {{move}}",
@@ -1784,6 +1784,9 @@ export const zhHantMessages = {
   "openings.summary.overall": "總計（{{color}}）",
   "openings.summary.leaks": {"other":"{{count}} 個漏洞"},
   "openings.summary.blindSpots": {"other":"{{count}} 個盲區"},
+  "openings.help.toggleA11y": "查看開局分析說明",
+  "openings.help.title": "開局分析說明",
+  "openings.help.body": "高頻漏著按影響優先級排序（出現頻率 × 勝率損失 × 對手懲罰率）；實戰盲點標出局面不虧但實戰勝率顯著偏低的位置。點上方「總計」可從第 1 步瀏覽開局樹，紅點代表漏著，黃點代表盲點。勝率依西洋棋標準計算（和棋算半勝）。",
   "openings.action.stepBack": "退回一步",
   "openings.badge.transposed": "+{{count}} 局易位轉入",
   "openings.loading": "正在整理開局庫…"

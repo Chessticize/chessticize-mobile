@@ -1766,7 +1766,7 @@ export const esMessages = {
   "openings.section.strengths": "Puntos fuertes",
   "openings.section.workingTraps": "En observación ({{count}})",
   "openings.section.continuations": "Continuaciones",
-  "openings.section.sourceGames": "Jugada en {{count}} partidas",
+  "openings.section.sourceGames": "Partidas recientes ({{count}})",
   "openings.metric.games": {"one":"{{count}} partida","other":"{{count}} partidas"},
   "openings.metric.best": "Mejor {{move}}",
   "openings.metric.played": "Jugaste {{move}}",
@@ -1815,6 +1815,9 @@ export const esMessages = {
   "openings.summary.overall": "Total ({{color}})",
   "openings.summary.leaks": {"one":"{{count}} fuga","other":"{{count}} fugas"},
   "openings.summary.blindSpots": {"one":"{{count}} punto ciego","other":"{{count}} puntos ciegos"},
+  "openings.help.toggleA11y": "Cómo funciona Aperturas",
+  "openings.help.title": "Cómo funciona Aperturas",
+  "openings.help.body": "Las Fugas Activas se ordenan por impacto (frecuencia × pérdida de puntuación × castigo del rival). Los Puntos Ciegos marcan posiciones iguales o mejores con bajo rendimiento práctico. Toca Total para explorar el árbol desde la jugada 1; los puntos rojos indican fugas y los ámbar puntos ciegos. El % de victorias cuenta las tablas como media victoria.",
   "openings.action.stepBack": "Retroceder una jugada",
   "openings.badge.transposed": "+{{count}} transposición",
   "openings.loading": "Preparando tu repertorio…"

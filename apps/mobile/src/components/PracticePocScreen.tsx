@@ -33,30 +33,16 @@ import {
 import type {
   PremoveMode,
   PuzzleFeedback,
-  RepertoireFinding,
   SessionReplayItem,
   SprintMode,
   SprintResultSummary,
   TacticalProfileTaskFamily,
-  RepertoireColor,
   SprintState
 } from "../../../../packages/core/src/index.ts";
 import {
   ActiveSprintConflictError,
-  type OpeningRepertoireBuildProgress,
-  type OpeningRepertoireCohortFilter,
-  type OpeningRepertoireSnapshot,
   type PracticeService
 } from "../../../../packages/storage/src/practice-service.ts";
-import { userPuzzleReviewContextFor } from "../../../../packages/storage/src/game-review-store.ts";
-import {
-  buildContrastiveSiblingDuelFromFinding,
-  buildOpeningPuzzleFromFinding,
-  extractCompanionOpeningPuzzleIds,
-  openingPuzzleIdFor,
-  removableCompanionOpeningPuzzleIds,
-  withCompanionOpeningPuzzleIds
-} from "../../../../packages/storage/src/opening-repertoire-store.ts";
 import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES,
   type GameReviewAutoSyncCooldownMinutes
@@ -270,8 +256,7 @@ import { GamesHubScreen, type GamesHubView } from "./games/GamesHubScreen.tsx";
 import {
   OpeningNodeScreen,
   useOpeningNodeAnalysis,
-  type OpeningNodeSelection,
-  type OpeningSourceGameMeta
+  useOpeningRepertoireController
 } from "./openings/index.tsx";
 import { BatchAnalysisBanner } from "./games/BatchAnalysisBanner.tsx";
 import { useGamesTabController } from "./games/useGamesTabController.tsx";
@@ -511,27 +496,6 @@ export function PracticePocScreen({
     null | { kind: "standard" } | { kind: "opening_spar"; seed: MaiaOpeningSeed }
   >(() => (initialMaiaPlayOpen ? { kind: "standard" } : null));
   const maiaPlayOpen = maiaPlayLaunch !== null;
-  const [activeOpeningNode, setActiveOpeningNode] = useState<OpeningNodeSelection | null>(null);
-  const [gamesHubView, setGamesHubView] = useState<GamesHubView>("games");
-  const [openingColor, setOpeningColor] = useState<RepertoireColor>("w");
-  const [openingCohortFilter, setOpeningCohortFilter] = useState<OpeningRepertoireCohortFilter>({
-    excludeBotGames: true
-  });
-  const [openingRevision, setOpeningRevision] = useState(0);
-  const handleOpeningCohortFilterChange = useCallback(
-    (next: OpeningRepertoireCohortFilter) => {
-      setOpeningCohortFilter((prev) => {
-        const same =
-          prev.platform === next.platform &&
-          prev.username === next.username &&
-          prev.timeClass === next.timeClass &&
-          prev.excludeBotGames === next.excludeBotGames &&
-          (prev.timeClasses?.join(",") ?? "") === (next.timeClasses?.join(",") ?? "");
-        return same ? prev : next;
-      });
-    },
-    []
-  );
   const [unclearPrompt, setUnclearPrompt] = useState<UnclearPromptState | null>(() => (
     sprintRulesDesignPreview?.initialResultUnclearPrompt
       ? {
@@ -759,25 +723,33 @@ export function PracticePocScreen({
     setError,
     stateRef
   });
-  const openingInspectorOpen = activeOpeningNode !== null;
-  const openingsActive = tab === "games" && (gamesHubView === "openings" || openingInspectorOpen);
-  const [asyncOpeningSnapshot, setAsyncOpeningSnapshot] = useState<OpeningRepertoireSnapshot | null>(
-    null
-  );
-  const [openingLoadProgress, setOpeningLoadProgress] =
-    useState<OpeningRepertoireBuildProgress | null>(null);
-  // Instant O(1) cache hit when warm; non-blocking chunked async build on cold first open or eval
-  // update. Intentionally decoupled from `aggregateRevision` so Batch Game Analysis checkpoints
-  // never trigger synchronous repertoire rebuilds on the UI thread.
-  const cachedOpeningSnapshot = useMemo(() => {
-    void openingRevision;
-    if (!openingsActive) {
-      return null;
-    }
-    return service.peekCachedOpeningRepertoireSnapshot(openingCohortFilter);
-  }, [openingCohortFilter, openingRevision, openingsActive, service]);
-  const openingSnapshot = openingsActive ? (cachedOpeningSnapshot ?? asyncOpeningSnapshot) : null;
-  const openingSnapshotLoading = openingsActive && openingSnapshot === null;
+  const {
+    activeOpeningAnalysis,
+    activeOpeningNode,
+    activeOpeningTree,
+    bumpOpeningRevision,
+    closeOpeningInspector,
+    handleOpeningCohortFilterChange,
+    handleOpeningNodeChange,
+    isFindingInReview: isOpeningFindingInReview,
+    openOpeningNode,
+    openingCachedEvals,
+    openingColor,
+    openingInspectorOpen,
+    openingLoadProgress,
+    openingSnapshot,
+    openingSnapshotLoading,
+    resolveOpeningSourceGame,
+    savePuzzlesForActiveNode,
+    setGamesHubView,
+    setOpeningColor,
+    toggleActiveFindingReview
+  } = useOpeningRepertoireController({
+    service,
+    isGamesTab: tab === "games",
+    currentTimeMs,
+    onReviewMutated: refreshState
+  });
 
   const {
     activeGameReviewId,
@@ -814,9 +786,6 @@ export function PracticePocScreen({
     stockfish,
     tab
   });
-  const handleOpeningNodeEvaluated = useCallback(() => {
-    setOpeningRevision((r) => r + 1);
-  }, []);
   const openingNodeAnalysis = useOpeningNodeAnalysis({
     service,
     engine: tab === "games" ? getSharedGameReviewArbiter() : null,
@@ -824,90 +793,15 @@ export function PracticePocScreen({
       interactiveStockfishActive ||
       gamesBatchAnalysis.state.status === "running" ||
       openingInspectorOpen,
-    onNodeEvaluated: handleOpeningNodeEvaluated
+    onNodeEvaluated: bumpOpeningRevision
   });
 
-  useEffect(() => {
-    if (!openingsActive) {
-      setAsyncOpeningSnapshot(null);
-      setOpeningLoadProgress(null);
-      return;
-    }
-    if (cachedOpeningSnapshot) {
-      setAsyncOpeningSnapshot(cachedOpeningSnapshot);
-      setOpeningLoadProgress(null);
-      return;
-    }
-    const controller = new AbortController();
-    void service
-      .getOpeningRepertoireSnapshotAsync(
-        openingCohortFilter,
-        undefined,
-        13,
-        controller.signal,
-        (progress) => {
-          if (!controller.signal.aborted) {
-            setOpeningLoadProgress(progress);
-          }
-        }
-      )
-      .then((built) => {
-        if (!controller.signal.aborted) {
-          setAsyncOpeningSnapshot(built);
-          setOpeningLoadProgress(null);
-        }
-      })
-      .catch(() => {
-        // Aborted when leaving Openings or changing cohort filter mid-build.
-      });
-    return () => {
-      controller.abort();
-    };
-  }, [cachedOpeningSnapshot, openingCohortFilter, openingRevision, openingsActive, service]);
-  const openingCachedEvals = useMemo(() => {
-    void openingRevision;
-    if (!openingInspectorOpen) {
-      return new Map();
-    }
-    return new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
-  }, [openingInspectorOpen, openingRevision, service]);
-  const handleGamesHubViewChange = useCallback((view: GamesHubView) => {
-    gamesHubViewRef.current = view;
-    setGamesHubView(view);
-  }, [gamesHubViewRef]);
-  const handleOpeningNodeChange = useCallback(
-    (fenKey: string, nextFinding?: RepertoireFinding) => {
-      setActiveOpeningNode((prev) => {
-        if (!prev || prev.fenKey === fenKey) {
-          return prev;
-        }
-        return {
-          color: prev.color,
-          fenKey,
-          ...(nextFinding ? { finding: nextFinding } : {})
-        };
-      });
+  const handleGamesHubViewChange = useCallback(
+    (view: GamesHubView) => {
+      gamesHubViewRef.current = view;
+      setGamesHubView(view);
     },
-    []
-  );
-  const resolveOpeningSourceGame = useCallback(
-    (gameId: string): OpeningSourceGameMeta | undefined => {
-      const game = service.getImportedGame(gameId);
-      if (!game) return undefined;
-      const opp = game.userColor === "w" ? game.black.username : game.white.username;
-      const dateStr = game.playedAt.slice(0, 10);
-      const result =
-        game.winner === "none"
-          ? t("games.result.draw")
-          : game.winner === game.userColor
-            ? t("games.result.win")
-            : t("games.result.loss");
-      return {
-        label: `vs ${opp || "?"} · ${dateStr}`,
-        result
-      };
-    },
-    [service, t]
+    [gamesHubViewRef, setGamesHubView]
   );
   const [customRatingEditorOpen, setCustomRatingEditorOpen] = useState(false);
   const [, setSettingsRevision] = useState(0);
@@ -1645,7 +1539,7 @@ export function PracticePocScreen({
     cancelStartingSprint,
     clearHistoryUnavailableAttempt: () => setHistoryUnavailableAttempt(null),
     clearReviewSurfaces,
-    closeOpeningInspector: () => setActiveOpeningNode(null),
+    closeOpeningInspector,
     closePersonalBestGuide,
     customRatingEditorOpen,
     dismissReviewReminderPermissionPrompt,
@@ -2097,188 +1991,45 @@ export function PracticePocScreen({
                 });
               }}
             />
-          ) : tab === "games" && gamePracticeEntries.length === 0 && activeOpeningNode !== null && openingSnapshot !== null ? (
-            (() => {
-              const openingTree =
-                activeOpeningNode.color === "w"
-                  ? openingSnapshot.trees.white
-                  : openingSnapshot.trees.black;
-              const openingAnalysis =
-                activeOpeningNode.color === "w"
-                  ? openingSnapshot.analysis.white
-                  : openingSnapshot.analysis.black;
-              const rootFinding = activeOpeningNode.finding;
-
-              const openingPuzzleIdentityFor = (target: RepertoireFinding) => {
-                const isDuel = Boolean(
-                  target.quadrant === "active_leak" &&
-                    target.playedUci &&
-                    target.bestUci &&
-                    target.playedUci !== target.bestUci
-                );
-                const puzzleKind = isDuel ? ("arrow_duel" as const) : ("line" as const);
-                const id = openingPuzzleIdFor({
-                  color: target.color,
-                  fenKey: target.fenKey,
-                  ...(target.playedUci ? { playedUci: target.playedUci } : {}),
-                  ...(target.bestUci ? { bestUci: target.bestUci } : {}),
-                  puzzleKind
-                });
-                return { id, isDuel, puzzleKind };
-              };
-
-              const isOpeningFindingInReview = (target: RepertoireFinding): boolean => {
-                if (!target.bestUci) return false;
-                const { id, puzzleKind } = openingPuzzleIdentityFor(target);
-                const existing = service.getOpeningPuzzle(id);
-                if (!existing) return false;
-                return Boolean(service.getReviewQueueState(userPuzzleReviewContextFor({ id, puzzleKind })));
-              };
-
-              const ensureOpeningPuzzlesSaved = (
-                target: RepertoireFinding,
-                options?: { recordCompanionForReview?: boolean }
-              ): { primaryId: string; siblingId: string | null } | null => {
-                if (!target.bestUci) {
-                  return null;
-                }
-                const { id } = openingPuzzleIdentityFor(target);
-                const existing = service.getOpeningPuzzle(id);
-                const existingCompanionIds = existing
-                  ? extractCompanionOpeningPuzzleIds(existing.themes)
-                  : [];
-                const nowIso = new Date(currentTimeMs()).toISOString();
-                const matchingDrillAction = openingAnalysis.reinforcementActions.find(
-                  (action) => action.kind === "short_line_drill" && action.sourceFindingId === target.id
-                );
-                const draft = buildOpeningPuzzleFromFinding({
-                  finding: target,
-                  tree: openingTree,
-                  estimatedRating: openingSnapshot.estimatedUserRating,
-                  nowIso,
-                  ...(existing ? { existingCreatedAt: existing.createdAt } : {}),
-                  ...(matchingDrillAction?.expectedOpponentReplies
-                    ? { expectedOpponentReplies: matchingDrillAction.expectedOpponentReplies }
-                    : {}),
-                  evalByFen: openingCachedEvals
-                });
-                if (!draft) {
-                  return null;
-                }
-                let siblingId: string | null = null;
-                const siblingDraft = buildContrastiveSiblingDuelFromFinding({
-                  finding: target,
-                  tree: openingTree,
-                  evalByFen: openingCachedEvals,
-                  estimatedRating: openingSnapshot.estimatedUserRating,
-                  nowIso
-                });
-                if (siblingDraft) {
-                  const existingSibling = service.getOpeningPuzzle(siblingDraft.id);
-                  const savedSibling = service.upsertOpeningPuzzle({
-                    ...siblingDraft,
-                    ...(existingSibling ? { createdAt: existingSibling.createdAt } : {})
+          ) : tab === "games" &&
+            gamePracticeEntries.length === 0 &&
+            activeOpeningNode !== null &&
+            activeOpeningTree !== null &&
+            activeOpeningAnalysis !== null ? (
+            <OpeningNodeScreen
+              analysis={activeOpeningAnalysis}
+              color={activeOpeningNode.color}
+              engine={getSharedGameReviewArbiter()}
+              evalByFen={openingCachedEvals}
+              finding={activeOpeningNode.finding}
+              initialFenKey={activeOpeningNode.fenKey}
+              isFindingInReview={isOpeningFindingInReview}
+              resolveSourceGame={resolveOpeningSourceGame}
+              tree={activeOpeningTree}
+              onBack={closeOpeningInspector}
+              onLaunchArrowDuel={(targetFinding) => {
+                const saved = savePuzzlesForActiveNode(targetFinding);
+                if (saved) {
+                  startMyGamePuzzlesSessionForOptions({
+                    puzzleIds: saved.siblingId
+                      ? [saved.primaryId, saved.siblingId]
+                      : [saved.primaryId],
+                    initialIndex: 0
                   });
-                  siblingId = savedSibling.id;
                 }
-                const persistedCompanionIds = options?.recordCompanionForReview
-                  ? siblingId
-                    ? [...existingCompanionIds, siblingId]
-                    : existingCompanionIds
-                  : existingCompanionIds;
-                const savedPrimary = service.upsertOpeningPuzzle({
-                  ...draft,
-                  themes: withCompanionOpeningPuzzleIds(draft.themes, persistedCompanionIds)
+              }}
+              onNodeChange={handleOpeningNodeChange}
+              onOpenGameReview={(gameId, ply) => {
+                openInternalGameReview(gameId, ply ?? null);
+              }}
+              onSparWithMaia={(seed) => {
+                setMaiaPlayLaunch({
+                  kind: "opening_spar",
+                  seed
                 });
-                return { primaryId: savedPrimary.id, siblingId };
-              };
-
-              return (
-                <OpeningNodeScreen
-                  analysis={openingAnalysis}
-                  color={activeOpeningNode.color}
-                  engine={getSharedGameReviewArbiter()}
-                  evalByFen={openingCachedEvals}
-                  finding={rootFinding}
-                  initialFenKey={activeOpeningNode.fenKey}
-                  isFindingInReview={isOpeningFindingInReview}
-                  resolveSourceGame={resolveOpeningSourceGame}
-                  tree={openingTree}
-                  onBack={() => setActiveOpeningNode(null)}
-                  onLaunchArrowDuel={(targetFinding) => {
-                    const saved = ensureOpeningPuzzlesSaved(targetFinding);
-                    if (saved) {
-                      startMyGamePuzzlesSessionForOptions({
-                        puzzleIds: saved.siblingId
-                          ? [saved.primaryId, saved.siblingId]
-                          : [saved.primaryId],
-                        initialIndex: 0
-                      });
-                    }
-                  }}
-                  onNodeChange={handleOpeningNodeChange}
-                  onOpenGameReview={(gameId, ply) => {
-                    openInternalGameReview(gameId, ply ?? null);
-                  }}
-                  onSparWithMaia={(seed) => {
-                    setMaiaPlayLaunch({
-                      kind: "opening_spar",
-                      seed
-                    });
-                  }}
-                  onToggleReview={(targetFinding) => {
-                    if (!targetFinding.bestUci) return;
-                    const { id, puzzleKind } = openingPuzzleIdentityFor(targetFinding);
-                    const ctx = userPuzzleReviewContextFor({ id, puzzleKind });
-                    const existing = service.getOpeningPuzzle(id);
-                    if (existing && service.getReviewQueueState(ctx)) {
-                      service.removeReview(ctx);
-                      const removableCompanions = removableCompanionOpeningPuzzleIds({
-                        removedPrimaryId: existing.id,
-                        allOpeningPuzzles: service.listOpeningPuzzles(),
-                        isEnrolled: (otherId, otherKind) =>
-                          Boolean(
-                            service.getReviewQueueState(
-                              userPuzzleReviewContextFor({ id: otherId, puzzleKind: otherKind })
-                            )
-                          )
-                      });
-                      for (const companionId of removableCompanions) {
-                        service.removeReview(
-                          userPuzzleReviewContextFor({
-                            id: companionId,
-                            puzzleKind: "arrow_duel"
-                          })
-                        );
-                      }
-                      service.upsertOpeningPuzzle({
-                        ...existing,
-                        themes: withCompanionOpeningPuzzleIds(existing.themes, []),
-                        updatedAt: new Date(currentTimeMs()).toISOString()
-                      });
-                    } else {
-                      const saved = ensureOpeningPuzzlesSaved(targetFinding, {
-                        recordCompanionForReview: true
-                      });
-                      if (saved) {
-                        service.enrollReview(
-                          userPuzzleReviewContextFor({ id: saved.primaryId, puzzleKind })
-                        );
-                        if (saved.siblingId) {
-                          service.enrollReview(
-                            userPuzzleReviewContextFor({
-                              id: saved.siblingId,
-                              puzzleKind: "arrow_duel"
-                            })
-                          );
-                        }
-                      }
-                    }
-                    refreshState();
-                  }}
-                />
-              );
-            })()
+              }}
+              onToggleReview={toggleActiveFindingReview}
+            />
           ) : (
           <>
           {!appHeaderScrolls ? appShellHeader : null}
@@ -2837,7 +2588,7 @@ export function PracticePocScreen({
                   stockfish={stockfish}
                   onHubViewChange={handleGamesHubViewChange}
                   onStoreMutated={() => {
-                    setOpeningRevision((r) => r + 1);
+                    bumpOpeningRevision();
                     refreshState();
                   }}
                   onImportModalVisibleChange={setGamesImportModalOpen}
@@ -2853,10 +2604,7 @@ export function PracticePocScreen({
                   onPracticeMyGamePuzzles={(options) => {
                     startMyGamePuzzlesSessionForOptions(options);
                   }}
-                  onOpenOpeningNode={(selection) => {
-                    setOpeningColor(selection.color);
-                    setActiveOpeningNode(selection);
-                  }}
+                  onOpenOpeningNode={openOpeningNode}
                   onPracticeBlindspotFocusedRun={(request) => {
                     const startDrill = (): void => {
                       try {

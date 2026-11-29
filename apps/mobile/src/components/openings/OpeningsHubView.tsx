@@ -111,6 +111,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
   );
 
   const [internalColor, setInternalColor] = useState<RepertoireColor>(initialColor);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [watchlistOpen, setWatchlistOpen] = useState(false);
   const [resolvedOpen, setResolvedOpen] = useState(false);
   const [showAllLeaks, setShowAllLeaks] = useState(false);
@@ -515,17 +516,50 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
   return (
     <View style={styles.root} testID="openings-hub-view">
       <View style={styles.topControls}>
-        <SegmentedControl
-          accessibilityLabel={t("openings.color.a11y")}
-          onChange={setActiveColor}
-          options={[
-            { label: t("openings.color.white"), testID: "openings-color-white", value: "w" },
-            { label: t("openings.color.black"), testID: "openings-color-black", value: "b" }
-          ]}
-          semantics="radio"
-          testID="openings-color-toggle"
-          value={activeColor}
-        />
+        <View style={styles.colorToggleRow}>
+          <View style={styles.colorToggleFlex}>
+            <SegmentedControl
+              accessibilityLabel={t("openings.color.a11y")}
+              onChange={setActiveColor}
+              options={[
+                { label: t("openings.color.white"), testID: "openings-color-white", value: "w" },
+                { label: t("openings.color.black"), testID: "openings-color-black", value: "b" }
+              ]}
+              semantics="radio"
+              testID="openings-color-toggle"
+              value={activeColor}
+            />
+          </View>
+          <Pressable
+            accessibilityLabel={t("openings.help.toggleA11y")}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: helpOpen }}
+            hitSlop={6}
+            style={({ pressed }) => [
+              styles.infoButton,
+              helpOpen ? styles.infoButtonActive : null,
+              pressed ? styles.rowPressed : null
+            ]}
+            testID="openings-how-it-works-toggle"
+            onPress={() => setHelpOpen((prev) => !prev)}
+          >
+            <AppText
+              style={helpOpen ? styles.infoButtonTextActive : styles.infoButtonText}
+              variant="caption"
+            >
+              ?
+            </AppText>
+          </Pressable>
+        </View>
+
+        {helpOpen ? (
+          <View style={styles.helpCard} testID="openings-how-it-works-card">
+            <AppText variant="footnote">{t("openings.help.title")}</AppText>
+            <AppText tone="secondary" variant="caption">
+              {t("openings.help.body")}
+            </AppText>
+          </View>
+        ) : null}
 
         {analysis.drift.length > 0 ? (
           <ScrollView
@@ -645,6 +679,45 @@ const useStyles = makeStyles((theme) => ({
   },
   topControls: {
     gap: 10
+  },
+  colorToggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  colorToggleFlex: {
+    flex: 1
+  },
+  infoButton: {
+    alignItems: "center",
+    backgroundColor: theme.colors.surfaceRaised,
+    borderColor: theme.colors.border.default,
+    borderRadius: theme.shape.capsule,
+    borderWidth: 1,
+    height: 28,
+    justifyContent: "center",
+    width: 28
+  },
+  infoButtonActive: {
+    backgroundColor: theme.colors.accent.fill,
+    borderColor: theme.colors.accent.fill
+  },
+  infoButtonText: {
+    color: theme.colors.text.secondary,
+    fontWeight: theme.fontWeight.bold
+  },
+  infoButtonTextActive: {
+    color: theme.colors.text.onAccent,
+    fontWeight: theme.fontWeight.bold
+  },
+  helpCard: {
+    backgroundColor: theme.colors.surfaceRaised,
+    borderColor: theme.colors.border.default,
+    borderRadius: theme.shape.control,
+    borderWidth: 1,
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10
   },
   driftRow: {
     flexDirection: "row",
