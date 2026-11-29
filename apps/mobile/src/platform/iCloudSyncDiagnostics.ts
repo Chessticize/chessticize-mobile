@@ -252,6 +252,9 @@ export function iCloudSyncAttemptLabel(reason: string): ICloudSyncAttempt {
     case "opening-completed":
     case "game-review-updated":
     case "games-imported":
+    case "games-deleted":
+    case "account-unlinked":
+    case "review-updated":
       return "Analysis Checkpoint";
     default:
       return "Manual";
