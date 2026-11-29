@@ -14,3 +14,5 @@ export const ARROW_DUEL_UNDO_ANIMATION_MS = 500;
 
 // Shared by the practice and review boards so they animate at the same speed.
 export const BOARD_MOVE_ANIMATION_MS = 200;
+
+export const CHESSBOARD_DURATIONS = { move: BOARD_MOVE_ANIMATION_MS } as const;

@@ -1,4 +1,9 @@
-import { useRef, useState } from "react";
+import {
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction
+} from "react";
 import type { View } from "react-native";
 import {
   markSprintGuideSeen,
@@ -50,7 +55,7 @@ export interface UseSessionGuideControllerInput {
   ) => void;
   selectedSprintThemes: readonly string[];
   service: PracticeService;
-  setSettingsRevision: React.Dispatch<React.SetStateAction<number>>;
+  setSettingsRevision: Dispatch<SetStateAction<number>>;
   sprintGuidanceEnabled: boolean;
   sprintRulesDesignPreview?: SessionGuideDesignPreviewInput;
   standardTargetCorrect?: number;
@@ -62,9 +67,8 @@ export interface UseSessionGuideControllerInput {
   state: SprintState | null;
 }
 
-// First-use session guide and rules-guide controller for PracticePocScreen
-// (#685 phase 2): owns the guide state, pending guided start, and step
-// navigation while delegating actual sprint launches back to the screen.
+// Owns first-use rules and session guide state, pending guided launch state,
+// and guide step navigation while delegating sprint starts back to the screen.
 export function useSessionGuideController({
   arrowDuelTargetCorrect,
   customDurationSeconds,
@@ -257,7 +261,6 @@ export function useSessionGuideController({
     continueSessionGuide,
     dismissSessionGuide,
     isSessionGuideVisible,
-    saveSessionGuidePlanSeen,
     saveSprintGuideSeen,
     sessionGuide,
     sessionGuidePresentation,

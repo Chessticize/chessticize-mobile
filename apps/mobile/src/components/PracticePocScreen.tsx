@@ -27,6 +27,8 @@ import {
   DEFAULT_OPPONENT_REPLY_SECONDS,
   defaultOnboardingGuideProgress,
   defaultSprintConfig,
+  evaluateActiveSprintDeadlines,
+  evaluateSprintClocks,
   isUnclearAttemptEligible,
   isReviewOverdue,
   isPremoveEnabled,
@@ -37,7 +39,6 @@ import {
   resetSprintGuideProgress,
   resolvePuzzleTimingPolicy,
   SERVER_CURATED_THEME_PRESENTATION,
-  sprintHasRunDeadline,
   sprintSessionGuidePlanFor,
   supportsArrowDuelOpponentReply
 } from "../../../../packages/core/src/index.ts";
@@ -212,6 +213,8 @@ export type {
   SprintSessionGuideDesignPreview,
   SprintSessionGuidePresentation
 } from "./practice/session/sessionGuideStage.tsx";
+export { isAppReviewRequestSurfaceBlocked } from "./practice/shared/useAppReviewPrompt.ts";
+import { useAppReviewPrompt } from "./practice/shared/useAppReviewPrompt.ts";
 import { makeStyles, useBoardAppearance, useTheme } from "../theme/index.ts";
 import { LARGE_TITLE_MAX_FONT_SCALE } from "../theme/scales.ts";
 import { chessPieceSpriteFor } from "./practice/shared/chessPieceSprite.ts";
@@ -317,7 +320,7 @@ import {
   ARROW_DUEL_CORRECT_CHOICE_FEEDBACK_MS,
   ARROW_DUEL_REPLY_PREPARATION_MS,
   ARROW_DUEL_UNDO_ANIMATION_MS,
-  BOARD_MOVE_ANIMATION_MS,
+  CHESSBOARD_DURATIONS,
   FEEDBACK_SNAPSHOT_MS,
   USER_FEEDBACK_BEFORE_AUTO_MS
 } from "./practice/shared/sessionTiming.ts";
@@ -537,27 +540,10 @@ function shouldShowTimeoutSnapshot(
 }
 
 const ARROW_DUEL_LOADING_TRANSITION_MS = 200;
-const APP_REVIEW_REQUEST_IDLE_MS = 1_000;
-
-export function isAppReviewRequestSurfaceBlocked(input: {
-  hasError: boolean;
-  hasModalOrGuide: boolean;
-  hasNavigationPreview: boolean;
-  isAnalysisOpen: boolean;
-  isPracticeTab: boolean;
-}): boolean {
-  return !input.isPracticeTab ||
-    input.hasModalOrGuide ||
-    input.isAnalysisOpen ||
-    input.hasNavigationPreview ||
-    input.hasError;
-}
-
 function openFeedbackIssuesInBrowser(url: string): Promise<void> {
   return Linking.openURL(url);
 }
 
-const CHESSBOARD_DURATIONS = { move: BOARD_MOVE_ANIMATION_MS } as const;
 // Space below the last tab content row, added to the tab chrome's bottom inset.
 const CONTENT_BOTTOM_PADDING = 40;
 const CONTENT_GAP = 12;
@@ -720,7 +706,6 @@ export function PracticePocScreen({
   const executeMobileBackIntentRef = useRef<(
     (intent: MobileBackIntent, resolvedState: MobileBackState) => boolean
   ) | null>(null);
-  const appReviewCancelledSessionIdsRef = useRef(new Set<string>());
   // Initialized once the service effect runs. Keeping this out of the useRef
   // argument matters because React evaluates that argument on every render.
   const scheduledReviewAttemptCountRef = useRef<number | null>(null);
@@ -1337,7 +1322,7 @@ export function PracticePocScreen({
       if (nextState === "background" || nextState === "inactive") {
         const currentSession = stateRef.current;
         if (currentSession && currentSession.status === "won") {
-          appReviewCancelledSessionIdsRef.current.add(currentSession.id);
+          cancelAppReviewSession(currentSession.id);
         }
         refreshReviewReminder("app-background", true);
         if (service.getSettings().sync.iCloudEnabled) {
@@ -1377,32 +1362,17 @@ export function PracticePocScreen({
   }, [currentTimeMs, isActive]);
 
   useEffect(() => {
-    if (!state || state.status !== "active" || state.config.survival !== undefined) {
+    if (!state) {
       return;
     }
 
-    const sprintDeadlineMs = new Date(state.deadlineAt).getTime();
-    const puzzleDeadlineMs = state.currentPuzzleDeadlineAt
-      ? new Date(state.currentPuzzleDeadlineAt).getTime()
-      : null;
-    const opponentReplyClocksPaused =
-      state.currentPuzzle?.kind === "arrow_duel" &&
-      state.currentPuzzle.phase !== "choice";
-    const replyDeadlineMs =
-      state.currentPuzzle?.kind === "arrow_duel" &&
-      state.currentPuzzle.phase === "reply" &&
-      state.currentPuzzle.replyDeadlineAt
-        ? new Date(state.currentPuzzle.replyDeadlineAt).getTime()
-        : null;
-    const replyDeadlineReached = replyDeadlineMs !== null && nowMs >= replyDeadlineMs;
-    const sprintDeadlineReached = !opponentReplyClocksPaused
-      && sprintHasRunDeadline(state.config)
-      && nowMs >= sprintDeadlineMs;
-    const puzzleDeadlineReached =
-      !opponentReplyClocksPaused &&
-      puzzleDeadlineMs !== null &&
-      nowMs >= puzzleDeadlineMs;
-    if (!sprintDeadlineReached && !puzzleDeadlineReached && !replyDeadlineReached) {
+    const {
+      puzzleDeadlineReached,
+      replyDeadlineReached,
+      sprintDeadlineReached,
+      anyReached
+    } = evaluateActiveSprintDeadlines(state, nowMs);
+    if (!anyReached) {
       return;
     }
 
@@ -3393,43 +3363,15 @@ export function PracticePocScreen({
     arrowDuelReplyChallengePhase,
     arrowDuelReplyChallengePreviewVisible
   ]);
-  const opponentReplyPauseStartedAt =
-    arrowDuelReplyChallengeProductionVisible &&
-    currentPuzzle?.kind === "arrow_duel" &&
-    currentPuzzle.phase !== "choice"
-      ? currentPuzzle.replyPauseStartedAt
-      : undefined;
-  const effectiveSessionNowMs = opponentReplyPauseStartedAt
-    ? new Date(opponentReplyPauseStartedAt).getTime()
-    : state?.status === "paused" && state.pausedAt
-      ? new Date(state.pausedAt).getTime()
-      : nowMs;
-  const sprintElapsedMs = state
-    ? Math.max(
-        0,
-        effectiveSessionNowMs -
-          new Date(state.startedAt).getTime() -
-          (state.totalPausedMs ?? 0)
-      )
-    : 0;
-  const remainingMs = state
-    ? Math.max(0, new Date(state.deadlineAt).getTime() - effectiveSessionNowMs)
-    : 0;
-  // An untimed Focused Run has no Run deadline, so its clock counts up. It
-  // keeps counting through an Arrow Duel reply, which only pauses countdowns.
-  const isUntimedRun = state?.config.runClock === "untimed";
-  const untimedRunElapsedMs = state && isUntimedRun
-    ? Math.max(
-        0,
-        (state.completedAt
-          ? new Date(state.completedAt).getTime()
-          : state.status === "paused" && state.pausedAt
-            ? new Date(state.pausedAt).getTime()
-            : nowMs) -
-          new Date(state.startedAt).getTime() -
-          (state.totalPausedMs ?? 0)
-      )
-    : 0;
+  const {
+    effectiveSessionNowMs,
+    isUntimedRun,
+    remainingMs,
+    sprintElapsedMs,
+    untimedRunElapsedMs
+  } = evaluateSprintClocks(state, nowMs, {
+    opponentReplyPauseActive: arrowDuelReplyChallengeProductionVisible
+  });
   const timerText = formatDuration(Math.max(0, Math.floor(
     (isUntimedRun ? untimedRunElapsedMs : remainingMs) / 1000
   )));
@@ -3654,7 +3596,10 @@ export function PracticePocScreen({
     topTransient: topBackTransient
   };
   const predictiveBackEnabled = resolveMobileBackIntent(mobileBackState, "button").kind !== "delegate-platform";
-  const appReviewRequestBlocked = isAppReviewRequestSurfaceBlocked({
+  const { cancelAppReviewSession } = useAppReviewPrompt({
+    appStoreReviewRequestClient,
+    appVersion: platformCapabilities.applicationMetadata.versionName,
+    currentTimeMs,
     hasError: error !== null,
     hasModalOrGuide: topBackTransient !== null
       || personalBestGuideVisible
@@ -3662,88 +3607,13 @@ export function PracticePocScreen({
       || personalBestRecordsVisible,
     hasNavigationPreview: mobileBackPreview !== null,
     isAnalysisOpen: reviewAnalysisOpen,
-    isPracticeTab: tab === "practice"
-  });
-
-  useEffect(() => {
-    const current = state;
-    const cancelledSessionIds = appReviewCancelledSessionIdsRef.current;
-    if (
-      !appStoreReviewRequestClient ||
-      !current ||
-      current.status !== "won" ||
-      !isFinished ||
-      isShowingFeedbackSnapshot ||
-      appReviewRequestBlocked ||
-      cancelledSessionIds.has(current.id)
-    ) {
-      return undefined;
-    }
-
-    const appVersion =
-      platformCapabilities.applicationMetadata.versionName;
-    if (!service.getAppReviewRequestEligibility(
-      current.id,
-      appVersion,
-      currentTimeMs()
-    ).eligible) {
-      return undefined;
-    }
-
-    let requestStarted = false;
-    const sessionId = current.id;
-    const timer = setTimeout(() => {
-      const currentState = stateRef.current;
-      if (
-        cancelledSessionIds.has(sessionId) ||
-        currentState?.id !== sessionId ||
-        currentState.status !== "won"
-      ) {
-        return;
-      }
-      const attemptedAtMs = currentTimeMs();
-      if (!service.getAppReviewRequestEligibility(
-        sessionId,
-        appVersion,
-        attemptedAtMs
-      ).eligible) {
-        return;
-      }
-
-      requestStarted = true;
-      void appStoreReviewRequestClient.requestReview().then((requested) => {
-        if (!requested) {
-          return;
-        }
-        try {
-          service.recordAppReviewRequestAttempt(
-            appVersion,
-            new Date(attemptedAtMs).toISOString()
-          );
-        } catch {
-          // The native request already happened. Local suppression failure must
-          // not alter or block the completed puzzle result.
-        }
-      }).catch(() => {});
-    }, APP_REVIEW_REQUEST_IDLE_MS);
-
-    return () => {
-      clearTimeout(timer);
-      if (!requestStarted) {
-        cancelledSessionIds.add(sessionId);
-      }
-    };
-  }, [
-    appReviewRequestBlocked,
-    appStoreReviewRequestClient,
-    currentTimeMs,
     isFinished,
+    isPracticeTab: tab === "practice",
     isShowingFeedbackSnapshot,
-    platformCapabilities.applicationMetadata.versionName,
     service,
-    state
-  ]);
-
+    state,
+    stateRef
+  });
 
   function executeMobileBackIntent(
     intent: MobileBackIntent,

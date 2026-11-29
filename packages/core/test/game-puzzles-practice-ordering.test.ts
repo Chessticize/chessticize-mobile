@@ -31,6 +31,7 @@ test("orders by imported game order, then gamePly, then id.localeCompare on ties
     { id: "ug_early", gameId: "game-1", gamePly: 12 },
     { id: "ug_g2_early", gameId: "game-2", gamePly: 6 }
   ];
+  const snapshot = [...puzzles];
 
   const ordered = orderUserPuzzlesForPractice(puzzles, {
     gameOrderIds: ["game-2", "game-1"]
@@ -48,6 +49,7 @@ test("orders by imported game order, then gamePly, then id.localeCompare on ties
       "ug_orphan_b"
     ]
   );
+  assert.deepEqual(puzzles, snapshot);
 });
 
 test("treats an empty puzzleIds list as unspecified and falls back to game order", () => {
