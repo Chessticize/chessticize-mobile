@@ -1183,9 +1183,17 @@ describe("Openings Repertoire UI (#807)", () => {
     });
   });
 
-  test("Openings hub shows Explore lines copy and auto-generated Opening Puzzles card that launches practice", async () => {
+  test("Openings hub shows Explore lines copy, puzzle-bar Opening Puzzles card, and clean non-vs naming in Puzzles tab", async () => {
     const service = buildSeededService();
+    // Upgrade the seeded 5.g4 leak to a decisive >=200cp blunder so it clears the real puzzle quality bar.
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"]),
+      depth: 14,
+      lines: [{ move: "f5g6", score: createRepertoireCpScore(-240, "b"), pv: ["f5g6", "h4"] }],
+      updatedAt: NOW_ISO
+    });
     const launched: Array<{ puzzleIds?: string[] }> = [];
+    const openedNodes: OpeningNodeSelection[] = [];
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
       renderer = TestRenderer.create(
@@ -1194,7 +1202,7 @@ describe("Openings Repertoire UI (#807)", () => {
           nowMs={NOW_MS}
           service={service}
           onOpenGameReview={() => undefined}
-          onOpenOpeningNode={() => undefined}
+          onOpenOpeningNode={(sel) => openedNodes.push(sel)}
           onPracticeMyGamePuzzles={(opts) => {
             launched.push({ ...(opts?.puzzleIds ? { puzzleIds: opts.puzzleIds } : {}) });
           }}
@@ -1223,6 +1231,30 @@ describe("Openings Repertoire UI (#807)", () => {
     expect(launched.length).toBe(1);
     expect(launched[0]?.puzzleIds?.length ?? 0).toBeGreaterThanOrEqual(1);
 
+    // Switch to Puzzles sub-tab: Opening puzzle row MUST NOT show "vs 1. d4..." or "Game · Today",
+    // and its trailing button opens the Opening node!
+    const puzzlesTabBtn = renderer.root.findByProps({ testID: "games-hub-view-puzzles" });
+    await act(async () => {
+      puzzlesTabBtn.props.onPress();
+    });
+    const openingPuzzleId = launched[0]!.puzzleIds![0]!;
+    const puzzleRow = renderer.root.findByProps({ testID: `games-puzzle-row-${openingPuzzleId}` });
+    const rowText = puzzleRow
+      .findAll((node) => typeof node.props?.children === "string")
+      .map((node) => String(node.props.children))
+      .join(" | ");
+    expect(rowText).not.toContain("vs 1.");
+    expect(rowText).not.toContain("Game · Today");
+    expect(rowText).toContain("Opening");
+
+    const openLink = renderer.root.findByProps({
+      testID: `games-puzzle-open-game-${openingPuzzleId}`
+    });
+    await act(async () => {
+      openLink.props.onPress();
+    });
+    expect(openedNodes.length).toBe(1);
+
     await act(async () => {
       renderer.unmount();
     });
@@ -1230,6 +1262,12 @@ describe("Openings Repertoire UI (#807)", () => {
 
   test("autoEnrollRecommendedPuzzlesForGame skips duplicate decision_fen_key already enrolled via Opening Puzzle", () => {
     const service = buildSeededService();
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"]),
+      depth: 14,
+      lines: [{ move: "f5g6", score: createRepertoireCpScore(-240, "b"), pv: ["f5g6", "h4"] }],
+      updatedAt: NOW_ISO
+    });
     service.saveSettings({
       ...service.getSettings(),
       gameReview: {

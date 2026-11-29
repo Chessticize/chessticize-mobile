@@ -182,17 +182,17 @@ function createPopulatedOpeningsService(includePhase2Evals: boolean): PracticeSe
       lines: [{ move: "f5g6", score: createRepertoireCpScore(40, "b"), pv: ["f5g6", "h4"] }],
       updatedAt: STORY_NOW_ISO
     });
-    // Active leak: 5.g4?! vs ...c6
+    // Active leak: 5.g4?! vs ...c6 (decisive >=200cp blunder so Opening Puzzles bar admits it)
     service.saveOpeningNodeEval({
       fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"]),
       depth: 14,
-      lines: [{ move: "e2e4", score: createRepertoireCpScore(53, "w"), pv: ["e2e4", "f5g6"] }],
+      lines: [{ move: "e2e4", score: createRepertoireCpScore(65, "w"), pv: ["e2e4", "f5g6"] }],
       updatedAt: STORY_NOW_ISO
     });
     service.saveOpeningNodeEval({
       fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"]),
       depth: 14,
-      lines: [{ move: "f5g6", score: createRepertoireCpScore(-48, "b"), pv: ["f5g6", "h4", "h5"] }],
+      lines: [{ move: "f5g6", score: createRepertoireCpScore(-220, "b"), pv: ["f5g6", "h4", "h5"] }],
       updatedAt: STORY_NOW_ISO
     });
 
@@ -216,11 +216,14 @@ function createPopulatedOpeningsService(includePhase2Evals: boolean): PracticeSe
       updatedAt: STORY_NOW_ISO
     });
 
-    // Englund 2...d6 blind spot
+    // Englund 2...d6 blind spot (MultiPV-2 verified unique tactical refutation)
     service.saveOpeningNodeEval({
       fenKey: fenKeyAfter(["d4", "e5", "dxe5", "d6"]),
       depth: 14,
-      lines: [{ move: "g1f3", score: createRepertoireCpScore(149, "w"), pv: ["g1f3", "b8c6"] }],
+      lines: [
+        { move: "g1f3", score: createRepertoireCpScore(310, "w"), pv: ["g1f3", "b8c6"] },
+        { move: "e5d6", score: createRepertoireCpScore(20, "w"), pv: ["e5d6", "f8d6"] }
+      ],
       updatedAt: STORY_NOW_ISO
     });
     // Alien Gambit 5.Ng5 blind spot (Black)

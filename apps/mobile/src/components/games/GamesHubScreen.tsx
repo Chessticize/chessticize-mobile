@@ -1347,7 +1347,7 @@ export function GamesHubScreen({
       new Date(nowMs ?? Date.now()).toISOString()
     );
     setOpeningPuzzlesByColor({ white: synced.white, black: synced.black });
-    if (synced.upserted > 0) {
+    if (synced.upserted > 0 || synced.pruned > 0) {
       setRevision((value) => value + 1);
     }
   }, [effectiveHubView, nowMs, openingSnapshot, service]);
@@ -1362,7 +1362,7 @@ export function GamesHubScreen({
         new Date(nowMs ?? Date.now()).toISOString()
       );
       setOpeningPuzzlesByColor({ white: synced.white, black: synced.black });
-      if (synced.upserted > 0) {
+      if (synced.upserted > 0 || synced.pruned > 0) {
         setRevision((value) => value + 1);
       }
       const puzzleIds = color === "w" ? synced.white.puzzleIds : synced.black.puzzleIds;
@@ -2152,7 +2152,14 @@ export function GamesHubScreen({
                 <>
                   <Section rows testID="games-puzzles-list">
                     {visiblePuzzles.map((puzzle, index) => {
+                    const isOpeningPuzzle = isOpeningPuzzleId(puzzle.id);
+                    const openingRecord = isOpeningPuzzle
+                      ? service.getOpeningPuzzle(puzzle.id)
+                      : undefined;
                     const sourceGame = snapshot.gameById.get(puzzle.gameId);
+                    const openingLabel = customThemeLabel("opening", locale);
+                    const openingTitle = sourceGame?.opening?.split(":")[0]?.trim();
+                    const openingLine = openingRecord?.canonicalLine ?? puzzle.opponentName;
                     const opponentName =
                       puzzle.opponentName ??
                       (sourceGame ? gameOpponentForUser(sourceGame).username : undefined);
@@ -2166,13 +2173,24 @@ export function GamesHubScreen({
                       : sourceGame?.playedAt
                         ? gameRelativeDateLabel(sourceGame.playedAt, nowMs, locale)
                         : "";
-                    const headerLine = opponentName
-                      ? t("games.puzzles.vsMove", {
-                          opponent: opponentName,
-                          move: puzzle.gameMoveNumber
-                        })
-                      : t("games.puzzles.moveOnly", { move: puzzle.gameMoveNumber });
-                    const metaLine = [timeClass, dateLabel].filter(Boolean).join(" · ");
+                    const moveLabel = t("games.puzzles.moveOnly", { move: puzzle.gameMoveNumber });
+                    const headerLine = isOpeningPuzzle
+                      ? openingTitle
+                        ? `${openingTitle} · ${moveLabel}`
+                        : openingLine
+                          ? openingLine
+                          : moveLabel
+                      : opponentName
+                        ? t("games.puzzles.vsMove", {
+                            opponent: opponentName,
+                            move: puzzle.gameMoveNumber
+                          })
+                        : moveLabel;
+                    const metaLine = isOpeningPuzzle
+                      ? openingTitle && openingLine
+                        ? `${openingLabel} · ${openingLine}`
+                        : `${openingLabel} · ${moveLabel}`
+                      : [timeClass, dateLabel].filter(Boolean).join(" · ");
                     const inReview = puzzlesReviewState.enrolledPuzzleIds.has(puzzle.id);
                     const curatedThemes = curatedPuzzleThemes(puzzle.themes);
                     const kindLabel =
@@ -2255,7 +2273,11 @@ export function GamesHubScreen({
                             onPress={() => handleToggleUserPuzzleReview(puzzle)}
                           />
                           <Button
-                            label={t("games.puzzles.openGame")}
+                            label={
+                              isOpeningPuzzle && openingRecord && onOpenOpeningNode
+                                ? `${openingLabel} ›`
+                                : t("games.puzzles.openGame")
+                            }
                             size="compact"
                             style={[
                               styles.puzzleListTrailingButton,
@@ -2263,7 +2285,16 @@ export function GamesHubScreen({
                             ]}
                             testID={`games-puzzle-open-game-${puzzle.id}`}
                             variant="plain"
-                            onPress={() => onOpenGameReview(puzzle.gameId)}
+                            onPress={() => {
+                              if (isOpeningPuzzle && openingRecord && onOpenOpeningNode) {
+                                onOpenOpeningNode({
+                                  color: openingRecord.color,
+                                  fenKey: openingRecord.fenKey
+                                });
+                              } else {
+                                onOpenGameReview(puzzle.gameId);
+                              }
+                            }}
                           />
                         </View>
                       </View>

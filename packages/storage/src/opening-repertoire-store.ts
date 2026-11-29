@@ -1,7 +1,24 @@
 import { Chess } from "chess.js";
 import {
+  ALREADY_WINNING_CP,
+  ARROW_DUEL_DECISIVE_LOSING_BLUNDER_CP,
+  ARROW_DUEL_DECISIVE_WIN_CHANCE_SWING,
+  ARROW_DUEL_LARGE_SWING_CP,
+  ARROW_DUEL_MATE_SCORE,
+  ARROW_DUEL_MAX_STILL_WINNING_BLUNDER_CP,
+  ARROW_DUEL_MIN_BEST_CP,
+  ARROW_DUEL_MIN_CP_SWING,
+  ARROW_DUEL_MIN_WIN_CHANCE_SWING,
+  ARROW_DUEL_THROWN_WIN_BEST_CP,
+  ARROW_DUEL_THROWN_WIN_MAX_BLUNDER_CP,
+  MIN_OPPORTUNITY_SCORE_CP,
+  WIN_CHANCE_SWING_THRESHOLD,
   buildRepertoireBreadcrumbs,
+  cpScore,
   normalizeRepertoireFenKey,
+  relativeScoreToCp,
+  relativeWinChances,
+  scoreForPov,
   USER_GAME_PUZZLE_ID_PREFIX,
   winPercent,
   type OpeningRepertoireTree,
@@ -813,8 +830,78 @@ export interface OpeningPuzzlesColorSummary {
 
 export interface OpeningPuzzlesSyncResult {
   upserted: number;
+  pruned: number;
   white: OpeningPuzzlesColorSummary;
   black: OpeningPuzzlesColorSummary;
+}
+
+/**
+ * Exact Arrow Duel caliber gate matching `packages/core/src/game-puzzles/arrow-duel.ts`:
+ * requires at least a 200 cp & 35% win-chance swing (not a ~1-pawn inaccuracy), a playable
+ * best move (>= -150 cp), a genuinely damaged blunder (< +200 cp), and a decisive outcome.
+ */
+export function passesOpeningArrowDuelQualityBar(
+  bestUserCp: number,
+  blunderUserCp: number
+): boolean {
+  if (bestUserCp < ARROW_DUEL_MIN_BEST_CP) return false;
+  if (blunderUserCp >= ARROW_DUEL_MAX_STILL_WINNING_BLUNDER_CP) return false;
+  if (bestUserCp - blunderUserCp < ARROW_DUEL_MIN_CP_SWING) return false;
+  const wcGap =
+    relativeWinChances(cpScore(bestUserCp)) - relativeWinChances(cpScore(blunderUserCp));
+  if (wcGap < ARROW_DUEL_MIN_WIN_CHANCE_SWING) return false;
+  const strictOutcome =
+    blunderUserCp <= ARROW_DUEL_DECISIVE_LOSING_BLUNDER_CP ||
+    (bestUserCp >= ARROW_DUEL_THROWN_WIN_BEST_CP &&
+      blunderUserCp <= ARROW_DUEL_THROWN_WIN_MAX_BLUNDER_CP) ||
+    bestUserCp - blunderUserCp >= ARROW_DUEL_LARGE_SWING_CP;
+  return strictOutcome || wcGap >= ARROW_DUEL_DECISIVE_WIN_CHANCE_SWING;
+}
+
+/**
+ * Enforces the same tactical/blunder quality bar as ordinary game puzzles (`arrow-duel.ts` &
+ * `extractor.ts`) so quiet multi-option opening positions (like `1. d4 f5 2. g3 Nf6`) and
+ * minor ~1-pawn inaccuracies stay in `Openings` diagnostics / Maia Sparring instead of
+ * polluting the puzzle bank.
+ */
+export function meetsOpeningPuzzleQualityBar(params: {
+  finding: RepertoireFinding;
+  evalByFen: ReadonlyMap<string, StoredOpeningNodeEval>;
+}): boolean {
+  const { finding, evalByFen } = params;
+  if (!finding.bestUci) {
+    return false;
+  }
+  const isDuel = Boolean(
+    finding.quadrant === "active_leak" &&
+      finding.playedUci &&
+      finding.playedUci !== finding.bestUci
+  );
+  if (isDuel) {
+    if (finding.evalBeforeUserCp === undefined || finding.evalAfterUserCp === undefined) {
+      return false;
+    }
+    return passesOpeningArrowDuelQualityBar(finding.evalBeforeUserCp, finding.evalAfterUserCp);
+  }
+  // Standard Line puzzle (practical_blind_spot): MUST verify uniqueness against MultiPV line #2!
+  const nodeEval = evalByFen.get(finding.fenKey);
+  if (!nodeEval || nodeEval.lines.length < 2) {
+    return false;
+  }
+  const bestLine = nodeEval.lines[0]!;
+  const secondLine = nodeEval.lines[1]!;
+  const bestScore = scoreForPov(bestLine.score, finding.color);
+  const secondScore = scoreForPov(secondLine.score, finding.color);
+  const bestCp = relativeScoreToCp(bestScore, ARROW_DUEL_MATE_SCORE);
+  const secondCp = relativeScoreToCp(secondScore, ARROW_DUEL_MATE_SCORE);
+  if (bestCp < MIN_OPPORTUNITY_SCORE_CP) {
+    return false;
+  }
+  if (secondCp >= ALREADY_WINNING_CP) {
+    return false;
+  }
+  const wcGap = relativeWinChances(bestScore) - relativeWinChances(secondScore);
+  return wcGap >= WIN_CHANCE_SWING_THRESHOLD;
 }
 
 /**

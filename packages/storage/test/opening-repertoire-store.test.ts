@@ -23,6 +23,7 @@ import {
   dedupePuzzlesByDecisionPosition,
   extractCompanionOpeningPuzzleIds,
   isOpeningPuzzleId,
+  meetsOpeningPuzzleQualityBar,
   MemoryStore,
   openingPuzzleIdFor,
   PracticeService,
@@ -1217,7 +1218,7 @@ test("syncOpeningPuzzlesFromSnapshot auto-materializes idempotently and cross-so
     depth: 15,
     lines: [
       { move: "e2e4", score: createRepertoireCpScore(65, "w"), pv: ["e2e4", "d5e4"] },
-      { move: "g2g4", score: createRepertoireCpScore(-140, "w"), pv: ["g2g4", "f5g6"] }
+      { move: "g2g4", score: createRepertoireCpScore(-240, "w"), pv: ["g2g4", "f5g6"] }
     ],
     updatedAt: "2026-11-28T12:00:00.000Z"
   });
@@ -1225,7 +1226,7 @@ test("syncOpeningPuzzlesFromSnapshot auto-materializes idempotently and cross-so
     fenKey: afterG4FenKey,
     depth: 15,
     lines: [
-      { move: "f5g6", score: createRepertoireCpScore(-140, "b"), pv: ["f5g6", "h2h4"] }
+      { move: "f5g6", score: createRepertoireCpScore(-240, "b"), pv: ["f5g6", "h2h4"] }
     ],
     updatedAt: "2026-11-28T12:00:00.000Z"
   });
@@ -1361,4 +1362,93 @@ test("syncOpeningPuzzlesFromSnapshot auto-materializes idempotently and cross-so
   });
   assert.equal(gameOnlyDeduped.length, 1);
   assert.equal(gameOnlyDeduped[0]?.id, gamePuzzle2!.id, "higher caliberScore wins between duplicate game puzzles");
+
+  // Strict puzzle quality bar:
+  // 1) A ~1-pawn opening inaccuracy (+55 -> -50) MUST NOT become an Opening Puzzle.
+  const minorLeak = {
+    ...snap.analysis.white.activeLeaks[0]!,
+    evalBeforeUserCp: 55,
+    evalAfterUserCp: -50
+  };
+  assert.equal(
+    meetsOpeningPuzzleQualityBar({ finding: minorLeak, evalByFen: service.getOpeningNodeEvalsMap() }),
+    false,
+    "1-pawn inaccuracy must not pass the puzzle quality bar"
+  );
+
+  // 2) A quiet multi-option blind spot (like 1. d4 f5 2. g3 Nf6 where Bg2 +40 & Nf3 +35 are equal)
+  //    MUST NOT become an Opening Puzzle, whereas a unique tactical blind spot (+320 vs +20) MUST pass!
+  const quietBlindSpotFen = "rnbqkb1r/ppppp1pp/5n2/5p2/3P4/6P1/PPP1PP1P/RNBQKBNR w KQkq -";
+  const quietEvalMap = new Map<string, StoredOpeningNodeEval>([
+    [
+      quietBlindSpotFen,
+      {
+        fenKey: quietBlindSpotFen,
+        depth: 13,
+        lines: [
+          { move: "f1g2", score: createRepertoireCpScore(40, "w"), pv: ["f1g2", "e7e6"] },
+          { move: "g1f3", score: createRepertoireCpScore(35, "w"), pv: ["g1f3", "e7e6"] }
+        ],
+        updatedAt: "2026-11-28T12:00:00.000Z"
+      }
+    ]
+  ]);
+  const quietBlindSpotFinding = {
+    ...snap.analysis.white.activeLeaks[0]!,
+    quadrant: "practical_blind_spot" as const,
+    fenKey: quietBlindSpotFen,
+    bestUci: "f1g2"
+  };
+  assert.equal(
+    meetsOpeningPuzzleQualityBar({ finding: quietBlindSpotFinding, evalByFen: quietEvalMap }),
+    false,
+    "multi-option quiet blind spot (1. d4 f5 2. g3 Nf6) must not become a Find-the-best-move puzzle"
+  );
+
+  const uniqueTacticalEvalMap = new Map<string, StoredOpeningNodeEval>([
+    [
+      quietBlindSpotFen,
+      {
+        fenKey: quietBlindSpotFen,
+        depth: 13,
+        lines: [
+          { move: "f1g2", score: createRepertoireCpScore(320, "w"), pv: ["f1g2", "e7e6"] },
+          { move: "g1f3", score: createRepertoireCpScore(10, "w"), pv: ["g1f3", "e7e6"] }
+        ],
+        updatedAt: "2026-11-28T12:00:00.000Z"
+      }
+    ]
+  ]);
+  assert.equal(
+    meetsOpeningPuzzleQualityBar({ finding: quietBlindSpotFinding, evalByFen: uniqueTacticalEvalMap }),
+    true,
+    "unique tactical blind spot (>= 0.40 win-chance gap over 2nd-best move) passes the puzzle bar"
+  );
+
+  // 3) Auto-prune: a legacy sub-bar un-enrolled opening puzzle whose fenKey is in the repertoire tree
+  //    gets archived on sync, while a Review-enrolled puzzle is preserved.
+  const subBarPuzzleId = openingPuzzleIdFor({
+    color: "w",
+    fenKey: afterG4FenKey,
+    bestUci: "e2e4",
+    puzzleKind: "line"
+  });
+  service.upsertOpeningPuzzle({
+    id: subBarPuzzleId,
+    fenKey: afterG4FenKey,
+    color: "w",
+    ply: 9,
+    moveNumber: 5,
+    puzzleKind: "line",
+    initialFen: leakFenFull,
+    solutionMoves: ["g2g4", "f5g6"],
+    themes: ["opening"],
+    rating: 1450,
+    createdAt: "2026-11-28T10:00:00.000Z",
+    updatedAt: "2026-11-28T10:00:00.000Z",
+    archived: false
+  });
+  const pruneSync = service.syncOpeningPuzzlesFromSnapshot(snap, "2026-11-28T14:00:00.000Z");
+  assert.ok(pruneSync.pruned >= 1, "legacy sub-bar non-enrolled opening puzzle should be auto-pruned");
+  assert.equal(service.getOpeningPuzzle(subBarPuzzleId)?.archived, true);
 });

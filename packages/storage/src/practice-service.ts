@@ -129,8 +129,10 @@ import {
   extractCompanionOpeningPuzzleIds,
   hydrateOpeningTreeFromCache,
   isOpeningPuzzleId,
+  meetsOpeningPuzzleQualityBar,
   openingPgnSignatureFor,
   openingPuzzleSignatureMatches,
+  passesOpeningArrowDuelQualityBar,
   storedOpeningGameMovesToRepertoireInput,
   storedOpeningPuzzleToUserPuzzle,
   stripOpeningTreeForCache,
@@ -860,6 +862,8 @@ export class PracticeService {
   ): OpeningPuzzlesSyncResult {
     const evalByFen = this.getOpeningNodeEvalsMap();
     let upserted = 0;
+    let pruned = 0;
+    const validIds = new Set<string>();
 
     const syncColor = (color: "w" | "b"): OpeningPuzzlesColorSummary => {
       const colorAnalysis = color === "w" ? snapshot.analysis.white : snapshot.analysis.black;
@@ -895,6 +899,7 @@ export class PracticeService {
           upserted += 1;
         }
         seenDecisionKeys.add(decisionKey);
+        validIds.add(nextRecord.id);
         puzzleIds.push(nextRecord.id);
         if (nextRecord.puzzleKind === "arrow_duel") {
           arrowDuelCount += 1;
@@ -904,7 +909,7 @@ export class PracticeService {
       };
 
       for (const finding of findings) {
-        if (!finding.bestUci) {
+        if (!meetsOpeningPuzzleQualityBar({ finding, evalByFen })) {
           continue;
         }
         const matchingDrillAction = colorAnalysis.reinforcementActions.find(
@@ -932,8 +937,20 @@ export class PracticeService {
           estimatedRating: snapshot.estimatedUserRating,
           nowIso
         });
-        if (siblingDraft) {
-          recordDraft(siblingDraft);
+        if (
+          siblingDraft &&
+          siblingDraft.stockfishEval !== undefined &&
+          siblingDraft.stockfishEvalAfterFirstMove !== undefined
+        ) {
+          const sign = siblingDraft.color === "w" ? 1 : -1;
+          if (
+            passesOpeningArrowDuelQualityBar(
+              siblingDraft.stockfishEval * sign,
+              siblingDraft.stockfishEvalAfterFirstMove * sign
+            )
+          ) {
+            recordDraft(siblingDraft);
+          }
         }
       }
 
@@ -942,7 +959,29 @@ export class PracticeService {
 
     const white = syncColor("w");
     const black = syncColor("b");
-    return { upserted, white, black };
+
+    // Clean up any previously auto-materialized sub-bar opening puzzles belonging to this
+    // snapshot's repertoire trees (preserving anything the user explicitly enrolled in Review).
+    for (const existing of this.store.listOpeningPuzzles({ includeArchived: false })) {
+      if (validIds.has(existing.id)) {
+        continue;
+      }
+      const tree = existing.color === "w" ? snapshot.trees.white : snapshot.trees.black;
+      if (!(existing.fenKey in tree.nodes)) {
+        continue;
+      }
+      const reviewCtx = userPuzzleReviewContextFor({
+        id: existing.id,
+        puzzleKind: existing.puzzleKind
+      });
+      if (this.getReviewQueueState(reviewCtx)) {
+        continue;
+      }
+      this.store.archiveOpeningPuzzle(existing.id, true);
+      pruned += 1;
+    }
+
+    return { upserted, pruned, white, black };
   }
 
   /**
