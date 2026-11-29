@@ -30,6 +30,7 @@ import type { GamesV1PersistenceHost } from "./games-sync-v1.ts";
 import type { SurvivalPuzzleBatch, SurvivalPuzzleBatchInput } from "./puzzle-source.ts";
 import type { GameReviewStore } from "./game-review-store.ts";
 import type { MaiaPlayStore } from "./maia-play-store.ts";
+import type { OpeningRepertoireStore } from "./opening-repertoire-store.ts";
 
 export interface ClearSyncedHistoryResult {
   attempts: number;
@@ -211,7 +212,11 @@ export interface PracticeRatingActivity {
 }
 
 export interface PracticeStore
-  extends ProgressV2PersistenceHost, GamesV1PersistenceHost, GameReviewStore, MaiaPlayStore {
+  extends ProgressV2PersistenceHost,
+    GamesV1PersistenceHost,
+    GameReviewStore,
+    MaiaPlayStore,
+    OpeningRepertoireStore {
   seedPuzzles(puzzles: Puzzle[]): void;
   countPuzzles(filter?: PuzzleSelectionFilter): number;
   getPuzzle(id: string): Puzzle | undefined;

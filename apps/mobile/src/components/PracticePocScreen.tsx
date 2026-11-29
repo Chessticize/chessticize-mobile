@@ -252,11 +252,17 @@ import {
 } from "./practice/review/ReviewSession.tsx";
 import { ReviewPanel } from "./practice/review/ReviewPanel.tsx";
 import { useReviewNavigationController } from "./practice/review/useReviewNavigationController.tsx";
-import { GamesHubScreen } from "./games/GamesHubScreen.tsx";
+import { GamesHubScreen, type GamesHubView } from "./games/GamesHubScreen.tsx";
+import { useBackgroundGamesAutoSync } from "./games/useBackgroundGamesAutoSync.ts";
+import {
+  OpeningNodeScreen,
+  useOpeningNodeAnalysis,
+  useOpeningRepertoireController
+} from "./openings/index.tsx";
 import { BatchAnalysisBanner } from "./games/BatchAnalysisBanner.tsx";
 import { useGamesTabController } from "./games/useGamesTabController.tsx";
 import { GameReviewScreen } from "./gameReview/index.tsx";
-import { MaiaPlayScreen } from "./maiaPlay/index.tsx";
+import { MaiaPlayScreen, type MaiaOpeningSeed } from "./maiaPlay/index.tsx";
 import { pickPracticeStyles } from "./practice/shared/practiceStyles.tsx";
 
 interface Props {
@@ -487,7 +493,10 @@ export function PracticePocScreen({
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => currentTimeMs());
   const [resumableSprint, setResumableSprint] = useState<SprintState | null>(null);
-  const [maiaPlayOpen, setMaiaPlayOpen] = useState(initialMaiaPlayOpen);
+  const [maiaPlayLaunch, setMaiaPlayLaunch] = useState<
+    null | { kind: "standard" } | { kind: "opening_spar"; seed: MaiaOpeningSeed }
+  >(() => (initialMaiaPlayOpen ? { kind: "standard" } : null));
+  const maiaPlayOpen = maiaPlayLaunch !== null;
   const [unclearPrompt, setUnclearPrompt] = useState<UnclearPromptState | null>(() => (
     sprintRulesDesignPreview?.initialResultUnclearPrompt
       ? {
@@ -716,9 +725,39 @@ export function PracticePocScreen({
     stateRef
   });
   const {
+    activeOpeningAnalysis,
+    activeOpeningNode,
+    activeOpeningTree,
+    bumpOpeningRevision,
+    closeOpeningInspector,
+    handleOpeningCohortFilterChange,
+    handleOpeningNodeChange,
+    isFindingInReview: isOpeningFindingInReview,
+    openOpeningNode,
+    openingCachedEvals,
+    openingColor,
+    openingInspectorOpen,
+    openingLoadProgress,
+    openingSnapshot,
+    openingSnapshotLoading,
+    resolveOpeningSourceGame,
+    savePuzzlesForActiveNode,
+    setGamesHubView,
+    setOpeningColor,
+    toggleActiveFindingReview
+  } = useOpeningRepertoireController({
+    service,
+    isGamesTab: tab === "games",
+    currentTimeMs,
+    onReviewMutated: refreshState
+  });
+
+  const pauseOpeningAnalysisRef = useRef<(() => void) | null>(null);
+  const {
     activeGameReviewId,
     activeGameReviewInitialPly,
     activeReviewGame,
+    acquireOpeningEngines,
     clearGamesActiveSurface,
     closeGameReview,
     exitGamePractice,
@@ -728,15 +767,20 @@ export function PracticePocScreen({
     gamesHubViewRef,
     gamesImportModalOpen,
     getSharedGameReviewArbiter,
+    interactiveStockfishActive,
     openGamePracticeSourceGame,
     openGameReview: openInternalGameReview,
     openUserGameSourceInReview,
+    releaseOpeningEngines,
     setActiveGameReviewId,
     setGamesImportModalOpen,
     startMyGamePuzzlesSessionForOptions
   } = useGamesTabController({
     captureLiveNowIso,
     initialGameReview,
+    onBeforeStartOrResumeBatch: () => pauseOpeningAnalysisRef.current?.(),
+    openingInspectorOpen,
+    openingSnapshotLoading,
     refreshState,
     reviewAnalysisOpen,
     service,
@@ -747,6 +791,39 @@ export function PracticePocScreen({
     stockfish,
     tab
   });
+  const openingNodeAnalysis = useOpeningNodeAnalysis({
+    service,
+    getEngine: getSharedGameReviewArbiter,
+    acquireBatchEngines: acquireOpeningEngines,
+    releaseBatchEngines: releaseOpeningEngines,
+    onBeforeStartOrResume: () => gamesBatchAnalysis.pause(),
+    suspended: interactiveStockfishActive || openingInspectorOpen,
+    onNodeEvaluated: bumpOpeningRevision
+  });
+  pauseOpeningAnalysisRef.current = openingNodeAnalysis.pause;
+
+  useBackgroundGamesAutoSync({
+    service,
+    getNowMs: currentTimeMs,
+    paused:
+      state?.status === "active" ||
+      gamesBatchAnalysis.state.status === "running" ||
+      openingNodeAnalysis.state.status === "running" ||
+      activeReviewGame !== null ||
+      openingInspectorOpen,
+    onGamesMutated: () => {
+      bumpOpeningRevision();
+      refreshState();
+    }
+  });
+
+  const handleGamesHubViewChange = useCallback(
+    (view: GamesHubView) => {
+      gamesHubViewRef.current = view;
+      setGamesHubView(view);
+    },
+    [gamesHubViewRef, setGamesHubView]
+  );
   const [customRatingEditorOpen, setCustomRatingEditorOpen] = useState(false);
   const [, setSettingsRevision] = useState(0);
   const internalRunManagement = usePracticeRunManagement({
@@ -841,6 +918,7 @@ export function PracticePocScreen({
     feedbackSnapshotVisible: feedbackSnapshot !== null,
     gameReviewOpen: activeGameReviewId !== null,
     maiaPlayOpen,
+    openingInspectorOpen: activeOpeningNode !== null,
     openSession: state?.status === "active" || state?.status === "paused",
     personalBestGuideVisible,
     personalBestHubVisible,
@@ -1482,6 +1560,7 @@ export function PracticePocScreen({
     cancelStartingSprint,
     clearHistoryUnavailableAttempt: () => setHistoryUnavailableAttempt(null),
     clearReviewSurfaces,
+    closeOpeningInspector,
     closePersonalBestGuide,
     customRatingEditorOpen,
     dismissReviewReminderPermissionPrompt,
@@ -1499,6 +1578,7 @@ export function PracticePocScreen({
     leavePersonalBestPaused,
     mode,
     navigateToTab,
+    openingInspectorOpen,
     pausePersonalBestChallenge,
     personalBestGuideIntent,
     personalBestGuideVisible,
@@ -1553,7 +1633,6 @@ export function PracticePocScreen({
     state,
     stateRef
   });
-
 
   const appChromeVisible = topLevelChromeVisible;
   // Practice sub-pages draw their own back/close and title top bar, like
@@ -1893,13 +1972,14 @@ export function PracticePocScreen({
           ) : maiaPlayOpen ? (
             <MaiaPlayScreen
               moveFeedbackClient={moveFeedbackClient}
+              seedLaunch={maiaPlayLaunch?.kind === "opening_spar" ? maiaPlayLaunch.seed : null}
               service={service}
               onBack={() => {
-                setMaiaPlayOpen(false);
+                setMaiaPlayLaunch(null);
                 refreshState();
               }}
               onOpenGameReview={(savedGameId) => {
-                setMaiaPlayOpen(false);
+                setMaiaPlayLaunch(null);
                 openInternalGameReview(savedGameId, null);
                 setTab("games");
                 refreshState();
@@ -1919,6 +1999,7 @@ export function PracticePocScreen({
               onBack={closeGameReview}
               onDeleteGame={(gameId) => {
                 service.deleteImportedGame(gameId);
+                bumpOpeningRevision();
                 closeGameReview();
                 refreshState();
               }}
@@ -1931,6 +2012,45 @@ export function PracticePocScreen({
                     : {})
                 });
               }}
+            />
+          ) : tab === "games" &&
+            gamePracticeEntries.length === 0 &&
+            activeOpeningNode !== null &&
+            activeOpeningTree !== null &&
+            activeOpeningAnalysis !== null ? (
+            <OpeningNodeScreen
+              analysis={activeOpeningAnalysis}
+              color={activeOpeningNode.color}
+              engine={getSharedGameReviewArbiter()}
+              evalByFen={openingCachedEvals}
+              finding={activeOpeningNode.finding}
+              initialFenKey={activeOpeningNode.fenKey}
+              isFindingInReview={isOpeningFindingInReview}
+              resolveSourceGame={resolveOpeningSourceGame}
+              tree={activeOpeningTree}
+              onBack={closeOpeningInspector}
+              onLaunchArrowDuel={(targetFinding) => {
+                const saved = savePuzzlesForActiveNode(targetFinding);
+                if (saved) {
+                  startMyGamePuzzlesSessionForOptions({
+                    puzzleIds: saved.siblingId
+                      ? [saved.primaryId, saved.siblingId]
+                      : [saved.primaryId],
+                    initialIndex: 0
+                  });
+                }
+              }}
+              onNodeChange={handleOpeningNodeChange}
+              onOpenGameReview={(gameId, ply) => {
+                openInternalGameReview(gameId, ply ?? null);
+              }}
+              onSparWithMaia={(seed) => {
+                setMaiaPlayLaunch({
+                  kind: "opening_spar",
+                  seed
+                });
+              }}
+              onToggleReview={toggleActiveFindingReview}
             />
           ) : (
           <>
@@ -2150,7 +2270,7 @@ export function PracticePocScreen({
                     sprintRulesGuide={sprintRulesGuidePresentation}
                     sprintRulesGuideVisible={sprintRulesGuideVisible}
                     tacticalProfile={resolvedTacticalProfilePresentation}
-                    onOpenMaiaPlay={() => setMaiaPlayOpen(true)}
+                    onOpenMaiaPlay={() => setMaiaPlayLaunch({ kind: "standard" })}
                     onOpenMyGamePuzzles={() => startMyGamePuzzlesSessionForOptions()}
                     resumableSprint={resumableSprint}
                     onDismissSprintRulesGuide={() => {
@@ -2476,18 +2596,27 @@ export function PracticePocScreen({
                 <GamesHubScreen
                   adaptiveLayout={adaptiveLayout}
                   analysisEngine={tab === "games" ? getSharedGameReviewArbiter() : null}
-                  autoSyncOnMount
+                  // Handled quietly at app launch & foreground resume by useBackgroundGamesAutoSync
+                  autoSyncOnMount={false}
                   batchController={gamesBatchAnalysis}
                   getNowMs={currentTimeMs}
                   initialHubView={gamesHubViewRef.current}
                   importModalVisible={gamesImportModalOpen}
                   nowMs={nowMs}
+                  openingColor={openingColor}
+                  openingController={openingNodeAnalysis}
+                  openingLoadProgress={openingLoadProgress}
+                  openingSnapshot={openingSnapshot}
                   service={service}
                   stockfish={stockfish}
-                  onHubViewChange={(view) => {
-                    gamesHubViewRef.current = view;
+                  onHubViewChange={handleGamesHubViewChange}
+                  onStoreMutated={() => {
+                    bumpOpeningRevision();
+                    refreshState();
                   }}
                   onImportModalVisibleChange={setGamesImportModalOpen}
+                  onOpeningCohortFilterChange={handleOpeningCohortFilterChange}
+                  onOpeningColorChange={setOpeningColor}
                   onOpenGameReview={(gameId) => {
                     if (onOpenGameReview) {
                       onOpenGameReview(gameId);
@@ -2498,6 +2627,7 @@ export function PracticePocScreen({
                   onPracticeMyGamePuzzles={(options) => {
                     startMyGamePuzzlesSessionForOptions(options);
                   }}
+                  onOpenOpeningNode={openOpeningNode}
                   onPracticeBlindspotFocusedRun={(request) => {
                     const startDrill = (): void => {
                       try {
@@ -2521,7 +2651,7 @@ export function PracticePocScreen({
                     }
                     startDrill();
                   }}
-                  onPlayWithMaia={() => setMaiaPlayOpen(true)}
+                  onPlayWithMaia={() => setMaiaPlayLaunch({ kind: "standard" })}
                 />
               )
             ) : null}
@@ -2547,6 +2677,10 @@ export function PracticePocScreen({
                     onChange: saveGameReviewAutoSyncCooldownMinutes
                   }
                 }
+                onRebuildOpeningIndex={() => {
+                  service.rebuildOpeningIndex();
+                  bumpOpeningRevision();
+                }}
                 feedbackIssuesOpener={feedbackIssuesOpener}
                 progressProtection={progressProtection}
                 standardRating={readRating(service, defaultSprintConfig("standard").ratingKey)}

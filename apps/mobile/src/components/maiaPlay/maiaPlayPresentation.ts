@@ -68,6 +68,8 @@ export function maiaEndReasonLabel(
       return t("maiaPlay.endReason.fiftyMoveRule");
     case "draw_agreement":
       return t("maiaPlay.endReason.drawAgreement");
+    case "spar_target_reached":
+      return t("maiaPlay.endReason.sparTargetReached");
     case "aborted":
       return t("maiaPlay.endReason.aborted");
     default:

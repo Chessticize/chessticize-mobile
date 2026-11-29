@@ -24,9 +24,17 @@ import type {
   SurvivalBestRecord,
   SurvivalPreferences
 } from "../../core/src/index.ts";
+import type {
+  OpeningPuzzleFilter,
+  StoredOpeningGameMoves,
+  StoredOpeningNodeEval,
+  StoredOpeningPuzzle,
+  StoredOpeningRepertoireCache
+} from "./opening-repertoire-store.ts";
 import { CompositePuzzleSource } from "./composite-puzzle-source.ts";
 import type {
   GameListFilter,
+  ImportedGamesSummary,
   LinkedGameAccount,
   LinkedGameAccountPlatform,
   ReplaceGameUserPuzzlesMeta,
@@ -461,6 +469,10 @@ export class PackBackedPracticeStore implements PracticeStore {
     return this.userStore.countImportedGames(filter);
   }
 
+  getImportedGamesSummary(): ImportedGamesSummary {
+    return this.userStore.getImportedGamesSummary();
+  }
+
   getImportedGame(gameId: string): StoredImportedGame | undefined {
     return this.userStore.getImportedGame(gameId);
   }
@@ -569,6 +581,66 @@ export class PackBackedPracticeStore implements PracticeStore {
 
   clearActiveMaiaGame(): void {
     this.userStore.clearActiveMaiaGame();
+  }
+
+  getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined {
+    return this.userStore.getOpeningNodeEval(fenKey);
+  }
+
+  listOpeningNodeEvals(fenKeys?: readonly string[]): StoredOpeningNodeEval[] {
+    return this.userStore.listOpeningNodeEvals(fenKeys);
+  }
+
+  upsertOpeningNodeEval(record: StoredOpeningNodeEval): void {
+    this.userStore.upsertOpeningNodeEval(record);
+  }
+
+  deleteOpeningNodeEvals(): void {
+    this.userStore.deleteOpeningNodeEvals();
+  }
+
+  upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle {
+    return this.userStore.upsertOpeningPuzzle(record);
+  }
+
+  getOpeningPuzzle(puzzleId: string): StoredOpeningPuzzle | undefined {
+    return this.userStore.getOpeningPuzzle(puzzleId);
+  }
+
+  listOpeningPuzzles(filter?: OpeningPuzzleFilter): StoredOpeningPuzzle[] {
+    return this.userStore.listOpeningPuzzles(filter);
+  }
+
+  archiveOpeningPuzzle(puzzleId: string, archived?: boolean): void {
+    this.userStore.archiveOpeningPuzzle(puzzleId, archived);
+  }
+
+  listOpeningGameMoves(gameIds?: readonly string[]): StoredOpeningGameMoves[] {
+    return this.userStore.listOpeningGameMoves(gameIds);
+  }
+
+  upsertOpeningGameMoves(records: readonly StoredOpeningGameMoves[]): void {
+    this.userStore.upsertOpeningGameMoves(records);
+  }
+
+  deleteOpeningGameMoves(gameId?: string): void {
+    this.userStore.deleteOpeningGameMoves(gameId);
+  }
+
+  getOpeningRepertoireCache(cacheKey: string): StoredOpeningRepertoireCache | undefined {
+    return this.userStore.getOpeningRepertoireCache(cacheKey);
+  }
+
+  upsertOpeningRepertoireCache(record: StoredOpeningRepertoireCache): void {
+    this.userStore.upsertOpeningRepertoireCache(record);
+  }
+
+  deleteOpeningRepertoireCache(): void {
+    this.userStore.deleteOpeningRepertoireCache();
+  }
+
+  getOpeningRepertoireFingerprint(): string {
+    return this.userStore.getOpeningRepertoireFingerprint();
   }
 }
 

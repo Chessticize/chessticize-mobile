@@ -124,6 +124,7 @@ export type TopLevelChromeInputs = {
   feedbackSnapshotVisible: boolean;
   gameReviewOpen?: boolean;
   maiaPlayOpen?: boolean;
+  openingInspectorOpen?: boolean;
   openSession: boolean;
   personalBestGuideVisible: boolean;
   personalBestHubVisible: boolean;
@@ -138,6 +139,7 @@ export function isTopLevelChromeVisible(inputs: TopLevelChromeInputs): boolean {
     && !inputs.feedbackSnapshotVisible
     && !inputs.gameReviewOpen
     && !inputs.maiaPlayOpen
+    && !inputs.openingInspectorOpen
     && !inputs.sessionGuideVisible
     && !inputs.personalBestGuideVisible
     && !inputs.personalBestHubVisible

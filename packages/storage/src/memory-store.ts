@@ -57,6 +57,16 @@ import type {
   SurvivalBestRecord,
   SurvivalPreferences
 } from "../../core/src/index.ts";
+import {
+  isOpeningPuzzleId,
+  OPENING_REPERTOIRE_CACHE_VERSION,
+  storedOpeningPuzzleToPuzzle,
+  type OpeningPuzzleFilter,
+  type StoredOpeningGameMoves,
+  type StoredOpeningNodeEval,
+  type StoredOpeningPuzzle,
+  type StoredOpeningRepertoireCache
+} from "./opening-repertoire-store.ts";
 import { selectUserGamePuzzlesFromStore } from "./composite-puzzle-source.ts";
 import {
   extractedGamePuzzleToStoredUserPuzzle,
@@ -74,6 +84,7 @@ import {
   storedUserPuzzleToPuzzle,
   USER_PUZZLE_CONTENT_REVISION,
   type GameListFilter,
+  type ImportedGamesSummary,
   type LinkedGameAccount,
   type LinkedGameAccountPlatform,
   type ReplaceGameUserPuzzlesMeta,
@@ -168,6 +179,10 @@ export class MemoryStore implements PracticeStore {
     DEFAULT_MAIA_SETUP_PREFERENCES
   );
   private activeMaiaGame: MaiaGameState | undefined;
+  private openingNodeEvals = new Map<string, StoredOpeningNodeEval>();
+  private openingPuzzles = new Map<string, StoredOpeningPuzzle>();
+  private openingGameMoves = new Map<string, StoredOpeningGameMoves>();
+  private openingRepertoireCache = new Map<string, StoredOpeningRepertoireCache>();
   private settings = defaultPracticeSettings();
   private appReviewRequestAttempt: AppReviewRequestAttempt | undefined;
   private tacticalProfileSourceRevision = 0;
@@ -224,6 +239,10 @@ export class MemoryStore implements PracticeStore {
       const stored = this.userPuzzles.get(id);
       if (stored) {
         return storedUserPuzzleToPuzzle(stored);
+      }
+      const openingStored = this.openingPuzzles.get(id);
+      if (openingStored) {
+        return storedOpeningPuzzleToPuzzle(openingStored);
       }
     }
     return this.puzzles.get(id);
@@ -1186,19 +1205,34 @@ export class MemoryStore implements PracticeStore {
         createdAt: existing.createdAt,
         updatedAt: nowIso
       });
+      this.openingGameMoves.delete(draft.id);
       updated += 1;
+    }
+
+    if (inserted > 0 || updated > 0) {
+      this.openingRepertoireCache.clear();
     }
 
     return { inserted, skipped, updated };
   }
 
   listImportedGames(filter?: GameListFilter): StoredImportedGame[] {
+    const wantedUsername = filter?.username?.trim().toLowerCase();
+    const wantedTimeClasses =
+      filter?.timeClasses && filter.timeClasses.length > 0
+        ? new Set(filter.timeClasses.map((tc) => tc.trim().toLowerCase()))
+        : filter?.timeClass !== undefined
+          ? new Set([filter.timeClass.trim().toLowerCase()])
+          : null;
     const filtered = [...this.importedGames.values()]
       .filter((game) => {
         if (filter?.platform !== undefined && game.platform !== filter.platform) {
           return false;
         }
-        if (filter?.timeClass !== undefined && game.timeClass !== filter.timeClass) {
+        if (wantedUsername !== undefined && (game.username ?? "").trim().toLowerCase() !== wantedUsername) {
+          return false;
+        }
+        if (wantedTimeClasses && !wantedTimeClasses.has((game.timeClass ?? "").trim().toLowerCase())) {
           return false;
         }
         return matchesGameAnalysisStatusFilter(game.analysisStatus, filter?.analysisStatus);
@@ -1210,11 +1244,49 @@ export class MemoryStore implements PracticeStore {
       filter?.limit === undefined
         ? filtered.slice(offset)
         : filtered.slice(offset, offset + Math.max(0, Math.trunc(filter.limit)));
-    return sliced.map(cloneStoredImportedGame);
+    return sliced.map((game) => {
+      const cloned = cloneStoredImportedGame(game);
+      if (filter?.omitPgn) {
+        cloned.pgn = "";
+      }
+      return cloned;
+    });
   }
 
   countImportedGames(filter?: Omit<GameListFilter, "limit" | "offset">): number {
+    if (!filter) {
+      return this.importedGames.size;
+    }
     return this.listImportedGames(filter).length;
+  }
+
+  getImportedGamesSummary(): ImportedGamesSummary {
+    let completeCount = 0;
+    const accountSeen = new Set<string>();
+    const distinctAccounts: ImportedGamesSummary["distinctAccounts"] = [];
+    const timeClassSet = new Set<string>();
+    for (const game of this.importedGames.values()) {
+      if (game.analysisStatus === "complete") {
+        completeCount += 1;
+      }
+      const key = `${game.platform}:${game.username}`;
+      if (!accountSeen.has(key)) {
+        accountSeen.add(key);
+        distinctAccounts.push({ platform: game.platform, username: game.username });
+      }
+      const tc = (game.timeClass ?? "").trim().toLowerCase();
+      if (tc.length > 0) {
+        timeClassSet.add(tc);
+      }
+    }
+    const totalCount = this.importedGames.size;
+    return {
+      totalCount,
+      completeCount,
+      unanalyzedCount: Math.max(0, totalCount - completeCount),
+      distinctAccounts,
+      distinctTimeClasses: [...timeClassSet]
+    };
   }
 
   getImportedGame(gameId: string): StoredImportedGame | undefined {
@@ -1241,6 +1313,8 @@ export class MemoryStore implements PracticeStore {
 
   private deleteImportedGameRecords(gameId: string): Set<string> {
     this.importedGames.delete(gameId);
+    this.openingGameMoves.delete(gameId);
+    this.openingRepertoireCache.clear();
     this.gamePlyEvals.delete(gameId);
     const deletedPuzzleIds = new Set<string>();
     for (const [puzzleId, puzzle] of this.userPuzzles) {
@@ -1728,10 +1802,14 @@ export class MemoryStore implements PracticeStore {
         plyEvals: this.listGamePlyEvaluations(game.id)
       })),
       userPuzzles: this.listUserPuzzles({ includeArchived: true }),
-      ugAttempts: allExported.attempts.filter((a) => isUserGamePuzzleId(a.puzzleId)),
-      ugReviewQueue: allExported.reviewQueue.filter((r) => isUserGamePuzzleId(r.puzzleId)),
-      ugReviewRemovals: (allExported.reviewRemovals ?? []).filter((r) =>
-        isUserGamePuzzleId(r.puzzleId)
+      ugAttempts: allExported.attempts.filter(
+        (a) => isUserGamePuzzleId(a.puzzleId) && !isOpeningPuzzleId(a.puzzleId)
+      ),
+      ugReviewQueue: allExported.reviewQueue.filter(
+        (r) => isUserGamePuzzleId(r.puzzleId) && !isOpeningPuzzleId(r.puzzleId)
+      ),
+      ugReviewRemovals: (allExported.reviewRemovals ?? []).filter(
+        (r) => isUserGamePuzzleId(r.puzzleId) && !isOpeningPuzzleId(r.puzzleId)
       ),
       ugRatings: allExported.ratings.filter((r) => isUserGameRatingKey(r.key)),
       maiaRatedGames: this.listMaiaRatedGames(),
@@ -1761,7 +1839,24 @@ export class MemoryStore implements PracticeStore {
         getImportedGame: (gameId) => this.getImportedGame(gameId),
         listGamePlyEvaluations: (gameId) => this.listGamePlyEvaluations(gameId),
         upsertSyncedImportedGameBundle: (bundle: GamesV1ImportedGameBundle) => {
+          const prev = this.importedGames.get(bundle.game.id);
+          const g = bundle.game;
+          const openingInputsChanged =
+            !prev ||
+            prev.pgn !== g.pgn ||
+            prev.userColor !== g.userColor ||
+            prev.winner !== g.winner ||
+            prev.playedAt !== g.playedAt ||
+            prev.opening !== g.opening ||
+            prev.eco !== g.eco ||
+            prev.timeClass !== g.timeClass ||
+            prev.white.rating !== g.white.rating ||
+            prev.black.rating !== g.black.rating;
           this.importedGames.set(bundle.game.id, cloneStoredImportedGame(bundle.game));
+          if (openingInputsChanged) {
+            this.openingGameMoves.delete(bundle.game.id);
+            this.openingRepertoireCache.clear();
+          }
           if (bundle.plyEvals.length > 0) {
             const evalMap = new Map<number, StoredGamePlyEval>();
             for (const item of bundle.plyEvals) {
@@ -1862,6 +1957,152 @@ export class MemoryStore implements PracticeStore {
 
   clearActiveMaiaGame(): void {
     this.activeMaiaGame = undefined;
+  }
+
+  getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined {
+    const existing = this.openingNodeEvals.get(fenKey);
+    return existing ? (JSON.parse(JSON.stringify(existing)) as StoredOpeningNodeEval) : undefined;
+  }
+
+  listOpeningNodeEvals(fenKeys?: readonly string[]): StoredOpeningNodeEval[] {
+    if (fenKeys !== undefined) {
+      if (fenKeys.length === 0) return [];
+      const wanted = new Set(fenKeys);
+      return [...this.openingNodeEvals.values()]
+        .filter((entry) => wanted.has(entry.fenKey))
+        .sort((a, b) => a.fenKey.localeCompare(b.fenKey))
+        .map((entry) => JSON.parse(JSON.stringify(entry)) as StoredOpeningNodeEval);
+    }
+    return [...this.openingNodeEvals.values()]
+      .sort((a, b) => a.fenKey.localeCompare(b.fenKey))
+      .map((entry) => JSON.parse(JSON.stringify(entry)) as StoredOpeningNodeEval);
+  }
+
+  upsertOpeningNodeEval(record: StoredOpeningNodeEval): void {
+    this.openingNodeEvals.set(
+      record.fenKey,
+      JSON.parse(JSON.stringify(record)) as StoredOpeningNodeEval
+    );
+    this.openingRepertoireCache.clear();
+  }
+
+  deleteOpeningNodeEvals(): void {
+    this.openingNodeEvals.clear();
+    this.openingRepertoireCache.clear();
+  }
+
+  upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle {
+    const existing = this.openingPuzzles.get(record.id);
+    const themes = record.themes.includes("opening")
+      ? [...record.themes]
+      : ["opening", ...record.themes];
+    const stored: StoredOpeningPuzzle = {
+      ...record,
+      themes,
+      solutionMoves: [...record.solutionMoves],
+      ...(record.punishmentLine ? { punishmentLine: [...record.punishmentLine] } : {}),
+      createdAt: existing?.createdAt ?? record.createdAt,
+      updatedAt: record.updatedAt
+    };
+    this.openingPuzzles.set(stored.id, JSON.parse(JSON.stringify(stored)) as StoredOpeningPuzzle);
+    this.seedPuzzles([storedOpeningPuzzleToPuzzle(stored)]);
+    return stored;
+  }
+
+  getOpeningPuzzle(puzzleId: string): StoredOpeningPuzzle | undefined {
+    const existing = this.openingPuzzles.get(puzzleId);
+    return existing ? (JSON.parse(JSON.stringify(existing)) as StoredOpeningPuzzle) : undefined;
+  }
+
+  listOpeningPuzzles(filter?: OpeningPuzzleFilter): StoredOpeningPuzzle[] {
+    const wantedThemes = filter?.themes && filter.themes.length > 0 ? new Set(filter.themes) : null;
+    return [...this.openingPuzzles.values()]
+      .filter((item) => {
+        if (!filter?.includeArchived && item.archived) return false;
+        if (filter?.puzzleKind && item.puzzleKind !== filter.puzzleKind) return false;
+        if (filter?.fenKey && item.fenKey !== filter.fenKey) return false;
+        if (wantedThemes && !item.themes.some((t) => wantedThemes.has(t))) return false;
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt) ||
+          b.createdAt.localeCompare(a.createdAt) ||
+          a.id.localeCompare(b.id)
+      )
+      .map((item) => JSON.parse(JSON.stringify(item)) as StoredOpeningPuzzle);
+  }
+
+  archiveOpeningPuzzle(puzzleId: string, archived = true): void {
+    const existing = this.openingPuzzles.get(puzzleId);
+    if (!existing) return;
+    existing.archived = archived;
+    existing.updatedAt = new Date().toISOString();
+  }
+
+  listOpeningGameMoves(gameIds?: readonly string[]): StoredOpeningGameMoves[] {
+    if (gameIds !== undefined) {
+      if (gameIds.length === 0) return [];
+      const wanted = new Set(gameIds);
+      return [...this.openingGameMoves.values()]
+        .filter((entry) => wanted.has(entry.gameId))
+        .map((entry) => JSON.parse(JSON.stringify(entry)) as StoredOpeningGameMoves);
+    }
+    return [...this.openingGameMoves.values()]
+      .sort((a, b) => b.playedAtMs - a.playedAtMs || b.gameId.localeCompare(a.gameId))
+      .map((entry) => JSON.parse(JSON.stringify(entry)) as StoredOpeningGameMoves);
+  }
+
+  upsertOpeningGameMoves(records: readonly StoredOpeningGameMoves[]): void {
+    for (const record of records) {
+      this.openingGameMoves.set(
+        record.gameId,
+        JSON.parse(JSON.stringify(record)) as StoredOpeningGameMoves
+      );
+    }
+  }
+
+  deleteOpeningGameMoves(gameId?: string): void {
+    if (gameId !== undefined) {
+      this.openingGameMoves.delete(gameId);
+      return;
+    }
+    this.openingGameMoves.clear();
+  }
+
+  getOpeningRepertoireCache(cacheKey: string): StoredOpeningRepertoireCache | undefined {
+    const existing = this.openingRepertoireCache.get(cacheKey);
+    return existing ? { ...existing } : undefined;
+  }
+
+  upsertOpeningRepertoireCache(record: StoredOpeningRepertoireCache): void {
+    this.openingRepertoireCache.set(record.cacheKey, { ...record });
+  }
+
+  deleteOpeningRepertoireCache(): void {
+    this.openingRepertoireCache.clear();
+  }
+
+  getOpeningRepertoireFingerprint(): string {
+    const games = [...this.importedGames.values()].sort(
+      (a, b) => b.playedAt.localeCompare(a.playedAt) || b.id.localeCompare(a.id)
+    );
+    const newestGame = games[0];
+    const oldestGame = games[games.length - 1];
+    let newestEvalUpdatedAt = "";
+    for (const ev of this.openingNodeEvals.values()) {
+      if (ev.updatedAt > newestEvalUpdatedAt) {
+        newestEvalUpdatedAt = ev.updatedAt;
+      }
+    }
+    return [
+      OPENING_REPERTOIRE_CACHE_VERSION,
+      String(games.length),
+      newestGame ? `${newestGame.playedAt}#${newestGame.id}` : "",
+      oldestGame ? `${oldestGame.playedAt}#${oldestGame.id}` : "",
+      String(this.openingNodeEvals.size),
+      newestEvalUpdatedAt
+    ].join("|");
   }
 
   private isPuzzleReferencedByHistoryOrReview(puzzleId: string): boolean {

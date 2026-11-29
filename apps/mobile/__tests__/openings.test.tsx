@@ -1,0 +1,1184 @@
+import React from "react";
+import { View } from "react-native";
+import TestRenderer, { act, type ReactTestInstance } from "react-test-renderer";
+import { Chess } from "chess.js";
+import {
+  createMaiaGameState,
+  createRepertoireCpScore,
+  DEFAULT_MAIA_SETUP_PREFERENCES,
+  normalizeRepertoireFenKey,
+  type GameReviewEngine,
+  type ImportedGameDraft
+} from "../../../packages/core/src/index.ts";
+import { MemoryStore } from "../../../packages/storage/src/memory-store.ts";
+import { PracticeService } from "../../../packages/storage/src/practice-service.ts";
+import {
+  buildOpeningPuzzleFromFinding,
+  storedOpeningPuzzleToPuzzle
+} from "../../../packages/storage/src/opening-repertoire-store.ts";
+import { USER_GAME_RATING_KEY_PREFIX } from "../../../packages/storage/src/game-review-store.ts";
+import { buildPracticeAdaptiveLayout } from "../src/components/adaptivePracticeLayout.ts";
+import { GamesHubScreen } from "../src/components/games/GamesHubScreen.tsx";
+import { useBackgroundGamesAutoSync } from "../src/components/games/useBackgroundGamesAutoSync.ts";
+import {
+  buildServiceReviewEntry,
+  ReviewSession
+} from "../src/components/practice/review/ReviewSession.tsx";
+import { PracticeViewportProvider } from "../src/components/PracticeViewport.tsx";
+import { FakeBackgroundBatchAnalysisBridge } from "../src/platform/backgroundBatchAnalysis.ts";
+import {
+  isOpeningFindingEnrolledInReview,
+  OpeningNodeScreen,
+  OpeningsHubView,
+  toggleOpeningFindingReview,
+  useOpeningNodeAnalysis,
+  type OpeningNodeAnalysisController,
+  type OpeningNodeBoardComponent,
+  type OpeningNodeSelection
+} from "../src/components/openings/index.tsx";
+import {
+  MaiaPlayScreen,
+  type MaiaPlayBoardComponent
+} from "../src/components/maiaPlay/index.tsx";
+
+const NOW_ISO = "2026-11-28T12:00:00.000Z";
+const NOW_MS = Date.parse(NOW_ISO);
+
+function findByTestId(root: ReactTestInstance, testID: string): ReactTestInstance {
+  return root.find((node) => node.props?.testID === testID);
+}
+
+function queryByTestId(root: ReactTestInstance, testID: string): ReactTestInstance | null {
+  return root.findAll((node) => node.props?.testID === testID)[0] ?? null;
+}
+
+function fenKeyAfter(sans: readonly string[]): string {
+  const c = new Chess();
+  for (const s of sans) c.move(s);
+  return normalizeRepertoireFenKey(c.fen());
+}
+
+function buildSeededService(): PracticeService {
+  const store = new MemoryStore();
+  const service = new PracticeService(store);
+  const games: ImportedGameDraft[] = [];
+
+  const pushBatch = (
+    prefix: string,
+    movesStr: string,
+    wins: number,
+    losses: number,
+    opening: string
+  ) => {
+    for (let i = 0; i < wins + losses; i += 1) {
+      const winner = i < wins ? "w" : "b";
+      const result = winner === "w" ? "1-0" : "0-1";
+      games.push({
+        id: `${prefix}-${i}`,
+        platform: "lichess",
+        username: "tester",
+        userColor: "w",
+        playedAt: NOW_ISO,
+        timeControl: "300+0",
+        timeClass: "blitz",
+        rated: true,
+        white: { username: "tester", rating: 1450, isAi: false },
+        black: { username: "opp", rating: 1450, isAi: false },
+        winner,
+        termination: "resign",
+        opening,
+        pgn: `[Event "Blitz"]\n[Opening "${opening}"]\n[Result "${result}"]\n\n${movesStr} ${result}\n`
+      });
+    }
+  };
+
+  pushBatch("sib", "1. d4 d5 2. Nc3 Nf6 3. Bf4 Bf5 4. f3 e6 5. g4 Bg6", 8, 2, "Jobava London");
+  pushBatch("leak", "1. d4 c6 2. Nc3 d5 3. Bf4 Bf5 4. f3 e6 5. g4 Bg6 6. h4", 2, 7, "Jobava vs c6");
+  pushBatch("trap", "1. d4 Nf6 2. Nc3 g6 3. Bf4 Bg7 4. e4 d6 5. e5 dxe5 6. dxe5", 8, 2, "Pirc Defense");
+
+  service.upsertImportedGames(games, NOW_ISO);
+
+  // Cache Stockfish eval for winning sibling too so negative-transfer verification passes
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6"]),
+    depth: 14,
+    lines: [{ move: "g2g4", score: createRepertoireCpScore(45, "w"), pv: ["g2g4", "f5g6"] }],
+    updatedAt: NOW_ISO
+  });
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4"]),
+    depth: 14,
+    lines: [{ move: "f5g6", score: createRepertoireCpScore(40, "b"), pv: ["f5g6", "h4"] }],
+    updatedAt: NOW_ISO
+  });
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"]),
+    depth: 14,
+    lines: [{ move: "e2e4", score: createRepertoireCpScore(53, "w"), pv: ["e2e4", "f5g6"] }],
+    updatedAt: NOW_ISO
+  });
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"]),
+    depth: 14,
+    lines: [{ move: "f5g6", score: createRepertoireCpScore(-50, "b"), pv: ["f5g6", "h4"] }],
+    updatedAt: NOW_ISO
+  });
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "Nf6", "Nc3", "g6", "Bf4", "Bg7", "e4", "d6"]),
+    depth: 14,
+    lines: [{ move: "d1d2", score: createRepertoireCpScore(70, "w") }],
+    updatedAt: NOW_ISO
+  });
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "Nf6", "Nc3", "g6", "Bf4", "Bg7", "e4", "d6", "e5"]),
+    depth: 14,
+    lines: [{ move: "f6h5", score: createRepertoireCpScore(-67, "b") }],
+    updatedAt: NOW_ISO
+  });
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "Nf6", "Nc3", "g6", "Bf4", "Bg7", "e4", "d6", "e5", "dxe5"]),
+    depth: 14,
+    lines: [{ move: "d4e5", score: createRepertoireCpScore(80, "w") }],
+    updatedAt: NOW_ISO
+  });
+
+  return service;
+}
+
+describe("Openings Repertoire UI (#807)", () => {
+  test("GamesHubScreen switches to Openings, displays Active Leaks + collapsed Watchlist, and selects a node", async () => {
+    const service = buildSeededService();
+    const selections: OpeningNodeSelection[] = [];
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <GamesHubScreen
+          nowMs={NOW_MS}
+          service={service}
+          onOpenGameReview={() => undefined}
+          onOpenOpeningNode={(sel) => selections.push(sel)}
+        />
+      );
+    });
+
+    // Switch Games Hub segmented control to Openings
+    const openingsTab = findByTestId(renderer.root, "games-hub-view-openings");
+    await act(async () => {
+      openingsTab.props.onPress();
+    });
+
+    expect(queryByTestId(renderer.root, "openings-hub-view")).not.toBeNull();
+    expect(queryByTestId(renderer.root, "openings-repertoire-section")).not.toBeNull();
+    expect(queryByTestId(renderer.root, "openings-browse-tree")).not.toBeNull();
+    expect(queryByTestId(renderer.root, "openings-active-leaks-section")).not.toBeNull();
+    expect(queryByTestId(renderer.root, "openings-watchlist-section")).not.toBeNull();
+
+    // Tap Browse Tree to open from the starting position
+    await act(async () => {
+      findByTestId(renderer.root, "openings-browse-tree").props.onPress();
+    });
+    expect(selections[0]?.fenKey).toBe(service.getOpeningRepertoireSnapshot().trees.white.startFenKey);
+
+    // Tap the active leak row
+    const leakKey = fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"]);
+    const leakRow = findByTestId(renderer.root, `opening-finding-active_leak-${leakKey}`);
+    await act(async () => {
+      leakRow.props.onPress();
+    });
+
+    expect(selections).toHaveLength(2);
+    expect(selections[1]?.fenKey).toBe(leakKey);
+    expect(selections[1]?.finding?.playedSan).toBe("g4");
+    expect(selections[1]?.finding?.bestSan).toBe("e4");
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("OpeningNodeScreen swaps negative-transfer sibling FEN and fires Arrow Duel, Review, and Maia Spar actions", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const leak = snapshot.analysis.white.activeLeaks[0]!;
+    const evalByFen = new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
+
+    let renderedFen = "";
+    let lastGestureEnabled = true;
+    const MockBoard: OpeningNodeBoardComponent = (props) => {
+      renderedFen = props.fen;
+      lastGestureEnabled = Boolean(props.gestureEnabled);
+      return React.createElement(View, { testID: "mock-opening-board" });
+    };
+
+    const actions: string[] = [];
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningNodeScreen
+          BoardComponent={MockBoard}
+          color="w"
+          evalByFen={evalByFen}
+          finding={leak}
+          initialFenKey={leak.fenKey}
+          isFindingInReview={() => false}
+          resolveSourceGame={(id) => ({ label: `vs Rival (${id})`, result: "Loss" })}
+          tree={snapshot.trees.white}
+          onBack={() => actions.push("back")}
+          onLaunchArrowDuel={() => actions.push("arrow_duel")}
+          onOpenGameReview={(id, ply) => actions.push(`review_game:${id}:${ply ?? ""}`)}
+          onSparWithMaia={(seed) =>
+            actions.push(`spar:${seed.userColor}:${seed.targetPlies ?? ""}:${seed.initialFen}`)
+          }
+          onToggleReview={() => actions.push("toggle_review")}
+        />
+      );
+    });
+
+    expect(renderedFen).toBe(leak.fullFen);
+    expect(lastGestureEnabled).toBe(true);
+    expect(queryByTestId(renderer.root, "opening-diagnostic-summary")).not.toBeNull();
+    expect(queryByTestId(renderer.root, "opening-sibling-toggle")).not.toBeNull();
+
+    // Toggle to winning sibling position: board gestures must lock & board diff chips appear
+    await act(async () => {
+      findByTestId(renderer.root, "opening-sibling-winning").props.onPress();
+    });
+    expect(renderedFen).toBe(leak.negativeTransferSibling?.fullFen);
+    expect(lastGestureEnabled).toBe(false);
+    expect(queryByTestId(renderer.root, "opening-sibling-diff")).not.toBeNull();
+
+    // Toggle back and trigger all 3 reinforcement buttons + Source Game with ply + 1-tap Header Back
+    await act(async () => {
+      findByTestId(renderer.root, "opening-sibling-current").props.onPress();
+    });
+    await act(async () => {
+      findByTestId(renderer.root, "opening-action-arrow-duel").props.onPress();
+      findByTestId(renderer.root, "opening-action-review").props.onPress();
+      findByTestId(renderer.root, "opening-action-spar-maia").props.onPress();
+      findByTestId(renderer.root, "opening-source-games-toggle").props.onPress();
+    });
+    await act(async () => {
+      findByTestId(renderer.root, "opening-source-game-0").props.onPress();
+      findByTestId(renderer.root, "opening-node-back").props.onPress();
+    });
+
+    expect(actions).toContain("arrow_duel");
+    expect(actions).toContain("toggle_review");
+    expect(actions.some((a) => a.startsWith(`spar:w:20:${leak.fullFen}`))).toBe(true);
+    expect(actions.some((a) => a.startsWith("review_game:") && a.endsWith(`:${leak.ply}`))).toBe(true);
+    expect(actions).toContain("back");
+
+    await act(async () => {
+      renderer.unmount();
+    });
+
+    // Verify Arrow Duel is NOT offered on Working Traps (e.g. 5.e5?!)
+    const trap = snapshot.analysis.white.workingTraps[0]!;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningNodeScreen
+          BoardComponent={MockBoard}
+          color="w"
+          evalByFen={evalByFen}
+          finding={trap}
+          initialFenKey={trap.fenKey}
+          tree={snapshot.trees.white}
+          onBack={() => undefined}
+          onLaunchArrowDuel={() => undefined}
+          onToggleReview={() => undefined}
+        />
+      );
+    });
+    expect(queryByTestId(renderer.root, "opening-action-arrow-duel")).toBeNull();
+    expect(queryByTestId(renderer.root, "opening-action-review")).toBeNull();
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("MaiaPlayScreen seedLaunch boots ephemeral casual sparring without touching active rated Maia game", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const rated = createMaiaGameState({
+      id: "active-rated-1",
+      preferences: { ...DEFAULT_MAIA_SETUP_PREFERENCES, rated: true, colorPreference: "w" },
+      userRating: 1400
+    });
+    service.saveActiveMaiaGame(rated);
+
+    const alienFen = "rnbqkb1r/pp2pppp/2p2n2/6N1/3P4/8/PPP2PPP/R1BQKBNR b KQkq - 2 5";
+    let renderedFen = "";
+    const MockBoard: MaiaPlayBoardComponent = (props) => {
+      renderedFen = props.fen;
+      return React.createElement(View, { testID: "mock-maia-spar-board" });
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <MaiaPlayScreen
+          BoardComponent={MockBoard}
+          policyModel={null}
+          seedLaunch={{ initialFen: alienFen, userColor: "b", openingLabel: "Alien Gambit" }}
+          service={service}
+          onBack={() => undefined}
+          onOpenGameReview={() => undefined}
+        />
+      );
+    });
+
+    expect(renderedFen).toBe(alienFen);
+    expect(service.getActiveMaiaGame()?.id).toBe("active-rated-1");
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("OpeningNodeScreen supports repertoire browsing with distribution/weakness dots, breadcrumbs, What-If exploration, and live Stockfish study", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const evalByFen = new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
+    const afterD4Key = fenKeyAfter(["d4"]);
+
+    let capturedOnMove: ((result: { move: { from: string; to: string; promotion?: string } }) => void) | undefined;
+    let renderedFen = "";
+    const MockBoard: OpeningNodeBoardComponent = (props) => {
+      renderedFen = props.fen;
+      capturedOnMove = props.onMove as unknown as typeof capturedOnMove;
+      return React.createElement(View, { testID: "mock-study-board" });
+    };
+
+    const fakeEngine: GameReviewEngine = {
+      async analyze({ fen }) {
+        const turn = fen.split(" ")[1] === "b" ? "b" : "w";
+        return [
+          { multipv: 1, move: "c7c5", depth: 15, score: createRepertoireCpScore(15, turn), pv: ["c7c5", "d4d5"] },
+          { multipv: 2, move: "d7d5", depth: 15, score: createRepertoireCpScore(20, turn), pv: ["d7d5", "b1c3"] }
+        ];
+      }
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningNodeScreen
+          analysis={snapshot.analysis.white}
+          BoardComponent={MockBoard}
+          color="w"
+          engine={fakeEngine}
+          evalByFen={evalByFen}
+          initialFenKey={afterD4Key}
+          tree={snapshot.trees.white}
+          onBack={() => undefined}
+        />
+      );
+    });
+
+    // Breadcrumb has Start + 1. d4
+    expect(queryByTestId(renderer.root, "opening-crumb-0")).not.toBeNull();
+    expect(queryByTestId(renderer.root, "opening-crumb-1")).not.toBeNull();
+
+    // Branch 1...c6 carries a downstream active-leak dot
+    expect(queryByTestId(renderer.root, "opening-cont-leak-dot-c7c6")).not.toBeNull();
+
+    // Toggle live Stockfish study engine on -> renders candidate lines
+    await act(async () => {
+      findByTestId(renderer.root, "opening-engine-toggle").props.onPress();
+    });
+    expect(queryByTestId(renderer.root, "opening-live-engine")).not.toBeNull();
+    expect(queryByTestId(renderer.root, "opening-engine-line-0")).not.toBeNull();
+
+    // Play an unrecorded What-If move (1...e6) on the board -> enters Exploring state
+    await act(async () => {
+      capturedOnMove?.({ move: { from: "e7", to: "e6" } });
+    });
+    expect(queryByTestId(renderer.root, "opening-explore-strip")).not.toBeNull();
+    expect(normalizeRepertoireFenKey(renderedFen)).toBe(fenKeyAfter(["d4", "e6"]));
+
+    // Step back 1 ply from What-If exploration via Step Back button -> returns to repertoire line!
+    await act(async () => {
+      findByTestId(renderer.root, "opening-step-back").props.onPress();
+    });
+    expect(queryByTestId(renderer.root, "opening-explore-strip")).toBeNull();
+    expect(normalizeRepertoireFenKey(renderedFen)).toBe(afterD4Key);
+
+    // Step back 1 ply up the repertoire tree via Step Back button -> returns to Start!
+    await act(async () => {
+      findByTestId(renderer.root, "opening-step-back").props.onPress();
+    });
+    expect(normalizeRepertoireFenKey(renderedFen)).toBe(snapshot.trees.white.startFenKey);
+    expect(findByTestId(renderer.root, "opening-step-back").props.disabled).toBe(true);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("Opening Arrow Duel saved from a real finding mounts and starts cleanly inside ReviewSession", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const leak = snapshot.analysis.white.activeLeaks[0]!;
+
+    const draft = buildOpeningPuzzleFromFinding({
+      finding: leak,
+      tree: snapshot.trees.white,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: NOW_ISO
+    });
+    expect(draft).not.toBeNull();
+    const saved = service.upsertOpeningPuzzle(draft!);
+    const puzzle = storedOpeningPuzzleToPuzzle(saved);
+    const entry = buildServiceReviewEntry(service, {
+      puzzle,
+      mode: "arrow_duel",
+      ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:arrow_duel`,
+      source: "history"
+    });
+
+    const adaptiveLayout = buildPracticeAdaptiveLayout({
+      width: 390,
+      height: 844,
+      fontScale: 1,
+      insets: { top: 47, right: 0, bottom: 34, left: 0 }
+    });
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <ReviewSession
+          adaptiveLayout={adaptiveLayout}
+          boardBlocksExternalGesture={{ current: undefined }}
+          boardSize={340}
+          currentTimeMs={() => NOW_MS}
+          deferBackRelevantTransition={() => false}
+          entries={[entry]}
+          moveFeedbackClient={null}
+          service={service}
+          stockfish={{ createTransport: () => null, prewarm: async () => false }}
+          systemBackCommand={null}
+          onComplete={() => undefined}
+          onReturnToOwner={() => undefined}
+        />
+      );
+    });
+
+    // Must mount without throwing "Puzzle ... is not eligible for Arrow Duel"
+    expect(renderer.toJSON()).not.toBeNull();
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("useOpeningNodeAnalysis pauses cleanly when engine detaches on tab switch and auto-resumes on return", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+
+    const fen1 = "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1";
+    const fen2 = "rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2";
+    const targets = [
+      {
+        fenKey: normalizeRepertoireFenKey(fen1),
+        fullFen: fen1,
+        color: "w" as const,
+        ply: 1,
+        visits: 10,
+        isUserTurn: false,
+        priority: 10
+      },
+      {
+        fenKey: normalizeRepertoireFenKey(fen2),
+        fullFen: fen2,
+        color: "w" as const,
+        ply: 2,
+        visits: 8,
+        isUserTurn: true,
+        priority: 8
+      }
+    ];
+
+    let startedFirst = false;
+    const blockingEngine: GameReviewEngine = {
+      analyze({ signal }) {
+        startedFirst = true;
+        return new Promise((_resolve, reject) => {
+          if (signal?.aborted) {
+            reject(new Error("aborted"));
+            return;
+          }
+          signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      }
+    };
+
+    const completingEngine: GameReviewEngine = {
+      async analyze({ fen }) {
+        const turn = fen.split(" ")[1] === "b" ? "b" : "w";
+        return [
+          {
+            multipv: 1,
+            move: turn === "b" ? "d7d5" : "c2c4",
+            depth: 13,
+            score: createRepertoireCpScore(20, turn),
+            pv: [turn === "b" ? "d7d5" : "c2c4"]
+          }
+        ];
+      }
+    };
+
+    let controller!: OpeningNodeAnalysisController;
+    function Harness({ engine }: { engine: GameReviewEngine | null }) {
+      controller = useOpeningNodeAnalysis({
+        service,
+        engine,
+        policyModel: null,
+        useNativePolicyFallback: false,
+        refreshThrottleMs: 0
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness engine={blockingEngine} />);
+    });
+
+    // Start Phase 2 with target 1 in flight
+    await act(async () => {
+      controller.start(targets, 1450);
+    });
+    expect(startedFirst).toBe(true);
+    expect(controller.state.status).toBe("running");
+    expect(controller.hasPolicyModel).toBe(false);
+
+    // Leave Games tab -> engine becomes null -> aborts in-flight call -> MUST pause, NEVER error!
+    await act(async () => {
+      renderer.update(<Harness engine={null} />);
+    });
+    expect(controller.state.status).toBe("paused");
+    expect(controller.state.errorMessage).toBeUndefined();
+
+    // Return to Games tab -> new engine attaches -> auto-resumes and finishes both targets!
+    await act(async () => {
+      renderer.update(<Harness engine={completingEngine} />);
+    });
+    expect(controller.state.status).toBe("done");
+    expect(controller.state.completed).toBe(2);
+    expect(controller.state.total).toBe(2);
+    expect(service.getOpeningNodeEval(targets[0]!.fenKey)).toBeDefined();
+    expect(service.getOpeningNodeEval(targets[1]!.fenKey)).toBeDefined();
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("useOpeningNodeAnalysis disables hasPolicyModel when Maia scoring fails so dead backfill prompt disappears", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const fen1 = "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1";
+    const target = {
+      fenKey: normalizeRepertoireFenKey(fen1),
+      fullFen: fen1,
+      color: "w" as const,
+      ply: 1,
+      visits: 10,
+      isUserTurn: false,
+      priority: 10
+    };
+
+    const engine: GameReviewEngine = {
+      async analyze() {
+        return [
+          { multipv: 1, move: "d7d5", depth: 13, score: createRepertoireCpScore(15, "b"), pv: ["d7d5"] }
+        ];
+      }
+    };
+    const failingPolicy = {
+      id: "broken-native-maia",
+      async scoreMoves() {
+        throw new Error("Native Maia-2 model is unavailable on this build.");
+      }
+    };
+
+    let controller!: OpeningNodeAnalysisController;
+    function Harness() {
+      controller = useOpeningNodeAnalysis({
+        service,
+        engine,
+        policyModel: failingPolicy,
+        useNativePolicyFallback: false,
+        refreshThrottleMs: 0
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+    expect(controller.hasPolicyModel).toBe(true);
+
+    await act(async () => {
+      controller.start([target], 1400);
+    });
+    // Stockfish eval still succeeded, AND hasPolicyModel flipped to false so UI stops offering Maia backfill!
+    expect(controller.state.status).toBe("done");
+    expect(service.getOpeningNodeEval(target.fenKey)?.lines[0]?.move).toBe("d7d5");
+    expect(controller.hasPolicyModel).toBe(false);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("OpeningsHubView toggles the How Openings works help card via the ? info button", async () => {
+    const service = buildSeededService();
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <GamesHubScreen
+          initialHubView="openings"
+          nowMs={NOW_MS}
+          service={service}
+          onOpenGameReview={() => undefined}
+          onOpenOpeningNode={() => undefined}
+        />
+      );
+    });
+
+    expect(queryByTestId(renderer.root, "openings-how-it-works-card")).toBeNull();
+    await act(async () => {
+      findByTestId(renderer.root, "openings-how-it-works-toggle").props.onPress();
+    });
+    const helpCard = findByTestId(renderer.root, "openings-how-it-works-card");
+    expect(helpCard).not.toBeNull();
+    const helpTexts = helpCard
+      .findAll((node) => node.children.some((c) => typeof c === "string"))
+      .map((node) => node.children.filter((c) => typeof c === "string").join(""))
+      .join(" ");
+    expect(helpTexts).toContain("Active Leaks");
+    expect(helpTexts).toContain("Blind Spots");
+    expect(helpTexts).toContain("Core Strengths");
+    expect(helpTexts).toContain("Watchlist");
+    expect(helpTexts).toContain("Fixed Habits");
+    await act(async () => {
+      findByTestId(renderer.root, "openings-how-it-works-toggle").props.onPress();
+    });
+    expect(queryByTestId(renderer.root, "openings-how-it-works-card")).toBeNull();
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("OpeningNodeScreen keeps BoardComponent mounted when toggling between portrait and landscape rail", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const evalByFen = new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
+
+    let mountCount = 0;
+    let unmountCount = 0;
+    const CountingBoard: OpeningNodeBoardComponent = () => {
+      React.useEffect(() => {
+        mountCount += 1;
+        return () => {
+          unmountCount += 1;
+        };
+      }, []);
+      return React.createElement(View, { testID: "counting-opening-board" });
+    };
+
+    const renderWithViewport = (width: number, height: number) => (
+      <PracticeViewportProvider value={{ width, height, fontScale: 1 }}>
+        <OpeningNodeScreen
+          analysis={snapshot.analysis.white}
+          BoardComponent={CountingBoard}
+          color="w"
+          evalByFen={evalByFen}
+          initialFenKey={snapshot.trees.white.startFenKey}
+          tree={snapshot.trees.white}
+          onBack={() => undefined}
+        />
+      </PracticeViewportProvider>
+    );
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(renderWithViewport(390, 844));
+    });
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+
+    // Rotate to iPad / wide landscape rail layout: board MUST NOT remount!
+    await act(async () => {
+      renderer.update(renderWithViewport(1024, 768));
+    });
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+
+    // Rotate back to portrait: board still MUST NOT remount!
+    await act(async () => {
+      renderer.update(renderWithViewport(390, 844));
+    });
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+    expect(unmountCount).toBe(1);
+  });
+
+  test("toggleOpeningFindingReview enrolls and unenrolls an active leak cleanly via controller helper", () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const leak = snapshot.analysis.white.activeLeaks[0]!;
+    const evalByFen = new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
+
+    expect(isOpeningFindingEnrolledInReview(service, leak)).toBe(false);
+    const enrolled = toggleOpeningFindingReview({
+      service,
+      finding: leak,
+      tree: snapshot.trees.white,
+      analysis: snapshot.analysis.white,
+      evalByFen,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: NOW_ISO
+    });
+    expect(enrolled).toBe("enrolled");
+    expect(isOpeningFindingEnrolledInReview(service, leak)).toBe(true);
+
+    const removed = toggleOpeningFindingReview({
+      service,
+      finding: leak,
+      tree: snapshot.trees.white,
+      analysis: snapshot.analysis.white,
+      evalByFen,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: NOW_ISO
+    });
+    expect(removed).toBe("removed");
+    expect(isOpeningFindingEnrolledInReview(service, leak)).toBe(false);
+  });
+
+  test("OpeningsHubView shows Deep Scan progress card when uncovered candidate positions remain and triggers onStartDeepScan", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const onStartDeepScan = jest.fn();
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningsHubView
+          blackAnalysis={snapshot.analysis.black}
+          blackTree={snapshot.trees.black}
+          cachedEvalCount={snapshot.cachedEvalCount}
+          canRunPhase2
+          evalCoverage={{
+            white: {
+              ...snapshot.evalCoverage.white,
+              covered: snapshot.evalCoverage.white.total,
+              coveredAllCandidates: 120,
+              totalCandidates: 480,
+              pendingTargets: [],
+              missingMaiaTargets: []
+            },
+            black: {
+              ...snapshot.evalCoverage.black,
+              covered: snapshot.evalCoverage.black.total,
+              coveredAllCandidates: 100,
+              totalCandidates: 420,
+              pendingTargets: [],
+              missingMaiaTargets: []
+            }
+          }}
+          initialColor="w"
+          whiteAnalysis={snapshot.analysis.white}
+          whiteTree={snapshot.trees.white}
+          onSelectNode={jest.fn()}
+          onStartDeepScan={onStartDeepScan}
+        />
+      );
+    });
+
+    const deepCard = renderer.root.findByProps({ testID: "openings-deep-scan-card" });
+    expect(deepCard).toBeTruthy();
+    const cardTexts = deepCard
+      .findAll((node) => node.children.some((c) => typeof c === "string"))
+      .map((node) => node.children.filter((c) => typeof c === "string").join(""))
+      .join(" ");
+    expect(cardTexts).toContain("120 / 480");
+    await act(async () => {
+      renderer.root.findByProps({ testID: "openings-deep-scan" }).props.onPress();
+    });
+    expect(onStartDeepScan).toHaveBeenCalledWith("w");
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("useOpeningNodeAnalysis runs out-of-app via BackgroundBatchAnalysisBridge and triggers mutual pause callback on start/resume", async () => {
+    const service = buildSeededService();
+    const bridge = new FakeBackgroundBatchAnalysisBridge({
+      active: true,
+      supportsContinuedBackground: true,
+      mode: "ios_continued_processing"
+    });
+    const onBeforeStartOrResume = jest.fn();
+
+    let resolvePending: ((value: Array<{ multipv: number; move: string; depth: number; score: ReturnType<typeof createRepertoireCpScore>; pv: string[] }>) => void) | null = null;
+    const engine: GameReviewEngine = {
+      analyze: jest.fn(({ signal }) => {
+        return new Promise((resolve, reject) => {
+          if (signal?.aborted) {
+            reject(new Error("aborted"));
+            return;
+          }
+          const onAbort = () => reject(new Error("aborted"));
+          signal?.addEventListener("abort", onAbort, { once: true });
+          resolvePending = (val) => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve(val);
+          };
+        });
+      })
+    };
+
+    let controller!: OpeningNodeAnalysisController;
+    function Harness() {
+      controller = useOpeningNodeAnalysis({
+        service,
+        getEngine: () => engine,
+        policyModel: null,
+        backgroundBridge: bridge,
+        onBeforeStartOrResume
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+
+    const targets = [
+      {
+        fenKey: "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq -",
+        fullFen: "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1",
+        color: "w" as const,
+        ply: 1,
+        visits: 10,
+        isUserTurn: false,
+        priority: 10
+      }
+    ];
+
+    await act(async () => {
+      controller.start(targets, 1450);
+    });
+    expect(onBeforeStartOrResume).toHaveBeenCalledTimes(1);
+    expect(bridge.startCalls.length).toBe(1);
+    expect(controller.state.status).toBe("running");
+
+    // Native pause_requested from OS notification pauses cleanly and stops background session
+    await act(async () => {
+      bridge.emit({ type: "pause_requested" });
+    });
+    expect(controller.state.status).toBe("paused");
+    expect(bridge.stopCallCount).toBeGreaterThanOrEqual(1);
+
+    // Explicit resume notifies peer again to pause competing Games Batch Analysis
+    await act(async () => {
+      controller.resume();
+    });
+    expect(onBeforeStartOrResume).toHaveBeenCalledTimes(2);
+    expect(controller.state.status).toBe("running");
+
+    // Complete evaluation and confirm finish notification is called
+    await act(async () => {
+      resolvePending?.([
+        { multipv: 1, move: "d7d5", depth: 13, score: createRepertoireCpScore(20, "w"), pv: ["d7d5"] }
+      ]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(controller.state.status).toBe("done");
+    expect(bridge.finishCalls.length).toBe(1);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("OpeningsHubView hides another color's running Deep Scan progress bar when viewing the opposite color", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningsHubView
+          analysisState={{ status: "running", completed: 25, total: 300, targetColor: "b" }}
+          blackAnalysis={snapshot.analysis.black}
+          blackTree={snapshot.trees.black}
+          cachedEvalCount={snapshot.cachedEvalCount}
+          canRunPhase2
+          evalCoverage={{
+            white: {
+              ...snapshot.evalCoverage.white,
+              covered: snapshot.evalCoverage.white.total,
+              coveredAllCandidates: 120,
+              totalCandidates: 480,
+              pendingTargets: [],
+              missingMaiaTargets: []
+            },
+            black: {
+              ...snapshot.evalCoverage.black,
+              covered: snapshot.evalCoverage.black.total,
+              coveredAllCandidates: 100,
+              totalCandidates: 420,
+              pendingTargets: [],
+              missingMaiaTargets: []
+            }
+          }}
+          initialColor="w"
+          whiteAnalysis={snapshot.analysis.white}
+          whiteTree={snapshot.trees.white}
+          onSelectNode={jest.fn()}
+          onStartDeepScan={jest.fn()}
+        />
+      );
+    });
+
+    // Black is scanning, so White must NOT show Black's progress bar — it shows White's own Deep Scan card!
+    expect(renderer.root.findAllByProps({ testID: "openings-phase2-progress" }).length).toBe(0);
+    expect(renderer.root.findByProps({ testID: "openings-deep-scan-card" })).toBeTruthy();
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("useBackgroundGamesAutoSync quietly imports stale linked accounts after launch delay without opening Games tab", async () => {
+    const service = new PracticeService(new MemoryStore());
+    service.upsertLinkedAccount({
+      platform: "lichess",
+      username: "bgplayer",
+      lastSyncedAt: "2026-11-19T00:00:00.000Z",
+      createdAt: "2026-11-01T00:00:00.000Z"
+    });
+    const fetchCalls: string[] = [];
+    const httpClient = {
+      getText: jest.fn(async (url: string) => {
+        fetchCalls.push(url);
+        return {
+          status: 200,
+          text: [
+            JSON.stringify({
+              id: "bg-game-1",
+              rated: true,
+              speed: "blitz",
+              createdAt: Date.parse("2026-11-28T11:00:00.000Z"),
+              players: {
+                white: { user: { name: "bgplayer", id: "bgplayer" }, rating: 1500 },
+                black: { user: { name: "rival", id: "rival" }, rating: 1490 }
+              },
+              winner: "white",
+              status: "resign",
+              pgn: '[Event "Rated Blitz"]\n[Result "1-0"]\n\n1. d4 d5 2. Nc3 Nf6 1-0\n'
+            })
+          ].join("\n")
+        };
+      })
+    };
+    const onGamesMutated = jest.fn();
+
+    function Harness() {
+      useBackgroundGamesAutoSync({
+        service,
+        getNowMs: () => Date.parse("2026-11-28T12:00:00.000Z"),
+        httpClient,
+        launchDelayMs: 5,
+        onGamesMutated
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    expect(fetchCalls.length).toBe(1);
+    expect(service.countImportedGames()).toBe(1);
+    expect(onGamesMutated).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+
+    // Simulate a cold app restart 2 minutes later (< 10-minute default cooldown):
+    // persisted linked_accounts.lastSyncedAt must suppress redundant network polling!
+    function RestartedHarness() {
+      useBackgroundGamesAutoSync({
+        service,
+        getNowMs: () => Date.parse("2026-11-28T12:02:00.000Z"),
+        httpClient,
+        launchDelayMs: 5,
+        onGamesMutated
+      });
+      return null;
+    }
+    let renderer2!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer2 = TestRenderer.create(<RestartedHarness />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(fetchCalls.length).toBe(1);
+
+    await act(async () => {
+      renderer2.unmount();
+    });
+  });
+
+  test("OpeningNodeScreen defers resolveSourceGame SQLite reads until Recent Games accordion is expanded", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const leak = snapshot.analysis.white.activeLeaks[0]!;
+    const resolveSourceGame = jest.fn((gameId: string) => ({ label: `vs ${gameId}`, result: "Win" }));
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningNodeScreen
+          analysis={snapshot.analysis.white}
+          BoardComponent={() => React.createElement(View, { testID: "stub-board" })}
+          color="w"
+          evalByFen={service.getOpeningNodeEvalsMap()}
+          finding={leak}
+          initialFenKey={leak.fenKey}
+          resolveSourceGame={resolveSourceGame}
+          tree={snapshot.trees.white}
+          onBack={() => undefined}
+          onOpenGameReview={() => undefined}
+        />
+      );
+    });
+
+    // Collapsed on mount: zero synchronous SQLite game reads!
+    expect(resolveSourceGame).not.toHaveBeenCalled();
+
+    // Expanding Recent Games resolves source game metadata lazily
+    await act(async () => {
+      findByTestId(renderer.root, "opening-source-games-toggle").props.onPress();
+    });
+    expect(resolveSourceGame).toHaveBeenCalled();
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("useOpeningNodeAnalysis fans out targets across multi-worker batch engines and releases the pool on completion", async () => {
+    const service = buildSeededService();
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const resolvers: Array<() => void> = [];
+    const makeWorker = (): GameReviewEngine => ({
+      analyze: jest.fn(({ fen }) => {
+        inFlight += 1;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        return new Promise((resolve) => {
+          resolvers.push(() => {
+            inFlight -= 1;
+            resolve([
+              {
+                multipv: 1,
+                move: fen.includes(" b ") ? "d7d5" : "e2e4",
+                depth: 13,
+                score: createRepertoireCpScore(15, "w"),
+                pv: [fen.includes(" b ") ? "d7d5" : "e2e4"]
+              }
+            ]);
+          });
+        });
+      })
+    });
+    const worker1 = makeWorker();
+    const worker2 = makeWorker();
+    const acquireBatchEngines = jest.fn(async () => [worker1, worker2]);
+    const releaseBatchEngines = jest.fn();
+
+    let controller!: OpeningNodeAnalysisController;
+    function Harness() {
+      controller = useOpeningNodeAnalysis({
+        service,
+        acquireBatchEngines,
+        releaseBatchEngines,
+        policyModel: null,
+        backgroundBridge: null
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+
+    const targets = [
+      {
+        fenKey: "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq -",
+        fullFen: "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1",
+        color: "w" as const,
+        ply: 1,
+        visits: 10,
+        isUserTurn: false,
+        priority: 10
+      },
+      {
+        fenKey: "rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b KQkq -",
+        fullFen: "rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b KQkq - 0 1",
+        color: "w" as const,
+        ply: 1,
+        visits: 9,
+        isUserTurn: false,
+        priority: 9
+      }
+    ];
+
+    await act(async () => {
+      controller.start(targets, 1450, "w");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(acquireBatchEngines).toHaveBeenCalledTimes(1);
+    expect(peakInFlight).toBe(2);
+
+    await act(async () => {
+      for (const resolve of resolvers) {
+        resolve();
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(controller.state.status).toBe("done");
+    expect(controller.state.completed).toBe(2);
+    expect(releaseBatchEngines).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+});

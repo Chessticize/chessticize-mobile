@@ -1,0 +1,770 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { Chess } from "chess.js";
+import {
+  analyzeOpeningRepertoire,
+  buildOpeningRepertoireTree,
+  buildRepertoireBreadcrumbs,
+  computeSubtreeFindingSummary,
+  createRepertoireCpScore,
+  detectRepertoireDrift,
+  normalizeRepertoireFenKey,
+  repertoireGameFromPgn,
+  repertoireGameFromSans,
+  selectRepertoireEvalTargets,
+  selectRepertoireEvalTargetsWithMeta,
+  type RepertoireColor,
+  type RepertoireGameInput,
+  type RepertoireGameOutcome,
+  type RepertoireNodeEvalInput,
+  type RepertoireNodeMaiaInput
+} from "../src/index.ts";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BASE_NOW_MS = Date.UTC(2026, 10, 28, 12, 0, 0);
+
+function fenAfterSans(sans: readonly string[]): { fenKey: string; fullFen: string } {
+  const c = new Chess();
+  for (const san of sans) {
+    const mv = c.move(san);
+    if (!mv) throw new Error(`Illegal SAN in test fixture: ${san}`);
+  }
+  const fullFen = c.fen();
+  return { fenKey: normalizeRepertoireFenKey(fullFen), fullFen };
+}
+
+function makeGames(
+  prefix: string,
+  userColor: RepertoireColor,
+  sans: readonly string[],
+  counts: { win?: number; draw?: number; loss?: number },
+  ageDays = 10,
+  openingName?: string
+): RepertoireGameInput[] {
+  const out: RepertoireGameInput[] = [];
+  let idx = 0;
+  const entries: Array<[RepertoireGameOutcome, number]> = [
+    ["win", counts.win ?? 0],
+    ["draw", counts.draw ?? 0],
+    ["loss", counts.loss ?? 0]
+  ];
+  for (const [outcome, n] of entries) {
+    for (let i = 0; i < n; i++) {
+      idx++;
+      out.push(
+        repertoireGameFromSans({
+          id: `${prefix}-${idx}`,
+          sans,
+          userColor,
+          outcome,
+          playedAtMs: BASE_NOW_MS - ageDays * DAY_MS,
+          ...(openingName ? { openingName } : {})
+        })
+      );
+    }
+  }
+  return out;
+}
+
+function makeEval(
+  sans: readonly string[],
+  lines: Array<{ move: string; whiteCp: number; pv?: string[] }>
+): RepertoireNodeEvalInput {
+  const { fenKey } = fenAfterSans(sans);
+  const turn = (fenKey.split(" ")[1] === "b" ? "b" : "w") as RepertoireColor;
+  return {
+    fenKey,
+    lines: lines.map((l) => ({
+      move: l.move,
+      score: createRepertoireCpScore(l.whiteCp, turn),
+      ...(l.pv ? { pv: l.pv } : {})
+    }))
+  };
+}
+
+test("merges transpositions into a single normalized FEN node", () => {
+  const games = [
+    ...makeGames("t1", "w", ["d4", "Nf6", "c4", "e6", "Nc3"], { win: 4 }),
+    ...makeGames("t2", "w", ["c4", "Nf6", "d4", "e6", "Nc3"], { win: 1, loss: 1 })
+  ];
+  const tree = buildOpeningRepertoireTree(games, "w", { referenceTimestampMs: BASE_NOW_MS });
+  const merged = fenAfterSans(["d4", "Nf6", "c4", "e6"]);
+  const node = tree.nodes[merged.fenKey];
+  assert.ok(node, "expected transposed FEN node to exist");
+  assert.equal(node.visits, 6);
+  assert.equal(node.moves[0]?.san, "Nc3");
+  assert.equal(node.moves[0]?.count, 6);
+  assert.equal(node.canonicalLine, "1. d4 Nf6 2. c4 e6");
+});
+
+test("repertoireGameFromPgn skips custom-FEN sparring games ([SetUp 1])", () => {
+  const customPgn = [
+    '[Event "Sparring"]',
+    '[SetUp "1"]',
+    '[FEN "rnbqkbnr/pp2pppp/2p5/3p4/3P4/2N5/PPP1PPPP/R1BQKBNR b KQkq - 1 3"]',
+    "",
+    "3... Nf6 4. Bf4 e6 1-0"
+  ].join("\n");
+  const parsed = repertoireGameFromPgn({
+    id: "spar-1",
+    pgn: customPgn,
+    userColor: "b",
+    outcome: "loss",
+    playedAtMs: BASE_NOW_MS
+  });
+  assert.equal(parsed, undefined);
+
+  const normalPgn = [
+    '[Event "Live"]',
+    '[ECO "B12"]',
+    '[Opening "Caro-Kann Defense"]',
+    "",
+    "1. e4 c6 2. d4 d5 3. e5 c5 0-1"
+  ].join("\n");
+  const normal = repertoireGameFromPgn({
+    id: "live-1",
+    pgn: normalPgn,
+    userColor: "b",
+    outcome: "win",
+    playedAtMs: BASE_NOW_MS
+  });
+  assert.ok(normal);
+  assert.equal(normal.moves.length, 6);
+  assert.equal(normal.eco, "B12");
+});
+
+test("detects repertoire drift when switching 1.d4 defense from 1...Nf6 to 1...d5", () => {
+  const games = [
+    ...makeGames("old-kid", "b", ["d4", "Nf6", "c4", "g6", "Nc3", "Bg7"], { win: 4, loss: 6 }, 300),
+    ...makeGames("new-slav", "b", ["d4", "d5", "c4", "c6", "Nc3", "Nf6"], { win: 3, loss: 7 }, 20)
+  ];
+  const tree = buildOpeningRepertoireTree(games, "b", { referenceTimestampMs: BASE_NOW_MS });
+  const drift = detectRepertoireDrift(tree);
+  assert.ok(drift.length >= 1, "expected drift item at 1.d4");
+  const d4Drift = drift.find((d) => d.canonicalLine === "1. d4");
+  assert.ok(d4Drift);
+  assert.equal(d4Drift.previousTopMoveSan, "Nf6");
+  assert.equal(d4Drift.currentTopMoveSan, "d5");
+  assert.ok(d4Drift.shiftMagnitude >= 0.9);
+});
+
+test("2x2 classifier separates Working Trap from Active Leak using actual score + punishment rate", () => {
+  // White plays:
+  // 1) Baseline healthy games (~55% overall)
+  // 2) Working Trap: 1.d4 Nf6 2.Nc3 g6 3.Bf4 Bg7 4.e4 d6 5.e5?! -> wins 9/12 (75%), opponents rarely play 5...Nh5
+  // 3) Active Leak: 1.d4 c6 2.Nc3 d5 3.Bf4 Bf5 4.f3 e6 5.g4?! -> wins 2/10 (20%), opponents ALWAYS play 5...Bg6
+  const games: RepertoireGameInput[] = [
+    ...makeGames("base", "w", ["d4", "d5", "Nc3", "Nf6", "Bf4", "a6", "e3", "e6"], { win: 11, loss: 9 }, 30),
+    // Trap games: 10 opponents play dxe5 (bad for black, white wins 8/10), only 2 play Nh5 (white 1/2)
+    ...makeGames(
+      "trap-fall",
+      "w",
+      ["d4", "Nf6", "Nc3", "g6", "Bf4", "Bg7", "e4", "d6", "e5", "dxe5", "dxe5"],
+      { win: 8, loss: 2 },
+      20
+    ),
+    ...makeGames(
+      "trap-punish",
+      "w",
+      ["d4", "Nf6", "Nc3", "g6", "Bf4", "Bg7", "e4", "d6", "e5", "Nh5", "Bd2"],
+      { win: 1, loss: 1 },
+      20
+    ),
+    // Active Leak games: 10/10 opponents play Bg6 and white scores 20%
+    ...makeGames(
+      "leak-g4",
+      "w",
+      ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6", "h4"],
+      { win: 2, loss: 8 },
+      15
+    )
+  ];
+
+  const nodeEvals: RepertoireNodeEvalInput[] = [
+    // Trap before/after
+    makeEval(["d4", "Nf6", "Nc3", "g6", "Bf4", "Bg7", "e4", "d6"], [
+      { move: "d1d2", whiteCp: 70, pv: ["d1d2", "c7c6"] }
+    ]),
+    makeEval(["d4", "Nf6", "Nc3", "g6", "Bf4", "Bg7", "e4", "d6", "e5"], [
+      { move: "f6h5", whiteCp: -67, pv: ["f6h5", "f4d2", "d6e5"] }
+    ]),
+    makeEval(["d4", "Nf6", "Nc3", "g6", "Bf4", "Bg7", "e4", "d6", "e5", "dxe5"], [
+      { move: "d4e5", whiteCp: 80 }
+    ]),
+    // Leak before/after
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"], [
+      { move: "e2e4", whiteCp: 53, pv: ["e2e4", "f5g6"] }
+    ]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"], [
+      { move: "f5g6", whiteCp: -55, pv: ["f5g6", "h4", "h5"] }
+    ])
+  ];
+
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+
+  const trap = result.white.workingTraps.find((t) => t.playedSan === "e5");
+  assert.ok(trap, "expected 5.e5?! to be classified as a working_trap");
+  assert.equal(trap.quadrant, "working_trap");
+  assert.ok(
+    !result.white.activeLeaks.some((l) => l.playedSan === "e5"),
+    "working trap 5.e5?! must NOT pollute activeLeaks"
+  );
+
+  const leak = result.white.activeLeaks.find((l) => l.playedSan === "g4");
+  assert.ok(leak, "expected 5.g4?! to be classified as an active_leak");
+  assert.equal(leak.quadrant, "active_leak");
+  assert.equal(leak.bestSan, "e4");
+  assert.equal(leak.observedPunishRate, 1);
+
+  // Reinforcement should generate a Contrastive Arrow Duel for g4 vs e4, NOT for working trap e5
+  const duel = result.white.reinforcementActions.find(
+    (a) => a.kind === "contrastive_arrow_duel" && a.habitualMoveSan === "g4"
+  );
+  assert.ok(duel, "expected contrastive_arrow_duel for active leak 5.g4");
+  assert.equal(duel.recommendedMoveSan, "e4");
+  assert.ok(
+    !result.white.reinforcementActions.some((a) => a.habitualMoveSan === "e5"),
+    "working trap should not generate nagging reinforcement action"
+  );
+});
+
+test("Maia2 punishment probability can promote a small-sample dubious move to Active Leak", () => {
+  const games: RepertoireGameInput[] = [
+    ...makeGames("base", "b", ["e4", "c6", "d4", "d5", "e5", "c5"], { win: 6, loss: 4 }, 20),
+    // Only 2 games so far (1W-1L = 50%), neither opponent found Qb3 yet,
+    // BUT Maia2 at user's rating predicts 65% of opponents play Qb3!
+    ...makeGames("slav-bf5", "b", ["d4", "d5", "c4", "c6", "Nc3", "Bf5", "e3", "e6"], { win: 1, loss: 1 }, 10)
+  ];
+
+  const beforeEval = makeEval(["d4", "d5", "c4", "c6", "Nc3"], [{ move: "g8f6", whiteCp: 24 }]);
+  const afterEval = makeEval(["d4", "d5", "c4", "c6", "Nc3", "Bf5"], [{ move: "d1b3", whiteCp: 210 }]);
+  const afterOppEval = makeEval(["d4", "d5", "c4", "c6", "Nc3", "Bf5", "e3"], [{ move: "e7e6", whiteCp: 15 }]);
+  const afterKey = fenAfterSans(["d4", "d5", "c4", "c6", "Nc3", "Bf5"]).fenKey;
+
+  const nodeMaiaPolicies: RepertoireNodeMaiaInput[] = [
+    {
+      fenKey: afterKey,
+      ratingBand: 1400,
+      moveProbabilities: { d1b3: 0.65, e2e3: 0.25 }
+    }
+  ];
+
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals: [beforeEval, afterEval, afterOppEval],
+    nodeMaiaPolicies,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+
+  const leak = result.black.activeLeaks.find((l) => l.playedSan === "Bf5");
+  assert.ok(leak, "expected high Maia2 punishment probability to classify 3...Bf5 as active_leak");
+  assert.equal(leak.maiaPunishProb, 0.65);
+  assert.ok((leak.effectivePunishProb ?? 0) > 0.35);
+});
+
+test("detects Practical Blind Spot on winning/equal positions with severe score collapse or high entropy", () => {
+  const games: RepertoireGameInput[] = [
+    ...makeGames("ck-adv", "b", ["e4", "c6", "d4", "d5", "e5", "c5"], { win: 12, loss: 6 }, 25),
+    // Alien Gambit 5.Ng5: Black tries 4 scattered moves and loses 6/8
+    ...makeGames("alien-1", "b", ["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "e6", "Nxf7"], { loss: 2 }, 15),
+    ...makeGames("alien-2", "b", ["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "h6", "Nxf7"], { loss: 2 }, 15),
+    ...makeGames("alien-3", "b", ["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "Bf5", "N5h3"], { loss: 2 }, 15),
+    ...makeGames("alien-4", "b", ["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "c5", "Be3"], { win: 2 }, 15)
+  ];
+
+  const alienEval = makeEval(
+    ["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5"],
+    [{ move: "c6c5", whiteCp: -25, pv: ["c6c5", "c2c3", "b8c6"] }]
+  );
+  const afterC5Key = fenAfterSans([
+    "e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "c5"
+  ]).fenKey;
+
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals: [alienEval],
+    nodeMaiaPolicies: [
+      { fenKey: afterC5Key, ratingBand: 1400, moveProbabilities: { c2c3: 0.45, f1c4: 0.35, c1e3: 0.15 } }
+    ],
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+
+  const spot = result.black.practicalBlindSpots.find((s) => s.canonicalLine.endsWith("5. Ng5"));
+  assert.ok(spot, "expected Alien Gambit 5.Ng5 to surface as practical_blind_spot");
+  assert.ok(spot.responseEntropy >= 1.9);
+  assert.equal(spot.bestSan, "c5");
+
+  const drill = result.black.reinforcementActions.find(
+    (a) => a.kind === "short_line_drill" && a.recommendedMoveSan === "c5"
+  );
+  assert.ok(drill, "expected short_line_drill for high-entropy Alien Gambit node");
+  assert.ok((drill.expectedOpponentReplies?.length ?? 0) >= 2);
+
+  const spar = result.black.reinforcementActions.find(
+    (a) => a.kind === "maia_sparring" && a.canonicalLine.endsWith("5. Ng5")
+  );
+  assert.ok(spar, "expected maia_sparring action for severe practical blind spot");
+  assert.equal(spar.seedFen, spot.fullFen);
+});
+
+test("detects Negative-Transfer Sibling board diff and folds downstream DAG symptoms", () => {
+  // Winning sibling: Black HAS Nf6 (1.d4 d5 2.Nc3 Nf6 3.Bf4 Bf5 4.f3 e6 5.g4) -> White scores 70%
+  // Failing line: Black has c6 instead of Nf6 (1.d4 c6 2.Nc3 d5 3.Bf4 Bf5 4.f3 e6 5.g4 Bg6 6.h4 h6 7.e3) -> White scores 25%
+  const games: RepertoireGameInput[] = [
+    ...makeGames(
+      "sib-nf6",
+      "w",
+      ["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6", "h4"],
+      { win: 7, loss: 3 },
+      20
+    ),
+    ...makeGames(
+      "fail-c6",
+      "w",
+      ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6", "h4", "h6", "e3"],
+      { win: 2, loss: 6 },
+      15
+    )
+  ];
+
+  const nodeEvals: RepertoireNodeEvalInput[] = [
+    // Verified winning sibling eval: 5.g4 is objectively sound when Black has Nf6!
+    makeEval(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6"], [{ move: "g2g4", whiteCp: 45 }]),
+    makeEval(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: 40 }]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"], [{ move: "e2e4", whiteCp: 55 }]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: -55 }]),
+    // Downstream symptom at ply 12 (already degraded at -95cp, e3 drops further to -170cp)
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6", "h4", "h6"], [
+      { move: "d1d2", whiteCp: -95 }
+    ]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6", "h4", "h6", "e3"], [
+      { move: "f8d6", whiteCp: -170 }
+    ])
+  ];
+
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+
+  const g4Leak = result.white.activeLeaks.find((l) => l.playedSan === "g4");
+  assert.ok(g4Leak, "expected root 5.g4 leak");
+  // Downstream 7.e3 should be folded into root 5.g4
+  assert.equal(g4Leak.foldedChildCount, 1);
+  assert.ok(!result.white.activeLeaks.some((l) => l.playedSan === "e3"));
+
+  // Negative-transfer sibling should identify the Nf6 vs c6 board diff!
+  assert.ok(g4Leak.negativeTransferSibling, "expected negative transfer sibling to be detected");
+  assert.equal(g4Leak.negativeTransferSibling.sharedMoveSan, "g4");
+  assert.ok(g4Leak.negativeTransferSibling.boardDiff.addedPieces.includes("bPc6"));
+  assert.ok(g4Leak.negativeTransferSibling.boardDiff.removedPieces.includes("bNf6"));
+
+  const duel = result.white.reinforcementActions.find((a) => a.kind === "contrastive_arrow_duel");
+  assert.ok(duel?.contrastiveSiblingFen, "expected contrastive sibling FEN wired into Arrow Duel action");
+});
+
+test("clusters recurring cross-FEN habits (e.g. ...Bg4 -> h3 -> ...Bh5 across transpositions)", () => {
+  const games: RepertoireGameInput[] = [
+    ...makeGames("base", "b", ["e4", "c6", "d4", "d5", "e5", "c5"], { win: 6, loss: 6 }, 25),
+    // Position A: Exchange with Nc3 (6 games -> working trap)
+    ...makeGames(
+      "bh5-a",
+      "b",
+      ["e4", "c6", "Nf3", "d5", "exd5", "cxd5", "d4", "Nf6", "Nc3", "Bg4", "h3", "Bh5", "Be2"],
+      { win: 5, loss: 1 },
+      20
+    ),
+    // Position B: Exchange without Nc3 (6 games -> working trap)
+    ...makeGames(
+      "bh5-b",
+      "b",
+      ["e4", "c6", "Nf3", "d5", "exd5", "cxd5", "d4", "Bg4", "h3", "Bh5", "Be2"],
+      { win: 4, loss: 2 },
+      20
+    )
+  ];
+
+  const nodeEvals: RepertoireNodeEvalInput[] = [
+    makeEval(["e4", "c6", "Nf3", "d5", "exd5", "cxd5", "d4", "Nf6", "Nc3", "Bg4", "h3"], [
+      { move: "g4f3", whiteCp: 0 }
+    ]),
+    makeEval(["e4", "c6", "Nf3", "d5", "exd5", "cxd5", "d4", "Nf6", "Nc3", "Bg4", "h3", "Bh5"], [
+      { move: "g2g4", whiteCp: 175 }
+    ]),
+    makeEval(["e4", "c6", "Nf3", "d5", "exd5", "cxd5", "d4", "Nf6", "Nc3", "Bg4", "h3", "Bh5", "Be2"], [
+      { move: "e7e6", whiteCp: 10 }
+    ]),
+    makeEval(["e4", "c6", "Nf3", "d5", "exd5", "cxd5", "d4", "Bg4", "h3"], [
+      { move: "g4f3", whiteCp: 30 }
+    ]),
+    makeEval(["e4", "c6", "Nf3", "d5", "exd5", "cxd5", "d4", "Bg4", "h3", "Bh5"], [
+      { move: "g2g4", whiteCp: 120 }
+    ]),
+    makeEval(["e4", "c6", "Nf3", "d5", "exd5", "cxd5", "d4", "Bg4", "h3", "Bh5", "Be2"], [
+      { move: "e7e6", whiteCp: 10 }
+    ])
+  ];
+
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+
+  const cluster = result.black.habitClusters.find((c) => c.clusterKey === "b:B:g4->h5");
+  assert.ok(cluster, "expected cross-FEN Bh5 habit cluster");
+  assert.equal(cluster.distinctPositions, 2);
+  assert.equal(cluster.totalOccurrences, 12);
+  assert.equal(cluster.triggerMoveSan, "h3");
+  assert.equal(cluster.quadrant, "working_trap");
+});
+
+test("selectRepertoireEvalTargets respects target cap and pairs parents with children", () => {
+  const games = [
+    ...makeGames("g1", "w", ["d4", "d5", "Nc3", "Nf6", "Bf4", "e6", "e3", "c5"], { win: 5, loss: 5 }, 10),
+    ...makeGames("g2", "w", ["d4", "Nf6", "Nc3", "g6", "Bf4", "Bg7", "e4", "d6"], { win: 4, loss: 2 }, 10)
+  ];
+  const tree = buildOpeningRepertoireTree(games, "w", { referenceTimestampMs: BASE_NOW_MS });
+  const targets = selectRepertoireEvalTargets(tree, 6);
+  assert.equal(targets.length, 6);
+  // First user-turn parent and its child should both be included together
+  const userTargets = targets.filter((t) => t.isUserTurn);
+  const childTargets = targets.filter((t) => !t.isUserTurn);
+  assert.ok(userTargets.length >= 1 && childTargets.length >= 1);
+});
+
+test("buildRepertoireBreadcrumbs and computeSubtreeFindingSummary connect browsing from Start to downstream leaks", () => {
+  const games = [
+    ...makeGames("sib", "w", ["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 8, loss: 2 }, 15),
+    ...makeGames("leak", "w", ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 2, loss: 7 }, 10)
+  ];
+  const nodeEvals = [
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"], [{ move: "e2e4", whiteCp: 53 }]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: -55 }])
+  ];
+  const analysis = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+  const tree = analysis.trees.white;
+
+  const leak = analysis.white.activeLeaks[0]!;
+  const breadcrumbs = buildRepertoireBreadcrumbs(tree, leak.fenKey, leak.canonicalLine);
+  assert.equal(breadcrumbs[0]?.label, "Start");
+  assert.equal(breadcrumbs[1]?.label, "1. d4");
+  assert.equal(breadcrumbs[breadcrumbs.length - 1]?.fenKey, leak.fenKey);
+
+  const subtree = computeSubtreeFindingSummary(tree, analysis.white);
+  const afterD4C6 = fenAfterSans(["d4", "c6"]).fenKey;
+  assert.equal(subtree[afterD4C6]?.activeLeaks, 1, "ancestor 1.d4 c6 should show 1 downstream active leak");
+  assert.equal(subtree[leak.fenKey]?.directFinding?.id, leak.id);
+  const mainLine = analysis.white.mainLines[0]!;
+  assert.ok(mainLine.wins + mainLine.draws + mainLine.losses === mainLine.visits);
+});
+
+test("retires a cured habit from Active Leaks & Reinforcement when player now plays the right move", () => {
+  // Owner's stress test:
+  // 12 old games (300 days ago) playing the mistake 5.g4?!, then 12 recent games (15 days ago)
+  // reaching the EXACT same position and playing the engine move 5.e4!
+  // Plus a NEW active leak played 4 times last month.
+  const games: RepertoireGameInput[] = [
+    ...makeGames("old-mistake", "w", ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 2, loss: 10 }, 300),
+    ...makeGames("fixed-now", "w", ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "e4", "Bg6"], { win: 8, loss: 4 }, 15),
+    ...makeGames("recent-leak", "w", ["d4", "d5", "Nc3", "Nf6", "Bf4", "c5", "dxc5", "Nc6"], { win: 1, loss: 3 }, 20)
+  ];
+
+  const nodeEvals = [
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"], [{ move: "e2e4", whiteCp: 55, pv: ["e2e4", "f5g6"] }]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: -65, pv: ["f5g6", "h4"] }]),
+    makeEval(["d4", "d5", "Nc3", "Nf6", "Bf4", "c5"], [{ move: "e2e3", whiteCp: 35, pv: ["e2e3", "c5d4"] }]),
+    makeEval(["d4", "d5", "Nc3", "Nf6", "Bf4", "c5", "dxc5"], [{ move: "b8c6", whiteCp: -85, pv: ["b8c6", "e2e3", "e7e5"] }])
+  ];
+
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+
+  // Cured 5.g4 must NOT be in activeLeaks or reinforcementActions!
+  assert.ok(
+    !result.white.activeLeaks.some((l) => l.playedSan === "g4"),
+    "cured habit 5.g4 must be retired from activeLeaks"
+  );
+  assert.ok(
+    !result.white.reinforcementActions.some((a) => a.habitualMoveSan === "g4"),
+    "cured habit 5.g4 must not generate a drill"
+  );
+  // Cured 5.g4 should be recorded in resolvedHabits
+  const resolved = result.white.resolvedHabits.find((h) => h.playedSan === "g4");
+  assert.ok(resolved, "cured habit 5.g4 should appear in resolvedHabits");
+  assert.equal(resolved.isResolved, true);
+  assert.equal(resolved.recentMoveCount, 0);
+  assert.equal(resolved.recentVisits, 12);
+
+  // Meanwhile the recent active leak (4.dxc5) should be ranked #1!
+  assert.equal(result.white.activeLeaks[0]?.playedSan, "dxc5");
+  assert.deepEqual(result.white.activeLeaks[0]?.refutationPvUci, ["b8c6", "e2e3", "e7e5"]);
+});
+
+test("retires a habit cured INSIDE the 180-day window (20 mistakes 90 days ago, 20 correct moves 15 days ago)", () => {
+  const games: RepertoireGameInput[] = [
+    ...makeGames("within-window-old-mistake", "w", ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 3, loss: 17 }, 90),
+    ...makeGames("within-window-cured", "w", ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "e4", "Bg6"], { win: 14, loss: 6 }, 15)
+  ];
+  const nodeEvals = [
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"], [{ move: "e2e4", whiteCp: 55, pv: ["e2e4", "f5g6"] }]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: -65, pv: ["f5g6", "h4"] }])
+  ];
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+  assert.ok(
+    !result.white.activeLeaks.some((l) => l.playedSan === "g4"),
+    "20 consecutive recent correct moves inside the 180-day window must retire g4 from activeLeaks"
+  );
+  assert.ok(
+    !result.white.reinforcementActions.some((a) => a.habitualMoveSan === "g4"),
+    "retired within-window habit must not generate reinforcement actions"
+  );
+  const resolved = result.white.resolvedHabits.find((h) => h.playedSan === "g4");
+  assert.ok(resolved, "retired within-window habit should appear in resolvedHabits");
+  assert.equal(resolved.isResolved, true);
+});
+
+test("statistical significance suppresses coin-flip noise in Blind Spots and Core Strengths", () => {
+  // 200 balanced coin-flip games across 10 openings (10W-10L each, plus one 8W-12L mild drift):
+  // none should trigger a spurious Practical Blind Spot or Core Strength.
+  const lines: string[][] = [
+    ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5"],
+    ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"],
+    ["e4", "c5", "Nf3", "d6", "d4", "cxd4"],
+    ["e4", "c5", "Nc3", "Nc6", "g3", "g6"],
+    ["e4", "e6", "d4", "d5", "Nc3", "Nf6"],
+    ["e4", "c6", "d4", "d5", "Nc3", "dxe4"],
+    ["d4", "d5", "c4", "e6", "Nc3", "Nf6"],
+    ["d4", "Nf6", "c4", "g6", "Nc3", "Bg7"]
+  ];
+  const games: RepertoireGameInput[] = [];
+  const evals: RepertoireNodeEvalInput[] = [];
+  lines.forEach((sans, idx) => {
+    // 4W-6L (40% vs 50% baseline) is normal coin-flip variance, NOT a blind spot
+    const wins = idx % 2 === 0 ? 4 : 6;
+    const losses = 10 - wins;
+    games.push(...makeGames(`cf-${idx}`, "w", sans, { win: wins, loss: losses }, 20));
+    evals.push(makeEval(sans.slice(0, 4), [{ move: "e1g1", whiteCp: 15 }]));
+  });
+
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals: evals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+
+  assert.equal(result.white.practicalBlindSpots.length, 0, "4/10 vs 50% coin-flip should not flag blind spots");
+  assert.equal(result.white.coreStrengths.length, 0, "6/10 vs 50% coin-flip should not flag core strengths");
+
+  // Also verify Phase 1 (no evals) never hallucinates unverified blind spots
+  const noEvalGames = [
+    ...makeGames("ok", "w", ["e4", "e5", "Nf3", "Nc6"], { win: 16, loss: 4 }, 20),
+    ...makeGames("bad", "w", ["d4", "d5", "c4", "e6"], { win: 1, loss: 11 }, 20)
+  ];
+  const phase1 = analyzeOpeningRepertoire({
+    games: noEvalGames,
+    nodeEvals: [],
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+  assert.equal(phase1.white.practicalBlindSpots.length, 0, "Phase 1 without Stockfish evals must not emit unverified blind spots");
+});
+
+test("deduplicates repeated positions within the same game and blocks high-punishment Working Traps", () => {
+  // Single game repeating Nf3-g1-f3 should only count as 1 visit to each FEN
+  const repGame = repertoireGameFromSans({
+    id: "rep-1",
+    sans: ["e4", "e5", "Nf3", "Nc6", "Ng1", "Nb8", "Nf3", "Nc6", "Ng1", "Nb8"],
+    userColor: "w",
+    outcome: "loss",
+    playedAtMs: BASE_NOW_MS - 5 * DAY_MS
+  });
+  const tree = buildOpeningRepertoireTree([repGame], "w", { referenceTimestampMs: BASE_NOW_MS });
+  const afterE4E5 = fenAfterSans(["e4", "e5"]).fenKey;
+  assert.equal(tree.nodes[afterE4E5]?.visits, 1, "repeated FEN in one game must count once");
+  assert.equal(tree.nodes[afterE4E5]?.moves[0]?.count, 1, "repeated edge in one game must count once");
+
+  // Working Trap guard: even if player won 6/8 (75%) by luck, if opponents punish 100% of the time,
+  // it MUST remain an active_leak, NOT a working_trap!
+  const games = [
+    ...makeGames("base", "w", ["d4", "d5", "Nc3", "Nf6"], { win: 6, loss: 6 }, 20),
+    ...makeGames("lucky-blunder", "w", ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 6, loss: 2 }, 15)
+  ];
+  const nodeEvals = [
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"], [{ move: "e2e4", whiteCp: 55 }]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: -75 }])
+  ];
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+  assert.ok(
+    result.white.activeLeaks.some((l) => l.playedSan === "g4"),
+    "heavily punished mistake must remain active_leak even if lucky score is above baseline"
+  );
+  assert.ok(
+    !result.white.workingTraps.some((t) => t.playedSan === "g4"),
+    "heavily punished mistake must NOT be classified as working_trap"
+  );
+});
+
+test("isolates malformed PGNs without throwing and rejects objectively bad negative-transfer siblings", () => {
+  const broken = repertoireGameFromPgn({
+    id: "bad-pgn",
+    pgn: "this is not valid pgn ??? 99. Zx9",
+    userColor: "w",
+    outcome: "loss",
+    playedAtMs: BASE_NOW_MS
+  });
+  assert.equal(broken, undefined);
+
+  // Sibling where 5.g4 is ALSO objectively bad should be rejected by engine verification
+  const games: RepertoireGameInput[] = [
+    ...makeGames("sib-bad", "w", ["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 7, loss: 3 }, 20),
+    ...makeGames("fail-c6", "w", ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 2, loss: 6 }, 15)
+  ];
+  const nodeEvals: RepertoireNodeEvalInput[] = [
+    makeEval(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6"], [{ move: "e2e4", whiteCp: 50 }]),
+    makeEval(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: -80 }]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"], [{ move: "e2e4", whiteCp: 55 }]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: -55 }])
+  ];
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+  const failLeak = result.white.activeLeaks.find(
+    (l) => l.canonicalLine.includes("1. d4 c6") && l.playedSan === "g4"
+  );
+  assert.ok(failLeak);
+  assert.equal(
+    failLeak.negativeTransferSibling,
+    undefined,
+    "sibling where Stockfish also flags the move as bad must be rejected"
+  );
+});
+
+test("sharp opponent trap (Black vs Alien Gambit, 5 games, 0-20% score) gets priority eval budget and surfaces in practicalBlindSpots", () => {
+  // 25 normal Caro-Kann Advance/Classical games (50-60% score) + 5 Alien Gambit games where Black loses 4/5 across scattered replies
+  const alienPrefix = ["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5"];
+  const games: RepertoireGameInput[] = [
+    ...makeGames("ck-adv-1", "b", ["e4", "c6", "d4", "d5", "e5", "Bf5", "Nf3", "e6", "Be2", "c5"], { win: 10, loss: 6 }, 15),
+    ...makeGames("ck-ex-1", "b", ["e4", "c6", "d4", "d5", "exd5", "cxd5", "Bd3", "Nc6", "c3", "Nf6"], { win: 7, loss: 5 }, 12),
+    ...makeGames("alien-h6", "b", [...alienPrefix, "h6", "Nxf7", "Kxf7"], { loss: 2 }, 10),
+    ...makeGames("alien-bf5", "b", [...alienPrefix, "Bf5", "Bc4", "e6"], { loss: 1 }, 8),
+    ...makeGames("alien-e6", "b", [...alienPrefix, "e6", "Bc4", "Be7"], { loss: 1 }, 6),
+    ...makeGames("alien-g6", "b", [...alienPrefix, "g6", "Bc4", "Nd5"], { win: 1 }, 5)
+  ];
+
+  const blackTree = buildOpeningRepertoireTree(games, "b", { referenceTimestampMs: BASE_NOW_MS });
+  const alienFenKey = fenAfterSans(alienPrefix).fenKey;
+
+  // Even under a tight target budget (e.g. 8 targets), sharp-cliff reservation guarantees the Alien Gambit node is selected!
+  const targets = selectRepertoireEvalTargets(blackTree, 8);
+  assert.ok(
+    targets.some((t) => t.fenKey === alienFenKey),
+    "sharp win-rate-cliff trap (Alien Gambit, 5 games, 20% score) must be prioritized into tight eval budget"
+  );
+
+  // With Stockfish confirming Black is objectively better after 5.Ng5 (-120cp white = +120cp for Black),
+  // Alien Gambit surfaces in practicalBlindSpots even with only 5 games (< 8)!
+  const nodeEvals: RepertoireNodeEvalInput[] = [
+    makeEval(alienPrefix, [{ move: "h7h6", whiteCp: -120, pv: ["h7h6", "g5f7", "e8f7"] }])
+  ];
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+  assert.ok(
+    result.black.practicalBlindSpots.some((b) => b.fenKey === alienFenKey),
+    "objectively winning 5-game Alien Gambit collapse must surface in practicalBlindSpots"
+  );
+});
+
+test("selectRepertoireEvalTargetsWithMeta includes 4th+ children when maxTargets is unbounded so Deep Scan reaches 100% coverage", () => {
+  // White plays 5 different 2nd moves after 1. d4 d5 (each >= 2 times)
+  const games: RepertoireGameInput[] = [
+    ...makeGames("m1", "w", ["d4", "d5", "Nc3", "Nf6"], { win: 2, loss: 2 }, 10),
+    ...makeGames("m2", "w", ["d4", "d5", "Bf4", "Nf6"], { win: 2, loss: 2 }, 10),
+    ...makeGames("m3", "w", ["d4", "d5", "c4", "e6"], { win: 2, loss: 2 }, 10),
+    ...makeGames("m4", "w", ["d4", "d5", "Nf3", "Nf6"], { win: 2, loss: 2 }, 10),
+    ...makeGames("m5", "w", ["d4", "d5", "e3", "Nf6"], { win: 2, loss: 2 }, 10)
+  ];
+  const tree = buildOpeningRepertoireTree(games, "w", { referenceTimestampMs: BASE_NOW_MS });
+  const full = selectRepertoireEvalTargetsWithMeta(tree, Number.MAX_SAFE_INTEGER);
+  assert.equal(
+    full.targets.length,
+    full.totalCandidates,
+    "unbounded Deep Scan target selection must cover 100% of totalCandidates including 4th+ child moves"
+  );
+});
+
+test("winning-position collapse catches realistic Alien Gambit (0/4 older than 180d with active parent, under a broader ancestor)", () => {
+  const caroParent = ["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "h6"];
+  const alienTrigger = [...caroParent, "Nxf7"];
+  const games: RepertoireGameInput[] = [
+    // Realistic ~48% Black baseline across recent Caro-Kann games (including active parent 5.Ng5 h6!)
+    ...makeGames("ck-adv", "b", ["e4", "c6", "d4", "d5", "e5", "Bf5", "Nf3", "e6"], { win: 14, loss: 15 }, 15),
+    ...makeGames("ck-parent-recent", "b", [...caroParent, "N5f3", "Bf5", "Bd3", "Bxd3"], { win: 2, loss: 8 }, 20),
+    // Rare opponent Alien Gambit faced 4 times > 200 days ago (0 recentVisits!) with 0/4 (0%)
+    ...makeGames("alien-old", "b", [...alienTrigger, "Kxf7", "Bc4+", "e6"], { loss: 4 }, 220)
+  ];
+
+  const alienFenKey = fenAfterSans(alienTrigger).fenKey; // after 6.Nxf7 (4 visits, 0/4 = 0%)
+
+  const nodeEvals: RepertoireNodeEvalInput[] = [
+    makeEval(caroParent.slice(0, -1), [{ move: "h7h6", whiteCp: -20, pv: ["h7h6"] }]),
+    makeEval(alienTrigger, [{ move: "e8f7", whiteCp: -260, pv: ["e8f7", "f1c4", "e7e6"] }])
+  ];
+
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+
+  // Even though 6.Nxf7 had 0 visits in the last 180d, Black still plays 5.Ng5 h6 recently AND
+  // even though 5.Ng5 is a broader 14-game blind spot, 6.Nxf7 (+260cp, 0%) MUST surface!
+  const alienSpot = result.black.practicalBlindSpots.find((b) => b.fenKey === alienFenKey);
+  assert.ok(
+    alienSpot,
+    `Alien Gambit (+260cp, 0/4, older than 180d with active parent) must surface in practicalBlindSpots; got: ${result.black.practicalBlindSpots.map((b) => b.canonicalLine).join(" | ")}`
+  );
+  assert.equal(alienSpot?.isAbandoned, false);
+});
+
+test("winning-position collapse surfaces 0/3 Alien Gambit (+250cp) vs realistic 48% Black baseline", () => {
+  const alienTrigger = ["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "h6", "Nxf7"];
+  const games: RepertoireGameInput[] = [
+    ...makeGames("ck-base", "b", ["e4", "c6", "d4", "d5", "e5", "Bf5", "Nf3", "e6"], { win: 14, loss: 15 }, 15),
+    ...makeGames("alien-3", "b", [...alienTrigger, "Kxf7", "Bc4+", "e6"], { loss: 3 }, 10)
+  ];
+  const alienFenKey = fenAfterSans(alienTrigger).fenKey;
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals: [makeEval(alienTrigger, [{ move: "e8f7", whiteCp: -250, pv: ["e8f7"] }])],
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+  assert.ok(
+    result.black.practicalBlindSpots.some((b) => b.fenKey === alienFenKey),
+    "0/3 collapse in a +250cp winning gambit refutation must surface in practicalBlindSpots"
+  );
+});

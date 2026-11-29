@@ -1,0 +1,974 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Chess } from "chess.js";
+import Chessboard, { type MoveResult } from "react-native-chessboard";
+import {
+  buildRepertoireBreadcrumbs,
+  computeSubtreeFindingSummary,
+  normalizeRepertoireFenKey,
+  winPercent,
+  type AnalysisScore,
+  type ColorRepertoireAnalysis,
+  type EngineAnalysisLine,
+  type GameReviewEngine,
+  type OpeningRepertoireTree,
+  type RepertoireBreadcrumbStep,
+  type RepertoireColor,
+  type RepertoireFinding
+} from "../../../../../packages/core/src/index.ts";
+import type { StoredOpeningNodeEval } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
+import { useTranslation } from "../../i18n/index.ts";
+import { makeStyles, useBoardAppearance, useTheme } from "../../theme/index.ts";
+import { buildPracticeAdaptiveLayout } from "../adaptivePracticeLayout.ts";
+import { usePracticeViewport } from "../PracticeViewport.tsx";
+import { EvalBar } from "../gameReview/EvalBar.tsx";
+import { formatEvalLabel } from "../gameReview/gameReviewHelpers.ts";
+import { ArrowHint, BoardCoordinateOverlay } from "../practice/session/boardOverlays.tsx";
+import { boardSurfaceFrameStyle } from "../practice/shared/InteractiveBoardSurface.tsx";
+import { chessboardColorsFor } from "../practice/shared/chessboardColors.ts";
+import { chessPieceSpriteFor } from "../practice/shared/chessPieceSprite.ts";
+import { AppText, Badge, Button, Icon, Section } from "../ui/index.tsx";
+import {
+  OpeningNodeContinuationsSection,
+  type OpeningSourceGameMeta
+} from "./OpeningNodeContinuationsSection.tsx";
+import { OpeningNodeDiagnosticPanel } from "./OpeningNodeDiagnosticPanel.tsx";
+
+export type { OpeningSourceGameMeta };
+
+export type OpeningNodeBoardProps = {
+  fen: string;
+  boardSize: number;
+  flipped?: boolean;
+  gestureEnabled?: boolean;
+  onMove?: (result: MoveResult) => void;
+  withLetters?: boolean;
+  withNumbers?: boolean;
+  colors?: Record<string, string | undefined>;
+  spriteSource?: unknown;
+};
+
+export type OpeningNodeBoardComponent = React.ComponentType<OpeningNodeBoardProps>;
+
+export interface OpeningNodeScreenProps {
+  color: RepertoireColor;
+  tree: OpeningRepertoireTree;
+  analysis?: ColorRepertoireAnalysis;
+  initialFenKey: string;
+  finding?: RepertoireFinding;
+  evalByFen?: ReadonlyMap<string, StoredOpeningNodeEval>;
+  engine?: GameReviewEngine | null;
+  initialEngineEnabled?: boolean;
+  inReview?: boolean;
+  /** Dynamic review-state check for whichever node the user browses to. */
+  isFindingInReview?: (finding: RepertoireFinding) => boolean;
+  /** Resolve a gameId into human-readable opponent/date/result metadata. */
+  resolveSourceGame?: (gameId: string) => OpeningSourceGameMeta | undefined;
+  /** Called whenever the user navigates to a different repertoire FEN so parent can persist state. */
+  onNodeChange?: (fenKey: string, finding?: RepertoireFinding) => void;
+  BoardComponent?: OpeningNodeBoardComponent;
+  onLaunchArrowDuel?: (finding: RepertoireFinding) => void;
+  onToggleReview?: (finding: RepertoireFinding) => void;
+  onSparWithMaia?: (params: {
+    initialFen: string;
+    userColor: RepertoireColor;
+    openingLabel?: string;
+    targetPlies?: number;
+  }) => void;
+  onOpenGameReview?: (gameId: string, ply?: number) => void;
+  onBack: () => void;
+}
+
+interface ExploreMoveStep {
+  fenKey: string;
+  fullFen: string;
+  ply: number;
+  label: string;
+  moveSan: string;
+  moveUci: string;
+}
+
+function uciEndpoints(uci?: string): { from: string; to: string } | null {
+  if (!uci || uci.length < 4) return null;
+  return { from: uci.slice(0, 2), to: uci.slice(2, 4) };
+}
+
+function formatEnginePvSan(
+  fullFen: string,
+  pv: readonly string[] | undefined,
+  fallbackMove: string
+): string {
+  const moves = pv && pv.length > 0 ? pv.slice(0, 6) : [fallbackMove];
+  try {
+    const chess = new Chess(fullFen);
+    const out: string[] = [];
+    for (const uci of moves) {
+      if (uci.length < 4) break;
+      const mv = chess.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        ...(uci[4] ? { promotion: uci[4] } : {})
+      });
+      if (!mv) break;
+      out.push(mv.san);
+    }
+    return out.join(" ") || fallbackMove;
+  } catch {
+    return moves.join(" ");
+  }
+}
+
+function formatDiffPieceToken(token: string): string {
+  // Converts "bPc6" -> "c6", "bNf6" -> "Nf6", "wBf4" -> "Bf4"
+  if (token.length < 4) return token;
+  const piece = token[1];
+  const square = token.slice(2);
+  return piece === "P" ? square : `${piece}${square}`;
+}
+
+export function OpeningNodeScreen({
+  color,
+  tree,
+  analysis,
+  initialFenKey,
+  finding,
+  evalByFen,
+  engine = null,
+  initialEngineEnabled = false,
+  inReview = false,
+  isFindingInReview,
+  resolveSourceGame,
+  onNodeChange,
+  BoardComponent = Chessboard as unknown as OpeningNodeBoardComponent,
+  onLaunchArrowDuel,
+  onToggleReview,
+  onSparWithMaia,
+  onOpenGameReview,
+  onBack
+}: OpeningNodeScreenProps): React.JSX.Element {
+  const styles = useStyles();
+  const theme = useTheme();
+  const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const viewport = usePracticeViewport();
+  const { pieceSet } = useBoardAppearance();
+  const boardColors = useMemo(() => chessboardColorsFor(theme), [theme]);
+  const pieceSprite = useMemo(() => chessPieceSpriteFor(pieceSet), [pieceSet]);
+
+  const [breadcrumbs, setBreadcrumbs] = useState<RepertoireBreadcrumbStep[]>(() =>
+    buildRepertoireBreadcrumbs(tree, initialFenKey, finding?.canonicalLine)
+  );
+  const [exploreSteps, setExploreSteps] = useState<ExploreMoveStep[]>([]);
+  const [flipped, setFlipped] = useState<boolean>(color === "b");
+  const [siblingMode, setSiblingMode] = useState<"current" | "sibling">("current");
+  const [sourceGamesOpen, setSourceGamesOpen] = useState(false);
+  const [showAllContinuations, setShowAllContinuations] = useState(false);
+  const breadcrumbScrollRef = useRef<ScrollView>(null);
+  const [engineEnabled, setEngineEnabled] = useState<boolean>(initialEngineEnabled);
+  const [liveLines, setLiveLines] = useState<EngineAnalysisLine[]>([]);
+  const [liveAnalyzing, setLiveAnalyzing] = useState(false);
+
+  const subtreeSummary = useMemo(
+    () => (analysis ? computeSubtreeFindingSummary(tree, analysis) : {}),
+    [analysis, tree]
+  );
+
+  const currentTreeStep = breadcrumbs[breadcrumbs.length - 1] ?? breadcrumbs[0]!;
+  const currentTreeFenKey = currentTreeStep.fenKey;
+  const isExploring = exploreSteps.length > 0;
+  const currentExploreStep = isExploring ? exploreSteps[exploreSteps.length - 1] : undefined;
+
+  // Resolve finding dynamically for whichever repertoire node the user browses to!
+  const resolvedNodeFinding: RepertoireFinding | undefined = isExploring
+    ? undefined
+    : currentTreeFenKey === initialFenKey && finding
+      ? finding
+      : subtreeSummary[currentTreeFenKey]?.directFinding;
+
+  useEffect(() => {
+    setShowAllContinuations(false);
+    onNodeChange?.(currentTreeFenKey, resolvedNodeFinding);
+  }, [currentTreeFenKey, onNodeChange, resolvedNodeFinding]);
+
+  const hasSibling = !isExploring && Boolean(resolvedNodeFinding?.negativeTransferSibling);
+  const showingSibling = hasSibling && siblingMode === "sibling";
+
+  const node = isExploring ? undefined : tree.nodes[currentTreeFenKey];
+  const displayFen = showingSibling
+    ? resolvedNodeFinding!.negativeTransferSibling!.fullFen
+    : (currentExploreStep?.fullFen ??
+        node?.fullFen ??
+        resolvedNodeFinding?.fullFen ??
+        currentTreeStep.fullFen);
+  const displayFenKey = showingSibling
+    ? resolvedNodeFinding!.negativeTransferSibling!.fenKey
+    : (currentExploreStep?.fenKey ?? currentTreeFenKey);
+  const displayLine = showingSibling
+    ? resolvedNodeFinding!.negativeTransferSibling!.canonicalLine
+    : isExploring
+      ? [...breadcrumbs.slice(1).map((b) => b.label), ...exploreSteps.map((e) => e.label)].join(" ")
+      : (node?.canonicalLine ?? resolvedNodeFinding?.canonicalLine ?? t("openings.breadcrumb.start"));
+  const headerTitle =
+    resolvedNodeFinding?.openingName?.split(":")[0]?.trim() ||
+    node?.topOpeningName?.split(":")[0]?.trim() ||
+    (currentTreeFenKey === tree.startFenKey ? t("openings.section.repertoire") : displayLine);
+
+  // Live Stockfish MultiPV study effect (runs only when user toggles Engine on)
+  const analyzeReqRef = useRef(0);
+  useEffect(() => {
+    if (!engineEnabled || !engine) {
+      setLiveLines([]);
+      setLiveAnalyzing(false);
+      return;
+    }
+    const reqId = analyzeReqRef.current + 1;
+    analyzeReqRef.current = reqId;
+    const controller = new AbortController();
+    setLiveAnalyzing(true);
+    setLiveLines([]);
+
+    void engine
+      .analyze({
+        fen: displayFen,
+        depth: 15,
+        multiPv: 3,
+        priority: "interactive",
+        signal: controller.signal
+      })
+      .then((lines) => {
+        if (controller.signal.aborted || analyzeReqRef.current !== reqId) return;
+        setLiveLines(lines.slice(0, 3));
+        setLiveAnalyzing(false);
+      })
+      .catch(() => {
+        if (controller.signal.aborted || analyzeReqRef.current !== reqId) return;
+        setLiveAnalyzing(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [displayFen, engine, engineEnabled]);
+
+  const cachedEval = evalByFen?.get(displayFenKey);
+  const liveTopLine = engineEnabled ? liveLines[0] : undefined;
+  const topScore: AnalysisScore | undefined = liveTopLine?.score ?? cachedEval?.lines[0]?.score;
+  const whiteWinPct = topScore ? winPercent(topScore, "white") : 50;
+
+  const layout = useMemo(
+    () =>
+      buildPracticeAdaptiveLayout({
+        fontScale: viewport.fontScale ?? 1,
+        height: viewport.height,
+        width: viewport.width,
+        insets: { top: insets.top, right: insets.right, bottom: insets.bottom, left: insets.left }
+      }),
+    [insets.bottom, insets.left, insets.right, insets.top, viewport.fontScale, viewport.height, viewport.width]
+  );
+
+  // Reserve a stable EvalBar gutter whenever evals or live engine can appear so board size never jumps!
+  const useHorizontalEvalBar = layout.isLargeText || viewport.width < 360;
+  const hasAnyEvalSurface = Boolean(topScore || engine || (evalByFen && evalByFen.size > 0));
+  const evalBarGutter = hasAnyEvalSurface && !useHorizontalEvalBar ? 34 : 0;
+  const boardSize = layout.usesSessionRail
+    ? Math.max(
+        240,
+        Math.min(
+          540,
+          Math.floor(viewport.width * 0.48) - evalBarGutter,
+          viewport.height - insets.top - insets.bottom - 96
+        )
+      )
+    : Math.max(240, Math.min(520, Math.floor(viewport.width - 32 - evalBarGutter)));
+  const squareSize = boardSize / 8;
+
+  // Contrastive board arrows: habitual mistake (red) vs recommended move (green),
+  // or engine-verified sibling shared move in Sibling Comparison mode.
+  const habitualArrow =
+    !showingSibling &&
+    !isExploring &&
+    resolvedNodeFinding &&
+    (resolvedNodeFinding.quadrant === "active_leak" || resolvedNodeFinding.quadrant === "working_trap")
+      ? uciEndpoints(resolvedNodeFinding.playedUci)
+      : null;
+  const recommendedArrow = showingSibling
+    ? resolvedNodeFinding?.negativeTransferSibling?.engineVerified
+      ? uciEndpoints(resolvedNodeFinding.negativeTransferSibling.sharedMoveUci)
+      : null
+    : uciEndpoints(
+        liveTopLine?.move ?? resolvedNodeFinding?.bestUci ?? cachedEval?.lines[0]?.move
+      );
+
+  // Gate Arrow Duel strictly to Active Leaks (never Working Traps, Strengths, or Resolved Habits)
+  const canArrowDuel = Boolean(
+    resolvedNodeFinding &&
+      resolvedNodeFinding.quadrant === "active_leak" &&
+      resolvedNodeFinding.playedUci &&
+      resolvedNodeFinding.bestUci &&
+      resolvedNodeFinding.playedUci !== resolvedNodeFinding.bestUci &&
+      onLaunchArrowDuel
+  );
+  // Gate Add to Review strictly to actionable findings with a known best move
+  const canToggleReview = Boolean(
+    resolvedNodeFinding &&
+      resolvedNodeFinding.bestUci &&
+      (resolvedNodeFinding.quadrant === "active_leak" ||
+        resolvedNodeFinding.quadrant === "practical_blind_spot") &&
+      onToggleReview
+  );
+  const currentInReview = resolvedNodeFinding
+    ? isFindingInReview
+      ? isFindingInReview(resolvedNodeFinding)
+      : inReview
+    : false;
+  const canSparMaia = Boolean(onSparWithMaia);
+  const sparTargetPlies = useMemo(() => {
+    const matchedAction = analysis?.reinforcementActions.find(
+      (action) =>
+        action.kind === "maia_sparring" &&
+        (action.fenKey === displayFenKey ||
+          (resolvedNodeFinding !== undefined && action.sourceFindingId === resolvedNodeFinding.id))
+    );
+    return matchedAction?.targetPlies ?? 20;
+  }, [analysis, displayFenKey, resolvedNodeFinding]);
+  const handleSparWithMaiaPress = useCallback(() => {
+    onSparWithMaia?.({
+      initialFen: displayFen,
+      userColor: color,
+      openingLabel: headerTitle,
+      targetPlies: sparTargetPlies
+    });
+  }, [color, displayFen, headerTitle, onSparWithMaia, sparTargetPlies]);
+
+  const sampleGameIds = useMemo(() => {
+    if (resolvedNodeFinding?.sampleGameIds?.length) {
+      return resolvedNodeFinding.sampleGameIds;
+    }
+    const ids = new Set<string>();
+    for (const edge of node?.moves ?? []) {
+      for (const id of edge.sampleGameIds) {
+        ids.add(id);
+        if (ids.size >= 6) break;
+      }
+      if (ids.size >= 6) break;
+    }
+    return [...ids];
+  }, [node, resolvedNodeFinding]);
+
+  // Play any UCI move interactively on the board (either stepping inside the repertoire tree or into What-If study)
+  const playMoveOnBoard = useCallback(
+    (uci: string) => {
+      if (showingSibling || uci.length < 4) return;
+      try {
+        const chess = new Chess(displayFen);
+        const mv = chess.move({
+          from: uci.slice(0, 2),
+          to: uci.slice(2, 4),
+          ...(uci[4] ? { promotion: uci[4] } : { promotion: "q" })
+        });
+        if (!mv) return;
+        const nextFullFen = chess.fen();
+        const nextFenKey = normalizeRepertoireFenKey(nextFullFen);
+        const normalizedUci = `${mv.from}${mv.to}${mv.promotion ?? ""}`;
+
+        if (!isExploring && node) {
+          const matchingEdge = node.moves.find((e) => e.uci === normalizedUci);
+          if (matchingEdge) {
+            const nextPly = breadcrumbs.length;
+            const moveNum = Math.floor((nextPly - 1) / 2) + 1;
+            const label =
+              (nextPly - 1) % 2 === 0 ? `${moveNum}. ${matchingEdge.san}` : matchingEdge.san;
+            setBreadcrumbs((prev) => [
+              ...prev,
+              {
+                fenKey: matchingEdge.toFenKey,
+                fullFen: matchingEdge.toFullFen,
+                ply: nextPly,
+                label,
+                moveSan: matchingEdge.san,
+                moveUci: matchingEdge.uci
+              }
+            ]);
+            setSiblingMode("current");
+            return;
+          }
+        }
+
+        const totalPriorMoves = breadcrumbs.length - 1 + exploreSteps.length;
+        const moveNum = Math.floor(totalPriorMoves / 2) + 1;
+        const label = totalPriorMoves % 2 === 0 ? `${moveNum}. ${mv.san}` : mv.san;
+        setExploreSteps((prev) => [
+          ...prev,
+          {
+            fenKey: nextFenKey,
+            fullFen: nextFullFen,
+            ply: totalPriorMoves + 1,
+            label,
+            moveSan: mv.san,
+            moveUci: normalizedUci
+          }
+        ]);
+      } catch {
+        // Ignore illegal board drags
+      }
+    },
+    [breadcrumbs.length, displayFen, exploreSteps.length, isExploring, node, showingSibling]
+  );
+
+  const handleBoardMove = useCallback(
+    (result: MoveResult) => {
+      if (showingSibling) return;
+      const from = result.move?.from;
+      const to = result.move?.to;
+      const promo = result.move?.promotion;
+      if (!from || !to) return;
+      playMoveOnBoard(`${from}${to}${promo ?? ""}`);
+    },
+    [playMoveOnBoard, showingSibling]
+  );
+
+  const canStepBack = exploreSteps.length > 0 || breadcrumbs.length > 1;
+  const handleStepBack = useCallback(() => {
+    if (exploreSteps.length > 0) {
+      setExploreSteps((prev) => prev.slice(0, -1));
+      return;
+    }
+    if (breadcrumbs.length > 1) {
+      setBreadcrumbs((prev) => prev.slice(0, -1));
+      setSiblingMode("current");
+    }
+  }, [breadcrumbs.length, exploreSteps.length]);
+
+  const incomingEdgeCount = useMemo(() => {
+    if (isExploring || breadcrumbs.length < 2) {
+      return undefined;
+    }
+    const parentStep = breadcrumbs[breadcrumbs.length - 2];
+    if (!parentStep || !currentTreeStep.moveUci) {
+      return undefined;
+    }
+    const parentNode = tree.nodes[parentStep.fenKey];
+    return parentNode?.moves.find((edge) => edge.uci === currentTreeStep.moveUci)?.count;
+  }, [breadcrumbs, currentTreeStep.moveUci, isExploring, tree.nodes]);
+
+  const transposedGames =
+    node && incomingEdgeCount !== undefined && node.visits > incomingEdgeCount
+      ? node.visits - incomingEdgeCount
+      : 0;
+
+  const totalBranchVisits = useMemo(
+    () => (node ? node.moves.reduce((sum, edge) => sum + edge.count, 0) : 0),
+    [node]
+  );
+
+  const continuationsHeader = node
+    ? `${node.isUserTurn ? t("openings.continuations.yourMoves") : t("openings.continuations.opponentReplies")} · ${t("openings.metric.games", { count: node.visits })}`
+    : t("openings.section.continuations");
+
+  const visibleContinuations = node
+    ? showAllContinuations
+      ? node.moves
+      : node.moves.slice(0, 8)
+    : [];
+
+  const siblingDiffChips = useMemo(() => {
+    const diff = resolvedNodeFinding?.negativeTransferSibling?.boardDiff;
+    if (!showingSibling || !diff) return [];
+    return [
+      ...diff.addedPieces.slice(0, 3).map((tok) => `+ ${formatDiffPieceToken(tok)}`),
+      ...diff.removedPieces.slice(0, 3).map((tok) => `- ${formatDiffPieceToken(tok)}`)
+    ];
+  }, [resolvedNodeFinding, showingSibling]);
+
+  const boardStage = (
+    <View style={styles.boardStage}>
+      {topScore && useHorizontalEvalBar ? (
+        <View style={{ width: boardSize }}>
+          <EvalBar
+            flipped={flipped}
+            length={boardSize}
+            orientation="horizontal"
+            score={topScore}
+            testID="opening-node-eval-bar"
+            whiteWinPercent={whiteWinPct}
+          />
+        </View>
+      ) : null}
+
+      <View style={styles.boardRow}>
+        {!useHorizontalEvalBar && hasAnyEvalSurface ? (
+          topScore ? (
+            <EvalBar
+              flipped={flipped}
+              length={boardSize}
+              orientation="vertical"
+              score={topScore}
+              testID="opening-node-eval-bar"
+              whiteWinPercent={whiteWinPct}
+            />
+          ) : (
+            <View style={{ width: 26, height: boardSize }} />
+          )
+        ) : null}
+
+        <View
+          style={boardSurfaceFrameStyle(theme, boardSize)}
+          testID="opening-node-board-frame"
+        >
+          <BoardComponent
+            boardSize={boardSize}
+            colors={boardColors as Record<string, string | undefined>}
+            fen={displayFen}
+            flipped={flipped}
+            gestureEnabled={!showingSibling}
+            onMove={handleBoardMove}
+            spriteSource={pieceSprite}
+            withLetters={false}
+            withNumbers={false}
+          />
+          <BoardCoordinateOverlay boardSize={boardSize} flipped={flipped} />
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            {habitualArrow ? (
+              <ArrowHint
+                boardSize={boardSize}
+                flipped={flipped}
+                from={habitualArrow}
+                move={resolvedNodeFinding?.playedUci ?? ""}
+                opacity={0.82}
+                selected={false}
+                squareSize={squareSize}
+                stroke={
+                  resolvedNodeFinding?.quadrant === "working_trap"
+                    ? theme.colors.warning.s500
+                    : theme.colors.danger.s500
+                }
+              />
+            ) : null}
+            {recommendedArrow ? (
+              <ArrowHint
+                boardSize={boardSize}
+                flipped={flipped}
+                from={recommendedArrow}
+                move={
+                  showingSibling
+                    ? (resolvedNodeFinding?.negativeTransferSibling?.sharedMoveUci ?? "")
+                    : (liveTopLine?.move ?? resolvedNodeFinding?.bestUci ?? cachedEval?.lines[0]?.move ?? "")
+                }
+                opacity={0.9}
+                selected={false}
+                squareSize={squareSize}
+                stroke={theme.colors.positive.s600}
+              />
+            ) : null}
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+
+  const detailRail = (
+    <View style={styles.detailColumn}>
+      {/* Interactive Move Breadcrumb Bar with pinned 1-tap Step Back button */}
+      <View style={styles.breadcrumbBar}>
+        <Pressable
+          accessibilityLabel={t("openings.action.stepBack")}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !canStepBack }}
+          disabled={!canStepBack}
+          hitSlop={4}
+          style={({ pressed }) => [
+            styles.stepBackBtn,
+            !canStepBack ? styles.stepBackBtnDisabled : null,
+            pressed && canStepBack ? styles.stepBackBtnPressed : null
+          ]}
+          testID="opening-step-back"
+          onPress={handleStepBack}
+        >
+          <Icon
+            color={canStepBack ? theme.colors.text.primary : theme.colors.text.tertiary}
+            name="restore"
+            size={18}
+          />
+        </Pressable>
+        <ScrollView
+          ref={breadcrumbScrollRef}
+          contentContainerStyle={styles.breadcrumbRow}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.breadcrumbScroll}
+          testID="opening-breadcrumb"
+          onContentSizeChange={() => {
+            breadcrumbScrollRef.current?.scrollToEnd({ animated: false });
+          }}
+        >
+          {breadcrumbs.map((step, index) => {
+            const isActive = !isExploring && index === breadcrumbs.length - 1;
+            return (
+              <Pressable
+                key={`${step.fenKey}-${index}`}
+                accessibilityRole="button"
+                style={[styles.crumbPill, isActive ? styles.crumbPillActive : null]}
+                testID={`opening-crumb-${index}`}
+                onPress={() => {
+                  setBreadcrumbs((prev) => prev.slice(0, index + 1));
+                  setExploreSteps([]);
+                  setSiblingMode("current");
+                }}
+              >
+                <AppText
+                  style={isActive ? styles.crumbTextActive : styles.crumbText}
+                  variant="caption"
+                >
+                  {index === 0 ? t("openings.breadcrumb.start") : step.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
+          {exploreSteps.map((step, index) => {
+            const isActive = index === exploreSteps.length - 1;
+            return (
+              <Pressable
+                key={`exp-${step.fenKey}-${index}`}
+                accessibilityRole="button"
+                style={[styles.crumbPill, styles.crumbPillExplore, isActive ? styles.crumbPillActive : null]}
+                testID={`opening-explore-crumb-${index}`}
+                onPress={() => setExploreSteps((prev) => prev.slice(0, index + 1))}
+              >
+                <AppText
+                  style={isActive ? styles.crumbTextActive : styles.crumbText}
+                  variant="caption"
+                >
+                  {step.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {isExploring ? (
+        <View style={styles.exploreStrip} testID="opening-explore-strip">
+          <Badge label={t("openings.study.exploring")} tone="accent" />
+          <Button
+            label={t("openings.study.backToLine")}
+            size="compact"
+            testID="opening-reset-explore"
+            variant="plain"
+            onPress={() => setExploreSteps([])}
+          />
+        </View>
+      ) : null}
+
+      <OpeningNodeDiagnosticPanel
+        canArrowDuel={canArrowDuel}
+        canSparMaia={canSparMaia}
+        canToggleReview={canToggleReview}
+        currentInReview={currentInReview}
+        hasSibling={hasSibling}
+        isLargeText={layout.isLargeText}
+        resolvedNodeFinding={resolvedNodeFinding}
+        showingSibling={showingSibling}
+        siblingDiffChips={siblingDiffChips}
+        siblingMode={siblingMode}
+        usesSessionRail={layout.usesSessionRail}
+        onLaunchArrowDuel={onLaunchArrowDuel}
+        onSiblingModeChange={setSiblingMode}
+        onSparWithMaiaPress={handleSparWithMaiaPress}
+        onToggleReview={onToggleReview}
+      />
+
+      {/* Live Stockfish MultiPV Study Panel */}
+      {engineEnabled && engine ? (
+        <Section
+          header={t("openings.study.engineTitle")}
+          headerAccessory={
+            liveAnalyzing ? (
+              <Badge label={t("openings.study.engineThinking")} tone="accent" />
+            ) : undefined
+          }
+          rows
+          testID="opening-live-engine"
+        >
+          {liveLines.map((line, idx) => (
+            <Pressable
+              key={`${line.move}-${idx}`}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.engineRow, pressed ? styles.rowPressed : null]}
+              testID={`opening-engine-line-${idx}`}
+              onPress={() => playMoveOnBoard(line.move)}
+            >
+              <Badge
+                label={formatEvalLabel(line.score)}
+                tone={idx === 0 ? "positive" : "neutral"}
+              />
+              <AppText numberOfLines={1} style={styles.enginePv} variant="caption">
+                {formatEnginePvSan(displayFen, line.pv, line.move)}
+              </AppText>
+              <Icon color={theme.colors.text.tertiary} name="chevronRight" size={14} />
+            </Pressable>
+          ))}
+        </Section>
+      ) : null}
+
+      <OpeningNodeContinuationsSection
+        continuationsHeader={continuationsHeader}
+        evalByFen={evalByFen}
+        isExploring={isExploring}
+        resolveSourceGame={resolveSourceGame}
+        sampleGameIds={sampleGameIds}
+        showAllContinuations={showAllContinuations}
+        showingSibling={showingSibling}
+        sourceGamesOpen={sourceGamesOpen}
+        subtreeSummary={subtreeSummary}
+        targetPly={resolvedNodeFinding?.ply ?? node?.minPly}
+        totalBranchVisits={totalBranchVisits}
+        totalMovesCount={node?.moves.length ?? 0}
+        transposedGames={transposedGames}
+        visibleContinuations={visibleContinuations}
+        onOpenGameReview={onOpenGameReview}
+        onSelectMove={playMoveOnBoard}
+        onShowAllContinuations={() => setShowAllContinuations(true)}
+        onToggleSourceGames={() => setSourceGamesOpen((prev) => !prev)}
+      />
+    </View>
+  );
+
+  return (
+    <View style={styles.screen} testID="opening-node-screen">
+      <View style={styles.header}>
+        {layout.isLargeText ? (
+          <Pressable
+            accessibilityLabel={t("openings.back")}
+            accessibilityRole="button"
+            style={styles.flipBtn}
+            testID="opening-node-back"
+            onPress={onBack}
+          >
+            <Icon color={theme.colors.accent.s600} name="chevronLeft" size={22} />
+          </Pressable>
+        ) : (
+          <Button
+            icon="chevronLeft"
+            label={t("openings.back")}
+            size="compact"
+            testID="opening-node-back"
+            variant="plain"
+            onPress={onBack}
+          />
+        )}
+        {!layout.isLargeText ? (
+          <AppText numberOfLines={1} style={styles.headerTitle} variant="headline">
+            {headerTitle}
+          </AppText>
+        ) : (
+          <View style={styles.headerSpacer} />
+        )}
+        <View style={styles.headerActions}>
+          {engine ? (
+            <Button
+              label={t("openings.study.engineToggle")}
+              size="compact"
+              testID="opening-engine-toggle"
+              variant={engineEnabled ? "primary" : "secondary"}
+              onPress={() => setEngineEnabled((prev) => !prev)}
+            />
+          ) : null}
+          <Pressable
+            accessibilityLabel={t("gameReview.header.flipBoard")}
+            accessibilityRole="button"
+            style={styles.flipBtn}
+            testID="opening-node-flip"
+            onPress={() => setFlipped((prev) => !prev)}
+          >
+            <Icon color={theme.colors.text.primary} name="flip" size={20} />
+          </Pressable>
+        </View>
+      </View>
+      {layout.isLargeText ? (
+        <AppText numberOfLines={2} style={styles.largeTextHeaderTitle} variant="headline">
+          {headerTitle}
+        </AppText>
+      ) : null}
+
+      {/* Keep boardStage under the exact same parent ScrollView -> View -> View slot across
+          portrait and landscape/iPad rail layouts so Skia Chessboard never remounts on rotation. */}
+      <ScrollView
+        contentContainerStyle={
+          layout.usesSessionRail ? styles.landscapeScrollContent : styles.portraitContent
+        }
+        scrollEnabled={!layout.usesSessionRail}
+        style={styles.bodyScroll}
+      >
+        <View style={layout.usesSessionRail ? styles.landscapeBody : styles.portraitBody}>
+          <View style={layout.usesSessionRail ? styles.landscapeBoardPane : undefined}>
+            {boardStage}
+          </View>
+          {layout.usesSessionRail ? (
+            <ScrollView
+              contentContainerStyle={styles.landscapeRailContent}
+              style={styles.landscapeRail}
+            >
+              {detailRail}
+            </ScrollView>
+          ) : (
+            detailRail
+          )}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const useStyles = makeStyles((theme) => ({
+  screen: {
+    flex: 1,
+    paddingTop: 6,
+    backgroundColor: theme.colors.surface
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 12,
+    paddingBottom: 6,
+    gap: 8
+  },
+  headerTitle: {
+    flex: 1,
+    textAlign: "center",
+    color: theme.colors.text.primary
+  },
+  headerSpacer: {
+    flex: 1
+  },
+  largeTextHeaderTitle: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+    color: theme.colors.text.primary
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4
+  },
+  flipBtn: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  bodyScroll: {
+    flex: 1
+  },
+  portraitContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 32
+  },
+  portraitBody: {
+    width: "100%",
+    gap: 16,
+    alignItems: "center"
+  },
+  landscapeScrollContent: {
+    flexGrow: 1,
+    height: "100%"
+  },
+  landscapeBody: {
+    flex: 1,
+    flexDirection: "row",
+    paddingHorizontal: 16,
+    gap: 20
+  },
+  landscapeBoardPane: {
+    justifyContent: "center",
+    alignItems: "center"
+  },
+  landscapeRail: {
+    flex: 1
+  },
+  landscapeRailContent: {
+    paddingBottom: 32
+  },
+  boardStage: {
+    alignItems: "center",
+    gap: 8
+  },
+  boardRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  detailColumn: {
+    width: "100%",
+    maxWidth: 760,
+    gap: 14
+  },
+  breadcrumbBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  stepBackBtn: {
+    width: 44,
+    height: 36,
+    borderRadius: theme.shape.capsule,
+    backgroundColor: theme.colors.surfaceRaised,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  stepBackBtnPressed: {
+    backgroundColor: theme.colors.surfaceSunken
+  },
+  stepBackBtnDisabled: {
+    opacity: 0.4
+  },
+  breadcrumbScroll: {
+    flex: 1
+  },
+  breadcrumbRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 2
+  },
+  crumbPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: theme.shape.capsule,
+    backgroundColor: theme.colors.surfaceRaised
+  },
+  crumbPillExplore: {
+    borderWidth: 1,
+    borderColor: theme.colors.accent.s400
+  },
+  crumbPillActive: {
+    backgroundColor: theme.colors.accent.fill
+  },
+  crumbText: {
+    color: theme.colors.text.secondary
+  },
+  crumbTextActive: {
+    color: theme.colors.text.onAccent
+  },
+  exploreStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
+  },
+  engineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    minHeight: 44,
+    gap: 10
+  },
+  rowPressed: {
+    backgroundColor: theme.colors.surfaceSunken
+  },
+  enginePv: {
+    flex: 1,
+    color: theme.colors.text.primary
+  }
+}));

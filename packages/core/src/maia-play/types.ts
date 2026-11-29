@@ -110,6 +110,7 @@ export type MaiaGameEndReason =
   | "threefold_repetition"
   | "fifty_move_rule"
   | "draw_agreement"
+  | "spar_target_reached"
   | "aborted";
 
 export interface MaiaGameMoveRecord {
@@ -150,6 +151,8 @@ export interface MaiaGameState {
   status: MaiaGameStatus;
   winner: GameWinner;
   endReason?: MaiaGameEndReason;
+  /** Optional maximum half-moves to play from `initialFen` for bounded opening sparring (e.g. 20 plies). */
+  targetPlies?: number;
   /** Tracks whether a draw offer was already declined on the current move ply. */
   drawDeclinedAtPly?: number;
   /** ID of the saved row in `imported_games` once finished. */

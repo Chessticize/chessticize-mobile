@@ -14,6 +14,7 @@ import {
   enqueuePremove,
   getMaiaGameTurn,
   getPremoveTargets,
+  initialPlyFromFen,
   isMaiaUserTurn,
   isPremoveEnabled,
   maiaGameOutcomeForUser,
@@ -111,7 +112,7 @@ export interface MaiaPlayGameViewProps {
   onThinkingPaceChanged: (pace: MaiaThinkingPace) => void;
   onReviewGame: (savedGameId: string) => void;
   onRematch: () => void;
-  onNewSetup: () => void;
+  onNewSetup?: () => void;
   onExit: () => void;
 }
 
@@ -416,10 +417,12 @@ export function MaiaPlayGameView({
       ...current.moves.slice(-16).map((m) => m.fenAfter.split(/\s+/).slice(0, 4).join(" "))
     ];
 
+    const effectivePly = initialPlyFromFen(current.initialFen) + snapshotPly;
+
     void selectMaiaMove({
       fen: snapshotFen,
       maiaRating: snapshotRating,
-      ply: snapshotPly,
+      ply: effectivePly,
       recentPositionKeys,
       policyModel
     }).then((choice) => {
@@ -444,7 +447,7 @@ export function MaiaPlayGameView({
       const delayMs = computeMaiaThinkTimeMs({
         thinkingPace: activePace,
         timeClass: snapshotTimeClass,
-        ply: snapshotPly,
+        ply: effectivePly,
         top1Prob: choice.top1Prob,
         entropy: choice.entropy,
         legalMoveCount: choice.legalMoveCount,
@@ -1003,16 +1006,18 @@ export function MaiaPlayGameView({
                   onPress={onRematch}
                 />
               </View>
-              <View style={styles.flexButton}>
-                <Button
-                  label={t("maiaPlay.action.newSetup")}
-                  size={layout.isRegularWidth ? "regular" : "compact"}
-                  stretch
-                  testID="maia-result-new-setup"
-                  variant="secondary"
-                  onPress={onNewSetup}
-                />
-              </View>
+              {onNewSetup ? (
+                <View style={styles.flexButton}>
+                  <Button
+                    label={t("maiaPlay.action.newSetup")}
+                    size={layout.isRegularWidth ? "regular" : "compact"}
+                    stretch
+                    testID="maia-result-new-setup"
+                    variant="secondary"
+                    onPress={onNewSetup}
+                  />
+                </View>
+              ) : null}
             </View>
           </View>
         </Section>

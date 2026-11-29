@@ -33,6 +33,7 @@ interface UseMobileBackControllerInput {
   activeRunManagementPresentation?: PracticeRunManagementPresentation;
   cancelStartingSprint: () => void;
   clearReviewSurfaces: () => void;
+  closeOpeningInspector?: () => void;
   closePersonalBestGuide: () => void;
   customRatingEditorOpen: boolean;
   dismissReviewReminderPermissionPrompt: () => void;
@@ -50,6 +51,7 @@ interface UseMobileBackControllerInput {
   leavePersonalBestPaused: () => void;
   mode: SprintMode;
   navigateToTab: (nextTab: MobileBackTab) => void;
+  openingInspectorOpen?: boolean;
   pausePersonalBestChallenge: () => void;
   personalBestGuideIntent: "first-entry" | "learn-hub" | null;
   personalBestGuideVisible: boolean;
@@ -92,6 +94,7 @@ export function useMobileBackController({
   cancelStartingSprint,
   clearHistoryUnavailableAttempt,
   clearReviewSurfaces,
+  closeOpeningInspector,
   closePersonalBestGuide,
   customRatingEditorOpen,
   dismissReviewReminderPermissionPrompt,
@@ -109,6 +112,7 @@ export function useMobileBackController({
   leavePersonalBestPaused,
   mode,
   navigateToTab,
+  openingInspectorOpen = false,
   pausePersonalBestChallenge,
   personalBestGuideIntent,
   personalBestGuideVisible,
@@ -215,6 +219,8 @@ export function useMobileBackController({
           }
         : tab === "games" && activeGameReviewId !== null
           ? { kind: "game-review", owner: "games" }
+          : tab === "games" && openingInspectorOpen
+            ? { kind: "opening-inspector", owner: "games" }
           : tab === "history" && historyProgressOpen
           ? { kind: "history-progress", owner: "history" }
           : tab === "analysis"
@@ -237,6 +243,7 @@ export function useMobileBackController({
       historyProgressOpen,
       isFinished,
       mode,
+      openingInspectorOpen,
       resolvedTacticalProfilePresentation?.screen,
       reviewAnalysisOpen,
       reviewSessionSource,
@@ -306,6 +313,8 @@ export function useMobileBackController({
           navigateToTab("settings");
         } else if (resolvedState.detail?.kind === "game-review") {
           setActiveGameReviewId(null);
+        } else if (resolvedState.detail?.kind === "opening-inspector") {
+          closeOpeningInspector?.();
         } else if (resolvedState.detail?.kind === "history-progress") {
           setHistoryProgressOpen(false);
         } else if (resolvedState.detail?.kind === "practice-run-editor") {

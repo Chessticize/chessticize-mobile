@@ -1,9 +1,57 @@
 {
-  "settings-board-appearance": {
+  "openings-hub-phase1-progress": {
     "issues": [
       {
-        "issueNumber": 742,
-        "changeNote": "Settings > Appearance adds independent Light and Dark board color schemes (9 palettes), 6 license-verified chess piece sets, and a live 4x4 board preview."
+        "issueNumber": 807,
+        "changeNote": "Games > Openings renders instant Phase-1 repertoire stats alongside a non-blocking Phase-2 node analysis strip."
+      }
+    ]
+  },
+  "openings-hub-populated": {
+    "issues": [
+      {
+        "issueNumber": 807,
+        "changeNote": "Games > Openings 4-quadrant layout: Active Leaks, Practical Blind Spots, Core Strengths, and collapsed Watchlist for Working Traps."
+      }
+    ]
+  },
+  "openings-hub-low-sample": {
+    "issues": [
+      {
+        "issueNumber": 807,
+        "changeNote": "Clean low-sample state when fewer than 5 games are imported for the selected color."
+      }
+    ]
+  },
+  "openings-node-inspector-leak": {
+    "issues": [
+      {
+        "issueNumber": 807,
+        "changeNote": "Opening Node Inspector with contrastive red/green arrows, negative-transfer sibling switcher, and 1-tap Arrow Duel / Review / Spar with Maia actions."
+      }
+    ]
+  },
+  "openings-node-inspector-trap": {
+    "issues": [
+      {
+        "issueNumber": 807,
+        "changeNote": "Working Trap watchlist inspection displaying practical winning lines calmly without nagging."
+      }
+    ]
+  },
+  "openings-node-browser-study": {
+    "issues": [
+      {
+        "issueNumber": 807,
+        "changeNote": "Interactive Repertoire Browser and Study Board with per-branch distribution/win-rate bars, downstream weakness dots, What-If exploration, and live Stockfish MultiPV lines."
+      }
+    ]
+  },
+  "openings-seeded-maia-spar": {
+    "issues": [
+      {
+        "issueNumber": 807,
+        "changeNote": "Ephemeral FEN-seeded Maia Play opening sparring launched directly from a blind-spot position."
       }
     ]
   }

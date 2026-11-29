@@ -669,3 +669,41 @@ test("selects balanced headline when games are analyzed without dominant clock, 
   assert.equal(result.overallAccuracy, 90);
   assert.equal(result.headlineStats.overallAccuracy, 90);
 });
+
+test("sorts non-significant observing blindspot themes by observed count so a 1-off skewer never outranks 8 hanging pieces", () => {
+  const games = Array.from({ length: 12 }, (_, idx) => analyzedGame(`g-${idx}`, { whiteAccuracy: 82 }));
+  const puzzles = [
+    ...Array.from({ length: 8 }, (_, idx) =>
+      userPuzzle(`g-${idx % 12}`, { themes: ["hangingPiece"] })
+    ),
+    ...Array.from({ length: 3 }, (_, idx) =>
+      userPuzzle(`g-${(idx + 2) % 12}`, { themes: ["fork"] })
+    ),
+    ...Array.from({ length: 3 }, (_, idx) =>
+      userPuzzle(`g-${(idx + 5) % 12}`, { themes: ["pawnEndgame"] })
+    ),
+    userPuzzle("g-0", { themes: ["skewer"] }),
+    // Pad total puzzles so none cross statistical significance
+    ...Array.from({ length: 15 }, (_, idx) =>
+      userPuzzle(`g-${idx % 12}`, { themes: ["pin"] })
+    )
+  ];
+
+  const result = diagnoseInGameWeaknesses({ games, puzzles, userRating: 1400 });
+  const observing = result.topBlindspots.filter((spot) => !spot.statisticallySignificant);
+  const hangingIdx = observing.findIndex((spot) => spot.theme === "hangingPiece");
+  const skewerIdx = observing.findIndex((spot) => spot.theme === "skewer");
+  assert.ok(hangingIdx >= 0, "expected hangingPiece among observing themes");
+  if (skewerIdx >= 0) {
+    assert.ok(
+      hangingIdx < skewerIdx,
+      "hangingPiece (8) must rank ahead of skewer (1) when both are non-significant"
+    );
+  }
+  for (let i = 1; i < observing.length; i += 1) {
+    assert.ok(
+      observing[i - 1]!.totalCount >= observing[i]!.totalCount,
+      "observing themes must be ordered descending by totalCount"
+    );
+  }
+});

@@ -107,10 +107,24 @@ export interface StoredUserPuzzle {
 
 export interface GameListFilter {
   platform?: GamePlatform;
+  /** Optional case-insensitive username filter. */
+  username?: string;
   timeClass?: string;
+  /** Optional case-insensitive list of time classes (e.g. ['bullet', 'ultraBullet']). */
+  timeClasses?: readonly string[];
   analysisStatus?: GameAnalysisStatus | "analyzed" | "unanalyzed";
   limit?: number;
   offset?: number;
+  /** When true, omits the large raw `pgn` blob (returning `""`) for fast list-only queries. */
+  omitPgn?: boolean;
+}
+
+export interface ImportedGamesSummary {
+  totalCount: number;
+  completeCount: number;
+  unanalyzedCount: number;
+  distinctAccounts: Array<{ platform: GamePlatform; username: string }>;
+  distinctTimeClasses: string[];
 }
 
 export interface UserPuzzleFilter {
@@ -158,6 +172,7 @@ export interface GameReviewStore {
   ): UpsertImportedGamesResult;
   listImportedGames(filter?: GameListFilter): StoredImportedGame[];
   countImportedGames(filter?: Omit<GameListFilter, "limit" | "offset">): number;
+  getImportedGamesSummary(): ImportedGamesSummary;
   getImportedGame(gameId: string): StoredImportedGame | undefined;
   deleteImportedGame(gameId: string): void;
   saveGamePlyEvaluations(

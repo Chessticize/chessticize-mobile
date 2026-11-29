@@ -16,6 +16,7 @@ export * from "./attempt-outcome.ts";
 export * from "./engine-analysis.ts";
 export * from "./engine-arbiter.ts";
 export * from "./game-review/index.ts";
+export * from "./opening-repertoire/index.ts";
 export {
   ALREADY_WINNING_CP,
   ARROW_DUEL_ELO_GRID,
