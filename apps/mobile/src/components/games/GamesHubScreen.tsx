@@ -1416,23 +1416,18 @@ export function GamesHubScreen({
     white: OpeningPuzzlesColorSummary;
     black: OpeningPuzzlesColorSummary;
   } | null>(null);
-  const lastSyncedOpeningSnapshotRef = useRef<OpeningRepertoireSnapshot | null>(null);
 
   useEffect(() => {
     if (effectiveHubView !== "openings" || !openingSnapshot) {
-      lastSyncedOpeningSnapshotRef.current = null;
-      return;
-    }
-    if (lastSyncedOpeningSnapshotRef.current === openingSnapshot) {
       return;
     }
     let cancelled = false;
     const runSync = () => {
       if (cancelled) return;
-      lastSyncedOpeningSnapshotRef.current = openingSnapshot;
       const synced = service.syncOpeningPuzzlesFromSnapshot(
         openingSnapshot,
-        new Date(nowMs ?? Date.now()).toISOString()
+        new Date(nowMs ?? Date.now()).toISOString(),
+        openingCohortFilter
       );
       if (cancelled) return;
       setOpeningPuzzlesByColor({ white: synced.white, black: synced.black });
@@ -1451,7 +1446,7 @@ export function GamesHubScreen({
     return () => {
       cancelled = true;
     };
-  }, [batchBusy, effectiveHubView, nowMs, openingSnapshot, service]);
+  }, [batchBusy, effectiveHubView, nowMs, openingCohortFilter, openingSnapshot, revision, service]);
 
   const handlePracticeOpeningPuzzles = useCallback(
     (color: RepertoireColor) => {
@@ -1460,7 +1455,8 @@ export function GamesHubScreen({
       }
       const synced = service.syncOpeningPuzzlesFromSnapshot(
         openingSnapshot,
-        new Date(nowMs ?? Date.now()).toISOString()
+        new Date(nowMs ?? Date.now()).toISOString(),
+        openingCohortFilter
       );
       setOpeningPuzzlesByColor({ white: synced.white, black: synced.black });
       if (synced.upserted > 0 || synced.pruned > 0) {
@@ -1471,7 +1467,7 @@ export function GamesHubScreen({
         onPracticeMyGamePuzzles({ puzzleIds });
       }
     },
-    [nowMs, onPracticeMyGamePuzzles, openingSnapshot, service]
+    [nowMs, onPracticeMyGamePuzzles, openingCohortFilter, openingSnapshot, service]
   );
 
   // Gently auto-start Phase 2 background analysis once when user enters Openings tab with pending targets

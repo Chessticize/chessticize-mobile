@@ -28,6 +28,7 @@ import {
   DEFAULT_RATING_DEVIATION,
   DEFAULT_VOLATILITY,
   evaluateAppReviewRequestEligibility,
+  fenSideToMove,
   isAttemptMistake,
   isCustomMaiaInitialFen,
   MAIA_TIME_CLASSES,
@@ -83,6 +84,7 @@ import type {
   PuzzleTimingPolicy,
   RatingRecord,
   RepertoireAnalysisOptions,
+  RepertoireColor,
   RepertoireEvalTarget,
   RepertoireGameInput,
   RepertoireGameOutcome,
@@ -107,6 +109,8 @@ import type {
 } from "../../core/src/index.ts";
 import {
   USER_GAME_RATING_KEY_PREFIX,
+  isOpeningPhaseUserPuzzle,
+  puzzleDecisionFen,
   puzzleDecisionPositionKey,
   userPuzzleReviewContextFor,
   type GameListFilter,
@@ -123,22 +127,15 @@ import {
   type UserPuzzleFilter
 } from "./game-review-store.ts";
 import {
-  buildContrastiveSiblingDuelFromFinding,
-  buildOpeningPuzzleFromFinding,
   dedupePuzzlesByDecisionPosition,
-  extractCompanionOpeningPuzzleIds,
   hydrateOpeningTreeFromCache,
   isOpeningPuzzleId,
-  meetsOpeningPuzzleQualityBar,
   openingPgnSignatureFor,
-  openingPuzzleSignatureMatches,
-  passesOpeningArrowDuelQualityBar,
   storedOpeningGameMovesToRepertoireInput,
   storedOpeningPuzzleToUserPuzzle,
   stripOpeningTreeSummaryForCache,
   toRepertoireNodeEvalInput,
   toRepertoireNodeMaiaInput,
-  withCompanionOpeningPuzzleIds,
   type OpeningNodeEvalPatch,
   type OpeningPuzzleFilter,
   type OpeningPuzzlesColorSummary,
@@ -931,157 +928,13 @@ export class PracticeService {
   }
 
   /**
-   * Idempotently materialize `opening_puzzles` from an analyzed opening repertoire snapshot
-   * (`activeLeaks` -> Arrow Duel + optional contrastive sibling; `practicalBlindSpots` -> Line
-   * Drill). Respects previously archived opening puzzles, preserves existing Review companion
-   * tags and `createdAt`, and skips redundant SQLite writes when content is unchanged.
+   * Archive any legacy synthetic `opening_puzzles` (`ug_op_*`) that were previously
+   * auto-materialized outside the ordinary game-puzzle extractor, preserving any
+   * items the user explicitly enrolled in Review.
    */
-  /**
-   * Lightweight summary of already-persisted opening puzzles by color (avoids rebuilding
-   * full opening trees or scanning `opening_node_evals` during cold Openings Hub display).
-   */
-  summarizeStoredOpeningPuzzles(): {
-    white: OpeningPuzzlesColorSummary;
-    black: OpeningPuzzlesColorSummary;
-  } {
-    const empty = (): OpeningPuzzlesColorSummary => ({
-      puzzleIds: [],
-      arrowDuelCount: 0,
-      lineCount: 0
-    });
-    const white = empty();
-    const black = empty();
-    for (const puzzle of this.store.listOpeningPuzzles({ includeArchived: false })) {
-      const bucket = puzzle.color === "w" ? white : black;
-      bucket.puzzleIds.push(puzzle.id);
-      if (puzzle.puzzleKind === "arrow_duel") {
-        bucket.arrowDuelCount += 1;
-      } else {
-        bucket.lineCount += 1;
-      }
-    }
-    return { white, black };
-  }
-
-  syncOpeningPuzzlesFromSnapshot(
-    snapshot: OpeningRepertoireSnapshot,
-    nowIso = new Date().toISOString()
-  ): OpeningPuzzlesSyncResult {
-    // Compact cold Hub summary snapshots omit non-root tree nodes; preserve already-persisted
-    // opening puzzles without pruning or loading the eval cache until full trees are built.
-    if (snapshot.treesLoaded === false) {
-      return { upserted: 0, pruned: 0, ...this.summarizeStoredOpeningPuzzles() };
-    }
-    const evalByFen = this.getOpeningNodeEvalsMap();
-    let upserted = 0;
+  pruneLegacySyntheticOpeningPuzzles(): number {
     let pruned = 0;
-    const validIds = new Set<string>();
-
-    const syncColor = (color: "w" | "b"): OpeningPuzzlesColorSummary => {
-      const colorAnalysis = color === "w" ? snapshot.analysis.white : snapshot.analysis.black;
-      const tree = color === "w" ? snapshot.trees.white : snapshot.trees.black;
-      const findings = [...colorAnalysis.activeLeaks, ...colorAnalysis.practicalBlindSpots].sort(
-        (left, right) =>
-          right.priorityScore - left.priorityScore || left.fenKey.localeCompare(right.fenKey)
-      );
-      const seenDecisionKeys = new Set<string>();
-      const puzzleIds: string[] = [];
-      let arrowDuelCount = 0;
-      let lineCount = 0;
-
-      const recordDraft = (draft: StoredOpeningPuzzle): void => {
-        const decisionKey = puzzleDecisionPositionKey(storedOpeningPuzzleToUserPuzzle(draft));
-        if (seenDecisionKeys.has(decisionKey)) {
-          return;
-        }
-        const existing = this.store.getOpeningPuzzle(draft.id);
-        if (existing?.archived) {
-          return;
-        }
-        const existingCompanions = existing
-          ? extractCompanionOpeningPuzzleIds(existing.themes)
-          : [];
-        const nextRecord: StoredOpeningPuzzle = {
-          ...draft,
-          createdAt: existing?.createdAt ?? draft.createdAt,
-          themes: withCompanionOpeningPuzzleIds(draft.themes, existingCompanions)
-        };
-        if (!existing || !openingPuzzleSignatureMatches(existing, nextRecord)) {
-          this.store.upsertOpeningPuzzle(nextRecord);
-          upserted += 1;
-        }
-        seenDecisionKeys.add(decisionKey);
-        validIds.add(nextRecord.id);
-        puzzleIds.push(nextRecord.id);
-        if (nextRecord.puzzleKind === "arrow_duel") {
-          arrowDuelCount += 1;
-        } else {
-          lineCount += 1;
-        }
-      };
-
-      for (const finding of findings) {
-        if (!meetsOpeningPuzzleQualityBar({ finding, evalByFen })) {
-          continue;
-        }
-        const matchingDrillAction = colorAnalysis.reinforcementActions.find(
-          (action) => action.kind === "short_line_drill" && action.sourceFindingId === finding.id
-        );
-        const primaryDraft = buildOpeningPuzzleFromFinding({
-          finding,
-          tree,
-          estimatedRating: snapshot.estimatedUserRating,
-          nowIso,
-          ...(matchingDrillAction?.expectedOpponentReplies
-            ? { expectedOpponentReplies: matchingDrillAction.expectedOpponentReplies }
-            : {}),
-          evalByFen
-        });
-        if (!primaryDraft) {
-          continue;
-        }
-        recordDraft(primaryDraft);
-
-        const siblingDraft = buildContrastiveSiblingDuelFromFinding({
-          finding,
-          tree,
-          evalByFen,
-          estimatedRating: snapshot.estimatedUserRating,
-          nowIso
-        });
-        if (
-          siblingDraft &&
-          siblingDraft.stockfishEval !== undefined &&
-          siblingDraft.stockfishEvalAfterFirstMove !== undefined
-        ) {
-          const sign = siblingDraft.color === "w" ? 1 : -1;
-          if (
-            passesOpeningArrowDuelQualityBar(
-              siblingDraft.stockfishEval * sign,
-              siblingDraft.stockfishEvalAfterFirstMove * sign
-            )
-          ) {
-            recordDraft(siblingDraft);
-          }
-        }
-      }
-
-      return { puzzleIds, arrowDuelCount, lineCount };
-    };
-
-    const white = syncColor("w");
-    const black = syncColor("b");
-
-    // Clean up any previously auto-materialized sub-bar opening puzzles belonging to this
-    // snapshot's repertoire trees (preserving anything the user explicitly enrolled in Review).
     for (const existing of this.store.listOpeningPuzzles({ includeArchived: false })) {
-      if (validIds.has(existing.id)) {
-        continue;
-      }
-      const tree = existing.color === "w" ? snapshot.trees.white : snapshot.trees.black;
-      if (!(existing.fenKey in tree.nodes)) {
-        continue;
-      }
       const reviewCtx = userPuzzleReviewContextFor({
         id: existing.id,
         puzzleKind: existing.puzzleKind
@@ -1092,14 +945,162 @@ export class PracticeService {
       this.store.archiveOpeningPuzzle(existing.id, true);
       pruned += 1;
     }
-
-    return { upserted, pruned, white, black };
+    return pruned;
   }
 
   /**
-   * List merged game + opening practice puzzles deduplicated by canonical decision position
-   * (`"<solverColor>|<4-field FEN>"`). Explicit `puzzleIds` or single-game `gameId` queries
-   * resolve those exact requested records without dropping explicit targets.
+   * List ordinary game-extracted puzzles (`user_puzzles` from `extractor.ts`) whose
+   * decision occurred in the opening phase (`detectPhaseTag === "opening"`), optionally
+   * scoped to an Openings cohort and deduplicated by canonical decision position.
+   */
+  listOpeningPhaseGamePuzzles(filter?: OpeningRepertoireCohortFilter): StoredUserPuzzle[] {
+    let allowedGameIds: Set<string> | null = null;
+    if (filter !== undefined) {
+      const { capped } = this.collectMatchingImportedGames(filter, true);
+      allowedGameIds = new Set(capped.map((game) => game.id));
+    }
+    const openingStagePuzzles = this.store
+      .listUserPuzzles({ includeArchived: false })
+      .filter((puzzle) => {
+        if (allowedGameIds !== null && !allowedGameIds.has(puzzle.gameId)) {
+          return false;
+        }
+        return isOpeningPhaseUserPuzzle(puzzle);
+      });
+    const deduped = dedupePuzzlesByDecisionPosition({
+      userPuzzles: openingStagePuzzles,
+      openingPuzzles: [],
+      isEnrolled: (puzzle) => Boolean(this.getReviewQueueState(userPuzzleReviewContextFor(puzzle)))
+    });
+    return deduped.sort((left, right) => {
+      const caliberDiff = (right.caliberScore ?? -1) - (left.caliberScore ?? -1);
+      if (caliberDiff !== 0) {
+        return caliberDiff;
+      }
+      const playedDiff = (right.playedAt ?? right.createdAt).localeCompare(
+        left.playedAt ?? left.createdAt
+      );
+      if (playedDiff !== 0) {
+        return playedDiff;
+      }
+      return left.id.localeCompare(right.id);
+    });
+  }
+
+  /**
+   * Summarize opening-phase ordinary game puzzles (`extractor.ts` output) by solver color.
+   */
+  summarizeOpeningPhaseGamePuzzles(filter?: OpeningRepertoireCohortFilter): {
+    white: OpeningPuzzlesColorSummary;
+    black: OpeningPuzzlesColorSummary;
+  } {
+    const empty = (): OpeningPuzzlesColorSummary => ({
+      puzzleIds: [],
+      arrowDuelCount: 0,
+      lineCount: 0
+    });
+    const white = empty();
+    const black = empty();
+    for (const puzzle of this.listOpeningPhaseGamePuzzles(filter)) {
+      const solverColor = fenSideToMove(puzzleDecisionFen(puzzle));
+      const bucket = solverColor === "w" ? white : black;
+      bucket.puzzleIds.push(puzzle.id);
+      if (puzzle.puzzleKind === "arrow_duel") {
+        bucket.arrowDuelCount += 1;
+      } else {
+        bucket.lineCount += 1;
+      }
+    }
+    return { white, black };
+  }
+
+  /**
+   * Look up the highest-priority ordinary game-extracted puzzle (`ug_*`) whose decision
+   * position matches an Opening Repertoire node `(color, fenKey)`.
+   */
+  findGamePuzzleForOpeningNode(params: {
+    color: RepertoireColor;
+    fenKey: string;
+    playedUci?: string;
+  }): StoredUserPuzzle | undefined {
+    const targetDecisionKey = `${params.color}|${params.fenKey}`;
+    const normalizedPlayedUci = params.playedUci?.trim().toLowerCase();
+    let best: StoredUserPuzzle | undefined;
+    let bestRank: readonly [number, number, number, string, string] | undefined;
+
+    for (const puzzle of this.store.listUserPuzzles({ includeArchived: false })) {
+      if (puzzleDecisionPositionKey(puzzle) !== targetDecisionKey) {
+        continue;
+      }
+      const matchesPlayed =
+        normalizedPlayedUci !== undefined &&
+        puzzle.puzzleKind === "arrow_duel" &&
+        puzzle.solutionMoves[0]?.trim().toLowerCase() === normalizedPlayedUci
+          ? 1
+          : 0;
+      const enrolled = this.getReviewQueueState(userPuzzleReviewContextFor(puzzle)) ? 1 : 0;
+      const caliber = puzzle.caliberScore ?? -1;
+      const timestamp = puzzle.playedAt ?? puzzle.createdAt;
+      const rank = [matchesPlayed, enrolled, caliber, timestamp, puzzle.id] as const;
+
+      if (!best || !bestRank) {
+        best = puzzle;
+        bestRank = rank;
+        continue;
+      }
+      if (
+        rank[0] !== bestRank[0]
+          ? rank[0] > bestRank[0]
+          : rank[1] !== bestRank[1]
+            ? rank[1] > bestRank[1]
+            : rank[2] !== bestRank[2]
+              ? rank[2] > bestRank[2]
+              : rank[3] !== bestRank[3]
+                ? rank[3] > bestRank[3]
+                : rank[4] < bestRank[4]
+      ) {
+        best = puzzle;
+        bestRank = rank;
+      }
+    }
+
+    return best;
+  }
+
+  /**
+   * Lightweight summary of opening-phase ordinary game puzzles by color.
+   */
+  summarizeStoredOpeningPuzzles(filter?: OpeningRepertoireCohortFilter): {
+    white: OpeningPuzzlesColorSummary;
+    black: OpeningPuzzlesColorSummary;
+  } {
+    return this.summarizeOpeningPhaseGamePuzzles(filter);
+  }
+
+  /**
+   * Opening Puzzles are strictly ordinary game-extracted puzzles (`extractor.ts`) whose
+   * decision occurred in the opening phase — never synthesized by a separate opening engine.
+   * This method prunes any legacy un-enrolled synthetic `ug_op_*` rows and returns the
+   * current opening-phase game puzzle summary by color.
+   */
+  syncOpeningPuzzlesFromSnapshot(
+    _snapshot: OpeningRepertoireSnapshot,
+    _nowIso = new Date().toISOString(),
+    filter?: OpeningRepertoireCohortFilter
+  ): OpeningPuzzlesSyncResult {
+    const pruned = this.pruneLegacySyntheticOpeningPuzzles();
+    return {
+      upserted: 0,
+      pruned,
+      ...this.summarizeOpeningPhaseGamePuzzles(filter)
+    };
+  }
+
+  /**
+   * List merged practice puzzles deduplicated by canonical decision position
+   * (`"<solverColor>|<4-field FEN>"`). Only ordinary game-extracted puzzles (`user_puzzles`)
+   * plus any legacy `opening_puzzles` already enrolled in Review are returned. Explicit
+   * `puzzleIds` or single-game `gameId` queries resolve those exact requested records.
    */
   listDeduplicatedPracticePuzzles(
     filter?: UserPuzzleFilter & { puzzleIds?: readonly string[] }
@@ -1128,8 +1129,8 @@ export class PracticeService {
       return this.store.listUserPuzzles(filter);
     }
     const userPuzzles = this.store.listUserPuzzles(filter);
-    const includeOpeningPuzzles = !filter?.timeClass || filter.timeClass === "opening";
-    const openingPuzzles = includeOpeningPuzzles
+    const includeLegacyEnrolledOpening = !filter?.timeClass || filter.timeClass === "opening";
+    const enrolledOpeningPuzzles = includeLegacyEnrolledOpening
       ? this.listOpeningPuzzlesAsUserPuzzles({
           ...(filter?.includeArchived !== undefined
             ? { includeArchived: filter.includeArchived }
@@ -1137,6 +1138,9 @@ export class PracticeService {
           ...(filter?.puzzleKind ? { puzzleKind: filter.puzzleKind } : {}),
           ...(filter?.themes && filter.themes.length > 0 ? { themes: filter.themes } : {})
         }).filter((puzzle) => {
+          if (!this.getReviewQueueState(userPuzzleReviewContextFor(puzzle))) {
+            return false;
+          }
           if (filter?.minRating !== undefined && puzzle.rating < filter.minRating) {
             return false;
           }
@@ -1148,7 +1152,7 @@ export class PracticeService {
       : [];
     return dedupePuzzlesByDecisionPosition({
       userPuzzles,
-      openingPuzzles,
+      openingPuzzles: enrolledOpeningPuzzles,
       isEnrolled: (puzzle) => Boolean(this.getReviewQueueState(userPuzzleReviewContextFor(puzzle)))
     });
   }

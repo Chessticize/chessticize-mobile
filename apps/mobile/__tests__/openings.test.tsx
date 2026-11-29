@@ -756,33 +756,68 @@ describe("Openings Repertoire UI (#807)", () => {
     expect(unmountCount).toBe(1);
   });
 
-  test("toggleOpeningFindingReview enrolls and unenrolls an active leak cleanly via controller helper", () => {
+  test("toggleOpeningFindingReview operates strictly on ordinary game puzzles and never fabricates synthetic opening puzzles", () => {
     const service = buildSeededService();
     const snapshot = service.getOpeningRepertoireSnapshot();
     const leak = snapshot.analysis.white.activeLeaks[0]!;
-    const evalByFen = new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
 
+    // Without an ordinary game-extracted puzzle at this node, toggle is a noop (never fabricates ug_op_*).
     expect(isOpeningFindingEnrolledInReview(service, leak)).toBe(false);
+    expect(
+      toggleOpeningFindingReview({
+        service,
+        finding: leak
+      })
+    ).toBe("noop");
+    expect(service.listOpeningPuzzles()).toHaveLength(0);
+
+    // Once the ordinary game puzzle extractor produces a puzzle at the same decision FEN,
+    // toggleOpeningFindingReview enrolls and unenrolls that real game puzzle cleanly!
+    const sourceGameId = leak.sampleGameIds[0]!;
+    service.replaceGameUserPuzzles(
+      sourceGameId,
+      [
+        {
+          idSeed: "real-leak-duel",
+          ply: leak.ply,
+          moveNumber: Math.max(1, Math.floor(leak.ply / 2) + 1),
+          puzzleKind: "arrow_duel",
+          momentKind: "own_blunder_punished",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: leak.fullFen,
+          solutionMoves: [leak.playedUci!, "f5g6"],
+          arrowDuel: {
+            bestMove: leak.bestUci!,
+            blunderMove: leak.playedUci!,
+            bestEvalWhite: 65,
+            blunderEvalWhite: -240,
+            punishmentLine: ["f5g6"],
+            decisionFen: leak.fullFen
+          },
+          prevCp: 65,
+          cp: -240,
+          winChanceSwing: 36,
+          themes: ["hangingPiece"],
+          lengthTag: "oneMove",
+          phaseTag: "opening",
+          caliberScore: 88
+        }
+      ],
+      { opponentName: "Rival", timeClass: "blitz", playedAt: NOW_ISO }
+    );
+
     const enrolled = toggleOpeningFindingReview({
       service,
-      finding: leak,
-      tree: snapshot.trees.white,
-      analysis: snapshot.analysis.white,
-      evalByFen,
-      estimatedRating: snapshot.estimatedUserRating,
-      nowIso: NOW_ISO
+      finding: leak
     });
     expect(enrolled).toBe("enrolled");
     expect(isOpeningFindingEnrolledInReview(service, leak)).toBe(true);
+    expect(service.listOpeningPuzzles()).toHaveLength(0);
 
     const removed = toggleOpeningFindingReview({
       service,
-      finding: leak,
-      tree: snapshot.trees.white,
-      analysis: snapshot.analysis.white,
-      evalByFen,
-      estimatedRating: snapshot.estimatedUserRating,
-      nowIso: NOW_ISO
+      finding: leak
     });
     expect(removed).toBe("removed");
     expect(isOpeningFindingEnrolledInReview(service, leak)).toBe(false);
@@ -1353,17 +1388,45 @@ describe("Openings Repertoire UI (#807)", () => {
     });
   });
 
-  test("Openings hub shows Explore lines copy, puzzle-bar Opening Puzzles card, and clean non-vs naming in Puzzles tab", async () => {
+  test("Openings hub shows Explore lines copy and surfaces opening-phase ordinary game puzzles (never synthetic ug_op_*)", async () => {
     const service = buildSeededService();
-    // Upgrade the seeded 5.g4 leak to a decisive >=200cp blunder so it clears the real puzzle quality bar.
-    service.saveOpeningNodeEval({
-      fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"]),
-      depth: 14,
-      lines: [{ move: "f5g6", score: createRepertoireCpScore(-240, "b"), pv: ["f5g6", "h4"] }],
-      updatedAt: NOW_ISO
-    });
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const leak = snapshot.analysis.white.activeLeaks[0]!;
+    const sourceGameId = leak.sampleGameIds[0]!;
+    const [openingGamePuzzle] = service.replaceGameUserPuzzles(
+      sourceGameId,
+      [
+        {
+          idSeed: "real-opening-duel",
+          ply: leak.ply,
+          moveNumber: Math.max(1, Math.floor(leak.ply / 2) + 1),
+          puzzleKind: "arrow_duel",
+          momentKind: "own_blunder_punished",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: leak.fullFen,
+          solutionMoves: [leak.playedUci!, "f5g6"],
+          arrowDuel: {
+            bestMove: leak.bestUci!,
+            blunderMove: leak.playedUci!,
+            bestEvalWhite: 65,
+            blunderEvalWhite: -240,
+            punishmentLine: ["f5g6"],
+            decisionFen: leak.fullFen
+          },
+          prevCp: 65,
+          cp: -240,
+          winChanceSwing: 36,
+          themes: ["hangingPiece"],
+          lengthTag: "oneMove",
+          phaseTag: "opening",
+          caliberScore: 88
+        }
+      ],
+      { opponentName: "Rival", timeClass: "blitz", playedAt: NOW_ISO }
+    );
     const launched: Array<{ puzzleIds?: string[] }> = [];
-    const openedNodes: OpeningNodeSelection[] = [];
+    const openedGames: string[] = [];
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
       renderer = TestRenderer.create(
@@ -1371,8 +1434,8 @@ describe("Openings Repertoire UI (#807)", () => {
           initialHubView="openings"
           nowMs={NOW_MS}
           service={service}
-          onOpenGameReview={() => undefined}
-          onOpenOpeningNode={(sel) => openedNodes.push(sel)}
+          onOpenGameReview={(gameId) => openedGames.push(gameId)}
+          onOpenOpeningNode={() => undefined}
           onPracticeMyGamePuzzles={(opts) => {
             launched.push({ ...(opts?.puzzleIds ? { puzzleIds: opts.puzzleIds } : {}) });
           }}
@@ -1389,55 +1452,89 @@ describe("Openings Repertoire UI (#807)", () => {
     expect(overallText).toContain("Explore lines");
     expect(overallText).not.toContain("Browse Tree");
 
-    // Auto-generated Opening Puzzles card appears at top of Openings with Practice CTA
+    // Opening Puzzles card surfaces the ordinary opening-phase game puzzle (zero synthetic ug_op_* rows!)
     const puzzlesCard = renderer.root.findByProps({ testID: "openings-puzzles-card" });
     expect(puzzlesCard).toBeDefined();
-    expect(service.listOpeningPuzzles().length).toBeGreaterThanOrEqual(1);
+    expect(service.listOpeningPuzzles({ includeArchived: false })).toHaveLength(0);
 
     const practiceBtn = renderer.root.findByProps({ testID: "openings-puzzles-practice" });
     await act(async () => {
       practiceBtn.props.onPress();
     });
-    expect(launched.length).toBe(1);
-    expect(launched[0]?.puzzleIds?.length ?? 0).toBeGreaterThanOrEqual(1);
+    expect(launched).toEqual([{ puzzleIds: [openingGamePuzzle!.id] }]);
 
-    // Switch to Puzzles sub-tab: Opening puzzle row MUST NOT show "vs 1. d4..." or "Game · Today",
-    // and its trailing button opens the Opening node!
+    // Switch to Puzzles sub-tab: the same real game puzzle row appears cleanly and links to the game
     const puzzlesTabBtn = renderer.root.findByProps({ testID: "games-hub-view-puzzles" });
     await act(async () => {
       puzzlesTabBtn.props.onPress();
     });
-    const openingPuzzleId = launched[0]!.puzzleIds![0]!;
-    const puzzleRow = renderer.root.findByProps({ testID: `games-puzzle-row-${openingPuzzleId}` });
-    const rowText = puzzleRow
-      .findAll((node) => typeof node.props?.children === "string")
-      .map((node) => String(node.props.children))
-      .join(" | ");
-    expect(rowText).not.toContain("vs 1.");
-    expect(rowText).not.toContain("Game · Today");
-    expect(rowText).toContain("Opening");
-
+    const puzzleRow = renderer.root.findByProps({
+      testID: `games-puzzle-row-${openingGamePuzzle!.id}`
+    });
+    expect(puzzleRow).toBeDefined();
     const openLink = renderer.root.findByProps({
-      testID: `games-puzzle-open-game-${openingPuzzleId}`
+      testID: `games-puzzle-open-game-${openingGamePuzzle!.id}`
     });
     await act(async () => {
       openLink.props.onPress();
     });
-    expect(openedNodes.length).toBe(1);
+    expect(openedGames).toEqual([sourceGameId]);
 
     await act(async () => {
       renderer.unmount();
     });
   });
 
-  test("autoEnrollRecommendedPuzzlesForGame skips duplicate decision_fen_key already enrolled via Opening Puzzle", () => {
+  test("OpeningNodeScreen with resolveNodePuzzle hides puzzle buttons when no ordinary game puzzle exists at that node", async () => {
     const service = buildSeededService();
-    service.saveOpeningNodeEval({
-      fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"]),
-      depth: 14,
-      lines: [{ move: "f5g6", score: createRepertoireCpScore(-240, "b"), pv: ["f5g6", "h4"] }],
-      updatedAt: NOW_ISO
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const leak = snapshot.analysis.white.activeLeaks[0]!;
+    const evalByFen = new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningNodeScreen
+          analysis={snapshot.analysis.white}
+          BoardComponent={() => React.createElement(View, { testID: "stub-board" })}
+          color="w"
+          evalByFen={evalByFen}
+          finding={leak}
+          initialFenKey={leak.fenKey}
+          resolveNodePuzzle={(target) =>
+            service.findGamePuzzleForOpeningNode({
+              color: target.color,
+              fenKey: target.fenKey,
+              ...(target.playedUci ? { playedUci: target.playedUci } : {})
+            })
+          }
+          tree={snapshot.trees.white}
+          onBack={jest.fn()}
+          onLaunchArrowDuel={jest.fn()}
+          onLaunchLineDrill={jest.fn()}
+          onSparWithMaia={jest.fn()}
+          onToggleReview={jest.fn()}
+        />
+      );
     });
+
+    // Without a real ordinary game puzzle at this node, Arrow Duel / Line Drill / Add to Review are hidden
+    expect(renderer.root.findAllByProps({ testID: "opening-action-arrow-duel" })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: "opening-action-line-drill" })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: "opening-action-review" })).toHaveLength(0);
+    // Spar with Maia remains available as the primary action
+    const sparBtn = renderer.root.findByProps({ testID: "opening-action-spar-maia" });
+    expect(sparBtn.props.variant).toBe("primary");
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("autoEnrollRecommendedPuzzlesForGame skips duplicate decision_fen_key already enrolled via another game puzzle", () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const leak = snapshot.analysis.white.activeLeaks[0]!;
     service.saveSettings({
       ...service.getSettings(),
       gameReview: {
@@ -1446,65 +1543,90 @@ describe("Openings Repertoire UI (#807)", () => {
       }
     });
 
-    // Materialize and enroll the opening puzzle for the premature 5.g4 leak
-    const snap = service.getOpeningRepertoireSnapshot();
-    const synced = service.syncOpeningPuzzlesFromSnapshot(snap, NOW_ISO);
-    const leakOpeningId = synced.white.puzzleIds[0]!;
-    const leakOpening = service.getOpeningPuzzle(leakOpeningId)!;
-    service.enrollReview({
-      puzzleId: leakOpening.id,
-      mode: leakOpening.puzzleKind === "arrow_duel" ? "arrow_duel" : "standard",
-      ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:${
-        leakOpening.puzzleKind === "arrow_duel" ? "arrow_duel" : "standard"
-      }`
-    });
+    const games = service.listImportedGames({ omitPgn: true });
+    const firstGameId = games[0]!.id;
+    const secondGameId = games[1]!.id;
 
-    // Now add a single-game puzzle for the exact same decision FEN on one of the imported games
-    const gameId = service.listImportedGames({ omitPgn: true })[0]!.id;
-    const [gamePuzzle] = service.replaceGameUserPuzzles(
-      gameId,
+    // Enroll a real opening-phase game puzzle from game 0
+    const [firstGamePuzzle] = service.replaceGameUserPuzzles(
+      firstGameId,
       [
         {
-          idSeed: "dup-opening-leak",
-          ply: leakOpening.ply,
-          moveNumber: leakOpening.moveNumber,
+          idSeed: "first-opening-leak",
+          ply: leak.ply,
+          moveNumber: Math.max(1, Math.floor(leak.ply / 2) + 1),
           puzzleKind: "arrow_duel",
           momentKind: "own_blunder_punished",
           userColor: "w",
           puzzleColor: "w",
-          initialFen: leakOpening.initialFen,
-          solutionMoves: [...leakOpening.solutionMoves],
-          ...(leakOpening.stockfishBestMove
-            ? {
-                arrowDuel: {
-                  bestMove: leakOpening.stockfishBestMove,
-                  blunderMove: leakOpening.solutionMoves[0] ?? "g2g4",
-                  bestEvalWhite: 65,
-                  blunderEvalWhite: -140,
-                  punishmentLine: ["f5g6"],
-                  decisionFen: leakOpening.initialFen
-                }
-              }
-            : {}),
+          initialFen: leak.fullFen,
+          solutionMoves: [leak.playedUci!, "f5g6"],
+          arrowDuel: {
+            bestMove: leak.bestUci!,
+            blunderMove: leak.playedUci!,
+            bestEvalWhite: 65,
+            blunderEvalWhite: -240,
+            punishmentLine: ["f5g6"],
+            decisionFen: leak.fullFen
+          },
           prevCp: 65,
-          cp: -140,
-          winChanceSwing: 28,
-          themes: ["opening"],
-          lengthTag: "short",
+          cp: -240,
+          winChanceSwing: 36,
+          themes: ["hangingPiece"],
+          lengthTag: "oneMove",
           phaseTag: "opening",
           caliberScore: 90
         }
       ],
-      { opponentName: "Rival", timeClass: "blitz", playedAt: NOW_ISO }
+      { opponentName: "Rival1", timeClass: "blitz", playedAt: NOW_ISO }
     );
-    service.updateUserPuzzleRating(gamePuzzle!.id, 1450, "sf_heuristic_v2");
+    service.enrollReview({
+      puzzleId: firstGamePuzzle!.id,
+      mode: "arrow_duel",
+      ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:arrow_duel`
+    });
 
-    // Auto-enroll MUST skip gamePuzzle because its decision_fen_key is already enrolled via Opening Puzzle!
-    const newlyEnrolled = autoEnrollRecommendedPuzzlesForGame(service, gameId);
+    // Now add a second game puzzle for the exact same decision FEN on game 1
+    const [secondGamePuzzle] = service.replaceGameUserPuzzles(
+      secondGameId,
+      [
+        {
+          idSeed: "dup-opening-leak",
+          ply: leak.ply,
+          moveNumber: Math.max(1, Math.floor(leak.ply / 2) + 1),
+          puzzleKind: "arrow_duel",
+          momentKind: "own_blunder_punished",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: leak.fullFen,
+          solutionMoves: [leak.playedUci!, "f5g6"],
+          arrowDuel: {
+            bestMove: leak.bestUci!,
+            blunderMove: leak.playedUci!,
+            bestEvalWhite: 65,
+            blunderEvalWhite: -240,
+            punishmentLine: ["f5g6"],
+            decisionFen: leak.fullFen
+          },
+          prevCp: 65,
+          cp: -240,
+          winChanceSwing: 36,
+          themes: ["hangingPiece"],
+          lengthTag: "oneMove",
+          phaseTag: "opening",
+          caliberScore: 90
+        }
+      ],
+      { opponentName: "Rival2", timeClass: "blitz", playedAt: NOW_ISO }
+    );
+    service.updateUserPuzzleRating(secondGamePuzzle!.id, 1450, "sf_heuristic_v2");
+
+    // Auto-enroll MUST skip secondGamePuzzle because its decision_fen_key is already enrolled!
+    const newlyEnrolled = autoEnrollRecommendedPuzzlesForGame(service, secondGameId);
     expect(newlyEnrolled).toBe(0);
     expect(
       service.getReviewQueueState({
-        puzzleId: gamePuzzle!.id,
+        puzzleId: secondGamePuzzle!.id,
         mode: "arrow_duel",
         ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:arrow_duel`
       })

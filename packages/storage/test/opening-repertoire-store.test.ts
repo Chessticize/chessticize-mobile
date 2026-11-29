@@ -22,8 +22,6 @@ import {
   buildOpeningPuzzleFromFinding,
   dedupePuzzlesByDecisionPosition,
   extractCompanionOpeningPuzzleIds,
-  isOpeningPuzzleId,
-  meetsOpeningPuzzleQualityBar,
   MemoryStore,
   openingPuzzleIdFor,
   PracticeService,
@@ -1260,12 +1258,12 @@ test("PracticeService mergeOpeningNodeEvalPatches merges SF + Maia lanes transac
   }
 });
 
-test("syncOpeningPuzzlesFromSnapshot auto-materializes idempotently and cross-source dedupes by decision_fen_key", async () => {
+test("Opening Puzzles use ordinary opening-phase game puzzles, prune legacy synthetic ug_op_* rows, and dedupe by decision_fen_key", async () => {
   const store = new MemoryStore();
   const service = new PracticeService(store);
 
   // Seed 12 White games with an Active Leak at move 5 (premature g4 without ...Nf6)
-  // AND 10 White games with a Practical Blind Spot at move 3.
+  // AND 10 White games with a healthy opening.
   const games: ImportedGameDraft[] = [];
   for (let i = 0; i < 12; i += 1) {
     games.push(
@@ -1322,28 +1320,26 @@ test("syncOpeningPuzzlesFromSnapshot auto-materializes idempotently and cross-so
   const snap = service.getOpeningRepertoireSnapshot();
   assert.ok(snap.analysis.white.activeLeaks.length >= 1, "should identify premature 5.g4 leak");
 
-  // First auto-sync upserts opening puzzles; second call is a zero-write idempotent no-op!
-  const firstSync = service.syncOpeningPuzzlesFromSnapshot(snap, "2026-11-28T12:00:00.000Z");
-  assert.ok(firstSync.upserted >= 1);
-  assert.ok(firstSync.white.puzzleIds.length >= 1);
-  assert.ok(firstSync.white.arrowDuelCount >= 1);
+  // Without ordinary game-extracted puzzles, syncOpeningPuzzlesFromSnapshot MUST NOT synthesize ug_op_* rows!
+  const emptySync = service.syncOpeningPuzzlesFromSnapshot(snap, "2026-11-28T12:00:00.000Z");
+  assert.equal(emptySync.upserted, 0, "must never synthesize separate ug_op_* opening puzzles");
+  assert.equal(emptySync.white.puzzleIds.length, 0);
+  assert.equal(emptySync.black.puzzleIds.length, 0);
+  assert.equal(service.listOpeningPuzzles({ includeArchived: false }).length, 0);
+  assert.equal(
+    service.findGamePuzzleForOpeningNode({ color: "w", fenKey: leakFenKey, playedUci: "g2g4" }),
+    undefined
+  );
 
-  const secondSync = service.syncOpeningPuzzlesFromSnapshot(snap, "2026-11-28T12:05:00.000Z");
-  assert.equal(secondSync.upserted, 0, "second sync with unchanged snapshot must skip SQLite writes");
-  assert.deepEqual(secondSync.white.puzzleIds, firstSync.white.puzzleIds);
-
-  const openingPuzzleId = firstSync.white.puzzleIds[0]!;
-  assert.ok(isOpeningPuzzleId(openingPuzzleId));
-
-  // Now extract two game-level `user_puzzles` from two DIFFERENT games at the exact same decision FEN
-  // (one Arrow Duel on leakFenFull, and one Line puzzle whose setup move lands on leakFenFull!).
+  // Extract two ordinary opening-phase game puzzles from two different games at the same decision FEN,
+  // PLUS one middlegame puzzle (ply 30) that MUST NOT be categorized into Opening Puzzles!
   const beforeE6Chess = new Chess();
   for (const san of ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3"]) {
     beforeE6Chess.move(san);
   }
   const beforeE6Fen = beforeE6Chess.fen();
 
-  const [gamePuzzle1] = service.replaceGameUserPuzzles(
+  const [gamePuzzle1, middlegamePuzzle] = service.replaceGameUserPuzzles(
     "leak-g-0",
     [
       {
@@ -1360,17 +1356,43 @@ test("syncOpeningPuzzlesFromSnapshot auto-materializes idempotently and cross-so
           bestMove: "e2e4",
           blunderMove: "g2g4",
           bestEvalWhite: 65,
-          blunderEvalWhite: -140,
+          blunderEvalWhite: -240,
           punishmentLine: ["f5g6"],
           decisionFen: leakFenFull
         },
         prevCp: 65,
-        cp: -140,
-        winChanceSwing: 28,
-        themes: ["opening"],
-        lengthTag: "short",
+        cp: -240,
+        winChanceSwing: 36,
+        themes: ["hangingPiece"],
+        lengthTag: "oneMove",
         phaseTag: "opening",
         caliberScore: 80
+      },
+      {
+        idSeed: "g0-midgame",
+        ply: 30,
+        moveNumber: 15,
+        puzzleKind: "arrow_duel",
+        momentKind: "own_blunder_punished",
+        userColor: "w",
+        puzzleColor: "w",
+        initialFen: "r2q1rk1/pp2ppbp/2np1np1/8/3PP3/2N2N2/PP2BPPP/R1BQ1RK1 w - - 0 15",
+        solutionMoves: ["d4d5", "c6e5"],
+        arrowDuel: {
+          bestMove: "c1e3",
+          blunderMove: "d4d5",
+          bestEvalWhite: 50,
+          blunderEvalWhite: -220,
+          punishmentLine: ["c6e5"],
+          decisionFen: "r2q1rk1/pp2ppbp/2np1np1/8/3PP3/2N2N2/PP2BPPP/R1BQ1RK1 w - - 0 15"
+        },
+        prevCp: 50,
+        cp: -220,
+        winChanceSwing: 35,
+        themes: ["fork"],
+        lengthTag: "oneMove",
+        phaseTag: "middlegame",
+        caliberScore: 92
       }
     ],
     { opponentName: "Rival", timeClass: "blitz", playedAt: "2026-11-20T12:00:00.000Z" }
@@ -1380,19 +1402,19 @@ test("syncOpeningPuzzlesFromSnapshot auto-materializes idempotently and cross-so
     [
       {
         idSeed: "g1-line",
-        ply: 9,
-        moveNumber: 5,
+        ply: 8,
+        moveNumber: 4,
         puzzleKind: "line",
-        momentKind: "own_blunder_punished",
+        momentKind: "opponent_mistake_missed",
         userColor: "w",
         puzzleColor: "w",
         initialFen: beforeE6Fen,
         solutionMoves: ["e7e6", "e2e4"],
-        prevCp: 65,
-        cp: -140,
-        winChanceSwing: 28,
-        themes: ["opening"],
-        lengthTag: "short",
+        prevCp: 0,
+        cp: 320,
+        winChanceSwing: 42,
+        themes: ["fork"],
+        lengthTag: "oneMove",
         phaseTag: "opening",
         caliberScore: 95
       }
@@ -1400,50 +1422,34 @@ test("syncOpeningPuzzlesFromSnapshot auto-materializes idempotently and cross-so
     { opponentName: "Rival2", timeClass: "blitz", playedAt: "2026-11-21T12:00:00.000Z" }
   );
 
-  // All 3 puzzles (opening Arrow Duel, game-0 Arrow Duel, game-1 Line after setup move e7e6)
-  // MUST produce the exact same canonical decision_fen_key!
-  const openingStored = service.listOpeningPuzzlesAsUserPuzzles().find((p) => p.id === openingPuzzleId)!;
-  assert.equal(puzzleDecisionPositionKey(gamePuzzle1!), puzzleDecisionPositionKey(openingStored));
-  assert.equal(puzzleDecisionPositionKey(gamePuzzle2!), puzzleDecisionPositionKey(openingStored));
+  // Both opening-phase game puzzles share the exact same canonical decision_fen_key
+  assert.equal(puzzleDecisionPositionKey(gamePuzzle1!), puzzleDecisionPositionKey(gamePuzzle2!));
 
-  // Cross-source deduplication collapses all 3 into 1 — and Opening Puzzle wins when none are enrolled!
-  const deduped = service.listDeduplicatedPracticePuzzles();
-  const matchingKey = deduped.filter(
-    (p) => puzzleDecisionPositionKey(p) === puzzleDecisionPositionKey(openingStored)
-  );
-  assert.equal(matchingKey.length, 1);
-  assert.equal(matchingKey[0]?.id, openingPuzzleId, "opening puzzle should win over duplicate game puzzles");
+  // Opening Puzzles summary pulls ONLY opening-phase ordinary game puzzles, excludes middlegame,
+  // and deduplicates by decision_fen_key (keeping higher caliberScore gamePuzzle2)!
+  const synced = service.syncOpeningPuzzlesFromSnapshot(snap, "2026-11-28T12:05:00.000Z");
+  assert.equal(synced.upserted, 0);
+  assert.deepEqual(synced.white.puzzleIds, [gamePuzzle2!.id]);
+  assert.equal(synced.white.lineCount, 1);
+  assert.equal(synced.white.arrowDuelCount, 0);
+  assert.equal(synced.black.puzzleIds.length, 0);
+  assert.ok(!synced.white.puzzleIds.includes(middlegamePuzzle!.id), "middlegame puzzle must not be in Opening Puzzles");
 
-  // Single-game query (`gameId`) and explicit `puzzleIds` still resolve their exact requested targets!
-  assert.equal(service.listDeduplicatedPracticePuzzles({ gameId: "leak-g-0" }).length, 1);
-  assert.equal(service.listDeduplicatedPracticePuzzles({ puzzleIds: [openingPuzzleId] })[0]?.id, openingPuzzleId);
-
-  // If the user already enrolled gamePuzzle1 in Review, the enrolled puzzle stays visible in Games > Puzzles
-  // until the opening puzzle is also enrolled (at which point opening puzzle wins again).
-  service.enrollReview(userPuzzleReviewContextFor(gamePuzzle1!));
-  assert.ok(service.listEnrolledDecisionPositionKeys().has(puzzleDecisionPositionKey(openingStored)));
-  const dedupedWithEnrolledGame = service.listDeduplicatedPracticePuzzles();
+  // Node lookup prefers the Arrow Duel matching `playedUci` when inspecting the 5.g4 Active Leak node!
   assert.equal(
-    dedupedWithEnrolledGame.find(
-      (p) => puzzleDecisionPositionKey(p) === puzzleDecisionPositionKey(openingStored)
-    )?.id,
+    service.findGamePuzzleForOpeningNode({ color: "w", fenKey: leakFenKey, playedUci: "g2g4" })?.id,
     gamePuzzle1!.id
   );
-  service.enrollReview(userPuzzleReviewContextFor(openingStored));
-  const dedupedWithBothEnrolled = service.listDeduplicatedPracticePuzzles();
+  // Without `playedUci`, node lookup returns the highest-caliber game puzzle at that position
   assert.equal(
-    dedupedWithBothEnrolled.find(
-      (p) => puzzleDecisionPositionKey(p) === puzzleDecisionPositionKey(openingStored)
-    )?.id,
-    openingPuzzleId
+    service.findGamePuzzleForOpeningNode({ color: "w", fenKey: leakFenKey })?.id,
+    gamePuzzle2!.id
   );
 
-  // Archiving an opening puzzle is respected by subsequent auto-sync (never resurrected)
-  service.archiveOpeningPuzzle(openingPuzzleId, true);
-  const afterArchiveSync = service.syncOpeningPuzzlesFromSnapshot(snap, "2026-11-28T13:00:00.000Z");
-  assert.ok(!afterArchiveSync.white.puzzleIds.includes(openingPuzzleId));
+  // Single-game query (`gameId`) still resolves its exact puzzle!
+  assert.equal(service.listDeduplicatedPracticePuzzles({ gameId: "leak-g-0" }).length, 2);
 
-  // Direct unit check on dedupePuzzlesByDecisionPosition across two un-enrolled game puzzles (no opening puzzle)
+  // Direct unit check on dedupePuzzlesByDecisionPosition across two un-enrolled game puzzles
   const gameOnlyDeduped = dedupePuzzlesByDecisionPosition({
     userPuzzles: [gamePuzzle1!, gamePuzzle2!],
     openingPuzzles: []
@@ -1451,78 +1457,24 @@ test("syncOpeningPuzzlesFromSnapshot auto-materializes idempotently and cross-so
   assert.equal(gameOnlyDeduped.length, 1);
   assert.equal(gameOnlyDeduped[0]?.id, gamePuzzle2!.id, "higher caliberScore wins between duplicate game puzzles");
 
-  // Strict puzzle quality bar:
-  // 1) A ~1-pawn opening inaccuracy (+55 -> -50) MUST NOT become an Opening Puzzle.
-  const minorLeak = {
-    ...snap.analysis.white.activeLeaks[0]!,
-    evalBeforeUserCp: 55,
-    evalAfterUserCp: -50
-  };
-  assert.equal(
-    meetsOpeningPuzzleQualityBar({ finding: minorLeak, evalByFen: service.getOpeningNodeEvalsMap() }),
-    false,
-    "1-pawn inaccuracy must not pass the puzzle quality bar"
-  );
-
-  // 2) A quiet multi-option blind spot (like 1. d4 f5 2. g3 Nf6 where Bg2 +40 & Nf3 +35 are equal)
-  //    MUST NOT become an Opening Puzzle, whereas a unique tactical blind spot (+320 vs +20) MUST pass!
-  const quietBlindSpotFen = "rnbqkb1r/ppppp1pp/5n2/5p2/3P4/6P1/PPP1PP1P/RNBQKBNR w KQkq -";
-  const quietEvalMap = new Map<string, StoredOpeningNodeEval>([
-    [
-      quietBlindSpotFen,
-      {
-        fenKey: quietBlindSpotFen,
-        depth: 13,
-        lines: [
-          { move: "f1g2", score: createRepertoireCpScore(40, "w"), pv: ["f1g2", "e7e6"] },
-          { move: "g1f3", score: createRepertoireCpScore(35, "w"), pv: ["g1f3", "e7e6"] }
-        ],
-        updatedAt: "2026-11-28T12:00:00.000Z"
-      }
-    ]
-  ]);
-  const quietBlindSpotFinding = {
-    ...snap.analysis.white.activeLeaks[0]!,
-    quadrant: "practical_blind_spot" as const,
-    fenKey: quietBlindSpotFen,
-    bestUci: "f1g2"
-  };
-  assert.equal(
-    meetsOpeningPuzzleQualityBar({ finding: quietBlindSpotFinding, evalByFen: quietEvalMap }),
-    false,
-    "multi-option quiet blind spot (1. d4 f5 2. g3 Nf6) must not become a Find-the-best-move puzzle"
-  );
-
-  const uniqueTacticalEvalMap = new Map<string, StoredOpeningNodeEval>([
-    [
-      quietBlindSpotFen,
-      {
-        fenKey: quietBlindSpotFen,
-        depth: 13,
-        lines: [
-          { move: "f1g2", score: createRepertoireCpScore(320, "w"), pv: ["f1g2", "e7e6"] },
-          { move: "g1f3", score: createRepertoireCpScore(10, "w"), pv: ["g1f3", "e7e6"] }
-        ],
-        updatedAt: "2026-11-28T12:00:00.000Z"
-      }
-    ]
-  ]);
-  assert.equal(
-    meetsOpeningPuzzleQualityBar({ finding: quietBlindSpotFinding, evalByFen: uniqueTacticalEvalMap }),
-    true,
-    "unique tactical blind spot (>= 0.40 win-chance gap over 2nd-best move) passes the puzzle bar"
-  );
-
-  // 3) Auto-prune: a legacy sub-bar un-enrolled opening puzzle whose fenKey is in the repertoire tree
-  //    gets archived on sync, while a Review-enrolled puzzle is preserved.
-  const subBarPuzzleId = openingPuzzleIdFor({
+  // Legacy synthetic ug_op_* cleanup:
+  // - Un-enrolled legacy synthetic puzzle is hidden from listDeduplicatedPracticePuzzles AND auto-archived on sync
+  // - Explicitly Review-enrolled legacy synthetic puzzle is preserved so existing SRS state is never broken
+  const legacyUnenrolledId = openingPuzzleIdFor({
     color: "w",
     fenKey: afterG4FenKey,
     bestUci: "e2e4",
     puzzleKind: "line"
   });
+  const legacyEnrolledId = openingPuzzleIdFor({
+    color: "w",
+    fenKey: leakFenKey,
+    playedUci: "g2g4",
+    bestUci: "e2e4",
+    puzzleKind: "arrow_duel"
+  });
   service.upsertOpeningPuzzle({
-    id: subBarPuzzleId,
+    id: legacyUnenrolledId,
     fenKey: afterG4FenKey,
     color: "w",
     ply: 9,
@@ -1536,7 +1488,36 @@ test("syncOpeningPuzzlesFromSnapshot auto-materializes idempotently and cross-so
     updatedAt: "2026-11-28T10:00:00.000Z",
     archived: false
   });
+  service.upsertOpeningPuzzle({
+    id: legacyEnrolledId,
+    fenKey: leakFenKey,
+    color: "w",
+    ply: 9,
+    moveNumber: 5,
+    puzzleKind: "arrow_duel",
+    initialFen: leakFenFull,
+    solutionMoves: ["g2g4", "f5g6"],
+    stockfishBestMove: "e2e4",
+    stockfishEval: 65,
+    stockfishEvalAfterFirstMove: -240,
+    themes: ["opening"],
+    rating: 1450,
+    createdAt: "2026-11-28T10:00:00.000Z",
+    updatedAt: "2026-11-28T10:00:00.000Z",
+    archived: false
+  });
+  service.enrollReview(
+    userPuzzleReviewContextFor({ id: legacyEnrolledId, puzzleKind: "arrow_duel" })
+  );
+
+  // Even BEFORE sync archives it, un-enrolled legacy synthetic ug_op_* must NOT appear in Games > Puzzles
+  const preSyncList = service.listDeduplicatedPracticePuzzles();
+  assert.ok(!preSyncList.some((p) => p.id === legacyUnenrolledId));
+  assert.ok(preSyncList.some((p) => p.id === legacyEnrolledId), "enrolled legacy review card stays accessible");
+
+  // Sync prunes the un-enrolled legacy synthetic row while preserving the enrolled one
   const pruneSync = service.syncOpeningPuzzlesFromSnapshot(snap, "2026-11-28T14:00:00.000Z");
-  assert.ok(pruneSync.pruned >= 1, "legacy sub-bar non-enrolled opening puzzle should be auto-pruned");
-  assert.equal(service.getOpeningPuzzle(subBarPuzzleId)?.archived, true);
+  assert.equal(pruneSync.pruned, 1, "un-enrolled legacy synthetic opening puzzle should be archived");
+  assert.equal(service.getOpeningPuzzle(legacyUnenrolledId)?.archived, true);
+  assert.equal(service.getOpeningPuzzle(legacyEnrolledId)?.archived, false);
 });
