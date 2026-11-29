@@ -36,10 +36,15 @@ Review-Mode: incremental|full
 Review-Baseline: <40-character commit SHA>
 Reviewed-Through: <40-character commit SHA>
 Review-Result: pending|findings|pass
+UI-Design-Review: pass|skipped-no-ui-delta|blocked
+UI-Review-Coverage: <viewports, themes, textScale, locales, Lab/Native Simulator, or N/A>
 ```
 
 For the first full review, use the PR merge base as `Review-Baseline`. For an
-incremental review, use the prior passing `Reviewed-Through`.
+incremental review, use the prior passing `Reviewed-Through`. For user-visible
+UI changes, run `$chessticize-ui-design-review` (`pnpm mobile:ui:review`) and
+record `UI-Design-Review: pass` (or `blocked` with explicit reason) before
+handoff or merge; use `skipped-no-ui-delta` when no user-visible UI changed.
 
 Rationale or full-review trigger:
 

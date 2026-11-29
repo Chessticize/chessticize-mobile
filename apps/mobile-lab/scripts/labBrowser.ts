@@ -66,14 +66,23 @@ export function registryStoryIds(): string[] {
   return Object.values(scenarioRegistry).map((scenario) => scenario.storyId);
 }
 
+export type StoryUrlOptions = {
+  textSize?: "default" | "largest";
+  locale?: string;
+};
+
 export function storyUrl(
   baseUrl: string,
   storyId: string,
   viewport: string,
-  theme: "light" | "dark" = "light"
+  theme: "light" | "dark" = "light",
+  options: StoryUrlOptions = {}
 ): string {
-  return `${baseUrl}/iframe.html?id=${storyId}&viewMode=story&globals=viewport.value:${viewport}`
-    + (theme === "dark" ? ";theme:dark" : "");
+  const globals = [`viewport.value:${viewport}`];
+  if (theme === "dark") globals.push("theme:dark");
+  if (options.textSize === "largest") globals.push("textSize:largest");
+  if (options.locale && options.locale !== "en") globals.push(`locale:${options.locale}`);
+  return `${baseUrl}/iframe.html?id=${storyId}&viewMode=story&globals=${globals.join(";")}`;
 }
 
 // Resolves once the story has rendered; throws when Storybook reports a render failure.
