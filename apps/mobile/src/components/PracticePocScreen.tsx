@@ -11,8 +11,7 @@ import {
 } from "react-native";
 import {
   GestureHandlerRootView,
-  LegacyScrollView,
-  type GestureType
+  LegacyScrollView
 } from "react-native-gesture-handler";
 import {
   canPresentWhatsNew,
@@ -173,7 +172,11 @@ export type {
 } from "./practice/session/sessionGuideStage.tsx";
 export { isAppReviewRequestSurfaceBlocked } from "./practice/shared/useAppReviewPrompt.ts";
 import { useAppReviewPrompt } from "./practice/shared/useAppReviewPrompt.ts";
-import { useMobileBackController } from "./practice/shared/useMobileBackController.tsx";
+import {
+  PredictiveBackDestinationPreview,
+  useMobileBackController
+} from "./practice/shared/useMobileBackController.tsx";
+import { usePracticeMainScrollController } from "./practice/shared/usePracticeMainScrollController.tsx";
 import { makeStyles, useBoardAppearance, useTheme } from "../theme/index.ts";
 import { LARGE_TITLE_MAX_FONT_SCALE } from "../theme/scales.ts";
 import { chessPieceSpriteFor } from "./practice/shared/chessPieceSprite.ts";
@@ -184,7 +187,6 @@ import {
 } from "../i18n/index.ts";
 import {
   CUSTOM_INITIAL_RATING_MIN,
-  FABRIC_SAFE_HIDDEN_TEXT_STYLE,
   formatDuration,
   formatSprintDurationLabel,
   modeLabel,
@@ -210,9 +212,6 @@ import { useHistoryController } from "./practice/history/useHistoryController.ts
 import { CustomSprintSetup } from "./practice/customSetup/CustomSprintSetup.tsx";
 import { PracticeRunEditor } from "./practice/runEditor/PracticeRunEditor.tsx";
 import {
-  type NativeRunReorderMeasureElement,
-  type NativeRunReorderScrollController,
-  type NativeRunReorderScrollSnapshot,
   PracticeHome,
   type PracticeModeSummary,
   type RunReorderDesignPreview,
@@ -429,6 +428,13 @@ export function PracticePocScreen({
   const appStoreReviewRequestClient = platformCapabilities.appReview.client;
   const progressProtection = platformCapabilities.progressProtection;
   const iCloudSyncClient = platformCapabilities.progressSync.client;
+  const {
+    nativeRunReorderScrollController,
+    practiceMainScrollMetricsRef,
+    practiceMainScrollRef,
+    practiceScrollGestureRef,
+    setPracticeMainScrollRef
+  } = usePracticeMainScrollController();
   const sessionActionsRef = useRef<{
     pauseActiveSprint: (reason: string) => void;
     requestFocusedRunStart: (
@@ -2718,19 +2724,7 @@ export function PracticePocScreen({
       >
         <View ref={practiceRootRef} onLayout={measureActiveAbandonAnchor} style={styles.predictiveBackStage}>
           {mobileBackPreview ? (
-            <View
-              accessible={false}
-              style={styles.predictiveBackDestination}
-              testID="mobile-back-destination-preview"
-            >
-              <Text style={styles.predictiveBackEyebrow}>{t("back.eyebrow")}</Text>
-              <Text style={styles.predictiveBackDestinationLabel} testID="mobile-back-destination-preview-label">
-                {mobileBackPreview.label}
-              </Text>
-              <Text style={FABRIC_SAFE_HIDDEN_TEXT_STYLE} testID="mobile-back-destination-preview-id">
-                {mobileBackPreview.testID}
-              </Text>
-            </View>
+            <PredictiveBackDestinationPreview preview={mobileBackPreview} />
           ) : null}
           <NativeTabHost
             chromeHidden={!appChromeVisible}
@@ -2836,31 +2830,6 @@ const useStyles = makeStyles((theme) => ({
   predictiveBackStage: {
     backgroundColor: theme.colors.backGesture.stage,
     flex: 1
-  },
-  predictiveBackDestination: {
-    alignItems: "center",
-    backgroundColor: theme.colors.backGesture.stage,
-    bottom: 0,
-    justifyContent: "center",
-    left: 0,
-    padding: 32,
-    position: "absolute",
-    right: 0,
-    top: 0
-  },
-  predictiveBackEyebrow: {
-    color: theme.colors.backGesture.eyebrow,
-    fontSize: 13,
-    fontWeight: "600",
-    letterSpacing: 0.5,
-    textTransform: "uppercase"
-  },
-  predictiveBackDestinationLabel: {
-    color: theme.colors.backGesture.label,
-    fontSize: 24,
-    fontWeight: "700",
-    marginTop: 8,
-    textAlign: "center"
   },
   safeArea: {
     backgroundColor: theme.colors.surfaceRaised,

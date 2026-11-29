@@ -1,3 +1,16 @@
+import { useCallback, useMemo, useRef, useState } from "react";
+import type { RefObject } from "react";
+import type { ScrollView } from "react-native";
+import type { GestureType } from "react-native-gesture-handler";
+import type {
+  NativeRunReorderMeasureElement,
+  NativeRunReorderScrollController,
+  NativeRunReorderScrollSnapshot
+} from "../home/PracticeHome.tsx";
+
+// Owns the Practice main scroll view ref, layout/offset metrics, and the
+// native Run-reorder gesture/auto-scroll controller bridge.
+export function usePracticeMainScrollController() {
   const practiceMainScrollRef = useRef<ScrollView | null>(null);
   const [practiceScrollHandler, setPracticeScrollHandler] = useState<ScrollView | null>(null);
   const setPracticeMainScrollRef = useCallback((scrollView: ScrollView | null) => {
@@ -6,7 +19,7 @@
       setPracticeScrollHandler((current) => current === scrollView ? current : scrollView);
     }
   }, []);
-  const practiceScrollGestureRef = useMemo<React.RefObject<GestureType | undefined>>(() => ({
+  const practiceScrollGestureRef = useMemo<RefObject<GestureType | undefined>>(() => ({
     current: practiceScrollHandler
       ? practiceScrollHandler as unknown as GestureType
       : undefined
@@ -66,3 +79,12 @@
       return appliedDeltaY;
     }
   }), [practiceScrollGestureRef]);
+
+  return {
+    nativeRunReorderScrollController,
+    practiceMainScrollMetricsRef,
+    practiceMainScrollRef,
+    practiceScrollGestureRef,
+    setPracticeMainScrollRef
+  };
+}

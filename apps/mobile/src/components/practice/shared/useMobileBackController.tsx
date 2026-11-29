@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
+import { Text, View } from "react-native";
 import type { SprintMode, SprintState } from "../../../../../../packages/core/src/index.ts";
+import { useTranslation } from "../../../i18n/index.ts";
 import {
   mobileBackDestination,
   resolveMobileBackIntent,
@@ -15,9 +17,11 @@ import type {
   MobileSystemBackEdge,
   MobileSystemBackSource
 } from "../../../navigation/mobileSystemBack.ts";
+import { makeStyles } from "../../../theme/index.ts";
 import type { PracticeRunManagementPresentation } from "../../practiceRunPresentation.ts";
 import type { TacticalProfilePresentation } from "../../tacticalProfilePresentation.ts";
 import type { useReviewNavigationController } from "../review/useReviewNavigationController.tsx";
+import { FABRIC_SAFE_HIDDEN_TEXT_STYLE } from "./practiceUtils.ts";
 
 export type MobileBackPreview = MobileBackDestination & {
   edge: MobileSystemBackEdge;
@@ -431,3 +435,56 @@ export function useMobileBackController({
     topBackTransient
   };
 }
+
+export function PredictiveBackDestinationPreview({
+  preview
+}: {
+  preview: MobileBackPreview;
+}): React.JSX.Element {
+  const styles = useStyles();
+  const { t } = useTranslation();
+
+  return (
+    <View
+      accessible={false}
+      style={styles.predictiveBackDestination}
+      testID="mobile-back-destination-preview"
+    >
+      <Text style={styles.predictiveBackEyebrow}>{t("back.eyebrow")}</Text>
+      <Text style={styles.predictiveBackDestinationLabel} testID="mobile-back-destination-preview-label">
+        {preview.label}
+      </Text>
+      <Text style={FABRIC_SAFE_HIDDEN_TEXT_STYLE} testID="mobile-back-destination-preview-id">
+        {preview.testID}
+      </Text>
+    </View>
+  );
+}
+
+const useStyles = makeStyles((theme) => ({
+  predictiveBackDestination: {
+    alignItems: "center",
+    backgroundColor: theme.colors.backGesture.stage,
+    bottom: 0,
+    justifyContent: "center",
+    left: 0,
+    padding: 32,
+    position: "absolute",
+    right: 0,
+    top: 0
+  },
+  predictiveBackEyebrow: {
+    color: theme.colors.backGesture.eyebrow,
+    fontSize: 13,
+    fontWeight: "600",
+    letterSpacing: 0.5,
+    textTransform: "uppercase"
+  },
+  predictiveBackDestinationLabel: {
+    color: theme.colors.backGesture.label,
+    fontSize: 24,
+    fontWeight: "700",
+    marginTop: 8,
+    textAlign: "center"
+  }
+}));
