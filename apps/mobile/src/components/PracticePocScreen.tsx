@@ -34,12 +34,10 @@ import {
   isPremoveEnabled,
   OPPONENT_REPLY_MAX_SECONDS,
   OPPONENT_REPLY_MIN_SECONDS,
-  pauseSprint as pauseSprintState,
   RATING_FLOOR,
   resetContextualOnboardingGuides,
   resetSprintGuideProgress,
   resolvePuzzleTimingPolicy,
-  resumeSprint as resumeSprintState,
   SERVER_CURATED_THEME_PRESENTATION,
   sprintHasRunDeadline,
   sprintSessionGuidePlanFor,
@@ -184,18 +182,13 @@ import {
   PersonalBestChallengeHub,
   PersonalBestGuide,
   PersonalBestProgressBanner,
-  type PersonalBestChallengeDesignPreview,
-  type PersonalBestChallengeSelection,
-  type PersonalBestPausedRunPresentation
+  type PersonalBestChallengeDesignPreview
 } from "./PersonalBestChallengeDesign.tsx";
 import { SprintResultScreen } from "./SprintResultScreen.tsx";
 import { sprintResultDataFromSession } from "./sprintResultPresentation.ts";
 import { SurvivalResultScreen } from "./SurvivalResultScreen.tsx";
 import { survivalResultDataFromSession } from "./survivalResultPresentation.ts";
-import {
-  buildSurvivalChallengePresentation,
-  survivalSelectionLevel
-} from "./survivalChallengePresentation.tsx";
+import { usePersonalBestController } from "./practice/survival/usePersonalBestController.tsx";
 
 export type {
   PracticeRunDraft,
@@ -394,8 +387,6 @@ interface Props {
   systemBack?: MobileSystemBackSource;
   tacticalProfilePresentation?: TacticalProfilePresentation;
 }
-
-type PersonalBestGuideIntent = "first-entry" | "learn-hub";
 
 export type SprintResultUnclearSummaryPresentation = {
   slowMarkedCount: number;
@@ -826,82 +817,7 @@ export function PracticePocScreen({
     sprint: SprintState;
     start: () => void;
   } | null>(null);
-  const [personalBestGuideIntent, setPersonalBestGuideIntent] = useState<PersonalBestGuideIntent | null>(null);
   const [maiaPlayOpen, setMaiaPlayOpen] = useState(initialMaiaPlayOpen);
-  const [personalBestFirstEntryGuideAcknowledged, setPersonalBestFirstEntryGuideAcknowledged] =
-    useState(false);
-  const [personalBestGuideOpponentReplyEnabled, setPersonalBestGuideOpponentReplyEnabled] =
-    useState<boolean | null>(null);
-  const personalBestGuideVisible = personalBestGuideIntent !== null;
-  const [personalBestHubVisible, setPersonalBestHubVisible] = useState(
-    () => personalBestChallengeDesignPreview?.hubInitiallyVisible === true
-      || personalBestChallengeDesignPreview?.sourcePickerInitiallyVisible === true
-      || personalBestChallengeDesignPreview?.recordsInitiallyVisible === true
-  );
-  const [personalBestRecordsVisible, setPersonalBestRecordsVisible] = useState(
-    () => personalBestChallengeDesignPreview?.recordsInitiallyVisible === true
-  );
-  const [personalBestSourcePickerVisible, setPersonalBestSourcePickerVisible] = useState(
-    () => personalBestChallengeDesignPreview?.sourcePickerInitiallyVisible === true
-  );
-  useEffect(() => {
-    if (!personalBestGuideVisible && !personalBestHubVisible && !personalBestRecordsVisible) {
-      return;
-    }
-    practiceMainScrollMetricsRef.current.offsetY = 0;
-    practiceMainScrollRef.current?.scrollTo({ animated: false, y: 0 });
-  }, [personalBestGuideVisible, personalBestHubVisible, personalBestRecordsVisible]);
-  const [personalBestSelectedSetup, setPersonalBestSelectedSetup] = useState<PersonalBestChallengeSelection | null>(null);
-  const survivalPresentationNowMs = Math.floor(nowMs / 60_000) * 60_000;
-  const livePersonalBestPresentation = useMemo<PersonalBestChallengeDesignPreview>(() => {
-    void aggregateRevision;
-    return buildSurvivalChallengePresentation({
-      currentState: state,
-      locale,
-      nowMs: survivalPresentationNowMs,
-      service
-    });
-  }, [aggregateRevision, locale, service, state, survivalPresentationNowMs]);
-  const basePersonalBestPresentation = personalBestChallengeDesignPreview
-    ?? livePersonalBestPresentation;
-  const personalBestPresentation = useMemo<PersonalBestChallengeDesignPreview | undefined>(() => {
-    if (!personalBestSelectedSetup) {
-      return {
-        ...basePersonalBestPresentation,
-        opponentReplyEnabled: arrowDuelOpponentReplyGlobalEnabled
-      };
-    }
-    return {
-      ...basePersonalBestPresentation,
-      band: {
-        currentRating: personalBestSelectedSetup.sourceRating,
-        minRating: personalBestSelectedSetup.band.minRating,
-        maxRating: personalBestSelectedSetup.band.maxRating
-      },
-      bestScore: personalBestSelectedSetup.bestScore,
-      challengeType: personalBestSelectedSetup.challengeType,
-      opponentReplyEnabled: arrowDuelOpponentReplyGlobalEnabled,
-      selectedReferenceRunIds: {
-        ...basePersonalBestPresentation.selectedReferenceRunIds,
-        [personalBestSelectedSetup.challengeType]: personalBestSelectedSetup.sourceId
-      },
-      startState: basePersonalBestPresentation.startStates?.[personalBestSelectedSetup.challengeType]
-        ?? basePersonalBestPresentation.startState
-    };
-  }, [
-    arrowDuelOpponentReplyGlobalEnabled,
-    basePersonalBestPresentation,
-    personalBestSelectedSetup
-  ]);
-  const personalBestGuidePresentation = useMemo<PersonalBestChallengeDesignPreview | undefined>(
-    () => personalBestPresentation && personalBestGuideOpponentReplyEnabled !== null
-      ? {
-          ...personalBestPresentation,
-          opponentReplyEnabled: personalBestGuideOpponentReplyEnabled
-        }
-      : personalBestPresentation,
-    [personalBestGuideOpponentReplyEnabled, personalBestPresentation]
-  );
   const [boardFen, setBoardFen] = useState<string | null>(null);
   const [lastBoardMove, setLastBoardMove] = useState<BoardMove | null>(null);
   const [feedbackPuzzleId, setFeedbackPuzzleId] = useState<string | null>(null);
@@ -973,6 +889,54 @@ export function PracticePocScreen({
   const [practiceExitConfirmationVisible, setPracticeExitConfirmationVisible] = useState(
     () => personalBestChallengeDesignPreview?.exitConfirmationInitiallyVisible === true
   );
+  const {
+    acknowledgePersonalBestGuide,
+    closePersonalBestGuide,
+    closePersonalBestHub,
+    continuePersonalBestRunById,
+    leavePersonalBestPaused,
+    openPersonalBestGuideFromHub,
+    openPersonalBestHub,
+    pausePersonalBestChallenge,
+    personalBestGuideIntent,
+    personalBestGuidePresentation,
+    personalBestGuideVisible,
+    personalBestHubVisible,
+    personalBestPresentation,
+    personalBestRecordsVisible,
+    personalBestSelectedSetup,
+    personalBestSourcePickerVisible,
+    resumePersonalBestChallenge,
+    setPersonalBestHubVisible,
+    setPersonalBestRecordsVisible,
+    setPersonalBestSourcePickerVisible,
+    startPersonalBestChallenge,
+    startPersonalBestFromHub
+  } = usePersonalBestController({
+    aggregateRevision,
+    arrowDuelOpponentReplyGlobalEnabled,
+    captureLiveNowIso,
+    clearFeedbackSnapshot,
+    commitBoardFen,
+    commitBoardInputLocked,
+    commitState,
+    locale,
+    nowMs,
+    pauseActiveSprint,
+    personalBestChallengeDesignPreview,
+    practiceMainScrollMetricsRef,
+    practiceMainScrollRef,
+    refreshState,
+    resetToIdle,
+    service,
+    setError,
+    setFeedback,
+    setFeedbackPuzzleId,
+    setMode,
+    setPracticeExitConfirmationVisible,
+    state,
+    stateRef
+  });
   const sessionRailScrollRef = useRef<ScrollView>(null);
   const practiceRootRef = useRef<View>(null);
   const activeSessionMetricsRef = useRef<View>(null);
@@ -2344,181 +2308,6 @@ export function PracticePocScreen({
       clearFeedbackSnapshot();
       setFeedback(null);
       setFeedbackPuzzleId(null);
-      refreshState();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  function pausePersonalBestChallenge(): void {
-    const activeState = stateRef.current;
-    if (activeState?.status === "active") {
-      if (activeState.config.survival && !personalBestChallengeDesignPreview) {
-        pauseActiveSprint("survival");
-        return;
-      }
-      try {
-        const paused = pauseSprintState(activeState, captureLiveNowIso()).state;
-        commitState(paused);
-        commitBoardInputLocked(
-          true,
-          "pause-survival",
-          paused.currentPuzzle?.puzzle.id ?? null
-        );
-        clearFeedbackSnapshot();
-        setFeedback(null);
-        setFeedbackPuzzleId(null);
-        refreshState();
-      } catch (caught) {
-        setError(errorMessage(caught));
-        return;
-      }
-    }
-  }
-
-  function closePersonalBestGuide(): void {
-    const returnsToHub = personalBestGuideIntent === "learn-hub";
-    setPersonalBestGuideIntent(null);
-    setPersonalBestGuideOpponentReplyEnabled(null);
-    if (returnsToHub) {
-      setPersonalBestHubVisible(true);
-    }
-  }
-
-  function acknowledgePersonalBestGuide(): void {
-    const opensHub = personalBestGuideIntent === "first-entry";
-    try {
-      if (!personalBestChallengeDesignPreview) {
-        service.markSurvivalGuideSeen();
-      } else if (opensHub) {
-        setPersonalBestFirstEntryGuideAcknowledged(true);
-      }
-      closePersonalBestGuide();
-      if (opensHub) {
-        setPersonalBestHubVisible(true);
-      }
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  function resumePersonalBestChallenge(nextSprint: SprintState): void {
-    if (nextSprint.status !== "paused") {
-      setPracticeExitConfirmationVisible(false);
-      return;
-    }
-    try {
-      const resumed = nextSprint.config.survival && !personalBestChallengeDesignPreview
-        ? service.resumeSprint(captureLiveNowIso())
-        : resumeSprintState(nextSprint, captureLiveNowIso());
-      commitState(resumed);
-      commitBoardFen(resumed.currentPuzzle?.currentFen ?? null);
-      commitBoardInputLocked(false, "resume-survival", resumed.currentPuzzle?.puzzle.id ?? null);
-      setPracticeExitConfirmationVisible(false);
-      refreshState();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  function leavePersonalBestPaused(): void {
-    try {
-      if (stateRef.current?.config.survival && !personalBestChallengeDesignPreview) {
-        service.leavePausedSurvival();
-      }
-      setPracticeExitConfirmationVisible(false);
-      resetToIdle();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  function selectPersonalBestPausedRun(run: PersonalBestPausedRunPresentation): void {
-    const sourceId = personalBestPresentation?.selectedReferenceRunIds?.[run.challengeType];
-    const source = personalBestPresentation?.referenceRuns?.find((candidate) => (
-      candidate.challengeType === run.challengeType && candidate.id === sourceId
-    ));
-    setPersonalBestSelectedSetup({
-      band: { minRating: run.minRating, maxRating: run.maxRating },
-      bestScore: Math.max(run.score, personalBestPresentation?.levelRecords?.find((record) => (
-        record.challengeType === run.challengeType
-        && record.minRating === run.minRating
-        && record.maxRating === run.maxRating
-      ))?.score ?? -1),
-      challengeType: run.challengeType,
-      sourceId: source?.id ?? sourceId ?? "standard",
-      sourceRating: source?.rating ?? run.minRating
-    });
-  }
-
-  function continuePersonalBestRun(run: PersonalBestPausedRunPresentation): void {
-    try {
-      const nextState = run.resumeState
-        ?? service.resumeSurvival(run.id, captureLiveNowIso());
-      selectPersonalBestPausedRun(run);
-      setPersonalBestSourcePickerVisible(false);
-      setPersonalBestHubVisible(false);
-      setMode(nextState.config.mode);
-      commitState(nextState);
-      commitBoardFen(nextState.currentPuzzle?.currentFen ?? null);
-      commitBoardInputLocked(false, "resume-survival-run", nextState.currentPuzzle?.puzzle.id ?? null);
-      setFeedback(null);
-      setFeedbackPuzzleId(null);
-      clearFeedbackSnapshot();
-      refreshState();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  function startPersonalBestChallenge(
-    selection?: PersonalBestChallengeSelection | null
-  ): void {
-    if (!personalBestPresentation) {
-      return;
-    }
-    const challengeType = personalBestPresentation.challengeType ?? "puzzle";
-    const selectedSourceId = personalBestPresentation.selectedReferenceRunIds?.[challengeType]
-      ?? (challengeType === "arrow_duel" ? "arrow-duel" : "standard");
-    const selectedSource = personalBestPresentation.referenceRuns?.find((source) => (
-      source.challengeType === challengeType && source.id === selectedSourceId
-    ));
-    const effectiveSelection = selection ?? personalBestSelectedSetup ?? {
-      band: {
-        minRating: personalBestPresentation.band.minRating,
-        maxRating: personalBestPresentation.band.maxRating
-      },
-      bestScore: personalBestPresentation.bestScore,
-      challengeType,
-      sourceId: selectedSourceId,
-      sourceRating: selectedSource?.rating ?? personalBestPresentation.band.currentRating
-    };
-    try {
-      if (!personalBestChallengeDesignPreview) {
-        service.markSurvivalGuideSeen();
-      }
-      const startState = personalBestChallengeDesignPreview
-        ? basePersonalBestPresentation.startStates?.[effectiveSelection.challengeType]
-          ?? basePersonalBestPresentation.startState
-        : service.startSurvival({
-            challengeType: effectiveSelection.challengeType,
-            level: survivalSelectionLevel(effectiveSelection),
-            ratingSourceRunId: effectiveSelection.sourceId
-          }, captureLiveNowIso());
-      if (!startState) {
-        return;
-      }
-      setPersonalBestSelectedSetup(effectiveSelection);
-      setPersonalBestGuideIntent(null);
-      setPersonalBestGuideOpponentReplyEnabled(null);
-      setPersonalBestHubVisible(false);
-      setMode(startState.config.mode);
-      commitState(startState);
-      commitBoardFen(startState.currentPuzzle?.currentFen ?? null);
-      commitBoardInputLocked(false, "start-survival", startState.currentPuzzle?.puzzle.id ?? null);
-      setFeedback(null);
-      setFeedbackPuzzleId(null);
-      clearFeedbackSnapshot();
       refreshState();
     } catch (caught) {
       setError(errorMessage(caught));
@@ -5172,56 +4961,16 @@ export function PracticePocScreen({
                     initialSelection={personalBestSelectedSetup}
                     presentation={personalBestPresentation}
                     sourcePickerVisible={personalBestSourcePickerVisible}
-                    onClose={() => {
-                      setPersonalBestSourcePickerVisible(false);
-                      setPersonalBestHubVisible(false);
-                    }}
+                    onClose={closePersonalBestHub}
                     onCloseRecords={() => setPersonalBestRecordsVisible(false)}
-                    onContinue={(runId) => {
-                      const pausedRun = personalBestPresentation.pausedRuns?.find((run) => run.id === runId);
-                      if (!pausedRun) {
-                        return;
-                      }
-                      continuePersonalBestRun(pausedRun);
-                    }}
-                    onHowItWorks={(selection) => {
-                      const { opponentReplyEnabled, ...selectedSetup } = selection;
-                      setPersonalBestSelectedSetup(selectedSetup);
-                      setPersonalBestGuideOpponentReplyEnabled(
-                        opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
-                      );
-                      if (!personalBestChallengeDesignPreview) {
-                        service.saveSurvivalRatingSourcePreference(
-                          selection.challengeType,
-                          selection.sourceId
-                        );
-                      }
-                      setPersonalBestHubVisible(false);
-                      setPersonalBestGuideIntent("learn-hub");
-                    }}
+                    onContinue={continuePersonalBestRunById}
+                    onHowItWorks={openPersonalBestGuideFromHub}
                     onOpenRecords={() => {
                       setPersonalBestRecordsVisible(true);
                     }}
                     onSourcePickerVisibilityChange={setPersonalBestSourcePickerVisible}
                     recordsVisible={personalBestRecordsVisible}
-                    onStart={(selection) => {
-                      const selectedSetup: PersonalBestChallengeSelection = {
-                        band: selection.band,
-                        bestScore: selection.bestScore,
-                        challengeType: selection.challengeType,
-                        sourceId: selection.sourceId,
-                        sourceRating: selection.sourceRating
-                      };
-                      setPersonalBestSelectedSetup(selectedSetup);
-                      if (!personalBestChallengeDesignPreview) {
-                        service.saveSurvivalRatingSourcePreference(
-                          selection.challengeType,
-                          selection.sourceId
-                        );
-                      }
-                      setPersonalBestHubVisible(false);
-                      startPersonalBestChallenge(selectedSetup);
-                    }}
+                    onStart={startPersonalBestFromHub}
                   />
                 ) : null}
                 {personalBestGuideVisible && personalBestGuidePresentation ? (
@@ -5385,24 +5134,7 @@ export function PracticePocScreen({
                       }
                     }}
                     onOpenSprintRulesGuide={() => setSprintRulesGuideVisible(true)}
-                    onOpenPersonalBestHub={(run) => {
-                      if (run) {
-                        selectPersonalBestPausedRun(run);
-                      }
-                      const showFirstEntryGuide = personalBestChallengeDesignPreview
-                        ? personalBestChallengeDesignPreview.homeGuideOnFirstEntry === true
-                          && !personalBestFirstEntryGuideAcknowledged
-                        : !service.getSurvivalPreferences().guideSeen;
-                      if (showFirstEntryGuide) {
-                        setPersonalBestGuideOpponentReplyEnabled(
-                          run?.opponentReplyEnabled ?? arrowDuelOpponentReplyGlobalEnabled
-                        );
-                        setPersonalBestHubVisible(false);
-                        setPersonalBestGuideIntent("first-entry");
-                        return;
-                      }
-                      setPersonalBestHubVisible(true);
-                    }}
+                    onOpenPersonalBestHub={openPersonalBestHub}
                     onSelectMode={setMode}
                     onStartMode={(nextMode) => startSprint(nextMode)}
                     onResumeSprint={resumeSprint}
