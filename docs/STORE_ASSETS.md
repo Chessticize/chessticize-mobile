@@ -116,23 +116,23 @@ Tactical Profile, inferred weaknesses, or model-derived improvement.
 
 ### What's New
 
-For iOS 2.0.0, review this draft ready-to-paste copy (matching `nextVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json`):
+For iOS 2.0.0, use the approved ready-to-paste copy (matching `currentVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json` and `docs/releases/ios-v2.0.0-build-1.md`):
 
 ```text
 • Turn mistakes from your own games into puzzles: import Chess.com, Lichess, or PGN games to build personal Standard & Arrow Duel puzzles.
 • Offline Stockfish Game Review with "Why?" refutations, plus early-preview offline Play with Maia.
 ```
 
-This draft is 238 / 300 Unicode characters, including line breaks.
+This copy is 238 / 300 Unicode characters, including line breaks.
 Use the reusable template in
 [`docs/releases/RELEASE_NOTES_TEMPLATE.md`](releases/RELEASE_NOTES_TEMPLATE.md):
 lead with user benefits, use two or three short bullets, and omit raw URLs.
 
-It is stored as `nextVersionWhatsNew`, separate from the canonical 1.7.0
-release metadata (`ios-v1.7.0-build-1`). It is Draft, not a tagged or submitted
-store record. Reconcile the exact candidate and validation evidence before
-marking the note Approved. The release PR must retain the exact submitted text
-after owner approval.
+It is stored as `currentVersionWhatsNew` for the canonical 2.0.0 release
+metadata (`ios-v2.0.0-build-1`), with localized What's New copy for all 9
+locales in `config/app-store-metadata-localizations-v1.json` and
+`docs/releases/ios-v2.0.0-build-1.md`. The release PR retains the exact
+submitted text after owner approval.
 
 ## Accessibility Metadata
 

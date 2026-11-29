@@ -48,13 +48,8 @@
     ]
   },
   "currentVersionWhatsNew": {
-    "sourceTag": "ios-v1.7.0-build-1",
+    "sourceTag": "ios-v2.0.0-build-1",
     "status": "release-candidate",
-    "storeCopy": "• Available in 9 languages, including Chinese, Japanese, Korean, Spanish, German, French, and Portuguese, with an in-app switcher in Settings.\n• Customize your board with separate Light and Dark themes plus classic chess piece sets."
-  },
-  "nextVersionWhatsNew": {
-    "targetVersion": "2.0.0",
-    "status": "draft",
     "storeCopy": "• Turn mistakes from your own games into puzzles: import Chess.com, Lichess, or PGN games to build personal Standard & Arrow Duel puzzles.\n• Offline Stockfish Game Review with \"Why?\" refutations, plus early-preview offline Play with Maia."
   }
 }
