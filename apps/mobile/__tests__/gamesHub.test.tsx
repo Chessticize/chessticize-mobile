@@ -1908,4 +1908,108 @@ describe("GamesHubScreen", () => {
     ]);
     expect(hasTestID(devRenderer, "games-selection-bar")).toBe(false);
   });
+
+  it("links Opening Puzzles card to Games > Puzzles filtered to Opening + side and keeps Reset filters visible when collapsed", () => {
+    const service = createMobilePracticeService();
+    // Seed 6 White games so Openings Hub renders populated repertoire + Opening Puzzles card
+    service.upsertImportedGames(
+      Array.from({ length: 6 }, (_, i) =>
+        makeDraft({
+          id: `g-open-link-${i}`,
+          userColor: "w",
+          pgn: `[Result "0-1"]\n\n1. d4 d5 2. Nc3 Nf6 3. Bf4 Bf5 4. f3 e6 5. g4 Bg6 0-1\n`
+        })
+      ),
+      "2026-11-29T10:00:00.000Z"
+    );
+    // Game 0 has an opening-phase White arrow_duel puzzle (ply 5) and a middlegame Black line puzzle (ply 28)
+    const [openingPuzzle] = service.replaceGameUserPuzzles(
+      "g-open-link-0",
+      [
+        {
+          idSeed: "ug_open_link_white",
+          ply: 5,
+          moveNumber: 3,
+          puzzleKind: "arrow_duel",
+          momentKind: "own_blunder_punished",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: "rnbqkb1r/ppp1pppp/5n2/3p4/3P4/2N5/PPP1PPPP/R1BQKBNR w KQkq - 2 3",
+          solutionMoves: ["g2g4", "f6g4"],
+          prevCp: 40,
+          cp: -220,
+          winChanceSwing: 28,
+          themes: ["opening"],
+          lengthTag: "oneMove",
+          phaseTag: "opening",
+          caliberScore: 84
+        }
+      ],
+      { opponentName: "rival", timeClass: "blitz" }
+    );
+    const [middlegamePuzzle] = service.replaceGameUserPuzzles(
+      "g-open-link-1",
+      [
+        {
+          idSeed: "ug_mid_link_black",
+          ply: 28,
+          moveNumber: 14,
+          puzzleKind: "line",
+          momentKind: "opponent_blunder_missed",
+          userColor: "b",
+          puzzleColor: "b",
+          initialFen: "r2q1rk1/ppp2ppp/2n2n2/3p4/3P4/2NBPN2/PPP2PPP/R2Q1RK1 w - - 0 14",
+          solutionMoves: ["e3e4", "d5e4", "c3e4", "f6e4"],
+          prevCp: 10,
+          cp: -240,
+          winChanceSwing: 26,
+          themes: ["middlegame", "fork"],
+          lengthTag: "short",
+          phaseTag: "middlegame",
+          caliberScore: 80
+        }
+      ],
+      { opponentName: "rival2", timeClass: "blitz" }
+    );
+
+    const onPractice = jest.fn();
+    const renderer = render(
+      <GamesHubScreen
+        nowMs={NOW_MS}
+        service={service}
+        onOpenGameReview={jest.fn()}
+        onPracticeMyGamePuzzles={onPractice}
+      />
+    );
+
+    // Switch to Openings subtab -> Opening Puzzles card shows 1 White opening puzzle with browse link
+    press(renderer, "games-hub-view-openings");
+    expect(hasTestID(renderer, "openings-puzzles-card")).toBe(true);
+    expect(hasTestID(renderer, "openings-puzzles-browse")).toBe(true);
+
+    // Tap Opening Puzzles card body -> jumps to Puzzles subtab pre-filtered to Opening + White, drawer collapsed
+    press(renderer, "openings-puzzles-browse");
+    expect(hasTestID(renderer, "games-puzzles-view")).toBe(true);
+    expect(hasTestID(renderer, `games-puzzle-row-${openingPuzzle!.id}`)).toBe(true);
+    expect(hasTestID(renderer, `games-puzzle-row-${middlegamePuzzle!.id}`)).toBe(false);
+
+    // Collapsed filter bar shows active filter summary + Reset filters button while drawer is collapsed
+    expect(hasTestID(renderer, "games-filter-collapsed-bar")).toBe(true);
+    expect(textContent(findByTestID(renderer, "games-filter-collapsed-summary"))).toContain("Opening");
+    expect(textContent(findByTestID(renderer, "games-filter-collapsed-summary"))).toContain("White");
+    expect(hasTestID(renderer, "games-filter-collapsed-reset")).toBe(true);
+
+    // Practice CTA respects the active Opening + White filter
+    press(renderer, "games-practice-puzzles-cta");
+    expect(onPractice).toHaveBeenCalledWith({
+      puzzleIds: [openingPuzzle!.id],
+      initialIndex: 0
+    });
+
+    // Tapping collapsed Reset filters immediately restores all puzzles and hides the collapsed bar
+    press(renderer, "games-filter-collapsed-reset");
+    expect(hasTestID(renderer, "games-filter-collapsed-bar")).toBe(false);
+    expect(hasTestID(renderer, `games-puzzle-row-${openingPuzzle!.id}`)).toBe(true);
+    expect(hasTestID(renderer, `games-puzzle-row-${middlegamePuzzle!.id}`)).toBe(true);
+  });
 });

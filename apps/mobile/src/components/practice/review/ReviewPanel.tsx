@@ -314,7 +314,8 @@ export function ReviewPanel({
     ? `${selectedReviewFilterLabel} · ${queueSummary.dueStatusLabel}`
     : t("review.dueStatusEmpty");
   const reviewDueSubline = queueSummary.oldestDueSubline;
-  const reviewFilterControlActive = filtersExpanded || queueFilter !== "all" || originFilter !== "all";
+  const hasActiveReviewFilters = queueFilter !== "all" || originFilter !== "all";
+  const reviewFilterControlActive = filtersExpanded || hasActiveReviewFilters;
   // Three side-by-side counts break their labels mid-word at large text sizes.
   const forecastStacked = usePracticeViewport().fontScale >= REVIEW_FORECAST_STACK_FONT_SCALE;
 
@@ -490,20 +491,35 @@ export function ReviewPanel({
     <View style={styles.historyPanel} testID="review-panel">
       <View style={styles.historyHeaderRow} testID="review-action-header">
         <AppText accessibilityRole="header" style={styles.destinationTitle} variant="largeTitle">{t("tabs.review")}</AppText>
-        <ToolbarIconButton
-          accessibilityLabel={t("review.filterToggleA11y", {
-            action: filtersExpanded ? t("survival.hub.hide") : t("survival.hub.show"),
-            selectedSuffix: queueFilter === "all"
-              ? ""
-              : t("review.filterToggleSelectedSuffix", { label: selectedReviewFilterLabel })
-          })}
-          accessibilityState={{ expanded: filtersExpanded }}
-          active={reviewFilterControlActive}
-          testID="review-filter-toggle"
-          onPress={() => onFiltersExpandedChange(!filtersExpanded)}
-        >
-          <FilterGlyph active={reviewFilterControlActive} />
-        </ToolbarIconButton>
+        <View style={styles.historyHeaderActions}>
+          {hasActiveReviewFilters ? (
+            <Button
+              accessibilityLabel={t("review.resetFiltersA11y")}
+              label={t("history.resetFilters")}
+              size="compact"
+              testID="review-reset-filters"
+              variant="plain"
+              onPress={() => {
+                setQueueFilter("all");
+                setOriginFilter("all");
+              }}
+            />
+          ) : null}
+          <ToolbarIconButton
+            accessibilityLabel={t("review.filterToggleA11y", {
+              action: filtersExpanded ? t("survival.hub.hide") : t("survival.hub.show"),
+              selectedSuffix: queueFilter === "all"
+                ? ""
+                : t("review.filterToggleSelectedSuffix", { label: selectedReviewFilterLabel })
+            })}
+            accessibilityState={{ expanded: filtersExpanded }}
+            active={reviewFilterControlActive}
+            testID="review-filter-toggle"
+            onPress={() => onFiltersExpandedChange(!filtersExpanded)}
+          >
+            <FilterGlyph active={reviewFilterControlActive} />
+          </ToolbarIconButton>
+        </View>
       </View>
 
       <View
@@ -1044,6 +1060,11 @@ const useStyles = makeStyles((theme) => ({
     gap: 8,
     paddingHorizontal: UI_PADDING,
     paddingVertical: 4
+  },
+  historyHeaderActions: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8
   },
   reviewFilterContentColumns: {
     gap: 8,

@@ -151,6 +151,17 @@ export function HistoryPanel({
     timeRange,
     locale
   });
+  const hasNonDefaultHistoryFilters =
+    selectedRatingKey !== null ||
+    timeRange !== "7d" ||
+    sourceFilter !== "sprint" ||
+    puzzleOriginFilter !== "all" ||
+    resultFilter !== "all" ||
+    ratingRangeFilter !== "all" ||
+    sideFilter !== "all" ||
+    namedThemeFilters.length > 0 ||
+    (attentionReasons.length > 0 && attentionReasons.length < 3);
+  const historyFilterControlActive = filtersExpanded || hasNonDefaultHistoryFilters;
   return (
     <View style={[styles.historyPanel, adaptiveLayout.usesWideContent ? styles.historyPanelWide : null]} testID="history-panel">
       <View style={styles.historyHeaderRow} testID="history-action-header">
@@ -159,7 +170,7 @@ export function HistoryPanel({
           {onOpenProgress ? (
             <HistoryProgressEntryButton onPress={onOpenProgress} />
           ) : null}
-          {filtersExpanded ? (
+          {filtersExpanded || hasNonDefaultHistoryFilters ? (
             <Button
               accessibilityLabel={t("history.resetFiltersA11y")}
               label={t("history.resetFilters")}
@@ -172,11 +183,11 @@ export function HistoryPanel({
           <ToolbarIconButton
             accessibilityLabel={filtersExpanded ? t("history.hideFiltersA11y") : t("history.showFiltersA11y")}
             accessibilityState={{ expanded: filtersExpanded }}
-            active={filtersExpanded}
+            active={historyFilterControlActive}
             testID="history-filter-toggle"
             onPress={() => onFiltersExpandedChange(!filtersExpanded)}
           >
-            <FilterGlyph active={filtersExpanded} />
+            <FilterGlyph active={historyFilterControlActive} />
           </ToolbarIconButton>
         </View>
       </View>

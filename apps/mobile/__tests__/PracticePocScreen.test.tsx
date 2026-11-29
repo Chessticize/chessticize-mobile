@@ -13084,7 +13084,16 @@ describe("PracticePocScreen", () => {
     expect(collectText(findByTestId(renderer, "history-active-filter-summary"))).toContain("All Time");
     expect(collectText(findByTestId(renderer, "history-active-filter-summary"))).toContain("Black");
 
+    // Collapsing the filter drawer with non-default filters keeps Reset filters accessible.
+    press(renderer, "history-filter-toggle");
+    expect(findByTestId(renderer, "history-filter-toggle").props.accessibilityState).toEqual({ expanded: false });
+    expect(collectText(findByTestId(renderer, "history-filter-reset"))).toBe("Reset filters");
+
     press(renderer, "history-filter-reset");
+    // After resetting to defaults while collapsed, Reset filters hides cleanly.
+    expect(() => findByTestId(renderer, "history-filter-reset")).toThrow();
+
+    press(renderer, "history-filter-toggle");
 
     expect(historyFilterSelected(renderer, "history-result-wrong")).toBe(false);
     expect(historyFilterSelected(renderer, "history-source-sprint")).toBe(true);
@@ -14427,8 +14436,11 @@ describe("PracticePocScreen", () => {
     expect(findByTestId(renderer, "review-filter-toggle").props.accessibilityLabel).toContain(
       "Missed 2+ times selected"
     );
-    press(renderer, "review-filter-toggle");
-    press(renderer, "review-filter-all");
+    // Reset filters remains visible while the Review filter drawer is collapsed with a non-default filter.
+    expect(collectText(findByTestId(renderer, "review-reset-filters"))).toBe("Reset filters");
+    press(renderer, "review-reset-filters");
+    expect(() => findByTestId(renderer, "review-reset-filters")).toThrow();
+    expect(collectText(findByTestId(renderer, "review-active-filter-summary"))).toBe("All");
 
     const filteredDueItemRows = renderer.root.findAll(
       (node) => typeof node.props.testID === "string"

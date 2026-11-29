@@ -72,6 +72,7 @@ export interface OpeningsHubViewProps {
     white: OpeningPuzzlesColorSummary;
     black: OpeningPuzzlesColorSummary;
   };
+  onBrowseOpeningPuzzles?: (color: RepertoireColor) => void;
   onPracticeOpeningPuzzles?: (color: RepertoireColor) => void;
   onSelectNode: (selection: OpeningNodeSelection) => void;
 }
@@ -120,6 +121,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
   onResumePhase2,
   onRetryPhase2,
   openingPuzzles,
+  onBrowseOpeningPuzzles,
   onPracticeOpeningPuzzles,
   onSelectNode
 }: OpeningsHubViewProps): React.JSX.Element {
@@ -531,34 +533,68 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     openingPuzzleParts.length > 0 ? openingPuzzleParts.join(" · ") : null;
 
   const openingPuzzlesCard =
-    activeOpeningPuzzleCount > 0 && onPracticeOpeningPuzzles ? (
+    activeOpeningPuzzleCount > 0 && (onPracticeOpeningPuzzles || onBrowseOpeningPuzzles) ? (
       <Section testID="openings-puzzles-card">
         <View style={styles.puzzlesCardRow}>
-          <View style={styles.puzzlesCardBody}>
-            <View style={styles.puzzlesCardTitleRow}>
-              <AppText style={styles.rowTitle} variant="headline">
-                {t("openings.puzzles.title")}
-              </AppText>
-              <Badge
-                label={String(activeOpeningPuzzleCount)}
-                testID="openings-puzzles-count"
-                tone="accent"
-              />
+          {onBrowseOpeningPuzzles ? (
+            <Pressable
+              accessibilityLabel={t("openings.puzzles.browseA11y", {
+                count: activeOpeningPuzzleCount
+              })}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.puzzlesCardBody,
+                pressed ? { opacity: 0.72 } : null
+              ]}
+              testID="openings-puzzles-browse"
+              onPress={() => onBrowseOpeningPuzzles(activeColor)}
+            >
+              <View style={styles.puzzlesCardTitleRow}>
+                <AppText style={styles.rowTitle} variant="headline">
+                  {t("openings.puzzles.title")}
+                </AppText>
+                <Badge
+                  label={String(activeOpeningPuzzleCount)}
+                  testID="openings-puzzles-count"
+                  tone="accent"
+                />
+                <Icon color={theme.colors.text.tertiary} name="chevronRight" size={14} />
+              </View>
+              {openingPuzzleBreakdown ? (
+                <AppText numberOfLines={2} tone="secondary" variant="caption">
+                  {openingPuzzleBreakdown}
+                </AppText>
+              ) : null}
+            </Pressable>
+          ) : (
+            <View style={styles.puzzlesCardBody}>
+              <View style={styles.puzzlesCardTitleRow}>
+                <AppText style={styles.rowTitle} variant="headline">
+                  {t("openings.puzzles.title")}
+                </AppText>
+                <Badge
+                  label={String(activeOpeningPuzzleCount)}
+                  testID="openings-puzzles-count"
+                  tone="accent"
+                />
+              </View>
+              {openingPuzzleBreakdown ? (
+                <AppText numberOfLines={2} tone="secondary" variant="caption">
+                  {openingPuzzleBreakdown}
+                </AppText>
+              ) : null}
             </View>
-            {openingPuzzleBreakdown ? (
-              <AppText numberOfLines={2} tone="secondary" variant="caption">
-                {openingPuzzleBreakdown}
-              </AppText>
-            ) : null}
-          </View>
-          <Button
-            icon="play"
-            label={t("openings.puzzles.practice")}
-            size="compact"
-            testID="openings-puzzles-practice"
-            variant="primary"
-            onPress={() => onPracticeOpeningPuzzles(activeColor)}
-          />
+          )}
+          {onPracticeOpeningPuzzles ? (
+            <Button
+              icon="play"
+              label={t("openings.puzzles.practice")}
+              size="compact"
+              testID="openings-puzzles-practice"
+              variant="primary"
+              onPress={() => onPracticeOpeningPuzzles(activeColor)}
+            />
+          ) : null}
         </View>
       </Section>
     ) : null;

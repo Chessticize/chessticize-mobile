@@ -13,6 +13,7 @@ import {
   curatedPuzzleThemes,
   defaultOnboardingGuideProgress,
   diagnoseInGameWeaknesses,
+  fenSideToMove,
   importChessComGames,
   importLichessGames,
   importPgnBatch,
@@ -44,6 +45,8 @@ import {
 } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import {
   USER_GAME_RATING_KEY_PREFIX,
+  isOpeningPhaseUserPuzzle,
+  puzzleDecisionFen,
   type GameListFilter,
   type LinkedGameAccount,
   type LinkedGameAccountPlatform,
@@ -291,6 +294,8 @@ export function GamesHubScreen({
   const [accountFilter, setAccountFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<GamesStatusFilter>("all");
   const [timeClassFilter, setTimeClassFilter] = useState<GamesTimeClassFilter>("all");
+  const [puzzlePhaseFilter, setPuzzlePhaseFilter] = useState<"all" | "opening">("all");
+  const [puzzleColorFilter, setPuzzleColorFilter] = useState<"all" | RepertoireColor>("all");
   const [puzzleKindFilter, setPuzzleKindFilter] = useState<"all" | "arrow_duel" | "line">("all");
   const [puzzleDifficultyFilter, setPuzzleDifficultyFilter] = useState<
     "all" | "at_level" | "stretch"
@@ -593,6 +598,41 @@ export function GamesHubScreen({
     [effectiveAccountFilter, effectiveTimeClassFilter, matchesAccountFilter, snapshot.gameById, snapshot.orderedUserPuzzles]
   );
 
+  const hasOpeningPuzzlesInScope = useMemo(() => {
+    if (effectiveHubView !== "puzzles") {
+      return false;
+    }
+    return puzzlesInGameScope.some(
+      (puzzle) => isOpeningPuzzleId(puzzle.id) || isOpeningPhaseUserPuzzle(puzzle)
+    );
+  }, [effectiveHubView, puzzlesInGameScope]);
+
+  const effectivePuzzlePhaseFilter: "all" | "opening" =
+    hasOpeningPuzzlesInScope ? puzzlePhaseFilter : "all";
+
+  const hasBothPuzzleColorsInScope = useMemo(() => {
+    if (effectiveHubView !== "puzzles") {
+      return false;
+    }
+    let hasWhite = false;
+    let hasBlack = false;
+    for (const puzzle of puzzlesInGameScope) {
+      const color = fenSideToMove(puzzleDecisionFen(puzzle));
+      if (color === "w") {
+        hasWhite = true;
+      } else {
+        hasBlack = true;
+      }
+      if (hasWhite && hasBlack) {
+        return true;
+      }
+    }
+    return false;
+  }, [effectiveHubView, puzzlesInGameScope]);
+
+  const effectivePuzzleColorFilter: "all" | RepertoireColor =
+    hasBothPuzzleColorsInScope || puzzleColorFilter !== "all" ? puzzleColorFilter : "all";
+
   const hasBothPuzzleKindsInScope = useMemo(() => {
     if (effectiveHubView !== "puzzles") {
       return false;
@@ -622,6 +662,19 @@ export function GamesHubScreen({
     const counts = new Map<string, number>();
     for (const puzzle of puzzlesInGameScope) {
       if (
+        effectivePuzzlePhaseFilter === "opening" &&
+        !isOpeningPuzzleId(puzzle.id) &&
+        !isOpeningPhaseUserPuzzle(puzzle)
+      ) {
+        continue;
+      }
+      if (
+        effectivePuzzleColorFilter !== "all" &&
+        fenSideToMove(puzzleDecisionFen(puzzle)) !== effectivePuzzleColorFilter
+      ) {
+        continue;
+      }
+      if (
         effectivePuzzleKindFilter !== "all" &&
         puzzle.puzzleKind !== effectivePuzzleKindFilter
       ) {
@@ -634,7 +687,13 @@ export function GamesHubScreen({
     return [...counts.entries()]
       .map(([themeId, count]) => ({ themeId, count }))
       .sort((left, right) => right.count - left.count || left.themeId.localeCompare(right.themeId));
-  }, [effectiveHubView, effectivePuzzleKindFilter, puzzlesInGameScope]);
+  }, [
+    effectiveHubView,
+    effectivePuzzleColorFilter,
+    effectivePuzzleKindFilter,
+    effectivePuzzlePhaseFilter,
+    puzzlesInGameScope
+  ]);
 
   const effectivePuzzleThemeFilter =
     puzzleThemeFilter === "all" ||
@@ -708,6 +767,19 @@ export function GamesHubScreen({
     }
     return puzzlesInGameScope.filter((puzzle) => {
       if (
+        effectivePuzzlePhaseFilter === "opening" &&
+        !isOpeningPuzzleId(puzzle.id) &&
+        !isOpeningPhaseUserPuzzle(puzzle)
+      ) {
+        return false;
+      }
+      if (
+        effectivePuzzleColorFilter !== "all" &&
+        fenSideToMove(puzzleDecisionFen(puzzle)) !== effectivePuzzleColorFilter
+      ) {
+        return false;
+      }
+      if (
         effectivePuzzleKindFilter !== "all" &&
         puzzle.puzzleKind !== effectivePuzzleKindFilter
       ) {
@@ -735,8 +807,10 @@ export function GamesHubScreen({
     });
   }, [
     effectiveHubView,
+    effectivePuzzleColorFilter,
     effectivePuzzleDifficultyFilter,
     effectivePuzzleKindFilter,
+    effectivePuzzlePhaseFilter,
     effectivePuzzleThemeFilter,
     isPuzzleWithinReviewBand,
     puzzlesInGameScope
@@ -888,24 +962,88 @@ export function GamesHubScreen({
     setVisiblePuzzlesLimit(PUZZLES_PAGE_SIZE);
   }, [
     effectiveAccountFilter,
+    effectivePuzzleColorFilter,
     effectivePuzzleDifficultyFilter,
     effectivePuzzleKindFilter,
+    effectivePuzzlePhaseFilter,
     effectivePuzzleThemeFilter,
     effectiveTimeClassFilter
   ]);
 
   const hasActiveFilters =
     effectiveAccountFilter !== "all" ||
-    statusFilter !== "all" ||
     effectiveTimeClassFilter !== "all" ||
-    effectivePuzzleKindFilter !== "all" ||
-    effectivePuzzleDifficultyFilter !== "all" ||
-    effectivePuzzleThemeFilter !== "all";
+    (effectiveHubView === "games" && statusFilter !== "all") ||
+    (effectiveHubView === "puzzles" &&
+      (effectivePuzzlePhaseFilter !== "all" ||
+        effectivePuzzleColorFilter !== "all" ||
+        effectivePuzzleKindFilter !== "all" ||
+        effectivePuzzleDifficultyFilter !== "all" ||
+        effectivePuzzleThemeFilter !== "all"));
+
+  const activeFilterSummaryLabel = useMemo(() => {
+    if (!hasActiveFilters) {
+      return null;
+    }
+    const parts: string[] = [];
+    if (effectiveAccountFilter !== "all") {
+      const match = availableAccountFilters.find((item) => item.key === effectiveAccountFilter);
+      if (match) {
+        parts.push(match.label);
+      }
+    }
+    if (effectiveHubView === "games" && statusFilter !== "all") {
+      parts.push(t(`games.filter.${statusFilter}`));
+    }
+    if (effectiveTimeClassFilter !== "all") {
+      parts.push(gameTimeClassLabel(effectiveTimeClassFilter, locale));
+    }
+    if (effectiveHubView === "puzzles") {
+      if (effectivePuzzlePhaseFilter === "opening") {
+        parts.push(customThemeLabel("opening", locale));
+      }
+      if (effectivePuzzleColorFilter === "w") {
+        parts.push(t("common.white"));
+      } else if (effectivePuzzleColorFilter === "b") {
+        parts.push(t("common.black"));
+      }
+      if (effectivePuzzleKindFilter === "arrow_duel") {
+        parts.push(t("common.arrowDuel"));
+      } else if (effectivePuzzleKindFilter === "line") {
+        parts.push(t("common.standard"));
+      }
+      if (effectivePuzzleDifficultyFilter === "at_level") {
+        parts.push(t("games.filter.atMyLevel"));
+      } else if (effectivePuzzleDifficultyFilter === "stretch") {
+        parts.push(t("games.filter.stretch"));
+      }
+      if (effectivePuzzleThemeFilter !== "all") {
+        parts.push(customThemeLabel(effectivePuzzleThemeFilter, locale));
+      }
+    }
+    return parts.length > 0 ? parts.join(" · ") : null;
+  }, [
+    availableAccountFilters,
+    effectiveAccountFilter,
+    effectiveHubView,
+    effectivePuzzleColorFilter,
+    effectivePuzzleDifficultyFilter,
+    effectivePuzzleKindFilter,
+    effectivePuzzlePhaseFilter,
+    effectivePuzzleThemeFilter,
+    effectiveTimeClassFilter,
+    hasActiveFilters,
+    locale,
+    statusFilter,
+    t
+  ]);
 
   const resetAllFilters = useCallback((): void => {
     setAccountFilter("all");
     setStatusFilter("all");
     setTimeClassFilter("all");
+    setPuzzlePhaseFilter("all");
+    setPuzzleColorFilter("all");
     setPuzzleKindFilter("all");
     setPuzzleDifficultyFilter("all");
     setPuzzleThemeFilter("all");
@@ -1448,6 +1586,19 @@ export function GamesHubScreen({
     };
   }, [batchBusy, effectiveHubView, nowMs, openingCohortFilter, openingSnapshot, revision, service]);
 
+  const handleBrowseOpeningPuzzles = useCallback(
+    (color: RepertoireColor) => {
+      setPuzzlePhaseFilter("opening");
+      setPuzzleColorFilter(color);
+      setPuzzleKindFilter("all");
+      setPuzzleDifficultyFilter("all");
+      setPuzzleThemeFilter("all");
+      setFiltersExpanded(false);
+      setHubView("puzzles");
+    },
+    [setHubView]
+  );
+
   const handlePracticeOpeningPuzzles = useCallback(
     (color: RepertoireColor) => {
       if (!onPracticeMyGamePuzzles || !openingSnapshot) {
@@ -1868,6 +2019,53 @@ export function GamesHubScreen({
                 </View>
               </ScrollView>
             ) : null}
+            {effectiveHubView === "puzzles" && hasOpeningPuzzlesInScope ? (
+              <View
+                accessibilityLabel={t("games.filter.phaseA11y")}
+                style={styles.filterRow}
+                testID="games-puzzle-phase-filters"
+              >
+                <FilterButton
+                  active={effectivePuzzlePhaseFilter === "all"}
+                  label={t("games.filter.all")}
+                  testID="games-filter-puzzle-phase-all"
+                  onPress={() => setPuzzlePhaseFilter("all")}
+                />
+                <FilterButton
+                  active={effectivePuzzlePhaseFilter === "opening"}
+                  label={customThemeLabel("opening", locale)}
+                  testID="games-filter-puzzle-phase-opening"
+                  onPress={() => setPuzzlePhaseFilter("opening")}
+                />
+              </View>
+            ) : null}
+            {effectiveHubView === "puzzles" &&
+            (hasBothPuzzleColorsInScope || effectivePuzzleColorFilter !== "all") ? (
+              <View
+                accessibilityLabel={t("games.filter.colorA11y")}
+                style={styles.filterRow}
+                testID="games-puzzle-color-filters"
+              >
+                <FilterButton
+                  active={effectivePuzzleColorFilter === "all"}
+                  label={t("games.filter.all")}
+                  testID="games-filter-puzzle-color-all"
+                  onPress={() => setPuzzleColorFilter("all")}
+                />
+                <FilterButton
+                  active={effectivePuzzleColorFilter === "w"}
+                  label={t("common.white")}
+                  testID="games-filter-puzzle-color-w"
+                  onPress={() => setPuzzleColorFilter("w")}
+                />
+                <FilterButton
+                  active={effectivePuzzleColorFilter === "b"}
+                  label={t("common.black")}
+                  testID="games-filter-puzzle-color-b"
+                  onPress={() => setPuzzleColorFilter("b")}
+                />
+              </View>
+            ) : null}
             {effectiveHubView === "puzzles" && hasBothPuzzleKindsInScope ? (
               <View
                 accessibilityLabel={t("games.filter.modeA11y")}
@@ -1958,6 +2156,31 @@ export function GamesHubScreen({
               </View>
             ) : null}
           </CollapsibleRegion>
+
+          {hasActiveFilters && !filtersExpanded ? (
+            <View style={styles.collapsedFilterBar} testID="games-filter-collapsed-bar">
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.collapsedFilterSummary,
+                  pressed ? styles.pressed : null
+                ]}
+                testID="games-filter-collapsed-summary"
+                onPress={() => setFiltersExpanded(true)}
+              >
+                <AppText numberOfLines={1} tone="secondary" variant="footnote">
+                  {activeFilterSummaryLabel ?? ""}
+                </AppText>
+              </Pressable>
+              <Button
+                label={t("games.action.resetFilters")}
+                size="compact"
+                testID="games-filter-collapsed-reset"
+                variant="plain"
+                onPress={resetAllFilters}
+              />
+            </View>
+          ) : null}
 
           {effectiveHubView === "games" &&
           service.getSettings().onboarding?.gamesGuideSeen !== true ? (
@@ -2074,6 +2297,7 @@ export function GamesHubScreen({
                 whiteTree={openingSnapshot.trees.white}
                 {...(onOpeningColorChange ? { onColorChange: onOpeningColorChange } : {})}
                 {...(openingPuzzlesByColor ? { openingPuzzles: openingPuzzlesByColor } : {})}
+                onBrowseOpeningPuzzles={handleBrowseOpeningPuzzles}
                 {...(onPracticeMyGamePuzzles
                   ? { onPracticeOpeningPuzzles: handlePracticeOpeningPuzzles }
                   : {})}
@@ -2133,6 +2357,8 @@ export function GamesHubScreen({
                       onPress={() => {
                         if (
                           effectiveAccountFilter !== "all" ||
+                          effectivePuzzlePhaseFilter !== "all" ||
+                          effectivePuzzleColorFilter !== "all" ||
                           effectivePuzzleKindFilter !== "all" ||
                           effectivePuzzleDifficultyFilter !== "all" ||
                           effectivePuzzleThemeFilter !== "all"
@@ -3093,6 +3319,18 @@ const useStyles = makeStyles((theme) => ({
   },
   filterResetRow: {
     alignItems: "flex-start"
+  },
+  collapsedFilterBar: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+    justifyContent: "space-between",
+    minHeight: 32
+  },
+  collapsedFilterSummary: {
+    flex: 1,
+    justifyContent: "center",
+    minHeight: 32
   },
   puzzlesTabSection: {
     gap: 10
