@@ -63,6 +63,12 @@ import { BatchAnalysisBanner } from "./BatchAnalysisBanner.tsx";
 import { GamesImportModal, type GamesImportTab } from "./GamesImportModal.tsx";
 import { InGameDiagnosisCard } from "./InGameDiagnosisCard.tsx";
 import {
+  OpeningsHubView,
+  useOpeningNodeAnalysis,
+  type OpeningNodeAnalysisState,
+  type OpeningNodeSelection
+} from "../openings/index.tsx";
+import {
   GAMES_STATUS_FILTERS,
   GAMES_TIME_CLASS_FILTERS,
   gameImportErrorMessage,
@@ -117,6 +123,8 @@ export function linkedAccountsNeedingAutoSync(
   });
 }
 
+export type GamesHubView = "games" | "openings" | "puzzles";
+
 export interface GamesHubScreenProps {
   service: PracticeService;
   adaptiveLayout?: AdaptiveLayout;
@@ -128,9 +136,12 @@ export interface GamesHubScreenProps {
   onOpenGameReview: (gameId: string) => void;
   onPracticeMyGamePuzzles?: (options?: MyGamePuzzlesLaunchOptions) => void;
   onPlayWithMaia?: () => void;
-  hubView?: "games" | "puzzles";
-  initialHubView?: "games" | "puzzles";
-  onHubViewChange?: (view: "games" | "puzzles") => void;
+  onOpenOpeningNode?: (selection: OpeningNodeSelection) => void;
+  hubView?: GamesHubView;
+  initialHubView?: GamesHubView;
+  onHubViewChange?: (view: GamesHubView) => void;
+  initialOpeningColor?: "w" | "b";
+  openingAnalysisStateOverride?: OpeningNodeAnalysisState;
   importModalVisible?: boolean;
   onImportModalVisibleChange?: (visible: boolean) => void;
   initialImportTab?: GamesImportTab;
@@ -154,9 +165,12 @@ export function GamesHubScreen({
   onOpenGameReview,
   onPracticeMyGamePuzzles,
   onPlayWithMaia,
+  onOpenOpeningNode,
   hubView: controlledHubView,
   initialHubView = "games",
   onHubViewChange,
+  initialOpeningColor = "w",
+  openingAnalysisStateOverride,
   importModalVisible,
   onImportModalVisibleChange,
   initialImportTab = "chess_com",
@@ -187,10 +201,10 @@ export function GamesHubScreen({
     (viewport.width >= 860 && (viewport.fontScale ?? 1) < 1.5);
 
   const [revision, setRevision] = useState(0);
-  const [internalHubView, setInternalHubView] = useState<"games" | "puzzles">(initialHubView);
+  const [internalHubView, setInternalHubView] = useState<GamesHubView>(initialHubView);
   const hubView = controlledHubView ?? internalHubView;
   const setHubView = useCallback(
-    (next: "games" | "puzzles"): void => {
+    (next: GamesHubView): void => {
       if (controlledHubView === undefined) {
         setInternalHubView(next);
       }
@@ -999,8 +1013,32 @@ export function GamesHubScreen({
     paused: batchBusy,
     onPuzzleRated: refreshHub
   });
-  const effectiveHubView: "games" | "puzzles" =
-    snapshot.userPuzzleCount > 0 ? hubView : "games";
+  const effectiveHubView: GamesHubView =
+    hubView === "puzzles" && snapshot.userPuzzleCount === 0
+      ? "games"
+      : snapshot.allGames.length === 0
+        ? "games"
+        : hubView;
+
+  const openingNodeAnalysis = useOpeningNodeAnalysis({
+    service,
+    engine: analysisEngine ?? null,
+    suspended: batchBusy,
+    onNodeEvaluated: refreshHub,
+    ...(openingAnalysisStateOverride ? { initialState: openingAnalysisStateOverride } : {})
+  });
+
+  const openingSnapshot = useMemo(() => {
+    void revision;
+    if (effectiveHubView !== "openings" || snapshot.allGames.length === 0) {
+      return null;
+    }
+    const timeClass =
+      effectiveTimeClassFilter !== "all" ? effectiveTimeClassFilter : undefined;
+    return service.getOpeningRepertoireSnapshot(
+      timeClass ? { timeClass } : undefined
+    );
+  }, [effectiveHubView, effectiveTimeClassFilter, revision, service, snapshot.allGames.length]);
   const recommendedPuzzleIds = useMemo(
     () =>
       selectRecommendedGamePuzzleIds(snapshot.orderedUserPuzzles, {
@@ -1462,28 +1500,53 @@ export function GamesHubScreen({
             />
           ) : null}
 
-          {snapshot.userPuzzleCount > 0 ? (
+          {snapshot.allGames.length > 0 ? (
             <SegmentedControl
               accessibilityLabel={t("games.view.a11y")}
               onChange={setHubView}
               options={[
                 {
-                  label: `${t("tabs.games")} (${snapshot.allGames.length})`,
+                  label: t("tabs.games"),
                   testID: "games-hub-view-games",
                   value: "games"
                 },
                 {
-                  label: t("games.view.puzzlesTab", { count: snapshot.userPuzzleCount }),
-                  testID: "games-hub-view-puzzles",
-                  value: "puzzles"
-                }
+                  label: t("games.view.openingsTab"),
+                  testID: "games-hub-view-openings",
+                  value: "openings"
+                },
+                ...(snapshot.userPuzzleCount > 0
+                  ? [
+                      {
+                        label: t("games.view.puzzlesTab", { count: snapshot.userPuzzleCount }),
+                        testID: "games-hub-view-puzzles",
+                        value: "puzzles" as const
+                      }
+                    ]
+                  : [])
               ]}
               testID="games-hub-view-toggle"
               value={effectiveHubView}
             />
           ) : null}
 
-          {effectiveHubView === "puzzles" ? (
+          {effectiveHubView === "openings" && openingSnapshot ? (
+            <OpeningsHubView
+              adaptiveLayout={adaptiveLayout}
+              analysisState={openingAnalysisStateOverride ?? openingNodeAnalysis.state}
+              blackAnalysis={openingSnapshot.analysis.black}
+              blackTree={openingSnapshot.trees.black}
+              cachedEvalCount={openingSnapshot.cachedEvalCount}
+              canRunPhase2={Boolean(analysisEngine)}
+              initialColor={initialOpeningColor}
+              whiteAnalysis={openingSnapshot.analysis.white}
+              whiteTree={openingSnapshot.trees.white}
+              onPausePhase2={openingNodeAnalysis.pause}
+              onResumePhase2={openingNodeAnalysis.resume}
+              onSelectNode={(selection) => onOpenOpeningNode?.(selection)}
+              onStartPhase2={(targets) => openingNodeAnalysis.start(targets)}
+            />
+          ) : effectiveHubView === "puzzles" ? (
             <View style={styles.puzzlesTabSection} testID="games-puzzles-view">
               {filteredOrderedUserPuzzles.length > 0 ? (
                 <View style={styles.quickActionRow}>

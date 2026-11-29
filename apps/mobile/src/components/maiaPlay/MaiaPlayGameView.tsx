@@ -14,6 +14,7 @@ import {
   enqueuePremove,
   getMaiaGameTurn,
   getPremoveTargets,
+  initialPlyFromFen,
   isMaiaUserTurn,
   isPremoveEnabled,
   maiaGameOutcomeForUser,
@@ -422,10 +423,12 @@ export function MaiaPlayGameView({
       ...current.moves.slice(-16).map((m) => m.fenAfter.split(/\s+/).slice(0, 4).join(" "))
     ];
 
+    const effectivePly = initialPlyFromFen(current.initialFen) + snapshotPly;
+
     void selectMaiaMove({
       fen: snapshotFen,
       maiaRating: snapshotRating,
-      ply: snapshotPly,
+      ply: effectivePly,
       recentPositionKeys,
       policyModel
     }).then((choice) => {
@@ -450,7 +453,7 @@ export function MaiaPlayGameView({
       const delayMs = computeMaiaThinkTimeMs({
         thinkingPace: activePace,
         timeClass: snapshotTimeClass,
-        ply: snapshotPly,
+        ply: effectivePly,
         top1Prob: choice.top1Prob,
         entropy: choice.entropy,
         legalMoveCount: choice.legalMoveCount,

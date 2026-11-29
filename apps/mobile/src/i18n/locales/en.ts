@@ -1749,7 +1749,32 @@ export const enMessages = {
   "maiaPlay.endReason.threefoldRepetition": "Threefold repetition",
   "maiaPlay.endReason.fiftyMoveRule": "Fifty-move rule",
   "maiaPlay.endReason.drawAgreement": "Draw by agreement",
-  "maiaPlay.endReason.aborted": "Game aborted"
+  "maiaPlay.endReason.aborted": "Game aborted",
+  "games.view.openingsTab": "Openings",
+  "openings.color.white": "White",
+  "openings.color.black": "Black",
+  "openings.color.a11y": "Repertoire color",
+  "openings.section.activeLeaks": "Active Leaks",
+  "openings.section.blindSpots": "Blind Spots",
+  "openings.section.strengths": "Core Strengths",
+  "openings.section.workingTraps": "Watchlist ({{count}})",
+  "openings.section.continuations": "Continuations",
+  "openings.section.sourceGames": "Played in {{count}} games",
+  "openings.metric.games": {"one":"{{count}} game","other":"{{count}} games"},
+  "openings.metric.best": "Best {{move}}",
+  "openings.metric.played": "Played {{move}}",
+  "openings.sibling.thisLine": "This line",
+  "openings.sibling.compare": "Winning sibling",
+  "openings.action.arrowDuel": "Arrow Duel",
+  "openings.action.addToReview": "Add to Review",
+  "openings.action.inReview": "In Review",
+  "openings.action.sparMaia": "Spar with Maia",
+  "openings.action.analyzeNodes": "Analyze Openings",
+  "openings.progress.analyzing": "Analyzing opening nodes ({{completed}}/{{total}})",
+  "openings.empty.title": "Not enough games yet",
+  "openings.empty.body": "Import at least 5 games as {{color}} to map your repertoire.",
+  "openings.drift.label": "Recent shift: {{from}} -> {{to}}",
+  "openings.back": "Back"
 } as const satisfies Record<string, MessageValue>;
 
 export type EnMessages = typeof enMessages;

@@ -52,15 +52,24 @@ test("every typed navigation coverage entry points to a registered scenario", ()
 test("New Scenario Markers derive catalog tags from issue ownership", () => {
   const scenarios = Object.values(scenarioRegistry);
   assert.deepEqual(newScenarios, scenarios.filter((scenario) => scenario.isNew));
-  const issue742Scenarios = ["settings-board-appearance"];
-  assert.deepEqual(newScenarios.map((scenario) => scenario.id), issue742Scenarios);
+  const issue807Scenarios = [
+    "openings-hub-phase1-progress",
+    "openings-hub-populated",
+    "openings-hub-low-sample",
+    "openings-node-inspector-leak",
+    "openings-node-inspector-trap",
+    "openings-seeded-maia-spar"
+  ];
+  assert.deepEqual(newScenarios.map((scenario) => scenario.id), issue807Scenarios);
   assert.deepEqual(
     newScenarios
-      .filter((scenario) => scenario.issues.some((issue) => issue.issueNumber === 742))
+      .filter((scenario) => scenario.issues.some((issue) => issue.issueNumber === 807))
       .map((scenario) => scenario.id),
-    issue742Scenarios
+    issue807Scenarios
   );
-  assert.equal(scenarioRegistry["settings-board-appearance" as LabScenarioId].group, "Settings");
+  assert.equal(scenarioRegistry["openings-hub-populated" as LabScenarioId].group, "Openings");
+  // The #807 v2.1 track reset the #742 board appearance marker; the scenario stays.
+  assert.deepEqual(storyTagsForScenario("settings-board-appearance"), []);
   // The #742 track reset the #651 What's New markers; the scenarios stay.
   assert.deepEqual(storyTagsForScenario("settings-whats-new"), []);
   assert.deepEqual(storyTagsForScenario("release-notes-ios"), []);

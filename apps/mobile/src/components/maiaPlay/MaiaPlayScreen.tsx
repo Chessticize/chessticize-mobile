@@ -3,6 +3,7 @@ import {
   classifyMaiaTimeControl,
   createMaiaGameState,
   DEFAULT_PREMOVE_MODE,
+  type GameColor,
   type HumanPolicyModel,
   type MaiaGameState,
   type MaiaRatingRecord,
@@ -16,12 +17,20 @@ import { createNativeHumanPolicyModel } from "../../platform/nativeHumanPolicy.t
 import { MaiaPlayGameView, type MaiaPlayBoardComponent } from "./MaiaPlayGameView.tsx";
 import { MaiaPlaySetupView } from "./MaiaPlaySetupView.tsx";
 
+export interface MaiaOpeningSeed {
+  initialFen: string;
+  userColor: GameColor;
+  opponentRating?: number;
+  openingLabel?: string;
+}
+
 export interface MaiaPlayScreenProps {
   service: PracticeService;
   policyModel?: HumanPolicyModel | null;
   moveFeedbackClient?: MoveFeedbackClient | null;
   BoardComponent?: MaiaPlayBoardComponent;
   initialMode?: "setup" | "resume_if_active";
+  seedLaunch?: MaiaOpeningSeed | null;
   onOpenGameReview: (savedGameId: string) => void;
   onStoreMutated?: () => void;
   onBack: () => void;
@@ -37,10 +46,12 @@ export function MaiaPlayScreen({
   moveFeedbackClient = null,
   BoardComponent,
   initialMode = "resume_if_active",
+  seedLaunch = null,
   onOpenGameReview,
   onStoreMutated,
   onBack
 }: MaiaPlayScreenProps): React.JSX.Element {
+  const isEphemeralSeed = Boolean(seedLaunch);
   const [revision, setRevision] = useState(0);
   const [preferences, setPreferences] = useState<MaiaSetupPreferences>(() =>
     service.getMaiaSetupPreferences()
@@ -52,17 +63,44 @@ export function MaiaPlayScreen({
   const customOpponentRatingRef = useRef<number | null>(customOpponentRating);
   customOpponentRatingRef.current = customOpponentRating;
 
+  const createSeededGame = useCallback(
+    (seed: MaiaOpeningSeed): MaiaGameState => {
+      const basePrefs = preferencesRef.current;
+      const timeClass = classifyMaiaTimeControl(basePrefs.timeControl);
+      const ratingRecord = service.getMaiaRating(timeClass);
+      const seededPrefs: MaiaSetupPreferences = {
+        ...basePrefs,
+        rated: false,
+        colorPreference: seed.userColor,
+        ...(seed.opponentRating !== undefined ? { opponentRating: seed.opponentRating } : {})
+      };
+      return createMaiaGameState({
+        id: makeGameId(),
+        preferences: seededPrefs,
+        userRating: ratingRecord.rating,
+        matchUserRating: seed.opponentRating === undefined,
+        initialFen: seed.initialFen
+      });
+    },
+    [service]
+  );
+
   const initialResumable = useMemo(() => {
+    if (seedLaunch) return null;
     const saved = service.getActiveMaiaGame();
     return saved && saved.status === "playing" ? saved : null;
-  }, [service]);
+  }, [seedLaunch, service]);
 
-  const [activeGame, setActiveGame] = useState<MaiaGameState | null>(() =>
-    initialMode === "resume_if_active" ? initialResumable : null
-  );
-  const [view, setView] = useState<"setup" | "game">(() =>
-    initialMode === "resume_if_active" && initialResumable ? "game" : "setup"
-  );
+  const [activeGame, setActiveGame] = useState<MaiaGameState | null>(() => {
+    if (seedLaunch) {
+      return createSeededGame(seedLaunch);
+    }
+    return initialMode === "resume_if_active" ? initialResumable : null;
+  });
+  const [view, setView] = useState<"setup" | "game">(() => {
+    if (seedLaunch) return "game";
+    return initialMode === "resume_if_active" && initialResumable ? "game" : "setup";
+  });
 
   // Lazy native Maia-2 model lifecycle (unloaded cleanly on unmount when owned by this screen).
   const ownedNativeModelRef = useRef<ReturnType<typeof createNativeHumanPolicyModel>>(null);
@@ -165,21 +203,26 @@ export function MaiaPlayScreen({
 
   const handlePersistState = useCallback(
     (state: MaiaGameState) => {
-      service.saveActiveMaiaGame(state);
+      // Ephemeral FEN-seeded opening sparring never overwrites a saved rated Maia game.
+      if (!isEphemeralSeed) {
+        service.saveActiveMaiaGame(state);
+      }
       setActiveGame(state);
     },
-    [service]
+    [isEphemeralSeed, service]
   );
 
   const handleFinishGame = useCallback(
     (state: MaiaGameState): MaiaGameState => {
-      const completed = service.completeMaiaGame(state);
+      const completed = service.completeMaiaGame(state, undefined, undefined, {
+        ephemeral: isEphemeralSeed
+      });
       setActiveGame(completed.state);
       setRevision((r) => r + 1);
       onStoreMutated?.();
       return completed.state;
     },
-    [onStoreMutated, service]
+    [isEphemeralSeed, onStoreMutated, service]
   );
 
   const handleThinkingPaceChanged = useCallback(
@@ -196,6 +239,12 @@ export function MaiaPlayScreen({
   );
 
   const handleRematch = useCallback(() => {
+    if (seedLaunch) {
+      const nextGame = createSeededGame(seedLaunch);
+      setActiveGame(nextGame);
+      setView("game");
+      return;
+    }
     const current = preferencesRef.current;
     const nextPrefs: MaiaSetupPreferences =
       current.colorPreference === "w"
@@ -206,7 +255,7 @@ export function MaiaPlayScreen({
     preferencesRef.current = nextPrefs;
     setPreferences(nextPrefs);
     startNewGameWithPrefs(nextPrefs);
-  }, [startNewGameWithPrefs]);
+  }, [createSeededGame, seedLaunch, startNewGameWithPrefs]);
 
   if (view === "game" && activeGame) {
     return (

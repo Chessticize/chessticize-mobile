@@ -343,11 +343,19 @@ import {
   withAttemptClarity
 } from "./practice/review/ReviewSession.tsx";
 import { ReviewPanel } from "./practice/review/ReviewPanel.tsx";
-import { GamesHubScreen, type MyGamePuzzlesLaunchOptions } from "./games/GamesHubScreen.tsx";
+import {
+  GamesHubScreen,
+  type GamesHubView,
+  type MyGamePuzzlesLaunchOptions
+} from "./games/GamesHubScreen.tsx";
+import {
+  OpeningNodeScreen,
+  type OpeningNodeSelection
+} from "./openings/index.tsx";
 import { BatchAnalysisBanner } from "./games/BatchAnalysisBanner.tsx";
 import { useGamesBatchAnalysis } from "./games/useGamesBatchAnalysis.ts";
 import { GameReviewScreen } from "./gameReview/index.tsx";
-import { MaiaPlayScreen } from "./maiaPlay/index.tsx";
+import { MaiaPlayScreen, type MaiaOpeningSeed } from "./maiaPlay/index.tsx";
 import { pickPracticeStyles } from "./practice/shared/practiceStyles.tsx";
 
 interface Props {
@@ -847,7 +855,11 @@ export function PracticePocScreen({
     start: () => void;
   } | null>(null);
   const [personalBestGuideIntent, setPersonalBestGuideIntent] = useState<PersonalBestGuideIntent | null>(null);
-  const [maiaPlayOpen, setMaiaPlayOpen] = useState(false);
+  const [maiaPlayLaunch, setMaiaPlayLaunch] = useState<
+    null | { kind: "standard" } | { kind: "opening_spar"; seed: MaiaOpeningSeed }
+  >(null);
+  const maiaPlayOpen = maiaPlayLaunch !== null;
+  const [activeOpeningNode, setActiveOpeningNode] = useState<OpeningNodeSelection | null>(null);
   const [personalBestFirstEntryGuideAcknowledged, setPersonalBestFirstEntryGuideAcknowledged] =
     useState(false);
   const [personalBestGuideOpponentReplyEnabled, setPersonalBestGuideOpponentReplyEnabled] =
@@ -1013,7 +1025,7 @@ export function PracticePocScreen({
   } | null>(null);
   const [reviewFiltersExpanded, setReviewFiltersExpanded] = useState(false);
   const [gamesImportModalOpen, setGamesImportModalOpen] = useState(false);
-  const gamesHubViewRef = useRef<"games" | "puzzles">("games");
+  const gamesHubViewRef = useRef<GamesHubView>("games");
   const [activeGameReviewId, setActiveGameReviewId] = useState<string | null>(null);
   const [activeGameReviewInitialPly, setActiveGameReviewInitialPly] = useState<number | null>(null);
   const [gamePracticeEntries, setGamePracticeEntries] = useState<ReviewEntry[]>([]);
@@ -1189,6 +1201,7 @@ export function PracticePocScreen({
     feedbackSnapshotVisible: feedbackSnapshot !== null,
     gameReviewOpen: activeGameReviewId !== null,
     maiaPlayOpen,
+    openingInspectorOpen: activeOpeningNode !== null,
     openSession: state?.status === "active" || state?.status === "paused",
     personalBestGuideVisible,
     personalBestHubVisible,
@@ -4149,6 +4162,8 @@ export function PracticePocScreen({
           }
         : tab === "games" && activeGameReviewId !== null
           ? { kind: "game-review", owner: "games" }
+          : tab === "games" && activeOpeningNode !== null
+            ? { kind: "opening-inspector", owner: "games" }
           : tab === "history" && historyProgressOpen
           ? { kind: "history-progress", owner: "history" }
           : tab === "analysis"
@@ -4167,6 +4182,7 @@ export function PracticePocScreen({
                 : null,
     [
       activeGameReviewId,
+      activeOpeningNode,
       activeRunManagementScreen,
       historyProgressOpen,
       isFinished,
@@ -4375,6 +4391,8 @@ export function PracticePocScreen({
           navigateToTab("settings");
         } else if (resolvedState.detail?.kind === "game-review") {
           setActiveGameReviewId(null);
+        } else if (resolvedState.detail?.kind === "opening-inspector") {
+          setActiveOpeningNode(null);
         } else if (resolvedState.detail?.kind === "history-progress") {
           setHistoryProgressOpen(false);
         } else if (resolvedState.detail?.kind === "practice-run-editor") {
@@ -5202,13 +5220,15 @@ export function PracticePocScreen({
           ) : maiaPlayOpen ? (
             <MaiaPlayScreen
               moveFeedbackClient={moveFeedbackClient}
+              seedLaunch={maiaPlayLaunch?.kind === "opening_spar" ? maiaPlayLaunch.seed : null}
               service={service}
               onBack={() => {
-                setMaiaPlayOpen(false);
+                setMaiaPlayLaunch(null);
                 refreshState();
               }}
               onOpenGameReview={(savedGameId) => {
-                setMaiaPlayOpen(false);
+                setMaiaPlayLaunch(null);
+                setActiveOpeningNode(null);
                 setActiveGameReviewInitialPly(null);
                 setActiveGameReviewId(savedGameId);
                 setTab("games");
@@ -5246,6 +5266,149 @@ export function PracticePocScreen({
                 });
               }}
             />
+          ) : tab === "games" && gamePracticeEntries.length === 0 && activeOpeningNode !== null ? (
+            (() => {
+              const openingSnapshot = service.getOpeningRepertoireSnapshot();
+              const openingTree =
+                activeOpeningNode.color === "w"
+                  ? openingSnapshot.trees.white
+                  : openingSnapshot.trees.black;
+              const cachedEvals = new Map(
+                service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec])
+              );
+              const finding = activeOpeningNode.finding;
+              const openingGameKey = finding
+                ? `opening_${finding.color}_${finding.fenKey.replace(/[^a-zA-Z0-9]/g, "_").slice(0, 32)}_${finding.playedUci ?? "node"}`
+                : null;
+              const existingOpeningPuzzle = openingGameKey
+                ? service.listUserPuzzles({ gameId: openingGameKey, includeArchived: true })[0]
+                : undefined;
+              const isArrowDuelCandidate = Boolean(
+                finding?.playedUci && finding?.bestUci && finding.playedUci !== finding.bestUci
+              );
+              const openingReviewMode = isArrowDuelCandidate ? "arrow_duel" : "standard";
+              const makeOpeningReviewCtx = (puzzleId: string) => ({
+                puzzleId,
+                mode: openingReviewMode as "arrow_duel" | "standard",
+                ratingKey: `${USER_GAME_RATING_KEY_PREFIX}openings:${openingReviewMode}`
+              });
+              const isOpeningInReview = existingOpeningPuzzle
+                ? Boolean(service.getReviewQueueState(makeOpeningReviewCtx(existingOpeningPuzzle.id)))
+                : false;
+
+              const ensureOpeningPuzzleSaved = (): string | null => {
+                if (!finding || !openingGameKey || !finding.bestUci) {
+                  return null;
+                }
+                if (existingOpeningPuzzle) {
+                  return existingOpeningPuzzle.id;
+                }
+                const bestEvalWhite =
+                  finding.evalBeforeUserCp !== undefined
+                    ? finding.color === "w"
+                      ? finding.evalBeforeUserCp
+                      : -finding.evalBeforeUserCp
+                    : 0;
+                const blunderEvalWhite =
+                  finding.evalAfterUserCp !== undefined
+                    ? finding.color === "w"
+                      ? finding.evalAfterUserCp
+                      : -finding.evalAfterUserCp
+                    : bestEvalWhite;
+                const saved = service.gameReviewStore.replaceGameUserPuzzles(
+                  openingGameKey,
+                  [
+                    {
+                      idSeed: openingGameKey,
+                      ply: finding.ply,
+                      moveNumber: Math.max(1, Math.floor(finding.ply / 2) + 1),
+                      puzzleKind: isArrowDuelCandidate ? "arrow_duel" : "line",
+                      momentKind: "own_mistake_punished",
+                      userColor: finding.color,
+                      puzzleColor: finding.color,
+                      initialFen: finding.fullFen,
+                      solutionMoves: isArrowDuelCandidate
+                        ? [finding.bestUci, finding.playedUci!]
+                        : [finding.bestUci],
+                      prevCp: bestEvalWhite,
+                      cp: blunderEvalWhite,
+                      winChanceSwing: (finding.winPercentLoss ?? 10) / 100,
+                      ...(isArrowDuelCandidate
+                        ? {
+                            arrowDuel: {
+                              bestMove: finding.bestUci,
+                              blunderMove: finding.playedUci!,
+                              bestEvalWhite,
+                              blunderEvalWhite,
+                              punishmentLine: [],
+                              decisionFen: finding.fullFen
+                            }
+                          }
+                        : {}),
+                      themes: ["opening"],
+                      lengthTag: "oneMove",
+                      phaseTag: "opening",
+                      caliberScore: Math.round(finding.priorityScore),
+                      estimatedRating: 1500,
+                      ratingSource: "game_anchor"
+                    }
+                  ],
+                  {
+                    playedAt: new Date(currentTimeMs()).toISOString(),
+                    timeClass: "opening",
+                    nowIso: new Date(currentTimeMs()).toISOString()
+                  }
+                );
+                return saved[0]?.id ?? null;
+              };
+
+              return (
+                <OpeningNodeScreen
+                  color={activeOpeningNode.color}
+                  evalByFen={cachedEvals}
+                  finding={finding}
+                  inReview={isOpeningInReview}
+                  initialFenKey={activeOpeningNode.fenKey}
+                  tree={openingTree}
+                  onBack={() => setActiveOpeningNode(null)}
+                  onLaunchArrowDuel={() => {
+                    const savedId = ensureOpeningPuzzleSaved();
+                    if (savedId) {
+                      startMyGamePuzzlesSessionForOptions({
+                        puzzleIds: [savedId],
+                        initialIndex: 0
+                      });
+                    }
+                  }}
+                  onOpenGameReview={(gameId) => {
+                    setActiveGameReviewInitialPly(null);
+                    setActiveGameReviewId(gameId);
+                  }}
+                  onSparWithMaia={(seed) => {
+                    setMaiaPlayLaunch({
+                      kind: "opening_spar",
+                      seed
+                    });
+                  }}
+                  onToggleReview={() => {
+                    if (existingOpeningPuzzle) {
+                      const ctx = makeOpeningReviewCtx(existingOpeningPuzzle.id);
+                      if (service.getReviewQueueState(ctx)) {
+                        service.removeReview(ctx);
+                      } else {
+                        service.enrollReview(ctx);
+                      }
+                    } else {
+                      const savedId = ensureOpeningPuzzleSaved();
+                      if (savedId) {
+                        service.enrollReview(makeOpeningReviewCtx(savedId));
+                      }
+                    }
+                    refreshState();
+                  }}
+                />
+              );
+            })()
           ) : (
           <>
           {!appHeaderScrolls ? appShellHeader : null}
@@ -5529,7 +5692,7 @@ export function PracticePocScreen({
                     sprintRulesGuide={sprintRulesGuidePresentation}
                     sprintRulesGuideVisible={sprintRulesGuideVisible}
                     tacticalProfile={resolvedTacticalProfilePresentation}
-                    onOpenMaiaPlay={() => setMaiaPlayOpen(true)}
+                    onOpenMaiaPlay={() => setMaiaPlayLaunch({ kind: "standard" })}
                     onOpenMyGamePuzzles={() => startMyGamePuzzlesSessionForOptions()}
                     resumableSprint={resumableSprint}
                     onDismissSprintRulesGuide={() => {
@@ -5908,7 +6071,8 @@ export function PracticePocScreen({
                   onPracticeMyGamePuzzles={(options) => {
                     startMyGamePuzzlesSessionForOptions(options);
                   }}
-                  onPlayWithMaia={() => setMaiaPlayOpen(true)}
+                  onOpenOpeningNode={(selection) => setActiveOpeningNode(selection)}
+                  onPlayWithMaia={() => setMaiaPlayLaunch({ kind: "standard" })}
                 />
               )
             ) : null}
