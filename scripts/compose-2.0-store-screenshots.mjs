@@ -787,6 +787,35 @@ async function preparePhotographicS26UltraTemplate() {
   };
 }
 
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Paint every pixel inside the template's detected screen opening (dilated into
+ * the dark bezel) to pure dark glass (#050608) before scaling/compositing.
+ * This eliminates the anti-aliased light-screen halo ("white dots") that
+ * otherwise bleeds around dark-mode screenshots along curved inner corners.
+ */
+async function darkenTemplateScreenOpening(sceneBuf, backingFilled) {
+  const { data, info } = await sharp(sceneBuf)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const out = Buffer.from(data);
+  const { width, height, channels } = info;
+  for (let i = 0; i < width * height; i += 1) {
+    if (!backingFilled[i]) continue;
+    const o = i * channels;
+    out[o] = 5;
+    out[o + 1] = 6;
+    out[o + 2] = 8;
+    out[o + 3] = 255;
+  }
+  return sharp(out, { raw: { width, height, channels } }).png().toBuffer();
+}
+
 /**
  * Pre-prepare enlarged bottom-bleed Photo Studio A Titanium iPhone template (PR #736 geometry).
  */
@@ -814,13 +843,21 @@ async function prepareZoomedIOSFrameTemplate(iphoneTemplatePath, cleanPlatePath)
     .png()
     .toBuffer();
 
-  const cleanPhotoScene853 = await sharp(rawSceneBuf)
+  const cleanPhotoScene853Raw = await sharp(rawSceneBuf)
     .composite([{ input: skyPatch, left: 0, top: 0 }])
     .png()
     .toBuffer();
 
   const detectedScreen = findScreenRect(component);
-  const exactMask = buildExactScreenMask(component, detectedScreen, 1, 0);
+  // Pre-erase the original light template opening (+3px into dark bezel) to #050608
+  // so zero bright anti-aliased template pixels can ever bleed around dark-mode screens.
+  const darkBackingMask = buildExactScreenMask(component, detectedScreen, 0, 3);
+  const cleanPhotoScene853 = await darkenTemplateScreenOpening(
+    cleanPhotoScene853Raw,
+    darkBackingMask.filled
+  );
+  // Expand composite screen mask 1px into the dark bezel (no inward barrierMargin gap).
+  const exactMask = buildExactScreenMask(component, detectedScreen, 0, 1);
 
   // Pad top sky by 180px so crop window pushes Titanium iPhone lower (~82% width, bottom-bleed!)
   const skyTopPad = 180;
@@ -915,7 +952,8 @@ async function prepareZoomedIPadTemplate(ipadTemplatePath) {
 
   const component = await largestDarkComponent(rawBuf, 58, Math.round(h * 0.14));
   const detectedScreen = findScreenRect(component);
-  const exactMask = buildExactScreenMask(component, detectedScreen, 1, 1);
+  const darkBackingMask = buildExactScreenMask(component, detectedScreen, 0, 3);
+  const exactMask = buildExactScreenMask(component, detectedScreen, 0, 1);
 
   // Seamlessly erase baked-in English header above iPad bezel.
   const cleanTopY = 8;
@@ -939,11 +977,15 @@ async function prepareZoomedIPadTemplate(ipadTemplatePath) {
       cleanedData[o + 3] = 255;
     }
   }
-  const cleanScene = await sharp(cleanedData, {
+  const cleanSceneRaw = await sharp(cleanedData, {
     raw: { width: w, height: h, channels: ch },
   })
     .png()
     .toBuffer();
+  const cleanScene = await darkenTemplateScreenOpening(
+    cleanSceneRaw,
+    darkBackingMask.filled
+  );
 
   // Pad top sky slightly so zoom-crop enlarges the iPad to ~80% canvas width while keeping full screen visible!
   const skyTopPad = 140;
@@ -1464,15 +1506,16 @@ async function buildFoldedDuoTemplate() {
           enhanced[idx + 1] = v + 2;
           enhanced[idx + 2] = v + 6;
         }
-      } else if (lum >= 35) {
-        const boost = r >= 100 ? 48 : 54;
-        enhanced[idx] = Math.min(200, enhanced[idx] + boost);
-        enhanced[idx + 1] = Math.min(204, enhanced[idx + 1] + boost + 2);
-        enhanced[idx + 2] = Math.min(212, enhanced[idx + 2] + boost + 7);
       } else {
-        enhanced[idx] = 8;
-        enhanced[idx + 1] = 10;
-        enhanced[idx + 2] = 13;
+        // Continuous ramp from dark inner glass to brushed titanium rail (no hard threshold speckles).
+        const t = smoothstep(22, 62, lum);
+        const boost = r >= 100 ? 48 : 54;
+        const litR = Math.min(200, enhanced[idx] + boost);
+        const litG = Math.min(204, enhanced[idx + 1] + boost + 2);
+        const litB = Math.min(212, enhanced[idx + 2] + boost + 7);
+        enhanced[idx] = Math.round(8 + (litR - 8) * t);
+        enhanced[idx + 1] = Math.round(10 + (litG - 10) * t);
+        enhanced[idx + 2] = Math.round(13 + (litB - 13) * t);
       }
     }
   }
@@ -1573,28 +1616,25 @@ async function buildUnfoldedDuoTemplate() {
       const isCenterSeam =
         Math.abs(x - midX) <= 3 && (y < BEZEL || y >= SHELL_H - BEZEL);
 
-      if (lum >= 45) {
-        if (isCenterSeam) {
-          enhanced[i] = Math.min(220, Math.round(enhanced[i] * 0.95));
-          enhanced[i + 1] = Math.min(224, Math.round(enhanced[i + 1] * 0.98));
-          enhanced[i + 2] = Math.min(232, Math.round(enhanced[i + 2] * 1.03));
-        } else {
-          const lift = enhanced[i] > 100 ? 32 : 44;
-          enhanced[i] = Math.min(205, Math.round((enhanced[i] + lift) * vSheen));
-          enhanced[i + 1] = Math.min(
-            208,
-            Math.round((enhanced[i + 1] + lift + 2) * vSheen)
-          );
-          enhanced[i + 2] = Math.min(
-            216,
-            Math.round((enhanced[i + 2] + lift + 6) * vSheen)
-          );
-        }
+      // Smooth ramp from dark inner glass bezel to brushed titanium rail.
+      // Avoids discontinuous luminance jumps that leave white speckles along curved corners.
+      const t = smoothstep(24, 76, lum);
+      let litR;
+      let litG;
+      let litB;
+      if (isCenterSeam) {
+        litR = Math.min(220, Math.round(enhanced[i] * 0.95));
+        litG = Math.min(224, Math.round(enhanced[i + 1] * 0.98));
+        litB = Math.min(232, Math.round(enhanced[i + 2] * 1.03));
       } else {
-        enhanced[i] = 8;
-        enhanced[i + 1] = 10;
-        enhanced[i + 2] = 13;
+        const lift = enhanced[i] > 100 ? 32 : 44;
+        litR = Math.min(205, Math.round((enhanced[i] + lift) * vSheen));
+        litG = Math.min(208, Math.round((enhanced[i + 1] + lift + 2) * vSheen));
+        litB = Math.min(216, Math.round((enhanced[i + 2] + lift + 6) * vSheen));
       }
+      enhanced[i] = Math.round(8 + (litR - 8) * t);
+      enhanced[i + 1] = Math.round(10 + (litG - 10) * t);
+      enhanced[i + 2] = Math.round(13 + (litB - 13) * t);
     }
   }
 
@@ -2342,7 +2382,25 @@ async function main() {
   );
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+export {
+  ASSETS_DIR,
+  TEMPLATES,
+  prepareZoomedIOSFrameTemplate,
+  prepareZoomedIPadTemplate,
+  buildFoldedDuoTemplate,
+  buildUnfoldedDuoTemplate,
+  composeV2IOSFrame,
+  composeV2IPadFrame,
+  composeV2DuoFoldedFrame,
+  composeV2DuoUnfoldedFrame,
+};
+
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

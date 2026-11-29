@@ -177,8 +177,31 @@ The reusable workflow lives in
 `.codex/skills/chessticize-app-store-marketing/`. Run its focused tests with:
 
 ```sh
-node --test scripts/app-store-marketing-composition.test.mjs
+node --test scripts/app-store-marketing-composition.test.mjs scripts/compose-2.0-store-screenshots.test.mjs
 ```
+
+### Dark-mode bezel & chrome invariants (preventing white-dot regressions)
+
+When compositing dark-mode screenshots (`dark-arrow-duel`, `maia-play`, or any
+future dark screen) into photographic device templates or Apple Duo hardware
+chrome (`scripts/compose-2.0-store-screenshots.mjs`):
+
+1. **Erase the light template opening before upscaling**: Photo Studio A iPhone
+   and iPad templates ship with a bright placeholder screen whose inner corner
+   has a 2–3 px anti-aliased light-gray transition ring. Always flood-fill the
+   opening dilated into the dark bezel (`barrierMargin = 0, bleedOut >= 3`) to
+   pure dark glass (`#050608`) *before* zooming/compositing, and keep the screen
+   composite mask dilated into the dark bezel (`barrierMargin = 0, bleedOut >= 1`).
+2. **Never use discontinuous luminance thresholds on hardware chrome**: Apple's
+   `phone14`/`phone15` Duo bezels have smooth anti-aliased gradients between the
+   outer titanium rail and inner black glass. Always modulate them with a
+   continuous `smoothstep` ramp instead of a binary `if (lum >= T)` step so
+   curved corners never develop bright white speckles.
+3. **Automated & visual verification**: `scripts/compose-2.0-store-screenshots.test.mjs`
+   composites a pure-black capture into iPhone, iPad, and Unfolded Duo templates
+   and fails CI if any bright fringe pixel (`lum > 90`) appears along the inner
+   bezel rim or curved Duo bezel transition. Always spot-check 400% zoomed dark
+   corners before updating store assets.
 
 Generated final screenshots remain under ignored `scratch/` paths. The twelve
 sanitized scene templates are versioned skill inputs; raw captures and composed
