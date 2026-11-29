@@ -1,3 +1,79 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction
+} from "react";
+import type { ChessboardRef, MoveResult } from "react-native-chessboard";
+import type { Move, PieceSymbol, Square } from "chess.js";
+import {
+  arrowDuelReplyCuePresentationFor,
+  DEFAULT_OPPONENT_REPLY_SECONDS,
+  isPremoveEnabled,
+  isUnclearAttemptEligible,
+  OPPONENT_REPLY_MAX_SECONDS,
+  OPPONENT_REPLY_MIN_SECONDS,
+  supportsArrowDuelOpponentReply,
+  type ArrowDuelState,
+  type AttemptEvent,
+  type CurrentPuzzleState,
+  type PremoveMode,
+  type PuzzleFeedback,
+  type SprintState,
+  type SupportedLocale
+} from "../../../../../../packages/core/src/index.ts";
+import type { PracticeService } from "../../../../../../packages/storage/src/practice-service.ts";
+import {
+  decidePremoveQueue,
+  fenAfterMove,
+  planPremoveReplay,
+  type BoardInputLockMode
+} from "../../../backend/premove.ts";
+import { getActiveLocale, translate, type TranslateFn } from "../../../i18n/index.ts";
+import type { MoveFeedbackActor } from "../../../platform/moveFeedback.ts";
+import type { Theme } from "../../../theme/index.ts";
+import type {
+  ArrowDuelReplyChallengeDesignPreview,
+  ArrowDuelReplyChallengePhase,
+  ArrowDuelReplyChallengePreviewTransition
+} from "../../arrowDuelReplyChallengePreview.ts";
+import {
+  boardMoveToUci,
+  consumeSuppressedBoardMove
+} from "../../boardMoveSuppression.ts";
+import { puzzleEntryPreviewPlan } from "../../puzzleEntryPreview.ts";
+import { usePuzzleEntryPreview } from "../../usePuzzleEntryPreview.ts";
+import type { PracticeDebugTraceEvent } from "../../PracticePocScreen.tsx";
+import {
+  arrowFromTo,
+  formatUci,
+  isArrowDuelCandidate,
+  moveResultMatchesExpectedFen,
+  type BoardMove
+} from "../shared/boardMove.ts";
+import { oppositeMoveSide, sideToMove } from "../shared/moveSide.ts";
+import {
+  errorMessage,
+  sleep,
+  type SessionFeedback
+} from "../shared/practiceUtils.ts";
+import {
+  ARROW_DUEL_CORRECT_CHOICE_FEEDBACK_MS,
+  ARROW_DUEL_REPLY_PREPARATION_MS,
+  ARROW_DUEL_UNDO_ANIMATION_MS,
+  FEEDBACK_SNAPSHOT_MS,
+  USER_FEEDBACK_BEFORE_AUTO_MS
+} from "../shared/sessionTiming.ts";
+import {
+  moveFeedbackTint,
+  useBoardMoveSquareTints
+} from "./boardOverlays.tsx";
+import type { PreviousAttemptNoticeReason } from "./PracticePrompt.tsx";
+
 type BoardResetSlide = BoardMove & {
   durationMs?: number;
 };
@@ -25,20 +101,20 @@ type FeedbackBoardSnapshot = {
   puzzleId: string;
 };
 
-type UnclearPromptState = {
+export type UnclearPromptState = {
   attemptId: string;
   marked: boolean;
   puzzleId: string;
   question: string;
 };
 
-type PreviousAttemptNoticeState = {
+export type PreviousAttemptNoticeState = {
   attemptId: string;
   puzzleId: string;
   reason: PreviousAttemptNoticeReason;
 };
 
-function previousAttemptNoticeFor(
+export function previousAttemptNoticeFor(
   attempt: AttemptEvent | null | undefined,
   sprintStatus: SprintState["status"]
 ): PreviousAttemptNoticeState | null {
@@ -63,7 +139,7 @@ function previousAttemptNoticeFor(
     : null;
 }
 
-function incompleteUnclearPromptFor(
+export function incompleteUnclearPromptFor(
   attempt: Pick<AttemptEvent, "id" | "puzzleId" | "result" | "unclear"> | null | undefined,
   locale: SupportedLocale = getActiveLocale()
 ): UnclearPromptState | null {
@@ -77,13 +153,65 @@ function incompleteUnclearPromptFor(
     : null;
 }
 
-function shouldShowTimeoutSnapshot(
+export function shouldShowTimeoutSnapshot(
   nextState: SprintState,
   submittedPuzzleId: string | null
 ): boolean {
   return nextState.status !== "active" ||
     nextState.currentPuzzle?.puzzle.id !== submittedPuzzleId;
 }
+
+interface UseSessionBoardEngineInput {
+  appTheme: Theme;
+  arrowDuelOpponentReplyGlobalEnabled: boolean;
+  captureLiveNowIso: () => string;
+  commitState: (nextState: SprintState | null) => void;
+  currentTimeMs: () => number;
+  emitTrace: (event: PracticeDebugTraceEvent) => void;
+  playCommittedMoveFeedback: (
+    actor: MoveFeedbackActor,
+    move: string,
+    preMoveFen: string | null
+  ) => void;
+  premoveModeRef: MutableRefObject<PremoveMode>;
+  refreshState: () => void;
+  service: PracticeService;
+  setError: Dispatch<SetStateAction<string | null>>;
+  setPreviousAttemptNotice: Dispatch<SetStateAction<PreviousAttemptNoticeState | null>>;
+  setUnclearPrompt: Dispatch<SetStateAction<UnclearPromptState | null>>;
+  sprintGuidanceEnabled: boolean;
+  sprintRulesDesignPreview?: {
+    arrowDuelReplyChallenge?: ArrowDuelReplyChallengeDesignPreview;
+  };
+  state: SprintState | null;
+  stateRef: MutableRefObject<SprintState | null>;
+  t: TranslateFn;
+}
+
+// Owns live-session chessboard refs, move/illegal-move dispatch, input-lock
+// revisions, premove queueing and replay, Arrow Duel reply handoff/preview
+// state and timers, feedback/timeout snapshots, and derived board presentation.
+export function useSessionBoardEngine({
+  appTheme,
+  arrowDuelOpponentReplyGlobalEnabled,
+  captureLiveNowIso,
+  commitState,
+  currentTimeMs,
+  emitTrace,
+  playCommittedMoveFeedback,
+  premoveModeRef,
+  refreshState,
+  service,
+  setError,
+  setPreviousAttemptNotice,
+  setUnclearPrompt,
+  sprintGuidanceEnabled,
+  sprintRulesDesignPreview,
+  state,
+  stateRef,
+  t
+}: UseSessionBoardEngineInput) {
+  const isActive = state?.status === "active";
   const boardRef = useRef<ChessboardRef | null>(null);
   const sessionBoardHandlersRef = useRef<{
     onIllegalMove: (from: Square, to: Square) => void;
@@ -146,10 +274,15 @@ function shouldShowTimeoutSnapshot(
   const [boardInputLockMode, setBoardInputLockMode] = useState<BoardInputLockMode>("hard");
   const [queuedPuzzlePremoveMove, setQueuedPuzzlePremoveMove] = useState<BoardMove | null>(null);
   const [readyArrowDuelBoardKey, setReadyArrowDuelBoardKey] = useState<string | null>(null);
+  const isShowingFeedbackSnapshot = feedbackSnapshot !== null;
   boardFenRef.current = boardFen;
   feedbackSnapshotRef.current = feedbackSnapshot;
   boardInputLockedRef.current = boardInputLocked;
   boardInputLockModeRef.current = boardInputLockMode;
+
+  useEffect(() => () => {
+    clearFeedbackSnapshotTimer();
+  }, []);
   function commitBoardFen(nextFen: string | null): void {
     boardFenRef.current = nextFen;
     boardVisualFenRef.current = nextFen;
@@ -1357,6 +1490,88 @@ function shouldShowTimeoutSnapshot(
       setReadyArrowDuelBoardKey(arrowDuelBoardRenderKey);
     }
   }, [arrowDuelBoardRenderKey]);
+
+  function acknowledgeArrowDuelReplyPreparation(): void {
+    setArrowDuelReplyPreparationAcknowledged(true);
+    const continueReply = arrowDuelReplyPreparationContinueRef.current;
+    arrowDuelReplyPreparationContinueRef.current = null;
+    continueReply?.();
+  }
+
+  function clearPendingPremove(): void {
+    pendingPremoveRef.current = null;
+  }
+
+  function isBoardSyncInProgress(): boolean {
+    return boardSyncInProgressRef.current;
+  }
+
+  function getCurrentBoardFen(): string | null {
+    return boardFenRef.current;
+  }
+
+  function isPuzzleTimeoutInFlight(puzzleId: string): boolean {
+    return puzzleTimeoutInFlightRef.current === puzzleId;
+  }
+
+  function markPuzzleTimeoutInFlight(puzzleId: string): void {
+    puzzleTimeoutInFlightRef.current = puzzleId;
+  }
+
+  function clearPuzzleTimeoutInFlight(): void {
+    puzzleTimeoutInFlightRef.current = null;
+  }
+
+  return {
+    acknowledgeArrowDuelReplyPreparation,
+    arrowDuelBoardRenderKey,
+    arrowDuelPromptSide,
+    arrowDuelReplyChallengeDesign,
+    arrowDuelReplyChallengeDisplayPhase,
+    arrowDuelReplyChallengeEnabled,
+    arrowDuelReplyChallengePreviewVisible,
+    arrowDuelReplyChallengeProductionVisible,
+    arrowDuelReplyChallengeVisible,
+    arrowDuelReplyPreparationAcknowledged,
+    arrowDuelReplyReady,
+    arrowDuelReplySeconds,
+    arrowDuelReplySecondsInput,
+    arrowDuelWhatIfVisible,
+    boardFeedback,
+    boardFlipped,
+    boardGestureEnabled,
+    boardRef,
+    clearFeedbackSnapshot,
+    clearPendingPremove,
+    clearPuzzleTimeoutInFlight,
+    commitBoardFen,
+    commitBoardInputLocked,
+    displayedArrowDuelPuzzle,
+    displayedBoardFen,
+    displayedLastBoardMove,
+    displayedPuzzle,
+    displayedSideToMove,
+    feedbackSnapshot,
+    getCurrentBoardFen,
+    isBoardSyncInProgress,
+    isPuzzleTimeoutInFlight,
+    isShowingFeedbackSnapshot,
+    markArrowDuelBoardReady,
+    markPuzzleTimeoutInFlight,
+    readyArrowDuelBoardKey,
+    sessionBoardCallbacks,
+    sessionBoardSquareTints,
+    setArrowDuelReplyChallengeEnabled,
+    setArrowDuelReplySeconds,
+    setArrowDuelReplySecondsInput,
+    setFeedback,
+    setFeedbackPuzzleId,
+    setLastBoardMove,
+    showTimeoutSnapshot,
+    submittedMoveForCurrentPuzzle
+  };
+}
+
 function shouldFlipBoard(currentPuzzle: CurrentPuzzleState): boolean {
   const perspectiveFen = currentPuzzle.kind === "arrow_duel"
     ? currentPuzzle.puzzle.initialFen

@@ -11,8 +11,7 @@ import {
   Text,
   View
 } from "react-native";
-import type { MoveResult } from "react-native-chessboard";
-import Chessboard, { type ChessboardRef } from "react-native-chessboard";
+import Chessboard from "react-native-chessboard";
 import {
   GestureHandlerRootView,
   LegacyScrollView,
@@ -29,25 +28,19 @@ import {
   defaultSprintConfig,
   evaluateActiveSprintDeadlines,
   evaluateSprintClocks,
-  isUnclearAttemptEligible,
   isReviewOverdue,
-  isPremoveEnabled,
   OPPONENT_REPLY_MAX_SECONDS,
-  OPPONENT_REPLY_MIN_SECONDS,
   RATING_FLOOR,
   resetContextualOnboardingGuides,
   resetSprintGuideProgress,
   resolvePuzzleTimingPolicy,
   SERVER_CURATED_THEME_PRESENTATION,
-  sprintSessionGuidePlanFor,
-  supportsArrowDuelOpponentReply
+  sprintSessionGuidePlanFor
 } from "../../../../packages/core/src/index.ts";
 import type {
-  ArrowDuelState,
-  AttemptEvent,
-  CurrentPuzzleState,
-  PuzzleFeedback,
   PracticeRunRecord,
+  PremoveMode,
+  PuzzleFeedback,
   SessionReplayItem,
   SprintMode,
   SprintResultSummary,
@@ -80,16 +73,8 @@ import {
   useThemeChoiceSelection
 } from "./useThemeChoiceSelection.ts";
 import type {
-  ArrowDuelReplyChallengeDesignPreview,
-  ArrowDuelReplyChallengePhase,
-  ArrowDuelReplyChallengePreviewTransition
+  ArrowDuelReplyChallengeDesignPreview
 } from "./arrowDuelReplyChallengePreview.ts";
-import {
-  decidePremoveQueue,
-  fenAfterMove,
-  planPremoveReplay,
-  type BoardInputLockMode
-} from "../backend/premove.ts";
 import {
   mobileBackDestination,
   resolveMobileBackIntent,
@@ -116,7 +101,6 @@ import {
 } from "../platform/moveFeedback.ts";
 import { createUiHaptics, UiHapticsProvider } from "../platform/uiHaptics.ts";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { Move, PieceSymbol, Square } from "chess.js";
 import type {
   PracticeRunManagementPresentation
 } from "./practiceRunPresentation.ts";
@@ -144,12 +128,6 @@ import {
   sessionGuideStartLabel,
   sessionGuideStepCopy
 } from "./sessionGuideSteps.ts";
-import {
-  boardMoveToUci,
-  consumeSuppressedBoardMove
-} from "./boardMoveSuppression.ts";
-import { usePuzzleEntryPreview } from "./usePuzzleEntryPreview.ts";
-import { puzzleEntryPreviewPlan } from "./puzzleEntryPreview.ts";
 import {
   TacticalProfileFlow
 } from "./TacticalProfileSection.tsx";
@@ -219,7 +197,6 @@ import { makeStyles, useBoardAppearance, useTheme } from "../theme/index.ts";
 import { LARGE_TITLE_MAX_FONT_SCALE } from "../theme/scales.ts";
 import { chessPieceSpriteFor } from "./practice/shared/chessPieceSprite.ts";
 import {
-  getActiveLocale,
   type SupportedLocale,
   translate,
   useTranslation
@@ -232,8 +209,6 @@ import {
   formatSprintDurationLabel,
   modeLabel,
   replyPreparationInstruction,
-  type SessionFeedback,
-  sleep,
   sprintConfigFor
 } from "./practice/shared/practiceUtils.ts";
 import {
@@ -269,17 +244,8 @@ import {
 import { SIMULATED_HISTORY_SCENARIOS, TestPuzzleSourceControl } from "./practice/home/TestPuzzleSourceControl.tsx";
 import {
   moveSideDisplayName,
-  oppositeMoveSide,
-  sideToMove,
   sideToMoveAccessibilityLabel
 } from "./practice/shared/moveSide.ts";
-import {
-  arrowFromTo,
-  type BoardMove,
-  formatUci,
-  isArrowDuelCandidate,
-  moveResultMatchesExpectedFen
-} from "./practice/shared/boardMove.ts";
 import {
   ArrowCandidateOverlay,
   ArrowDuelWhatIfOverlay,
@@ -288,9 +254,7 @@ import {
   kingGlyphSizeForBoard,
   LastMoveOverlay,
   MoveFeedbackOverlay,
-  moveFeedbackTint,
-  sessionBoardAccessibilityLabel,
-  useBoardMoveSquareTints
+  sessionBoardAccessibilityLabel
 } from "./practice/session/boardOverlays.tsx";
 import {
   PuzzleTimingIndicator,
@@ -304,7 +268,6 @@ import {
   ErrorPanel,
   PracticePrompt,
   PreviousAttemptNotice,
-  type PreviousAttemptNoticeReason,
   UnclearAttemptPrompt
 } from "./practice/session/PracticePrompt.tsx";
 import {
@@ -317,13 +280,14 @@ import {
   type PendingGuidedStart
 } from "./practice/session/useSessionGuideController.tsx";
 import {
-  ARROW_DUEL_CORRECT_CHOICE_FEEDBACK_MS,
-  ARROW_DUEL_REPLY_PREPARATION_MS,
-  ARROW_DUEL_UNDO_ANIMATION_MS,
-  CHESSBOARD_DURATIONS,
-  FEEDBACK_SNAPSHOT_MS,
-  USER_FEEDBACK_BEFORE_AUTO_MS
-} from "./practice/shared/sessionTiming.ts";
+  incompleteUnclearPromptFor,
+  previousAttemptNoticeFor,
+  shouldShowTimeoutSnapshot,
+  useSessionBoardEngine,
+  type PreviousAttemptNoticeState,
+  type UnclearPromptState
+} from "./practice/session/useSessionBoardEngine.tsx";
+import { CHESSBOARD_DURATIONS } from "./practice/shared/sessionTiming.ts";
 import { chessboardColorsFor } from "./practice/shared/chessboardColors.ts";
 import {
   HistoryAttemptReplayUnavailable,
@@ -700,6 +664,74 @@ export function PracticePocScreen({
   const [practiceExitConfirmationVisible, setPracticeExitConfirmationVisible] = useState(
     () => personalBestChallengeDesignPreview?.exitConfirmationInitiallyVisible === true
   );
+  const premoveModeRef = useRef<PremoveMode>("off");
+  const {
+    acknowledgeArrowDuelReplyPreparation,
+    arrowDuelBoardRenderKey,
+    arrowDuelPromptSide,
+    arrowDuelReplyChallengeDesign,
+    arrowDuelReplyChallengeDisplayPhase,
+    arrowDuelReplyChallengeEnabled,
+    arrowDuelReplyChallengePreviewVisible,
+    arrowDuelReplyChallengeProductionVisible,
+    arrowDuelReplyChallengeVisible,
+    arrowDuelReplyPreparationAcknowledged,
+    arrowDuelReplyReady,
+    arrowDuelReplySeconds,
+    arrowDuelReplySecondsInput,
+    arrowDuelWhatIfVisible,
+    boardFeedback,
+    boardFlipped,
+    boardGestureEnabled,
+    boardRef,
+    clearFeedbackSnapshot,
+    clearPendingPremove,
+    clearPuzzleTimeoutInFlight,
+    commitBoardFen,
+    commitBoardInputLocked,
+    displayedArrowDuelPuzzle,
+    displayedBoardFen,
+    displayedLastBoardMove,
+    displayedPuzzle,
+    displayedSideToMove,
+    feedbackSnapshot,
+    getCurrentBoardFen,
+    isBoardSyncInProgress,
+    isPuzzleTimeoutInFlight,
+    isShowingFeedbackSnapshot,
+    markArrowDuelBoardReady,
+    markPuzzleTimeoutInFlight,
+    readyArrowDuelBoardKey,
+    sessionBoardCallbacks,
+    sessionBoardSquareTints,
+    setArrowDuelReplyChallengeEnabled,
+    setArrowDuelReplySeconds,
+    setArrowDuelReplySecondsInput,
+    setFeedback,
+    setFeedbackPuzzleId,
+    setLastBoardMove,
+    showTimeoutSnapshot,
+    submittedMoveForCurrentPuzzle
+  } = useSessionBoardEngine({
+    appTheme,
+    arrowDuelOpponentReplyGlobalEnabled,
+    captureLiveNowIso,
+    commitState,
+    currentTimeMs,
+    emitTrace,
+    playCommittedMoveFeedback,
+    premoveModeRef,
+    refreshState,
+    service,
+    setError,
+    setPreviousAttemptNotice,
+    setUnclearPrompt,
+    sprintGuidanceEnabled,
+    sprintRulesDesignPreview,
+    state,
+    stateRef,
+    t
+  });
   const {
     acknowledgePersonalBestGuide,
     closePersonalBestGuide,
@@ -1004,7 +1036,6 @@ export function PracticePocScreen({
   }, [aggregateRevision, isFinished, service, sprintRulesDesignPreview?.resultReplayItems, state]);
   const sprintReplayItems = sprintRulesDesignPreview?.resultReplayItems
     ?? storedSprintReplayItems;
-  const isShowingFeedbackSnapshot = feedbackSnapshot !== null;
   const isSurvivalState = state?.config.survival !== undefined
     || personalBestChallengeDesignPreview?.showActivePresentation === true;
   const isSurvivalPauseVisible = isSurvivalState
@@ -1110,7 +1141,6 @@ export function PracticePocScreen({
     refreshState,
     setSettingsRevision
   });
-  const premoveModeRef = useRef(premoveMode);
   premoveModeRef.current = premoveMode;
 
   useEffect(() => {
@@ -1227,17 +1257,17 @@ export function PracticePocScreen({
     const settleExpiredTime = () => {
       const submittedPuzzle = state.currentPuzzle;
       const submittedPuzzleId = submittedPuzzle?.puzzle.id ?? null;
-      const submittedFen = submittedPuzzle?.currentFen ?? boardFenRef.current ?? null;
+      const submittedFen = submittedPuzzle?.currentFen ?? getCurrentBoardFen() ?? null;
       if (
         (puzzleDeadlineReached || replyDeadlineReached) &&
         !sprintDeadlineReached &&
         submittedPuzzleId &&
-        puzzleTimeoutInFlightRef.current === submittedPuzzleId
+        isPuzzleTimeoutInFlight(submittedPuzzleId)
       ) {
         return;
       }
       if ((puzzleDeadlineReached || replyDeadlineReached) && !sprintDeadlineReached && submittedPuzzleId) {
-        puzzleTimeoutInFlightRef.current = submittedPuzzleId;
+        markPuzzleTimeoutInFlight(submittedPuzzleId);
         commitBoardInputLocked(
           true,
           replyDeadlineReached ? "arrow-duel-reply-timeout" : "puzzle-timeout",
@@ -1274,7 +1304,7 @@ export function PracticePocScreen({
             Math.floor((advanced.attempt.elapsedMs ?? 0) / 1000)
           );
         } else {
-          puzzleTimeoutInFlightRef.current = null;
+          clearPuzzleTimeoutInFlight();
           clearFeedbackSnapshot();
           commitBoardInputLocked(
             false,
@@ -1291,7 +1321,7 @@ export function PracticePocScreen({
           refreshState();
         }
       } catch (caught) {
-        puzzleTimeoutInFlightRef.current = null;
+        clearPuzzleTimeoutInFlight();
         commitBoardInputLocked(false, "time-advance-error", submittedPuzzleId);
         setError(errorMessage(caught));
       }
@@ -1319,7 +1349,6 @@ export function PracticePocScreen({
       setChessboardDebugEvents((events) => [...events.slice(-7), message]);
     };
     return () => {
-      clearFeedbackSnapshotTimer();
       if (sprintStartTimerRef.current) {
         clearTimeout(sprintStartTimerRef.current);
         sprintStartTimerRef.current = null;
@@ -1839,7 +1868,7 @@ export function PracticePocScreen({
     setFeedbackPuzzleId(null);
     setUnclearPrompt(null);
     setPreviousAttemptNotice(null);
-    pendingPremoveRef.current = null;
+    clearPendingPremove();
     commitBoardInputLocked(false, "start", started.currentPuzzle?.puzzle.id ?? null);
     clearFeedbackSnapshot();
     navigateToTab("practice");
@@ -1989,7 +2018,7 @@ export function PracticePocScreen({
     setPreviousAttemptNotice(null);
     clearFeedbackSnapshot();
     setError(null);
-    pendingPremoveRef.current = null;
+    clearPendingPremove();
     commitBoardInputLocked(false, "reset", null);
     commitBoardFen(null);
     setLastBoardMove(null);
@@ -2006,7 +2035,7 @@ export function PracticePocScreen({
         resumed.status === "active" &&
         resumed.currentPuzzle?.kind === "arrow_duel" &&
         resumed.currentPuzzle.phase === "reply_handoff" &&
-        boardSyncInProgressRef.current;
+        isBoardSyncInProgress();
       if (
         resumed.status === "active" &&
         resumed.currentPuzzle?.kind === "arrow_duel" &&
@@ -2724,10 +2753,7 @@ export function PracticePocScreen({
                 service.acknowledgeArrowDuelReplyCue();
                 setSettingsRevision((current) => current + 1);
               }
-              setArrowDuelReplyPreparationAcknowledged(true);
-              const continueReply = arrowDuelReplyPreparationContinueRef.current;
-              arrowDuelReplyPreparationContinueRef.current = null;
-              continueReply?.();
+              acknowledgeArrowDuelReplyPreparation();
             }}
             testIDPrefix="arrow-duel"
             title={explicitReplySideCopy && arrowDuelPromptSide
