@@ -17,6 +17,8 @@ import {
 import { readNativeApplicationMetadata } from './nativeApplicationMetadata.ts';
 import {
   createNativeStockfishTransport,
+  createNativeStockfishWorkerTransport,
+  getRecommendedNativeStockfishBatchWorkers,
   prewarmNativeStockfishTransport,
 } from './nativeStockfishTransport.ts';
 import {
@@ -63,6 +65,8 @@ export function composeAndroidMobilePlatformCapabilities(
     stockfish: {
       createTransport: createNativeStockfishTransport,
       prewarm: prewarmNativeStockfishTransport,
+      createWorkerTransport: createNativeStockfishWorkerTransport,
+      getRecommendedBatchWorkers: getRecommendedNativeStockfishBatchWorkers,
     },
     reminders: {
       platform: 'android',

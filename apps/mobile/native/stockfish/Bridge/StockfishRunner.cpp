@@ -1,6 +1,8 @@
 #include "StockfishRunner.h"
 
 #include <algorithm>
+#include <cctype>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <string_view>
@@ -41,6 +43,46 @@ std::vector<std::string> splitMoves(const std::string& movesText) {
   return moves;
 }
 
+std::string toLowerCopy(std::string_view input) {
+  std::string out(input);
+  std::transform(out.begin(), out.end(), out.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
+  return out;
+}
+
+bool tryParseSilentInfoOption(const std::string& command, bool* enabledOut) {
+  std::istringstream input(command);
+  std::string token;
+  if (!(input >> token) || token != "setoption") {
+    return false;
+  }
+  if (!(input >> token) || toLowerCopy(token) != "name") {
+    return false;
+  }
+  std::string name;
+  while (input >> token) {
+    if (toLowerCopy(token) == "value") {
+      break;
+    }
+    if (!name.empty()) {
+      name.push_back(' ');
+    }
+    name += token;
+  }
+  if (toLowerCopy(name) != "silentinfo") {
+    return false;
+  }
+  std::string value;
+  if (input >> value) {
+    const std::string lower = toLowerCopy(value);
+    if (enabledOut != nullptr) {
+      *enabledOut = (lower == "true" || lower == "1" || lower == "yes" || lower == "on");
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 namespace Chessticize::StockfishBridge {
@@ -52,8 +94,13 @@ class StockfishRunner::Impl {
       const std::string& bigNetworkPath,
       const std::string& smallNetworkPath) :
       engine(std::nullopt),
-      emit(std::move(emitLine)) {
-    Tune::init(engine.get_options());
+      emit(std::move(emitLine)),
+      bigPath(bigNetworkPath),
+      smallPath(smallNetworkPath) {
+    static std::once_flag tuneInitFlag;
+    std::call_once(tuneInitFlag, [this] {
+      Tune::init(engine.get_options());
+    });
     configureCallbacks();
     setOption("EvalFile", bigNetworkPath);
     setOption("EvalFileSmall", smallNetworkPath);
@@ -63,9 +110,44 @@ class StockfishRunner::Impl {
     setOption("Hash", "32");
   }
 
+  Impl(
+      std::function<void(std::string)> emitLine,
+      std::shared_ptr<Engine::SharedNetworks> sharedNetworks,
+      const std::string& bigNetworkPath,
+      const std::string& smallNetworkPath,
+      unsigned int threads,
+      unsigned int hashMb) :
+      engine(std::move(sharedNetworks), bigNetworkPath, smallNetworkPath),
+      emit(std::move(emitLine)),
+      bigPath(bigNetworkPath),
+      smallPath(smallNetworkPath) {
+    configureCallbacks();
+    const unsigned int clampedThreads = std::max(1u, threads);
+    const unsigned int clampedHash = std::max(1u, hashMb);
+    if (clampedThreads != 1u) {
+      setOption("Threads", std::to_string(clampedThreads));
+    }
+    if (clampedHash != 16u) {
+      setOption("Hash", std::to_string(clampedHash));
+    }
+  }
+
   ~Impl() {
     engine.stop();
     engine.wait_for_search_finished();
+  }
+
+  std::unique_ptr<Impl> spawnSharedWorker(
+      std::function<void(std::string)> emitLine,
+      unsigned int threads,
+      unsigned int hashMb) const {
+    return std::make_unique<Impl>(
+        std::move(emitLine),
+        engine.get_shared_networks(),
+        bigPath,
+        smallPath,
+        threads,
+        hashMb);
   }
 
   void handle(const std::string& command) {
@@ -75,6 +157,7 @@ class StockfishRunner::Impl {
 
     if (token == "uci") {
       emit("id name Chessticize Stockfish 18");
+      emit("option name SilentInfo type check default false");
       emit("uciok");
       return;
     }
@@ -84,6 +167,14 @@ class StockfishRunner::Impl {
     }
     if (token == "setoption") {
       engine.wait_for_search_finished();
+      bool nextSilent = false;
+      if (tryParseSilentInfoOption(command, &nextSilent)) {
+        std::lock_guard<std::mutex> lock(bufferMutex);
+        silentInfo = nextSilent;
+        bufferedInfoLines.clear();
+        bufferedNoMovesLine.clear();
+        return;
+      }
       engine.get_options().setoption(input);
       return;
     }
@@ -96,6 +187,11 @@ class StockfishRunner::Impl {
       return;
     }
     if (token == "go") {
+      {
+        std::lock_guard<std::mutex> lock(bufferMutex);
+        bufferedInfoLines.clear();
+        bufferedNoMovesLine.clear();
+      }
       Search::LimitsType limits = UCIEngine::parse_limits(input);
       engine.go(limits);
       return;
@@ -108,9 +204,21 @@ class StockfishRunner::Impl {
  private:
   Engine engine;
   std::function<void(std::string)> emit;
+  std::string bigPath;
+  std::string smallPath;
+  std::mutex bufferMutex;
+  bool silentInfo = false;
+  std::map<int, std::string> bufferedInfoLines;
+  std::string bufferedNoMovesLine;
 
   void configureCallbacks() {
     engine.set_on_iter([this](const Engine::InfoIter& info) {
+      {
+        std::lock_guard<std::mutex> lock(bufferMutex);
+        if (silentInfo) {
+          return;
+        }
+      }
       std::stringstream output;
       output << "info"
              << " depth " << info.depth
@@ -122,7 +230,15 @@ class StockfishRunner::Impl {
     engine.set_on_update_no_moves([this](const Engine::InfoShort& info) {
       std::stringstream output;
       output << "info depth " << info.depth << " score " << UCIEngine::format_score(info.score);
-      emit(output.str());
+      std::string line = output.str();
+      {
+        std::lock_guard<std::mutex> lock(bufferMutex);
+        if (silentInfo) {
+          bufferedNoMovesLine = std::move(line);
+          return;
+        }
+      }
+      emit(std::move(line));
     });
 
     engine.set_on_update_full([this](const Engine::InfoFull& info) {
@@ -141,18 +257,52 @@ class StockfishRunner::Impl {
              << " tbhits " << info.tbHits
              << " time " << info.timeMs
              << " pv " << info.pv;
-      emit(output.str());
+      std::string line = output.str();
+      {
+        std::lock_guard<std::mutex> lock(bufferMutex);
+        if (silentInfo) {
+          bufferedInfoLines[static_cast<int>(info.multiPV)] = std::move(line);
+          return;
+        }
+      }
+      emit(std::move(line));
     });
 
     engine.set_on_bestmove([this](std::string_view bestmove, std::string_view ponder) {
+      std::vector<std::string> flushed;
+      {
+        std::lock_guard<std::mutex> lock(bufferMutex);
+        if (silentInfo) {
+          if (!bufferedInfoLines.empty()) {
+            flushed.reserve(bufferedInfoLines.size());
+            for (auto& entry : bufferedInfoLines) {
+              flushed.push_back(std::move(entry.second));
+            }
+            bufferedInfoLines.clear();
+            bufferedNoMovesLine.clear();
+          } else if (!bufferedNoMovesLine.empty()) {
+            flushed.push_back(std::move(bufferedNoMovesLine));
+            bufferedNoMovesLine.clear();
+          }
+        }
+      }
+      for (auto& line : flushed) {
+        emit(std::move(line));
+      }
       std::string line = "bestmove " + std::string(bestmove);
       if (!ponder.empty()) {
         line += " ponder " + std::string(ponder);
       }
-      emit(line);
+      emit(std::move(line));
     });
 
     engine.set_on_verify_networks([this](std::string_view message) {
+      {
+        std::lock_guard<std::mutex> lock(bufferMutex);
+        if (silentInfo) {
+          return;
+        }
+      }
       std::istringstream lines{std::string(message)};
       std::string line;
       while (std::getline(lines, line)) {
@@ -208,10 +358,31 @@ StockfishRunner::StockfishRunner(
       smallNetworkPath);
 }
 
+StockfishRunner::StockfishRunner(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
 StockfishRunner::~StockfishRunner() = default;
 
 void StockfishRunner::handle(const std::string& command) {
   impl_->handle(command);
+}
+
+std::unique_ptr<StockfishRunner> StockfishRunner::spawnSharedWorker(
+    std::function<void(std::string)> emitLine,
+    unsigned int threads,
+    unsigned int hashMb) const {
+  return std::unique_ptr<StockfishRunner>(
+      new StockfishRunner(impl_->spawnSharedWorker(std::move(emitLine), threads, hashMb)));
+}
+
+unsigned int StockfishRunner::recommendedBatchWorkers() {
+  const unsigned int hw = std::thread::hardware_concurrency();
+  if (hw >= 6) {
+    return 3;
+  }
+  if (hw >= 4) {
+    return 2;
+  }
+  return 1;
 }
 
 }  // namespace Chessticize::StockfishBridge

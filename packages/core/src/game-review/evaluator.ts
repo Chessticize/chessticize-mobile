@@ -101,6 +101,27 @@ export interface EvaluationProgress {
   totalPlies: number;
 }
 
+export interface CachedFenEval {
+  lines: readonly EngineAnalysisLine[];
+  depth?: number;
+  nodes?: number;
+  multiPv?: number;
+}
+
+export interface FenEvalCache {
+  get(fenKey: string): CachedFenEval | undefined;
+  set(fenKey: string, value: CachedFenEval): void;
+}
+
+/**
+ * Strip halfmove clock and fullmove number so transpositions / repeated opening
+ * positions share Pass-1 engine evaluations across games in a batch.
+ */
+export function normalizeEvalFenKey(fen: string): string {
+  const parts = fen.trim().split(/\s+/);
+  return parts.slice(0, 4).join(" ");
+}
+
 export interface EvaluateGamePass1Options {
   depth?: number;
   nodes?: number;
@@ -109,6 +130,8 @@ export interface EvaluateGamePass1Options {
   priority?: "interactive" | "batch";
   usePreExistingEvals?: boolean;
   initialEvaluations?: readonly GamePlyEvaluation[];
+  /** Optional cross-game FEN evaluation cache (e.g. shared opening positions across a batch). */
+  fenEvalCache?: FenEvalCache;
   onPlyEvaluated?: (
     plyEval: GamePlyEvaluation,
     progress: EvaluationProgress
@@ -395,11 +418,27 @@ export async function evaluateGamePass1({
   const startIndex = evaluatedPlies.length;
   let sentNewGame = false;
 
+  const fenEvalCache = options.fenEvalCache;
+
   const analyzePosition = async (
     fen: string
   ): Promise<{ aborted: true } | { aborted: false; lines: EngineAnalysisLine[] }> => {
     if (signal?.aborted) {
       return { aborted: true };
+    }
+    const cacheKey = fenEvalCache ? normalizeEvalFenKey(fen) : undefined;
+    if (fenEvalCache && cacheKey) {
+      const cached = fenEvalCache.get(cacheKey);
+      if (
+        cached &&
+        cached.lines.length > 0 &&
+        (cached.multiPv ?? cached.lines.length) >= multiPv &&
+        (cached.depth === undefined ||
+          cached.depth >= depth ||
+          (cached.nodes !== undefined && cached.nodes >= nodes))
+      ) {
+        return { aborted: false, lines: sortLines(cached.lines) };
+      }
     }
     const isFirstCall = !sentNewGame;
     sentNewGame = true;
@@ -417,7 +456,16 @@ export async function evaluateGamePass1({
       if (signal?.aborted) {
         return { aborted: true };
       }
-      return { aborted: false, lines: sortLines(lines) };
+      const sorted = sortLines(lines);
+      if (fenEvalCache && cacheKey && sorted.length > 0) {
+        fenEvalCache.set(cacheKey, {
+          lines: sorted,
+          depth,
+          nodes,
+          multiPv
+        });
+      }
+      return { aborted: false, lines: sorted };
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) {
         return { aborted: true };
@@ -749,11 +797,31 @@ function buildSideSummary(
   };
 }
 
+function countFenPieces(fen: string): number {
+  let count = 0;
+  for (let i = 0; i < fen.length; i += 1) {
+    const code = fen.charCodeAt(i);
+    if (code === 32) {
+      break;
+    }
+    // ASCII letters A-Z (65-90) and a-z (97-122) represent pieces.
+    if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 function terminalScoreForFen(
   fen: string,
   moverColor: "w" | "b",
   isLastPly: boolean
 ): AnalysisScore | undefined {
+  // Checkmate and stalemate only terminate the game on the last ply;
+  // insufficient material requires at most 4 pieces (e.g. K+B vs K+B).
+  if (!isLastPly && countFenPieces(fen) > 4) {
+    return undefined;
+  }
   const chess = new Chess(fen);
   if (chess.isCheckmate()) {
     const whiteWon = moverColor === "w";

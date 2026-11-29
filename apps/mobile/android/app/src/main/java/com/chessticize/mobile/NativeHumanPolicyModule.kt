@@ -198,8 +198,9 @@ class NativeHumanPolicyModule(
 
     val modelFile = materializeModelFile(normalizedExpected)
     val env = OrtEnvironment.getEnvironment()
+    val intraOpThreads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
     val options = OrtSession.SessionOptions().apply {
-      setIntraOpNumThreads(2)
+      setIntraOpNumThreads(intraOpThreads)
       setInterOpNumThreads(1)
       setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
     }
@@ -209,20 +210,36 @@ class NativeHumanPolicyModule(
     return created
   }
 
+  private fun modelMarkerFile(dest: File): File =
+    File(dest.parentFile, "${dest.name}.verified")
+
+  private fun modelMarkerContent(dest: File, sha256: String): String =
+    "$sha256:${dest.length()}:${dest.lastModified()}"
+
   private fun materializeModelFile(expectedSha256: String?): File {
     val storageDir = File(reactApplicationContext.noBackupFilesDir, MAIA2_STORAGE_DIRECTORY)
     if (!storageDir.exists()) {
       storageDir.mkdirs()
     }
     val dest = File(storageDir, MAIA2_MODEL_FILENAME)
+    val marker = modelMarkerFile(dest)
 
     if (dest.isFile) {
+      if (expectedSha256 != null && marker.isFile) {
+        val stored = runCatching { marker.readText().trim() }.getOrNull()
+        if (stored == modelMarkerContent(dest, expectedSha256)) {
+          verifiedSha256 = expectedSha256
+          return dest
+        }
+      }
       val existingSha = sha256Hex(dest)
       if (expectedSha256 == null || existingSha == expectedSha256) {
         verifiedSha256 = existingSha
+        runCatching { marker.writeText(modelMarkerContent(dest, existingSha)) }
         return dest
       }
       dest.delete()
+      marker.delete()
     }
 
     val tmp = File(storageDir, "$MAIA2_MODEL_FILENAME.tmp")
@@ -248,6 +265,7 @@ class NativeHumanPolicyModule(
       tmp.delete()
     }
     verifiedSha256 = actualSha
+    runCatching { marker.writeText(modelMarkerContent(dest, actualSha)) }
     return dest
   }
 

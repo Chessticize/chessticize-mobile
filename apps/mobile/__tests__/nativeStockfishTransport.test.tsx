@@ -1,5 +1,10 @@
 import { NativeModules } from "react-native";
-import { createNativeStockfishTransport, prewarmNativeStockfishTransport } from "../src/platform/nativeStockfishTransport";
+import {
+  createNativeStockfishTransport,
+  createNativeStockfishWorkerTransport,
+  getRecommendedNativeStockfishBatchWorkers,
+  prewarmNativeStockfishTransport
+} from "../src/platform/nativeStockfishTransport";
 
 type StockfishLineListener = (event: { line?: string }) => void;
 
@@ -190,5 +195,71 @@ describe("native Stockfish transport", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it("routes shared-NNUE worker commands and isolates StockfishWorkerLine events by workerId", async () => {
+    const workerListeners = new Set<(event: { workerId?: number; line?: string }) => void>();
+    const startWorker = jest.fn(async () => true);
+    const sendToWorker = jest.fn();
+    const terminateWorker = jest.fn();
+    const getRecommendedBatchWorkers = jest.fn(async () => 3);
+
+    (NativeModules as Record<string, unknown>).NativeStockfishEngine = {
+      start: jest.fn(async () => true),
+      send: jest.fn(),
+      terminate: jest.fn(),
+      startWorker,
+      sendToWorker,
+      terminateWorker,
+      getRecommendedBatchWorkers,
+      __addListener: (
+        eventName: string,
+        listener: (event: { workerId?: number; line?: string }) => void
+      ) => {
+        expect(eventName).toBe("StockfishWorkerLine");
+        workerListeners.add(listener);
+        return {
+          remove: () => {
+            workerListeners.delete(listener);
+          }
+        };
+      }
+    };
+
+    await expect(getRecommendedNativeStockfishBatchWorkers()).resolves.toBe(3);
+
+    const w1 = createNativeStockfishWorkerTransport(1, { threads: 1, hashMb: 16 });
+    const w2 = createNativeStockfishWorkerTransport(2, { threads: 1, hashMb: 16 });
+    expect(w1).not.toBeNull();
+    expect(w2).not.toBeNull();
+
+    const w1Lines: string[] = [];
+    const w2Lines: string[] = [];
+    const unsub1 = w1!.onLine((line) => w1Lines.push(line));
+    const unsub2 = w2!.onLine((line) => w2Lines.push(line));
+
+    await w1!.start();
+    await w2!.start();
+    w1!.send("go depth 10");
+    w2!.send("go depth 12");
+
+    for (const listener of workerListeners) {
+      listener({ workerId: 1, line: "bestmove e2e4" });
+      listener({ workerId: 2, line: "bestmove d2d4" });
+    }
+
+    unsub1();
+    unsub2();
+    w1!.terminate();
+    w2!.terminate();
+
+    expect(startWorker).toHaveBeenCalledWith(1, 1, 16);
+    expect(startWorker).toHaveBeenCalledWith(2, 1, 16);
+    expect(sendToWorker).toHaveBeenCalledWith(1, "go depth 10");
+    expect(sendToWorker).toHaveBeenCalledWith(2, "go depth 12");
+    expect(w1Lines).toEqual(["bestmove e2e4"]);
+    expect(w2Lines).toEqual(["bestmove d2d4"]);
+    expect(terminateWorker).toHaveBeenCalledWith(1);
+    expect(terminateWorker).toHaveBeenCalledWith(2);
   });
 });
