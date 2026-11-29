@@ -226,6 +226,7 @@ export function useSessionBoardEngine({
     }
   }), []);
   const suppressedBoardMovesRef = useRef<string[]>([]);
+  const boardOperationGenerationRef = useRef(0);
   const boardSyncInProgressRef = useRef(false);
   const boardInputLockedRef = useRef(false);
   const puzzleEntryPreviewLockedRef = useRef(false);
@@ -282,6 +283,7 @@ export function useSessionBoardEngine({
 
   useEffect(() => () => {
     clearFeedbackSnapshotTimer();
+    cancelPendingBoardOperations();
   }, []);
   function commitBoardFen(nextFen: string | null): void {
     boardFenRef.current = nextFen;
@@ -571,6 +573,8 @@ export function useSessionBoardEngine({
       .filter((feedbackMove) => feedbackMove.actor === "opponent")
       .map((feedbackMove) => feedbackMove.move);
     const submittedMoveFen = fenAfterMove(submittedPuzzle.currentFen, submittedMove);
+    const opGeneration = boardOperationGenerationRef.current;
+    const isOwned = (): boolean => boardOperationGenerationRef.current === opGeneration;
     boardSyncInProgressRef.current = true;
     const handoffLockRevision = commitBoardInputLocked(
       true,
@@ -589,6 +593,9 @@ export function useSessionBoardEngine({
     setFeedbackPuzzleId(submittedPuzzleId);
     try {
       await sleep(ARROW_DUEL_CORRECT_CHOICE_FEEDBACK_MS);
+      if (!isOwned()) {
+        return;
+      }
       setFeedback(null);
       setFeedbackPuzzleId(null);
       setArrowDuelWhatIfVisible(true);
@@ -613,21 +620,29 @@ export function useSessionBoardEngine({
         holdMs: sprintRulesDesignPreview?.arrowDuelReplyChallenge?.preparationHoldMs
           ?? ARROW_DUEL_REPLY_PREPARATION_MS
       });
-      await animateBoardMoves(opponentMoves, transition.boardFen ?? null);
+      if (!isOwned()) {
+        return;
+      }
+      await animateBoardMoves(opponentMoves, transition.boardFen ?? null, isOwned);
+      if (!isOwned()) {
+        return;
+      }
       if (transition.lastMove !== undefined) {
         setLastBoardMove(transition.lastMove ? arrowFromTo(transition.lastMove) : null);
       }
       setArrowDuelReplyChallengePhase("reply");
       setArrowDuelWhatIfVisible(false);
     } finally {
-      setArrowDuelWhatIfVisible(false);
-      boardSyncInProgressRef.current = false;
-      if (boardInputLockRevisionRef.current === handoffLockRevision) {
-        commitBoardInputLocked(
-          false,
-          "arrow-duel-reply-preview-handoff-complete",
-          submittedPuzzleId
-        );
+      if (isOwned()) {
+        setArrowDuelWhatIfVisible(false);
+        boardSyncInProgressRef.current = false;
+        if (boardInputLockRevisionRef.current === handoffLockRevision) {
+          commitBoardInputLocked(
+            false,
+            "arrow-duel-reply-preview-handoff-complete",
+            submittedPuzzleId
+          );
+        }
       }
     }
   }
@@ -909,6 +924,11 @@ export function useSessionBoardEngine({
     const isArrowDuelReplyHandoff =
       nextState.currentPuzzle?.kind === "arrow_duel" &&
       nextState.currentPuzzle.phase === "reply_handoff";
+    const opGeneration = boardOperationGenerationRef.current;
+    const isOwned = (): boolean =>
+      boardOperationGenerationRef.current === opGeneration &&
+      stateRef.current?.id === nextState.id &&
+      (stateRef.current.currentPuzzle?.puzzle.id ?? null) === puzzleId;
     let arrowDuelReplyBegan = false;
     boardSyncInProgressRef.current = true;
     const replyLockRevision = commitBoardInputLocked(
@@ -924,6 +944,9 @@ export function useSessionBoardEngine({
             ? ARROW_DUEL_CORRECT_CHOICE_FEEDBACK_MS
             : USER_FEEDBACK_BEFORE_AUTO_MS
         );
+        if (!isOwned()) {
+          return;
+        }
         setFeedback(null);
         setFeedbackPuzzleId(null);
         if (isArrowDuelReplyHandoff && submittedFen) {
@@ -952,8 +975,14 @@ export function useSessionBoardEngine({
                 holdMs: ARROW_DUEL_REPLY_PREPARATION_MS
               };
           await waitForArrowDuelReplyPreparation(cuePresentation);
+          if (!isOwned()) {
+            return;
+          }
         }
-        await animateBoardMoves(autoMoves, nextFen);
+        await animateBoardMoves(autoMoves, nextFen, isOwned);
+        if (!isOwned()) {
+          return;
+        }
         if (isArrowDuelReplyHandoff) {
           setArrowDuelWhatIfVisible(false);
         }
@@ -973,28 +1002,32 @@ export function useSessionBoardEngine({
           setArrowDuelReplyChallengePhase("reply");
         }
       } finally {
-        setArrowDuelWhatIfVisible(false);
-        boardSyncInProgressRef.current = false;
-        // A newer lock taken mid-animation (pause, app background) owns the
-        // board until the session is active again. If a mid-animation resume
-        // let this handoff start the reply, it also owns the matching unlock.
-        // Starting the reply clock and releasing the hard lock therefore form
-        // the single boundary where the player can first move.
-        if (
-          boardInputLockRevisionRef.current === replyLockRevision ||
-          (isArrowDuelReplyHandoff && arrowDuelReplyBegan)
-        ) {
-          commitBoardInputLocked(false, "opponent-reply-complete", puzzleId);
+        if (boardOperationGenerationRef.current === opGeneration) {
+          setArrowDuelWhatIfVisible(false);
+          boardSyncInProgressRef.current = false;
+          // A newer lock taken mid-animation (pause, app background) owns the
+          // board until the session is active again. If a mid-animation resume
+          // let this handoff start the reply, it also owns the matching unlock.
+          // Starting the reply clock and releasing the hard lock therefore form
+          // the single boundary where the player can first move.
+          if (
+            boardInputLockRevisionRef.current === replyLockRevision ||
+            (isArrowDuelReplyHandoff && arrowDuelReplyBegan)
+          ) {
+            commitBoardInputLocked(false, "opponent-reply-complete", puzzleId);
+          }
         }
       }
-      if (!boardInputLockedRef.current) {
+      if (isOwned() && !boardInputLockedRef.current) {
         await replayQueuedPremove(puzzleId);
       }
     } finally {
-      // Whatever interrupted the window (animation error, hard lock), no
-      // stale intent may survive to replay against a later position.
-      pendingPremoveRef.current = null;
-      setQueuedPuzzlePremoveMove(null);
+      if (boardOperationGenerationRef.current === opGeneration) {
+        // Whatever interrupted the window (animation error, hard lock), no
+        // stale intent may survive to replay against a later position.
+        pendingPremoveRef.current = null;
+        setQueuedPuzzlePremoveMove(null);
+      }
     }
   }
 
@@ -1115,8 +1148,10 @@ export function useSessionBoardEngine({
       }
       const boardMove = arrowFromTo(plan.move);
       let played: Move | undefined;
+      const replayGeneration = boardOperationGenerationRef.current;
       boardSyncInProgressRef.current = true;
-      commitBoardInputLocked(true, "premove-replay", puzzleId, "premove");
+      const replayLockRevision = commitBoardInputLocked(true, "premove-replay", puzzleId, "premove");
+      let replayCompleted = false;
       try {
         played = boardMove
           ? await boardRef.current?.move({
@@ -1126,10 +1161,19 @@ export function useSessionBoardEngine({
           })
           : undefined;
       } finally {
-        boardSyncInProgressRef.current = false;
-        if (boardInputLockModeRef.current === "premove") {
+        if (
+          boardOperationGenerationRef.current === replayGeneration &&
+          boardInputLockRevisionRef.current === replayLockRevision
+        ) {
+          boardSyncInProgressRef.current = false;
           commitBoardInputLocked(false, "premove-replay-complete", puzzleId);
+          replayCompleted = true;
         }
+      }
+      if (!replayCompleted) {
+        // Another lock (hard or premove) or run transition took ownership
+        // during the replay animation.
+        return;
       }
       if (!played) {
         resetBoardToFen(replyFen, "premove-not-legal", puzzleId, plan.move);
@@ -1306,7 +1350,14 @@ export function useSessionBoardEngine({
     }
   }
 
-  async function animateBoardMoves(moves: string[], finalFen: string | null): Promise<void> {
+  async function animateBoardMoves(
+    moves: string[],
+    finalFen: string | null,
+    shouldContinue?: () => boolean
+  ): Promise<void> {
+    if (shouldContinue && !shouldContinue()) {
+      return;
+    }
     const parsedMoves = moves.map(arrowFromTo).filter((move): move is BoardMove => Boolean(move));
     if (!boardRef.current || parsedMoves.length === 0) {
       commitBoardFen(finalFen);
@@ -1315,6 +1366,9 @@ export function useSessionBoardEngine({
     }
 
     for (const move of parsedMoves) {
+      if (shouldContinue && !shouldContinue()) {
+        return;
+      }
       const suppressedMove = boardMoveToUci(move);
       const preMoveFen = boardRef.current.getState().fen;
       suppressedBoardMovesRef.current.push(suppressedMove);
@@ -1323,6 +1377,10 @@ export function useSessionBoardEngine({
         to: move.to as Square,
         ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
       });
+      if (shouldContinue && !shouldContinue()) {
+        consumeSuppressedBoardMove(suppressedMove, suppressedBoardMovesRef.current);
+        return;
+      }
       if (!playedMove) {
         consumeSuppressedBoardMove(suppressedMove, suppressedBoardMovesRef.current);
         commitBoardFen(finalFen);
@@ -1330,6 +1388,9 @@ export function useSessionBoardEngine({
         playCommittedMoveFeedback("opponent", suppressedMove, preMoveFen);
       }
       setLastBoardMove(move);
+    }
+    if (shouldContinue && !shouldContinue()) {
+      return;
     }
     commitBoardFen(finalFen);
   }
@@ -1491,15 +1552,23 @@ export function useSessionBoardEngine({
     }
   }, [arrowDuelBoardRenderKey]);
 
+  function cancelPendingBoardOperations(): void {
+    boardOperationGenerationRef.current += 1;
+    boardSyncInProgressRef.current = false;
+    suppressedBoardMovesRef.current = [];
+    pendingPremoveRef.current = null;
+    setQueuedPuzzlePremoveMove(null);
+    setArrowDuelWhatIfVisible(false);
+    const pendingContinue = arrowDuelReplyPreparationContinueRef.current;
+    arrowDuelReplyPreparationContinueRef.current = null;
+    pendingContinue?.();
+  }
+
   function acknowledgeArrowDuelReplyPreparation(): void {
     setArrowDuelReplyPreparationAcknowledged(true);
     const continueReply = arrowDuelReplyPreparationContinueRef.current;
     arrowDuelReplyPreparationContinueRef.current = null;
     continueReply?.();
-  }
-
-  function clearPendingPremove(): void {
-    pendingPremoveRef.current = null;
   }
 
   function isBoardSyncInProgress(): boolean {
@@ -1541,8 +1610,8 @@ export function useSessionBoardEngine({
     boardFlipped,
     boardGestureEnabled,
     boardRef,
+    cancelPendingBoardOperations,
     clearFeedbackSnapshot,
-    clearPendingPremove,
     clearPuzzleTimeoutInFlight,
     commitBoardFen,
     commitBoardInputLocked,

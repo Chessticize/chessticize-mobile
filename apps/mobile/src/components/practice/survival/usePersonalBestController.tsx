@@ -33,6 +33,7 @@ export type PersonalBestGuideIntent = "first-entry" | "learn-hub";
 export interface UsePersonalBestControllerInput {
   aggregateRevision: number;
   arrowDuelOpponentReplyGlobalEnabled: boolean;
+  cancelPendingBoardOperations: () => void;
   captureLiveNowIso: () => string;
   clearFeedbackSnapshot: () => void;
   commitBoardFen: (nextFen: string | null) => void;
@@ -66,6 +67,7 @@ export interface UsePersonalBestControllerInput {
 export function usePersonalBestController({
   aggregateRevision,
   arrowDuelOpponentReplyGlobalEnabled,
+  cancelPendingBoardOperations,
   captureLiveNowIso,
   clearFeedbackSnapshot,
   commitBoardFen,
@@ -277,6 +279,7 @@ export function usePersonalBestController({
       selectPersonalBestPausedRun(run);
       setPersonalBestSourcePickerVisible(false);
       setPersonalBestHubVisible(false);
+      cancelPendingBoardOperations();
       setMode(nextState.config.mode);
       commitState(nextState);
       commitBoardFen(nextState.currentPuzzle?.currentFen ?? null);
@@ -331,6 +334,7 @@ export function usePersonalBestController({
       setPersonalBestGuideIntent(null);
       setPersonalBestGuideOpponentReplyEnabled(null);
       setPersonalBestHubVisible(false);
+      cancelPendingBoardOperations();
       setMode(startState.config.mode);
       commitState(startState);
       commitBoardFen(startState.currentPuzzle?.currentFen ?? null);

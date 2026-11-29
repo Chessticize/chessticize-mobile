@@ -11185,6 +11185,126 @@ describe("PracticePocScreen", () => {
     expect(() => findByTestId(renderer, "board-input-blocker")).toThrow();
   });
 
+  it("cancels a pending Arrow Duel reply handoff when leaving the run and starting another", async () => {
+    const trace: PracticeDebugTraceEvent[] = [];
+    const service = createMobilePracticeService("familiar15");
+    service.saveSettings({
+      ...service.getSettings(),
+      sprintGuides: {
+        activeSessionSeen: true,
+        arrowDuelReplyCueStage: 0,
+        arrowDuelSeen: true,
+        focusedRunSeen: true,
+        rulesSeen: true
+      }
+    });
+    const renderer = renderScreen({
+      debugTrace: (event) => trace.push(event),
+      practiceService: service,
+      sprintGuidanceEnabled: true
+    });
+    const arrow = firstArrowDuelPuzzleForTest();
+
+    startArrowDuelSprint(renderer);
+    await boardMove(renderer, arrow.correctMove);
+    // Advance past choice feedback so the handoff is parked waiting for first-use confirmation.
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+      await Promise.resolve();
+    });
+    expect(findByTestId(renderer, "arrow-duel-what-if-action")).toBeTruthy();
+
+    // Abandon the Arrow Duel run while confirmation is pending, return home, and start a fresh Standard run.
+    abandonSprint(renderer);
+    press(renderer, "back-practice-button");
+    startStandardSprint(renderer);
+
+    // Advance timers far past the old handoff timings; the cancelled handoff must not overwrite the new board.
+    const newRun = activeSprintForTest(service);
+    expect(newRun.config.mode).toBe("standard");
+    const newRunPuzzle = newRun.currentPuzzle!;
+    const expectedNewFen = newRunPuzzle.currentFen;
+    await act(async () => {
+      jest.advanceTimersByTime(3_000);
+      await Promise.resolve();
+    });
+    expect(findByTestId(renderer, "mock-chessboard").props.fen).toBe(expectedNewFen);
+    expect(() => findByTestId(renderer, "board-input-blocker")).toThrow();
+
+    // The new run must accept moves immediately instead of inheriting a stuck boardSyncInProgressRef.
+    const nextMove = newRunPuzzle.kind === "line"
+      ? newRunPuzzle.puzzle.solutionMoves[newRunPuzzle.cursor]!
+      : newRunPuzzle.correctMove;
+    await boardMove(renderer, nextMove);
+    expect(trace.some((event) =>
+      event.type === "move-submitted" &&
+      event.puzzleId === newRunPuzzle.puzzle.id &&
+      event.move === nextMove
+    )).toBe(true);
+    await settleFeedbackSnapshot();
+  });
+
+  it("does not let a stale premove replay completion unlock a newer lock or roll back the board", async () => {
+    const trace: PracticeDebugTraceEvent[] = [];
+    const renderer = renderStandardSequenceScreen({ debugTrace: (event) => trace.push(event) });
+
+    startStandardSprint(renderer);
+    await boardMove(renderer, "e2e6");
+
+    // Queue a pending-board premove (arrives via onIllegalMove before reply lands).
+    act(() => {
+      findByTestId(renderer, "mock-chessboard").props.onIllegalMove("e6", "f7");
+    });
+
+    // Defer the board's imperative move during premove replay so we can acquire a newer lock while it is in flight.
+    let resolveDeferredReplayMove: ((value: unknown) => void) | null = null;
+    const mockImperativeMove = findByTestId(renderer, "mock-chessboard").props.mockImperativeMove as jest.Mock;
+    const originalImpl = mockImperativeMove.getMockImplementation();
+    // First imperative move is the opponent reply (f7e8); second is the replayed premove (e6f7).
+    let imperativeCallCount = 0;
+    mockImperativeMove.mockImplementation((move: unknown) => {
+      imperativeCallCount += 1;
+      if (imperativeCallCount === 2) {
+        return new Promise((resolve) => {
+          resolveDeferredReplayMove = resolve;
+        });
+      }
+      return originalImpl?.(move);
+    });
+
+    // Advance past opponent reply animation so replayQueuedPremove invokes boardRef.current.move and suspends.
+    await act(async () => {
+      jest.advanceTimersByTime(250);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(resolveDeferredReplayMove).not.toBeNull();
+
+    // Pause the sprint while the replay move is still pending (acquires a newer lock revision).
+    press(renderer, "session-pause");
+    expect(findByTestId(renderer, "paused-session-panel")).toBeTruthy();
+
+    // Now resolve the stale premove replay move as failed (undefined).
+    // It must NOT unlock the board or trigger a stale premove-not-legal reset.
+    const resetCountBefore = trace.filter((event) =>
+      event.type === "board-reset" && event.reason === "premove-not-legal"
+    ).length;
+    await act(async () => {
+      resolveDeferredReplayMove?.(undefined);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(trace.some((event) =>
+      event.type === "board-lock" &&
+      event.reason === "premove-replay-complete"
+    )).toBe(false);
+    expect(trace.filter((event) =>
+      event.type === "board-reset" && event.reason === "premove-not-legal"
+    )).toHaveLength(resetCountBefore);
+    expect(findByTestId(renderer, "paused-session-panel")).toBeTruthy();
+  });
+
   it("pauses Sprint and puzzle clocks during reply, then times out without redundant copy", async () => {
     let wallClockMs = Date.parse("2026-08-03T12:00:00.000Z");
     const service = createMobilePracticeService("familiar15");

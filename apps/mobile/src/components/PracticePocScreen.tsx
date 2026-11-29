@@ -684,8 +684,8 @@ export function PracticePocScreen({
     boardFlipped,
     boardGestureEnabled,
     boardRef,
+    cancelPendingBoardOperations,
     clearFeedbackSnapshot,
-    clearPendingPremove,
     clearPuzzleTimeoutInFlight,
     commitBoardFen,
     commitBoardInputLocked,
@@ -758,6 +758,7 @@ export function PracticePocScreen({
   } = usePersonalBestController({
     aggregateRevision,
     arrowDuelOpponentReplyGlobalEnabled,
+    cancelPendingBoardOperations,
     captureLiveNowIso,
     clearFeedbackSnapshot,
     commitBoardFen,
@@ -1868,7 +1869,7 @@ export function PracticePocScreen({
     setFeedbackPuzzleId(null);
     setUnclearPrompt(null);
     setPreviousAttemptNotice(null);
-    clearPendingPremove();
+    cancelPendingBoardOperations();
     commitBoardInputLocked(false, "start", started.currentPuzzle?.puzzle.id ?? null);
     clearFeedbackSnapshot();
     navigateToTab("practice");
@@ -1974,6 +1975,7 @@ export function PracticePocScreen({
       setResumableSprint(null);
       setFeedback(null);
       setFeedbackPuzzleId(null);
+      cancelPendingBoardOperations();
       clearFeedbackSnapshot();
       commitBoardInputLocked(false, "abandon", null);
       commitBoardFen(null);
@@ -2018,7 +2020,7 @@ export function PracticePocScreen({
     setPreviousAttemptNotice(null);
     clearFeedbackSnapshot();
     setError(null);
-    clearPendingPremove();
+    cancelPendingBoardOperations();
     commitBoardInputLocked(false, "reset", null);
     commitBoardFen(null);
     setLastBoardMove(null);
