@@ -82,7 +82,9 @@ import {
 import {
   buildContrastiveSiblingDuelFromFinding,
   buildOpeningPuzzleFromFinding,
-  openingPuzzleIdFor
+  extractCompanionOpeningPuzzleIds,
+  openingPuzzleIdFor,
+  withCompanionOpeningPuzzleIds
 } from "../../../../packages/storage/src/opening-repertoire-store.ts";
 import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES,
@@ -5404,13 +5406,17 @@ export function PracticePocScreen({
               };
 
               const ensureOpeningPuzzlesSaved = (
-                target: RepertoireFinding
+                target: RepertoireFinding,
+                options?: { recordCompanionForReview?: boolean }
               ): { primaryId: string; siblingId: string | null } | null => {
                 if (!target.bestUci) {
                   return null;
                 }
                 const { id } = openingPuzzleIdentityFor(target);
                 const existing = service.getOpeningPuzzle(id);
+                const existingCompanionIds = existing
+                  ? extractCompanionOpeningPuzzleIds(existing.themes)
+                  : [];
                 const nowIso = new Date(currentTimeMs()).toISOString();
                 const matchingDrillAction = openingAnalysis.reinforcementActions.find(
                   (action) => action.kind === "short_line_drill" && action.sourceFindingId === target.id
@@ -5429,7 +5435,6 @@ export function PracticePocScreen({
                 if (!draft) {
                   return null;
                 }
-                const savedPrimary = service.upsertOpeningPuzzle(draft);
                 let siblingId: string | null = null;
                 const siblingDraft = buildContrastiveSiblingDuelFromFinding({
                   finding: target,
@@ -5446,6 +5451,15 @@ export function PracticePocScreen({
                   });
                   siblingId = savedSibling.id;
                 }
+                const persistedCompanionIds = options?.recordCompanionForReview
+                  ? siblingId
+                    ? [...existingCompanionIds, siblingId]
+                    : existingCompanionIds
+                  : existingCompanionIds;
+                const savedPrimary = service.upsertOpeningPuzzle({
+                  ...draft,
+                  themes: withCompanionOpeningPuzzleIds(draft.themes, persistedCompanionIds)
+                });
                 return { primaryId: savedPrimary.id, siblingId };
               };
 
@@ -5490,23 +5504,23 @@ export function PracticePocScreen({
                     const existing = service.getOpeningPuzzle(id);
                     if (existing && service.getReviewQueueState(ctx)) {
                       service.removeReview(ctx);
-                      const siblingDraft = buildContrastiveSiblingDuelFromFinding({
-                        finding: targetFinding,
-                        tree: openingTree,
-                        evalByFen: openingCachedEvals,
-                        estimatedRating: openingSnapshot.estimatedUserRating,
-                        nowIso: new Date(currentTimeMs()).toISOString()
-                      });
-                      if (siblingDraft) {
+                      for (const companionId of extractCompanionOpeningPuzzleIds(existing.themes)) {
                         service.removeReview(
                           userPuzzleReviewContextFor({
-                            id: siblingDraft.id,
+                            id: companionId,
                             puzzleKind: "arrow_duel"
                           })
                         );
                       }
+                      service.upsertOpeningPuzzle({
+                        ...existing,
+                        themes: withCompanionOpeningPuzzleIds(existing.themes, []),
+                        updatedAt: new Date(currentTimeMs()).toISOString()
+                      });
                     } else {
-                      const saved = ensureOpeningPuzzlesSaved(targetFinding);
+                      const saved = ensureOpeningPuzzlesSaved(targetFinding, {
+                        recordCompanionForReview: true
+                      });
                       if (saved) {
                         service.enrollReview(
                           userPuzzleReviewContextFor({ id: saved.primaryId, puzzleKind })

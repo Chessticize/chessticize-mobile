@@ -3,6 +3,7 @@ import {
   buildRepertoireBreadcrumbs,
   normalizeRepertoireFenKey,
   USER_GAME_PUZZLE_ID_PREFIX,
+  winPercent,
   type OpeningRepertoireTree,
   type Puzzle,
   type RepertoireColor,
@@ -70,6 +71,31 @@ export interface OpeningPuzzleFilter {
 }
 
 export const OPENING_PUZZLE_ID_PREFIX = `${USER_GAME_PUZZLE_ID_PREFIX}op_`;
+export const OPENING_COMPANION_THEME_PREFIX = "opening_companion:";
+
+/** Extract durable companion puzzle IDs recorded on a primary opening puzzle at Review enrollment. */
+export function extractCompanionOpeningPuzzleIds(themes: readonly string[]): string[] {
+  const ids: string[] = [];
+  for (const theme of themes) {
+    if (theme.startsWith(OPENING_COMPANION_THEME_PREFIX)) {
+      const id = theme.slice(OPENING_COMPANION_THEME_PREFIX.length).trim();
+      if (id.length > 0 && !ids.includes(id)) {
+        ids.push(id);
+      }
+    }
+  }
+  return ids;
+}
+
+/** Replace recorded companion puzzle IDs on an opening puzzle's theme list without duplicating tags. */
+export function withCompanionOpeningPuzzleIds(
+  themes: readonly string[],
+  companionIds: readonly string[]
+): string[] {
+  const base = themes.filter((t) => !t.startsWith(OPENING_COMPANION_THEME_PREFIX));
+  const uniqueIds = Array.from(new Set(companionIds.map((id) => id.trim()).filter((id) => id.length > 0)));
+  return [...base, ...uniqueIds.map((id) => `${OPENING_COMPANION_THEME_PREFIX}${id}`)];
+}
 
 function fnv1a64Hex(input: string, seed: bigint): string {
   let hash = seed;
@@ -131,9 +157,12 @@ export function storedOpeningPuzzleToUserPuzzle(
   rawStored: StoredOpeningPuzzle
 ): StoredUserPuzzle {
   const stored = normalizeStoredOpeningPuzzle(rawStored);
-  const themes = stored.themes.includes("opening")
-    ? [...stored.themes]
-    : ["opening", ...stored.themes];
+  const visibleThemes = stored.themes.filter(
+    (theme) => !theme.startsWith(OPENING_COMPANION_THEME_PREFIX)
+  );
+  const themes = visibleThemes.includes("opening")
+    ? [...visibleThemes]
+    : ["opening", ...visibleThemes];
   return {
     id: stored.id,
     gameId: stored.sampleGameId ?? stored.id,
@@ -382,11 +411,17 @@ function lineScoreWhiteCp(line: RepertoireEngineLine | undefined): number | unde
   return s.whiteMate > 0 ? 10_000 : -10_000;
 }
 
+const MIN_CONTRASTIVE_SIBLING_WIN_GAP_PCT = 6.0;
+const MIN_CONTRASTIVE_SIBLING_CP_GAP = 60;
+const MAX_CONTRASTIVE_CORRECT_LOSS_PCT = 2.5;
+
 /**
  * Builds the companion Arrow Duel for a verified Negative-Transfer Sibling position:
- * on `sibling.fullFen`, `sibling.sharedMoveUci` IS the sound move, contrasted against
- * `finding.bestUci` (or a secondary non-best move on the sibling position) so the player
- * practices BOTH halves of the contrastive pair.
+ * on `sibling.fullFen`, `sibling.sharedMoveUci` IS an objectively sound top move,
+ * contrasted ONLY against a candidate distractor with cached Stockfish evidence that it is
+ * meaningfully worse (>= 6 win% and >= 60cp worse from the user's perspective).
+ * Returns `null` when no distractor meets this evidence bar so callers fall back safely
+ * to the primary leak duel alone.
  */
 export function buildContrastiveSiblingDuelFromFinding(params: {
   finding: RepertoireFinding;
@@ -402,77 +437,108 @@ export function buildContrastiveSiblingDuelFromFinding(params: {
     finding.quadrant !== "active_leak" ||
     !sibling ||
     !sibling.engineVerified ||
-    !finding.bestUci
+    !finding.bestUci ||
+    !evalByFen
   ) {
     return null;
   }
 
-  const correctUci = sibling.sharedMoveUci.trim().toLowerCase();
-  const checkCorrect = new Chess(sibling.fullFen);
-  if (!tryPlayUciOnChess(checkCorrect, correctUci)) {
+  const siblingEval = evalByFen.get(sibling.fenKey);
+  const bestLine = siblingEval?.lines[0];
+  if (!siblingEval || !bestLine) {
     return null;
   }
 
-  const siblingEval = evalByFen?.get(sibling.fenKey);
+  const correctUci = sibling.sharedMoveUci.trim().toLowerCase();
+  const afterCorrect = new Chess(sibling.fullFen);
+  if (!tryPlayUciOnChess(afterCorrect, correctUci)) {
+    return null;
+  }
+
+  const pov = finding.color === "w" ? "white" : "black";
   const sign = finding.color === "w" ? 1 : -1;
-  const bestLine = siblingEval?.lines[0];
-  const correctLine = siblingEval?.lines.find((l) => l.move.toLowerCase() === correctUci);
-  const correctWhiteCp = lineScoreWhiteCp(correctLine ?? bestLine) ?? 0;
-  const correctUserCp = correctWhiteCp * sign;
+  const correctLine = siblingEval.lines.find((l) => l.move.toLowerCase() === correctUci);
+  const afterCorrectEval = evalByFen.get(normalizeRepertoireFenKey(afterCorrect.fen()))?.lines[0];
+  const correctEvalLine = correctLine ?? afterCorrectEval;
+  if (!correctEvalLine) {
+    return null;
+  }
 
-  const isAcceptableDistractor = (candidate: string | undefined): candidate is string => {
-    if (!candidate) return false;
-    const norm = candidate.trim().toLowerCase();
-    if (norm === correctUci) return false;
-    const probe = new Chess(sibling.fullFen);
-    if (!tryPlayUciOnChess(probe, norm)) return false;
-    if (siblingEval && siblingEval.lines.length > 0) {
-      const topMove = siblingEval.lines[0]?.move.toLowerCase();
-      if (topMove === norm && topMove !== correctUci) {
-        return false;
-      }
-      const candLine = siblingEval.lines.find((l) => l.move.toLowerCase() === norm);
-      const candWhiteCp = lineScoreWhiteCp(candLine);
-      if (candWhiteCp !== undefined && candWhiteCp * sign > correctUserCp + 15) {
-        return false;
-      }
-    }
-    return true;
-  };
+  const bestWinPct = winPercent(bestLine.score, pov);
+  const correctWinPct = winPercent(correctEvalLine.score, pov);
+  if (bestWinPct - correctWinPct > MAX_CONTRASTIVE_CORRECT_LOSS_PCT) {
+    return null;
+  }
+  const correctWhiteCp = lineScoreWhiteCp(correctEvalLine) ?? 0;
 
-  const candidates: string[] = [finding.bestUci];
-  if (siblingEval) {
-    for (const line of siblingEval.lines.slice(1)) {
-      candidates.push(line.move);
-    }
+  const candidateList: string[] = [finding.bestUci];
+  for (const line of siblingEval.lines.slice(1)) {
+    candidateList.push(line.move);
   }
   const siblingNode = tree.nodes[sibling.fenKey];
   if (siblingNode) {
     for (const edge of siblingNode.moves) {
-      candidates.push(edge.uci);
+      candidateList.push(edge.uci);
     }
   }
 
-  const distractorUci = candidates.find(isAcceptableDistractor)?.trim().toLowerCase();
-  if (!distractorUci) {
-    return null;
+  const seenCandidates = new Set<string>();
+  let chosen:
+    | {
+        uci: string;
+        whiteCp: number;
+        refutation: string[];
+      }
+    | undefined;
+
+  for (const rawCandidate of candidateList) {
+    const norm = rawCandidate.trim().toLowerCase();
+    if (!norm || norm === correctUci || seenCandidates.has(norm)) continue;
+    seenCandidates.add(norm);
+
+    const afterDistractor = new Chess(sibling.fullFen);
+    if (!tryPlayUciOnChess(afterDistractor, norm)) continue;
+
+    const afterDistractorKey = normalizeRepertoireFenKey(afterDistractor.fen());
+    const afterDistractorLine = evalByFen.get(afterDistractorKey)?.lines[0];
+    const multiPvLine = siblingEval.lines.find((l) => l.move.toLowerCase() === norm);
+    const candEvalLine = afterDistractorLine ?? multiPvLine;
+    // Never grade an unscored move as wrong!
+    if (!candEvalLine) continue;
+
+    const candWinPct = winPercent(candEvalLine.score, pov);
+    const candWhiteCp = lineScoreWhiteCp(candEvalLine);
+    if (candWhiteCp === undefined) continue;
+
+    const winGapPct = correctWinPct - candWinPct;
+    const cpGap = (correctWhiteCp - candWhiteCp) * sign;
+    if (winGapPct < MIN_CONTRASTIVE_SIBLING_WIN_GAP_PCT || cpGap < MIN_CONTRASTIVE_SIBLING_CP_GAP) {
+      continue;
+    }
+
+    const validRefutation: string[] = [];
+    const rawPv = afterDistractorLine?.pv ?? (multiPvLine?.pv ? multiPvLine.pv.slice(1) : []);
+    for (const uci of rawPv) {
+      if (!tryPlayUciOnChess(afterDistractor, uci)) break;
+      validRefutation.push(uci);
+    }
+
+    chosen = {
+      uci: norm,
+      whiteCp: candWhiteCp,
+      refutation: validRefutation
+    };
+    break;
   }
 
-  const afterDistractor = new Chess(sibling.fullFen);
-  tryPlayUciOnChess(afterDistractor, distractorUci);
-  const afterDistractorKey = normalizeRepertoireFenKey(afterDistractor.fen());
-  const afterDistractorEval = evalByFen?.get(afterDistractorKey);
-  const validRefutation: string[] = [];
-  for (const uci of afterDistractorEval?.lines[0]?.pv ?? []) {
-    if (!tryPlayUciOnChess(afterDistractor, uci)) break;
-    validRefutation.push(uci);
+  if (!chosen) {
+    return null;
   }
-  const blunderWhiteCp = lineScoreWhiteCp(afterDistractorEval?.lines[0]) ?? correctWhiteCp;
 
   const id = openingPuzzleIdFor({
     color: finding.color,
     fenKey: sibling.fenKey,
-    playedUci: distractorUci,
+    playedUci: chosen.uci,
     bestUci: correctUci,
     puzzleKind: "arrow_duel"
   });
@@ -486,11 +552,11 @@ export function buildContrastiveSiblingDuelFromFinding(params: {
     moveNumber: Math.max(1, Math.floor(ply / 2) + 1),
     puzzleKind: "arrow_duel",
     initialFen: sibling.fullFen,
-    solutionMoves: [distractorUci, ...validRefutation],
+    solutionMoves: [chosen.uci, ...chosen.refutation],
     stockfishEval: correctWhiteCp,
     stockfishBestMove: correctUci,
-    stockfishEvalAfterFirstMove: blunderWhiteCp,
-    ...(validRefutation.length > 0 ? { punishmentLine: validRefutation } : {}),
+    stockfishEvalAfterFirstMove: chosen.whiteCp,
+    ...(chosen.refutation.length > 0 ? { punishmentLine: chosen.refutation } : {}),
     themes: ["opening", "contrastive_pair"],
     rating: Math.round(estimatedRating),
     caliberScore: Math.round(finding.priorityScore),

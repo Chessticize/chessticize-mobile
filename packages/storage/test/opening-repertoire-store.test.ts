@@ -20,11 +20,13 @@ import {
 import {
   buildContrastiveSiblingDuelFromFinding,
   buildOpeningPuzzleFromFinding,
+  extractCompanionOpeningPuzzleIds,
   MemoryStore,
   openingPuzzleIdFor,
   PracticeService,
   SQLiteStore,
   userPuzzleReviewContextFor,
+  withCompanionOpeningPuzzleIds,
   type StoredOpeningNodeEval,
   type StoredOpeningPuzzle
 } from "../src/index.ts";
@@ -627,13 +629,13 @@ test("Contrastive sibling Arrow Duel pair, Maia-ranked Line Drill replies, and t
   }
   service.upsertImportedGames(games, "2026-11-28T10:00:00.000Z");
 
-  // Sibling eval (g2g4 best, e2e4 secondary)
+  // Sibling eval (g2g4 best +55cp, e2e4 genuinely worse -60cp -> >10 win% drop)
   service.saveOpeningNodeEval({
     fenKey: fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6"]),
     depth: 14,
     lines: [
       { move: "g2g4", score: createRepertoireCpScore(55, "w"), pv: ["g2g4", "f5g6"] },
-      { move: "e2e4", score: createRepertoireCpScore(-10, "w"), pv: ["e2e4", "d5e4"] }
+      { move: "e2e4", score: createRepertoireCpScore(-60, "w"), pv: ["e2e4", "d5e4"] }
     ],
     updatedAt: "2026-11-28T10:01:00.000Z"
   });
@@ -711,6 +713,79 @@ test("Contrastive sibling Arrow Duel pair, Maia-ranked Line Drill replies, and t
   assert.equal(siblingState.wrongMove, "e2e4");
   assert.equal(submitArrowDuelChoice(siblingState, "g2g4").feedback.result, "correct");
   assert.equal(submitArrowDuelChoice(siblingState, "e2e4").feedback.result, "wrong");
+  assert.equal(siblingDuel.stockfishEval, 55);
+  assert.equal(siblingDuel.stockfishEvalAfterFirstMove, -60);
+
+  // Guardrails: tied (+55 vs +55), small 7cp gap (+55 vs +48), unscored distractor, and missing eval MUST return null!
+  const sibKey = fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6"]);
+  const tiedMap = new Map(evalByFen);
+  tiedMap.set(sibKey, {
+    ...evalByFen.get(sibKey)!,
+    lines: [
+      { move: "g2g4", score: createRepertoireCpScore(55, "w"), pv: ["g2g4", "f5g6"] },
+      { move: "e2e4", score: createRepertoireCpScore(55, "w"), pv: ["e2e4", "d5e4"] }
+    ]
+  });
+  assert.equal(
+    buildContrastiveSiblingDuelFromFinding({
+      finding: leak!,
+      tree: snapshot.trees.white,
+      evalByFen: tiedMap,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: "2026-11-28T10:02:00.000Z"
+    }),
+    null,
+    "tied sibling candidate (+55 vs +55) must NOT be graded as wrong"
+  );
+
+  const narrowGapMap = new Map(evalByFen);
+  narrowGapMap.set(sibKey, {
+    ...evalByFen.get(sibKey)!,
+    lines: [
+      { move: "g2g4", score: createRepertoireCpScore(55, "w"), pv: ["g2g4", "f5g6"] },
+      { move: "e2e4", score: createRepertoireCpScore(48, "w"), pv: ["e2e4", "d5e4"] }
+    ]
+  });
+  assert.equal(
+    buildContrastiveSiblingDuelFromFinding({
+      finding: leak!,
+      tree: snapshot.trees.white,
+      evalByFen: narrowGapMap,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: "2026-11-28T10:02:00.000Z"
+    }),
+    null,
+    "7cp sibling gap (+55 vs +48) must NOT be graded as wrong"
+  );
+
+  const unscoredMap = new Map(evalByFen);
+  unscoredMap.set(sibKey, {
+    ...evalByFen.get(sibKey)!,
+    lines: [{ move: "g2g4", score: createRepertoireCpScore(55, "w"), pv: ["g2g4", "f5g6"] }]
+  });
+  assert.equal(
+    buildContrastiveSiblingDuelFromFinding({
+      finding: leak!,
+      tree: snapshot.trees.white,
+      evalByFen: unscoredMap,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: "2026-11-28T10:02:00.000Z"
+    }),
+    null,
+    "unscored distractor must NOT be graded as wrong"
+  );
+
+  // Durable companion puzzle ID association is preserved in opening_puzzles but stripped from visible puzzle themes
+  const primaryWithCompanion = service.upsertOpeningPuzzle({
+    ...primaryDuel,
+    themes: withCompanionOpeningPuzzleIds(primaryDuel.themes, [siblingDuel.id])
+  });
+  assert.deepEqual(extractCompanionOpeningPuzzleIds(primaryWithCompanion.themes), [siblingDuel.id]);
+  const visiblePrimaryPuzzle = store.getPuzzle(primaryWithCompanion.id)!;
+  assert.ok(
+    !visiblePrimaryPuzzle.themes.some((t) => t.startsWith("opening_companion:")),
+    "internal companion ID tag must not leak into user-visible puzzle themes"
+  );
 
   // 2. Maia-ranked opponent reply drives Short-Line Drill continuation
   const spot = snapshot.analysis.white.practicalBlindSpots.find(
