@@ -1749,6 +1749,8 @@ export const zhHantMessages = {
   "openings.action.inReview": "已在複習",
   "openings.action.sparMaia": "與 Maia 實戰",
   "openings.action.analyzeNodes": "分析開局節點",
+  "openings.action.deepScan": "深度分析",
+  "openings.progress.coverage": "已分析 {{covered}} / {{total}} 個開局局面",
   "openings.progress.analyzing": "正在分析開局節點（{{completed}}/{{total}}）",
   "openings.empty.title": "對局數還不夠",
   "openings.empty.body": "至少匯入 5 局{{color}}對局後即可生成開局譜。",

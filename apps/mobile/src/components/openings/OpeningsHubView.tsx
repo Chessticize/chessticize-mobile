@@ -42,6 +42,7 @@ export interface OpeningsHubViewProps {
   canRunPhase2?: boolean;
   canBackfillMaia?: boolean;
   onStartPhase2?: (targets: readonly RepertoireEvalTarget[]) => void;
+  onStartDeepScan?: (color: RepertoireColor) => void;
   onPausePhase2?: () => void;
   onResumePhase2?: () => void;
   onRetryPhase2?: () => void;
@@ -82,6 +83,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
   canRunPhase2 = false,
   canBackfillMaia = false,
   onStartPhase2,
+  onStartDeepScan,
   onPausePhase2,
   onResumePhase2,
   onRetryPhase2,
@@ -157,6 +159,9 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     ? activeCoverage.pendingTargets.length +
       (canBackfillMaia ? activeCoverage.missingMaiaTargets.length : 0)
     : Math.max(0, analysis.evalTargets.length - cachedEvalCount);
+  const activeCoveredAll = activeCoverage?.coveredAllCandidates ?? activeCoverage?.covered ?? 0;
+  const activeTotalCandidates = activeCoverage?.totalCandidates ?? 0;
+  const remainingDeepCandidates = Math.max(0, activeTotalCandidates - activeCoveredAll);
 
   const colorLabel =
     activeColor === "w" ? t("openings.color.white") : t("openings.color.black");
@@ -170,6 +175,15 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     !isPhase2Error &&
     activeColorPendingCount > 0 &&
     combinedPendingTargets.length > 0;
+  const showDeepScanCard =
+    canRunPhase2 &&
+    Boolean(onStartDeepScan) &&
+    !isPhase2Running &&
+    !isPhase2Paused &&
+    !isPhase2Error &&
+    !showPhase2Trigger &&
+    remainingDeepCandidates > 0 &&
+    activeTotalCandidates > 0;
 
   const hasEngineFindings =
     analysis.activeLeaks.length > 0 ||
@@ -660,6 +674,42 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
             variant="secondary"
             onPress={() => onStartPhase2(combinedPendingTargets)}
           />
+        ) : showDeepScanCard && onStartDeepScan ? (
+          <Section testID="openings-deep-scan-card">
+            <View style={styles.progressRow}>
+              <View style={styles.progressBody}>
+                <AppText tone="secondary" variant="caption">
+                  {t("openings.progress.coverage", {
+                    covered: activeCoveredAll,
+                    total: activeTotalCandidates
+                  })}
+                </AppText>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (activeCoveredAll / Math.max(1, activeTotalCandidates)) * 100
+                          )
+                        )}%`
+                      }
+                    ]}
+                  />
+                </View>
+              </View>
+              <Button
+                icon="play"
+                label={t("openings.action.deepScan")}
+                size="compact"
+                testID="openings-deep-scan"
+                variant="secondary"
+                onPress={() => onStartDeepScan(activeColor)}
+              />
+            </View>
+          </Section>
         ) : null}
 
         {overallSummaryCard}

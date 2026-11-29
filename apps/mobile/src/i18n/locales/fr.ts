@@ -1780,6 +1780,8 @@ export const frMessages = {
   "openings.action.inReview": "En Révision",
   "openings.action.sparMaia": "Pratiquer avec Maia",
   "openings.action.analyzeNodes": "Analyser les ouvertures",
+  "openings.action.deepScan": "Analyse approfondie",
+  "openings.progress.coverage": "{{covered}} / {{total}} positions analysées",
   "openings.progress.analyzing": "Analyse des nœuds ({{completed}}/{{total}})",
   "openings.empty.title": "Pas assez de parties",
   "openings.empty.body": "Importez au moins 5 parties avec les {{color}} pour cartographier votre répertoire.",

@@ -1780,6 +1780,8 @@ export const ptBRMessages = {
   "openings.action.inReview": "Em Revisão",
   "openings.action.sparMaia": "Treinar com Maia",
   "openings.action.analyzeNodes": "Analisar aberturas",
+  "openings.action.deepScan": "Análise profunda",
+  "openings.progress.coverage": "{{covered}} / {{total}} posições analisadas",
   "openings.progress.analyzing": "Analisando nós de abertura ({{completed}}/{{total}})",
   "openings.empty.title": "Ainda poucas partidas",
   "openings.empty.body": "Importe pelo menos 5 partidas de {{color}} para mapear seu repertório.",

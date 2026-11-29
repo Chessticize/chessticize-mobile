@@ -41,6 +41,7 @@ import type {
 import { isOpeningPuzzleId } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import {
   USER_GAME_RATING_KEY_PREFIX,
+  type GameListFilter,
   type LinkedGameAccount,
   type LinkedGameAccountPlatform,
   type StoredImportedGame,
@@ -92,7 +93,6 @@ import {
   gameResultShortLabel,
   gameTimeClassLabel,
   gameUserAccuracy,
-  matchesGamesStatusFilter,
   matchesGamesTimeClassFilter,
   type GamesStatusFilter,
   type GamesTimeClassFilter
@@ -111,6 +111,36 @@ export interface MyGamePuzzlesLaunchOptions {
   gameId?: string;
   puzzleIds?: string[];
   initialIndex?: number;
+}
+
+function buildGamesSqlFilter(
+  accountFilter: string,
+  timeClassFilter: GamesTimeClassFilter,
+  statusFilter: GamesStatusFilter
+): Omit<GameListFilter, "limit" | "offset" | "omitPgn"> {
+  const filter: Omit<GameListFilter, "limit" | "offset" | "omitPgn"> = {};
+  if (accountFilter === "pgn") {
+    filter.platform = "pgn";
+  } else if (accountFilter === "maia") {
+    filter.platform = "maia";
+  } else if (accountFilter !== "all") {
+    const colonIdx = accountFilter.indexOf(":");
+    if (colonIdx > 0) {
+      filter.platform = accountFilter.slice(0, colonIdx) as GamePlatform;
+      filter.username = accountFilter.slice(colonIdx + 1);
+    }
+  }
+  if (timeClassFilter === "bullet") {
+    filter.timeClasses = ["bullet", "ultraBullet"];
+  } else if (timeClassFilter === "classical") {
+    filter.timeClasses = ["classical", "daily", "correspondence"];
+  } else if (timeClassFilter !== "all") {
+    filter.timeClass = timeClassFilter;
+  }
+  if (statusFilter !== "all") {
+    filter.analysisStatus = statusFilter;
+  }
+  return filter;
 }
 
 const GAMES_PAGE_SIZE = 50;
@@ -335,8 +365,14 @@ export function GamesHubScreen({
     void revision;
     void batch.state.completedGames;
     void batchCompleted;
-    const allGames = service.listImportedGames({ omitPgn: true });
+    // Fast index-only summary (<0.5ms) + analyzed-only games (~50 rows via index) instead of
+    // scanning 1,000+ unanalyzed rows (and their SQLite overflow pages) synchronously on mount!
+    const gamesSummary = service.getImportedGamesSummary();
     const linkedAccounts = service.listLinkedAccounts();
+    const analyzedGames =
+      gamesSummary.totalCount > 0
+        ? service.listImportedGames({ analysisStatus: "analyzed", omitPgn: true })
+        : [];
     const userPuzzles = [
       ...service.listUserPuzzles(),
       ...service.listOpeningPuzzlesAsUserPuzzles()
@@ -344,10 +380,20 @@ export function GamesHubScreen({
     const userPuzzleCount = userPuzzles.length;
     const gameById = new Map<string, StoredImportedGame>();
     const gameOrderById = new Map<string, number>();
-    allGames.forEach((game, index) => {
+    analyzedGames.forEach((game, index) => {
       gameById.set(game.id, game);
       gameOrderById.set(game.id, index);
     });
+    // Fallback lookup only for any puzzle referencing a non-analyzed game (rare).
+    for (const puzzle of userPuzzles) {
+      if (!isOpeningPuzzleId(puzzle.id) && !gameById.has(puzzle.gameId)) {
+        const fetched = service.getImportedGame(puzzle.gameId);
+        if (fetched) {
+          gameById.set(fetched.id, fetched);
+          gameOrderById.set(fetched.id, gameOrderById.size);
+        }
+      }
+    }
     const orderedUserPuzzles = [...userPuzzles].sort((left, right) => {
       const leftOrder = gameOrderById.get(left.gameId) ?? Number.MAX_SAFE_INTEGER;
       const rightOrder = gameOrderById.get(right.gameId) ?? Number.MAX_SAFE_INTEGER;
@@ -356,27 +402,13 @@ export function GamesHubScreen({
       }
       return left.gamePly - right.gamePly || left.id.localeCompare(right.id);
     });
-    const enrolledKeySet = new Set<string>();
-    for (const review of service.listReviewQueue()) {
-      enrolledKeySet.add(`${review.puzzleId}|${review.mode}|${review.ratingKey}`);
-    }
-    const enrolledPuzzleIds = new Set<string>();
-    for (const puzzle of orderedUserPuzzles) {
-      const mode = puzzle.puzzleKind === "arrow_duel" ? "arrow_duel" : "standard";
-      const key = `${puzzle.id}|${mode}|${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:${mode}`;
-      if (enrolledKeySet.has(key)) {
-        enrolledPuzzleIds.add(puzzle.id);
-      }
-    }
-    const removedPuzzleIds = service.listRemovedReviewPuzzleIds();
     const effectiveBenchmarkRating = service.getEffectiveReviewBenchmarkRating();
     return {
-      allGames,
+      gamesSummary,
+      analyzedGames,
       gameById,
       linkedAccounts,
       orderedUserPuzzles,
-      enrolledPuzzleIds,
-      removedPuzzleIds,
       effectiveBenchmarkRating,
       userPuzzleCount
     };
@@ -393,27 +425,27 @@ export function GamesHubScreen({
         });
       }
     }
-    for (const game of snapshot.allGames) {
-      if (game.platform === "pgn") {
+    for (const entry of snapshot.gamesSummary.distinctAccounts) {
+      if (entry.platform === "pgn") {
         if (!byKey.has("pgn")) {
           byKey.set("pgn", { key: "pgn", label: "PGN" });
         }
-      } else if (game.platform === "maia") {
+      } else if (entry.platform === "maia") {
         if (!byKey.has("maia")) {
           byKey.set("maia", { key: "maia", label: "Maia" });
         }
-      } else if (game.username) {
-        const key = `${game.platform}:${game.username.toLowerCase()}`;
+      } else if (entry.username) {
+        const key = `${entry.platform}:${entry.username.toLowerCase()}`;
         if (!byKey.has(key)) {
           byKey.set(key, {
             key,
-            label: `${gamePlatformLabel(game.platform, locale)} · ${game.username}`
+            label: `${gamePlatformLabel(entry.platform, locale)} · ${entry.username}`
           });
         }
       }
     }
     return [...byKey.values()];
-  }, [locale, snapshot.allGames, snapshot.linkedAccounts]);
+  }, [locale, snapshot.gamesSummary.distinctAccounts, snapshot.linkedAccounts]);
 
   const effectiveAccountFilter =
     accountFilter === "all" || availableAccountFilters.some((item) => item.key === accountFilter)
@@ -421,16 +453,22 @@ export function GamesHubScreen({
       : "all";
 
   const availableTimeClassFilters = useMemo(() => {
-    const present = new Set<string>();
-    for (const game of snapshot.allGames) {
-      if (game.timeClass) {
-        present.add(game.timeClass.toLowerCase());
+    const present = new Set(snapshot.gamesSummary.distinctTimeClasses);
+    return GAMES_TIME_CLASS_FILTERS.filter((filter) => {
+      if (filter === "all") return true;
+      if (filter === "bullet") {
+        return present.has("bullet") || present.has("ultrabullet");
       }
-    }
-    return GAMES_TIME_CLASS_FILTERS.filter(
-      (filter) => filter === "all" || present.has(filter)
-    );
-  }, [snapshot.allGames]);
+      if (filter === "classical") {
+        return (
+          present.has("classical") ||
+          present.has("daily") ||
+          present.has("correspondence")
+        );
+      }
+      return present.has(filter);
+    });
+  }, [snapshot.gamesSummary.distinctTimeClasses]);
 
   const effectiveTimeClassFilter: GamesTimeClassFilter = availableTimeClassFilters.includes(
     timeClassFilter
@@ -458,15 +496,9 @@ export function GamesHubScreen({
     [effectiveAccountFilter]
   );
 
-  const filteredGames = useMemo(
-    () =>
-      snapshot.allGames.filter(
-        (game) =>
-          matchesAccountFilter(game) &&
-          matchesGamesStatusFilter(game.analysisStatus, statusFilter) &&
-          matchesGamesTimeClassFilter(game.timeClass, effectiveTimeClassFilter)
-      ),
-    [effectiveTimeClassFilter, matchesAccountFilter, snapshot.allGames, statusFilter]
+  const activeGamesSqlFilter = useMemo(
+    () => buildGamesSqlFilter(effectiveAccountFilter, effectiveTimeClassFilter, statusFilter),
+    [effectiveAccountFilter, effectiveTimeClassFilter, statusFilter]
   );
 
   const puzzlesInGameScope = useMemo(
@@ -633,15 +665,49 @@ export function GamesHubScreen({
   const effectiveHubView: GamesHubView =
     hubView === "puzzles" && snapshot.userPuzzleCount === 0
       ? "games"
-      : snapshot.allGames.length === 0
+      : snapshot.gamesSummary.totalCount === 0
         ? "games"
         : hubView;
 
+  // Defer review_queue + removal lookups until the Puzzles sub-view is actually active.
+  const puzzlesReviewState = useMemo(() => {
+    void revision;
+    void batch.state.completedGames;
+    void batchCompleted;
+    if (effectiveHubView !== "puzzles") {
+      return {
+        enrolledPuzzleIds: new Set<string>(),
+        removedPuzzleIds: new Set<string>()
+      };
+    }
+    const enrolledKeySet = new Set<string>();
+    for (const review of service.listReviewQueue()) {
+      enrolledKeySet.add(`${review.puzzleId}|${review.mode}|${review.ratingKey}`);
+    }
+    const enrolledPuzzleIds = new Set<string>();
+    for (const puzzle of snapshot.orderedUserPuzzles) {
+      const mode = puzzle.puzzleKind === "arrow_duel" ? "arrow_duel" : "standard";
+      const key = `${puzzle.id}|${mode}|${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:${mode}`;
+      if (enrolledKeySet.has(key)) {
+        enrolledPuzzleIds.add(puzzle.id);
+      }
+    }
+    const removedPuzzleIds = service.listRemovedReviewPuzzleIds();
+    return { enrolledPuzzleIds, removedPuzzleIds };
+  }, [
+    batch.state.completedGames,
+    batchCompleted,
+    effectiveHubView,
+    revision,
+    service,
+    snapshot.orderedUserPuzzles
+  ]);
+
   const filteredDiagnosis = useMemo(() => {
-    if (effectiveHubView === "openings") {
+    if (effectiveHubView === "openings" || snapshot.analyzedGames.length === 0) {
       return null;
     }
-    const gamesInScope = snapshot.allGames.filter(
+    const gamesInScope = snapshot.analyzedGames.filter(
       (game) =>
         matchesAccountFilter(game) &&
         matchesGamesTimeClassFilter(game.timeClass, effectiveTimeClassFilter)
@@ -658,14 +724,43 @@ export function GamesHubScreen({
     effectiveTimeClassFilter,
     matchesAccountFilter,
     puzzlesInGameScope,
-    snapshot.allGames,
+    snapshot.analyzedGames,
     snapshot.effectiveBenchmarkRating
   ]);
 
-  const visibleGames = useMemo(
-    () => filteredGames.slice(0, visibleGamesLimit),
-    [filteredGames, visibleGamesLimit]
-  );
+  // Paginated SQL fetch: only reads `visibleGamesLimit` rows (default 50) instead of 1,000+ rows!
+  const gamesPage = useMemo(() => {
+    void revision;
+    void batch.state.completedGames;
+    void batchCompleted;
+    if (effectiveHubView !== "games" || snapshot.gamesSummary.totalCount === 0) {
+      return {
+        visibleGames: [] as StoredImportedGame[],
+        totalCount: 0
+      };
+    }
+    const visibleGames = service.listImportedGames({
+      ...activeGamesSqlFilter,
+      omitPgn: true,
+      limit: visibleGamesLimit
+    });
+    const totalCount =
+      visibleGames.length < visibleGamesLimit
+        ? visibleGames.length
+        : service.countImportedGames(activeGamesSqlFilter);
+    return { visibleGames, totalCount };
+  }, [
+    activeGamesSqlFilter,
+    batch.state.completedGames,
+    batchCompleted,
+    effectiveHubView,
+    revision,
+    service,
+    snapshot.gamesSummary.totalCount,
+    visibleGamesLimit
+  ]);
+  const visibleGames = gamesPage.visibleGames;
+  const filteredGamesTotalCount = gamesPage.totalCount;
 
   const visiblePuzzles = useMemo(
     () => filteredOrderedUserPuzzles.slice(0, visiblePuzzlesLimit),
@@ -705,10 +800,24 @@ export function GamesHubScreen({
     setVisiblePuzzlesLimit(PUZZLES_PAGE_SIZE);
   }, []);
 
-  const unanalyzedGames = useMemo(
-    () => snapshot.allGames.filter((game) => game.analysisStatus !== "complete"),
-    [snapshot.allGames]
-  );
+  const unanalyzedCount = snapshot.gamesSummary.unanalyzedCount;
+  const loadUnanalyzedGames = useCallback((): StoredImportedGame[] => {
+    const notStartedOrPartial = service.listImportedGames({
+      analysisStatus: "unanalyzed",
+      omitPgn: true
+    });
+    const pass1Only = service.listImportedGames({
+      analysisStatus: "pass1_done",
+      omitPgn: true
+    });
+    if (pass1Only.length === 0) {
+      return notStartedOrPartial;
+    }
+    return [...notStartedOrPartial, ...pass1Only].sort(
+      (left, right) =>
+        right.playedAt.localeCompare(left.playedAt) || right.id.localeCompare(left.id)
+    );
+  }, [service]);
 
   const openModal = useCallback(
     (tab: GamesImportTab): void => {
@@ -860,15 +969,15 @@ export function GamesHubScreen({
         const client = resolveHttpClient();
         const syncedAt = new Date(nowMs).toISOString();
         let oldestMs: number | undefined;
-        for (const game of snapshot.allGames) {
-          if (
-            game.platform === targetAccount.platform &&
-            (game.username ?? "").toLowerCase() === targetAccount.username.toLowerCase()
-          ) {
-            const playedAtMs = Date.parse(game.playedAt);
-            if (Number.isFinite(playedAtMs) && (oldestMs === undefined || playedAtMs < oldestMs)) {
-              oldestMs = playedAtMs;
-            }
+        const accountGames = service.listImportedGames({
+          platform: targetAccount.platform,
+          username: targetAccount.username,
+          omitPgn: true
+        });
+        for (const game of accountGames) {
+          const playedAtMs = Date.parse(game.playedAt);
+          if (Number.isFinite(playedAtMs) && (oldestMs === undefined || playedAtMs < oldestMs)) {
+            oldestMs = playedAtMs;
           }
         }
         const drafts =
@@ -910,7 +1019,6 @@ export function GamesHubScreen({
       refreshHub,
       resolveHttpClient,
       service,
-      snapshot.allGames,
       syncing,
       t
     ]
@@ -1019,11 +1127,12 @@ export function GamesHubScreen({
   );
 
   const handleAnalyzeAll = useCallback((): void => {
-    if (unanalyzedGames.length === 0) {
+    const pending = loadUnanalyzedGames();
+    if (pending.length === 0) {
       return;
     }
-    batch.startBatch(unanalyzedGames);
-  }, [batch, unanalyzedGames]);
+    batch.startBatch(pending);
+  }, [batch, loadUnanalyzedGames]);
 
   const handleToggleUserPuzzleReview = useCallback(
     (puzzle: StoredUserPuzzle): void => {
@@ -1065,7 +1174,7 @@ export function GamesHubScreen({
     [refreshHub, service]
   );
 
-  const isEmpty = snapshot.allGames.length === 0;
+  const isEmpty = snapshot.gamesSummary.totalCount === 0;
   const batchBusy = batch.state.status === "running";
 
   const localOpeningNodeAnalysis = useOpeningNodeAnalysis({
@@ -1118,7 +1227,7 @@ export function GamesHubScreen({
 
   const openingSnapshot = useMemo(() => {
     void revision;
-    if (effectiveHubView !== "openings" || snapshot.allGames.length === 0) {
+    if (effectiveHubView !== "openings" || snapshot.gamesSummary.totalCount === 0) {
       return null;
     }
     if (externalOpeningSnapshot !== undefined) {
@@ -1131,7 +1240,7 @@ export function GamesHubScreen({
     openingCohortFilter,
     revision,
     service,
-    snapshot.allGames.length
+    snapshot.gamesSummary.totalCount
   ]);
 
   const handleSelectOpeningNode = useCallback(
@@ -1147,6 +1256,17 @@ export function GamesHubScreen({
       startOpeningNodeAnalysisFn(targets, openingEstimatedRating);
     },
     [openingEstimatedRating, startOpeningNodeAnalysisFn]
+  );
+  const handleStartOpeningDeepScan = useCallback(
+    (color: RepertoireColor) => {
+      if (!openingSnapshot) return;
+      const targetTree = color === "w" ? openingSnapshot.trees.white : openingSnapshot.trees.black;
+      const targets = service.listUncoveredDeepOpeningTargets(targetTree, 13, 300);
+      if (targets.length > 0) {
+        startOpeningNodeAnalysisFn(targets, openingSnapshot.estimatedUserRating);
+      }
+    },
+    [openingSnapshot, service, startOpeningNodeAnalysisFn]
   );
 
   // Gently auto-start Phase 2 background analysis once when user enters Openings tab with pending targets
@@ -1191,24 +1311,34 @@ export function GamesHubScreen({
     openingSnapshot,
     startOpeningNodeAnalysis
   ]);
-  const recommendedPuzzleIds = useMemo(
-    () =>
-      selectRecommendedGamePuzzleIds(snapshot.orderedUserPuzzles, {
-        getUserRating: resolvePuzzleBenchmarkRating,
-        excludedPuzzleIds: snapshot.removedPuzzleIds
-      }),
-    [resolvePuzzleBenchmarkRating, snapshot.orderedUserPuzzles, snapshot.removedPuzzleIds]
-  );
+  const recommendedPuzzleIds = useMemo(() => {
+    if (effectiveHubView !== "puzzles") {
+      return new Set<string>();
+    }
+    return selectRecommendedGamePuzzleIds(snapshot.orderedUserPuzzles, {
+      getUserRating: resolvePuzzleBenchmarkRating,
+      excludedPuzzleIds: puzzlesReviewState.removedPuzzleIds
+    });
+  }, [
+    effectiveHubView,
+    puzzlesReviewState.removedPuzzleIds,
+    resolvePuzzleBenchmarkRating,
+    snapshot.orderedUserPuzzles
+  ]);
   const visibleRecommendedPuzzles = useMemo(
     () => filteredOrderedUserPuzzles.filter((puzzle) => recommendedPuzzleIds.has(puzzle.id)),
     [filteredOrderedUserPuzzles, recommendedPuzzleIds]
   );
   const allVisibleRecommendedEnrolled =
     visibleRecommendedPuzzles.length > 0 &&
-    visibleRecommendedPuzzles.every((puzzle) => snapshot.enrolledPuzzleIds.has(puzzle.id));
+    visibleRecommendedPuzzles.every((puzzle) =>
+      puzzlesReviewState.enrolledPuzzleIds.has(puzzle.id)
+    );
   const allVisiblePuzzlesEnrolled =
     filteredOrderedUserPuzzles.length > 0 &&
-    filteredOrderedUserPuzzles.every((puzzle) => snapshot.enrolledPuzzleIds.has(puzzle.id));
+    filteredOrderedUserPuzzles.every((puzzle) =>
+      puzzlesReviewState.enrolledPuzzleIds.has(puzzle.id)
+    );
 
   const exitSelectMode = useCallback((): void => {
     setSelectMode(false);
@@ -1229,29 +1359,37 @@ export function GamesHubScreen({
     });
   }, []);
 
-  const filteredGameIdSet = useMemo(
-    () => new Set(filteredGames.map((game) => game.id)),
-    [filteredGames]
-  );
+  // Only materialize full filtered ID set when Select mode is actually active.
+  const filteredGameIdSet = useMemo(() => {
+    void revision;
+    if (!selectMode) {
+      return null;
+    }
+    return new Set(
+      service
+        .listImportedGames({ ...activeGamesSqlFilter, omitPgn: true })
+        .map((game) => game.id)
+    );
+  }, [activeGamesSqlFilter, revision, selectMode, service]);
 
   const activeSelectedGameIds = useMemo(() => {
-    if (selectedGameIds.size === 0) {
+    if (selectedGameIds.size === 0 || !filteredGameIdSet) {
       return [] as string[];
     }
     return [...selectedGameIds].filter((id) => filteredGameIdSet.has(id));
   }, [filteredGameIdSet, selectedGameIds]);
 
   const allFilteredGamesSelected =
-    filteredGames.length > 0 && activeSelectedGameIds.length === filteredGames.length;
+    filteredGamesTotalCount > 0 && activeSelectedGameIds.length === filteredGamesTotalCount;
 
   const handleToggleSelectAllFiltered = useCallback((): void => {
     setBulkDeleteConfirmOpen(false);
     if (allFilteredGamesSelected) {
       setSelectedGameIds(new Set());
-    } else {
-      setSelectedGameIds(new Set(filteredGames.map((game) => game.id)));
+    } else if (filteredGameIdSet) {
+      setSelectedGameIds(new Set(filteredGameIdSet));
     }
-  }, [allFilteredGamesSelected, filteredGames]);
+  }, [allFilteredGamesSelected, filteredGameIdSet]);
 
   const handleConfirmBulkDelete = useCallback((): void => {
     if (activeSelectedGameIds.length === 0) {
@@ -1269,27 +1407,14 @@ export function GamesHubScreen({
       return;
     }
     const nowIso = new Date(resolveNowMs()).toISOString();
-    const selectedSet = new Set(activeSelectedGameIds);
+    const gamesToReanalyze: StoredImportedGame[] = [];
     for (const gameId of activeSelectedGameIds) {
       service.resetGameAnalysis(gameId, nowIso);
+      const refreshed = service.getImportedGame(gameId);
+      if (refreshed) {
+        gamesToReanalyze.push(refreshed);
+      }
     }
-    const gamesToReanalyze = filteredGames
-      .filter((game) => selectedSet.has(game.id))
-      .map((game) => {
-        const refreshed = service.getImportedGame(game.id);
-        if (refreshed) {
-          return refreshed;
-        }
-        const fallback: StoredImportedGame = {
-          ...game,
-          analysisStatus: "none",
-          analysisCheckpointPly: 0,
-          updatedAt: nowIso
-        };
-        delete fallback.whiteAccuracy;
-        delete fallback.blackAccuracy;
-        return fallback;
-      });
     exitSelectMode();
     refreshHub();
     if (gamesToReanalyze.length > 0) {
@@ -1299,17 +1424,16 @@ export function GamesHubScreen({
     activeSelectedGameIds,
     batch,
     exitSelectMode,
-    filteredGames,
     refreshHub,
     resolveNowMs,
     service
   ]);
 
   useEffect(() => {
-    if (effectiveHubView !== "games" || filteredGames.length === 0) {
+    if (effectiveHubView !== "games" || filteredGamesTotalCount === 0) {
       exitSelectMode();
     }
-  }, [effectiveHubView, exitSelectMode, filteredGames.length]);
+  }, [effectiveHubView, exitSelectMode, filteredGamesTotalCount]);
 
   return (
     <View
@@ -1653,7 +1777,7 @@ export function GamesHubScreen({
             />
           ) : null}
 
-          {snapshot.allGames.length > 0 ? (
+          {snapshot.gamesSummary.totalCount > 0 ? (
             <SegmentedControl
               accessibilityLabel={t("games.view.a11y")}
               onChange={setHubView}
@@ -1703,6 +1827,7 @@ export function GamesHubScreen({
                 onResumePhase2={openingNodeAnalysis.resume}
                 onRetryPhase2={openingNodeAnalysis.retry}
                 onSelectNode={handleSelectOpeningNode}
+                onStartDeepScan={handleStartOpeningDeepScan}
                 onStartPhase2={handleStartOpeningPhase2}
               />
             ) : (
@@ -1897,7 +2022,7 @@ export function GamesHubScreen({
                         })
                       : t("games.puzzles.moveOnly", { move: puzzle.gameMoveNumber });
                     const metaLine = [timeClass, dateLabel].filter(Boolean).join(" · ");
-                    const inReview = snapshot.enrolledPuzzleIds.has(puzzle.id);
+                    const inReview = puzzlesReviewState.enrolledPuzzleIds.has(puzzle.id);
                     const curatedThemes = curatedPuzzleThemes(puzzle.themes);
                     const kindLabel =
                       puzzle.puzzleKind === "arrow_duel"
@@ -2073,12 +2198,12 @@ export function GamesHubScreen({
               {!batchBusy &&
               batch.state.status === "idle" &&
               !selectMode &&
-              unanalyzedGames.length > 0 &&
+              unanalyzedCount > 0 &&
               snapshot.userPuzzleCount === 0 ? (
                 <View style={styles.analyzePromptCard} testID="games-analyze-prompt-card">
                   <AppText variant="headline">{t("games.analyzePrompt.title")}</AppText>
                   <Button
-                    label={t("games.analyzePrompt.action", { count: unanalyzedGames.length })}
+                    label={t("games.analyzePrompt.action", { count: unanalyzedCount })}
                     size="compact"
                     testID="games-analyze-recent"
                     variant="primary"
@@ -2087,7 +2212,7 @@ export function GamesHubScreen({
                 </View>
               ) : null}
 
-              {!batchBusy && (unanalyzedGames.length > 0 || filteredGames.length > 0) ? (
+              {!batchBusy && (unanalyzedCount > 0 || filteredGamesTotalCount > 0) ? (
                 <View style={styles.controlsStrip} testID="games-top-bar">
                   {selectMode ? (
                     <View style={styles.selectionBar} testID="games-selection-bar">
@@ -2096,7 +2221,7 @@ export function GamesHubScreen({
                           allFilteredGamesSelected
                             ? t("games.selection.deselectAll")
                             : t("games.selection.selectAllFiltered", {
-                                count: filteredGames.length
+                                count: filteredGamesTotalCount
                               })
                         }
                         size="compact"
@@ -2136,17 +2261,17 @@ export function GamesHubScreen({
                     </View>
                   ) : (
                     <View style={styles.secondaryActionRow}>
-                      {unanalyzedGames.length > 0 &&
+                      {unanalyzedCount > 0 &&
                       !(batch.state.status === "idle" && snapshot.userPuzzleCount === 0) ? (
                         <Button
-                          label={t("games.action.analyzeAll", { count: unanalyzedGames.length })}
+                          label={t("games.action.analyzeAll", { count: unanalyzedCount })}
                           size="compact"
                           testID="games-analyze-recent"
                           variant="secondary"
                           onPress={handleAnalyzeAll}
                         />
                       ) : null}
-                      {filteredGames.length > 0 ? (
+                      {filteredGamesTotalCount > 0 ? (
                         <Button
                           label={t("games.action.select")}
                           size="compact"
@@ -2191,7 +2316,7 @@ export function GamesHubScreen({
                 </View>
               ) : null}
 
-              {filteredGames.length === 0 ? (
+              {filteredGamesTotalCount === 0 ? (
                 <Section testID="games-filtered-empty">
                   <View style={styles.filteredEmptyContent}>
                     <AppText tone="secondary" variant="body">
@@ -2237,12 +2362,12 @@ export function GamesHubScreen({
                 </Section>
               )}
 
-              {filteredGames.length > visibleGames.length ? (
+              {filteredGamesTotalCount > visibleGames.length ? (
                 <View style={styles.loadOlderFooter}>
                   <Button
                     label={t("games.action.showMore", {
                       shown: visibleGames.length,
-                      total: filteredGames.length
+                      total: filteredGamesTotalCount
                     })}
                     stretch
                     testID="games-show-more"
@@ -2302,11 +2427,10 @@ export function GamesHubScreen({
               <View style={styles.pickerList}>
                 {snapshot.linkedAccounts.map((account) => {
                   const platformLabel = gamePlatformLabel(account.platform, locale);
-                  const count = snapshot.allGames.filter(
-                    (game) =>
-                      game.platform === account.platform &&
-                      (game.username ?? "").toLowerCase() === account.username.toLowerCase()
-                  ).length;
+                  const count = service.countImportedGames({
+                    platform: account.platform,
+                    username: account.username
+                  });
                   return (
                     <Pressable
                       key={`${account.platform}:${account.username}`}
@@ -2345,7 +2469,7 @@ export function GamesHubScreen({
         initialTab={modalInitialTab}
         linkedAccounts={snapshot.linkedAccounts}
         statusMessage={modalStatus}
-        unanalyzedCount={unanalyzedGames.length}
+        unanalyzedCount={unanalyzedCount}
         visible={modalOpen}
         onClearFeedback={() => {
           setModalError(null);
@@ -2359,10 +2483,13 @@ export function GamesHubScreen({
         onLinkAndSync={handleLinkAndSync}
         onRemoveAccount={handleRemoveAccount}
         onStartAnalyzing={
-          !batchBusy && unanalyzedGames.length > 0
+          !batchBusy && unanalyzedCount > 0
             ? () => {
                 setModalOpen(false);
-                batch.startBatch(unanalyzedGames);
+                const pending = loadUnanalyzedGames();
+                if (pending.length > 0) {
+                  batch.startBatch(pending);
+                }
               }
             : undefined
         }

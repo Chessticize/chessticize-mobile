@@ -1749,6 +1749,8 @@ export const zhHansMessages = {
   "openings.action.inReview": "已在复习",
   "openings.action.sparMaia": "与 Maia 实战",
   "openings.action.analyzeNodes": "分析开局节点",
+  "openings.action.deepScan": "深度分析",
+  "openings.progress.coverage": "已分析 {{covered}} / {{total}} 个开局局面",
   "openings.progress.analyzing": "正在分析开局节点（{{completed}}/{{total}}）",
   "openings.empty.title": "对局数还不够",
   "openings.empty.body": "至少导入 5 局{{color}}对局后即可生成开局谱。",

@@ -992,7 +992,7 @@ export function analyzeColorRepertoire(
       bestUci &&
       node.minPly >= 1 &&
       beforeWinPct >= 12 &&
-      beforeWinPct <= 92
+      beforeWinPct <= 98
     ) {
       for (const edge of node.moves) {
         if (edge.count < 2) continue;
@@ -1207,17 +1207,18 @@ export function analyzeColorRepertoire(
     }
 
     // 2. Practical Blind Spots — requires Stockfish verification (no unanalyzed coin-flip noise!),
-    //    sufficient sample size (>= 8), recent relevance, and one-sided statistical significance.
+    //    covering both recurring blind spots (>= 8 visits) and sharp opening-trap collapses
+    //    (>= 4 visits up to move 10 where you are objectively equal/winning >= 0cp yet score <= 25%).
     const hasRecentActivity = tree.recentGames < 15 || node.recentVisits >= 2;
+    const hasSharpRecentActivity = tree.recentGames < 15 || node.recentVisits >= 1;
     if (
       !isAbandoned &&
-      hasRecentActivity &&
       beforeEval !== undefined &&
       beforeCp !== undefined &&
       beforeCp >= -50 &&
-      node.visits >= 8 &&
+      node.visits >= 4 &&
       node.minPly >= 1 &&
-      node.minPly <= 16
+      node.minPly <= 20
     ) {
       const leakCoverage = (activeLeakCoverageByFen.get(node.fenKey) ?? 0) / node.visits;
       if (leakCoverage < 0.7) {
@@ -1231,18 +1232,27 @@ export function analyzeColorRepertoire(
         const scoreDeficitPct = round1(baseline - smoothed);
         const z = computeScoreZScore(node.wins, node.draws, node.visits, baseline);
 
+        const eligibleForStandardBlindSpot =
+          hasRecentActivity && node.visits >= 8 && node.minPly <= 16;
         const statisticallySignificantDrop =
+          eligibleForStandardBlindSpot &&
           z <= -SIGNIFICANCE_Z_THRESHOLD &&
           scoreDeficitPct >= 6.0 &&
           node.scorePct <= baseline - 12.0;
         const unpreparedCollapse =
-          node.visits >= 8 &&
+          eligibleForStandardBlindSpot &&
           node.responseEntropy >= 1.4 &&
           node.topMoveShare <= 0.5 &&
           z <= -1.4 &&
           node.scorePct <= baseline - 10.0;
+        const sharpOpeningTrapCollapse =
+          hasSharpRecentActivity &&
+          node.visits >= 4 &&
+          beforeCp >= 0 &&
+          node.scorePct <= Math.min(25.0, baseline - 25.0) &&
+          z <= -1.35;
 
-        if (statisticallySignificantDrop || unpreparedCollapse) {
+        if (statisticallySignificantDrop || unpreparedCollapse || sharpOpeningTrapCollapse) {
           const effectiveWeight = round3(node.weightedVisits);
           const winningEvalBonus = beforeCp >= 80 ? 1.3 : 1.0;
           const entropyBonus = 1 + Math.max(0, node.responseEntropy - 0.8) * 0.35;

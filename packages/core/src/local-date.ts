@@ -14,6 +14,30 @@ export interface LocalCalendarDateLabelOptions extends LocalCalendarDateFormatOp
   labels?: LocalCalendarDateLabels;
 }
 
+const cachedDateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getCachedDateFormatter(
+  locale: string,
+  includeYear: boolean,
+  timeZone?: string
+): Intl.DateTimeFormat {
+  const key = `${locale}|${includeYear ? "y" : "n"}|${timeZone ?? ""}`;
+  let formatter = cachedDateFormatters.get(key);
+  if (!formatter) {
+    if (cachedDateFormatters.size >= 64) {
+      cachedDateFormatters.clear();
+    }
+    formatter = new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      ...(includeYear ? { year: "numeric" as const } : {}),
+      ...(timeZone ? { timeZone } : {})
+    });
+    cachedDateFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
 export function formatLocalCalendarDate(
   value: string | number | Date,
   options: LocalCalendarDateFormatOptions = {}
@@ -23,12 +47,7 @@ export function formatLocalCalendarDate(
     return String(value);
   }
 
-  return new Intl.DateTimeFormat(options.locale ?? "en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    ...(options.timeZone ? { timeZone: options.timeZone } : {})
-  }).format(date);
+  return getCachedDateFormatter(options.locale ?? "en-US", true, options.timeZone).format(date);
 }
 
 export function localCalendarDateKey(
@@ -69,12 +88,11 @@ export function formatLocalCalendarDateLabel(
     return options.labels?.yesterday ?? "Yesterday";
   }
 
-  return new Intl.DateTimeFormat(options.locale ?? "en-US", {
-    month: "short",
-    day: "numeric",
-    ...(dateParts.year === nowParts.year ? {} : { year: "numeric" as const }),
-    ...(options.timeZone ? { timeZone: options.timeZone } : {})
-  }).format(date);
+  return getCachedDateFormatter(
+    options.locale ?? "en-US",
+    dateParts.year !== nowParts.year,
+    options.timeZone
+  ).format(date);
 }
 
 export function formatReviewDay(

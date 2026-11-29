@@ -1780,6 +1780,8 @@ export const esMessages = {
   "openings.action.inReview": "En Repaso",
   "openings.action.sparMaia": "Practicar con Maia",
   "openings.action.analyzeNodes": "Analizar aperturas",
+  "openings.action.deepScan": "Análisis profundo",
+  "openings.progress.coverage": "{{covered}} / {{total}} posiciones analizadas",
   "openings.progress.analyzing": "Analizando nodos de apertura ({{completed}}/{{total}})",
   "openings.empty.title": "Faltan partidas",
   "openings.empty.body": "Importa al menos 5 partidas con {{color}} para analizar tu repertorio.",

@@ -1780,6 +1780,8 @@ export const enMessages = {
   "openings.action.inReview": "In Review",
   "openings.action.sparMaia": "Spar with Maia",
   "openings.action.analyzeNodes": "Analyze Openings",
+  "openings.action.deepScan": "Deep Scan",
+  "openings.progress.coverage": "{{covered}} / {{total}} positions analyzed",
   "openings.progress.analyzing": "Analyzing opening nodes ({{completed}}/{{total}})",
   "openings.empty.title": "Not enough games yet",
   "openings.empty.body": "Import at least 5 games as {{color}} to map your repertoire.",

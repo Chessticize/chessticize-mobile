@@ -1749,6 +1749,8 @@ export const koMessages = {
   "openings.action.inReview": "복습 중",
   "openings.action.sparMaia": "Maia와 연습",
   "openings.action.analyzeNodes": "오프닝 분석",
+  "openings.action.deepScan": "정밀 스캔",
+  "openings.progress.coverage": "{{covered}} / {{total}}개 국면 분석됨",
   "openings.progress.analyzing": "오프닝 노드 분석 중 ({{completed}}/{{total}})",
   "openings.empty.title": "대국이 더 필요합니다",
   "openings.empty.body": "{{color}} 대국을 5국 이상 가져오면 레퍼토리가 분석됩니다.",

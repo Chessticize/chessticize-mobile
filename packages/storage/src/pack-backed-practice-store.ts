@@ -34,6 +34,7 @@ import type {
 import { CompositePuzzleSource } from "./composite-puzzle-source.ts";
 import type {
   GameListFilter,
+  ImportedGamesSummary,
   LinkedGameAccount,
   LinkedGameAccountPlatform,
   ReplaceGameUserPuzzlesMeta,
@@ -466,6 +467,10 @@ export class PackBackedPracticeStore implements PracticeStore {
 
   countImportedGames(filter?: Omit<GameListFilter, "limit" | "offset">): number {
     return this.userStore.countImportedGames(filter);
+  }
+
+  getImportedGamesSummary(): ImportedGamesSummary {
+    return this.userStore.getImportedGamesSummary();
   }
 
   getImportedGame(gameId: string): StoredImportedGame | undefined {

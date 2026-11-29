@@ -1780,6 +1780,8 @@ export const deMessages = {
   "openings.action.inReview": "In Wiederholung",
   "openings.action.sparMaia": "Mit Maia üben",
   "openings.action.analyzeNodes": "Eröffnungen analysieren",
+  "openings.action.deepScan": "Tiefenscan",
+  "openings.progress.coverage": "{{covered}} / {{total}} Stellungen analysiert",
   "openings.progress.analyzing": "Eröffnungsknoten werden analysiert ({{completed}}/{{total}})",
   "openings.empty.title": "Noch zu wenige Partien",
   "openings.empty.body": "Importiere mindestens 5 Partien mit {{color}}, um dein Repertoire auszuwerten.",

@@ -123,7 +123,7 @@ export function useGamesTabController({
       ...(options?.puzzleIds ? { puzzleIds: options.puzzleIds } : {}),
       gameOrderIds: options?.puzzleIds && options.puzzleIds.length > 0
         ? undefined
-        : service.listImportedGames().map((game) => game.id)
+        : service.listImportedGames({ omitPgn: true }).map((game) => game.id)
     });
     if (orderedPuzzles.length === 0) {
       return;

@@ -84,6 +84,7 @@ import {
   storedUserPuzzleToPuzzle,
   USER_PUZZLE_CONTENT_REVISION,
   type GameListFilter,
+  type ImportedGamesSummary,
   type LinkedGameAccount,
   type LinkedGameAccountPlatform,
   type ReplaceGameUserPuzzlesMeta,
@@ -1216,12 +1217,22 @@ export class MemoryStore implements PracticeStore {
   }
 
   listImportedGames(filter?: GameListFilter): StoredImportedGame[] {
+    const wantedUsername = filter?.username?.trim().toLowerCase();
+    const wantedTimeClasses =
+      filter?.timeClasses && filter.timeClasses.length > 0
+        ? new Set(filter.timeClasses.map((tc) => tc.trim().toLowerCase()))
+        : filter?.timeClass !== undefined
+          ? new Set([filter.timeClass.trim().toLowerCase()])
+          : null;
     const filtered = [...this.importedGames.values()]
       .filter((game) => {
         if (filter?.platform !== undefined && game.platform !== filter.platform) {
           return false;
         }
-        if (filter?.timeClass !== undefined && game.timeClass !== filter.timeClass) {
+        if (wantedUsername !== undefined && (game.username ?? "").trim().toLowerCase() !== wantedUsername) {
+          return false;
+        }
+        if (wantedTimeClasses && !wantedTimeClasses.has((game.timeClass ?? "").trim().toLowerCase())) {
           return false;
         }
         return matchesGameAnalysisStatusFilter(game.analysisStatus, filter?.analysisStatus);
@@ -1247,6 +1258,35 @@ export class MemoryStore implements PracticeStore {
       return this.importedGames.size;
     }
     return this.listImportedGames(filter).length;
+  }
+
+  getImportedGamesSummary(): ImportedGamesSummary {
+    let completeCount = 0;
+    const accountSeen = new Set<string>();
+    const distinctAccounts: ImportedGamesSummary["distinctAccounts"] = [];
+    const timeClassSet = new Set<string>();
+    for (const game of this.importedGames.values()) {
+      if (game.analysisStatus === "complete") {
+        completeCount += 1;
+      }
+      const key = `${game.platform}:${game.username}`;
+      if (!accountSeen.has(key)) {
+        accountSeen.add(key);
+        distinctAccounts.push({ platform: game.platform, username: game.username });
+      }
+      const tc = (game.timeClass ?? "").trim().toLowerCase();
+      if (tc.length > 0) {
+        timeClassSet.add(tc);
+      }
+    }
+    const totalCount = this.importedGames.size;
+    return {
+      totalCount,
+      completeCount,
+      unanalyzedCount: Math.max(0, totalCount - completeCount),
+      distinctAccounts,
+      distinctTimeClasses: [...timeClassSet]
+    };
   }
 
   getImportedGame(gameId: string): StoredImportedGame | undefined {

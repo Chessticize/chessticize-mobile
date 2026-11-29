@@ -1148,6 +1148,20 @@ test("SQLiteStore persists incremental opening_game_moves + opening_repertoire_c
     const repairedSnap = await service4.getOpeningRepertoireSnapshotAsync();
     assert.equal(repairedSnap.analyzedGames, 5);
     assert.equal(store4.listOpeningGameMoves().length, 6);
+
+    // 8. Index-only getImportedGamesSummary + SQL username/timeClasses filters + Deep Scan target discovery
+    const summary = service4.getImportedGamesSummary();
+    assert.equal(summary.totalCount, 6);
+    assert.equal(summary.completeCount, 1);
+    assert.equal(summary.unanalyzedCount, 5);
+    assert.ok(summary.distinctTimeClasses.includes("blitz"));
+    assert.equal(
+      service4.listImportedGames({ platform: "lichess", username: "TESTER", timeClasses: ["blitz"], omitPgn: true }).length,
+      6
+    );
+    const deepTargets = service4.listUncoveredDeepOpeningTargets(repairedSnap.trees.white, 13, 300);
+    assert.ok(deepTargets.length > 0, "deep scan must return uncovered candidate positions");
+    assert.ok(!deepTargets.some((t) => t.fenKey === evalFen), "deep scan must skip already-cached nodes");
     store4.close();
   } finally {
     await rm(dir, { recursive: true, force: true });

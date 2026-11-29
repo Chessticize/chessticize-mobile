@@ -27,6 +27,7 @@ import { PracticeViewportProvider } from "../src/components/PracticeViewport.tsx
 import {
   isOpeningFindingEnrolledInReview,
   OpeningNodeScreen,
+  OpeningsHubView,
   toggleOpeningFindingReview,
   useOpeningNodeAnalysis,
   type OpeningNodeAnalysisController,
@@ -749,5 +750,62 @@ describe("Openings Repertoire UI (#807)", () => {
     });
     expect(removed).toBe("removed");
     expect(isOpeningFindingEnrolledInReview(service, leak)).toBe(false);
+  });
+
+  test("OpeningsHubView shows Deep Scan progress card when uncovered candidate positions remain and triggers onStartDeepScan", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const onStartDeepScan = jest.fn();
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningsHubView
+          blackAnalysis={snapshot.analysis.black}
+          blackTree={snapshot.trees.black}
+          cachedEvalCount={snapshot.cachedEvalCount}
+          canRunPhase2
+          evalCoverage={{
+            white: {
+              ...snapshot.evalCoverage.white,
+              covered: snapshot.evalCoverage.white.total,
+              coveredAllCandidates: 120,
+              totalCandidates: 480,
+              pendingTargets: [],
+              missingMaiaTargets: []
+            },
+            black: {
+              ...snapshot.evalCoverage.black,
+              covered: snapshot.evalCoverage.black.total,
+              coveredAllCandidates: 100,
+              totalCandidates: 420,
+              pendingTargets: [],
+              missingMaiaTargets: []
+            }
+          }}
+          initialColor="w"
+          whiteAnalysis={snapshot.analysis.white}
+          whiteTree={snapshot.trees.white}
+          onSelectNode={jest.fn()}
+          onStartDeepScan={onStartDeepScan}
+        />
+      );
+    });
+
+    const deepCard = renderer.root.findByProps({ testID: "openings-deep-scan-card" });
+    expect(deepCard).toBeTruthy();
+    const cardTexts = deepCard
+      .findAll((node) => node.children.some((c) => typeof c === "string"))
+      .map((node) => node.children.filter((c) => typeof c === "string").join(""))
+      .join(" ");
+    expect(cardTexts).toContain("120 / 480");
+    await act(async () => {
+      renderer.root.findByProps({ testID: "openings-deep-scan" }).props.onPress();
+    });
+    expect(onStartDeepScan).toHaveBeenCalledWith("w");
+
+    await act(async () => {
+      renderer.unmount();
+    });
   });
 });

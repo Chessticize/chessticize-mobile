@@ -1750,6 +1750,8 @@ export const jaMessages = {
   "openings.action.inReview": "復習済み",
   "openings.action.sparMaia": "Maiaと練習",
   "openings.action.analyzeNodes": "定跡を解析",
+  "openings.action.deepScan": "詳細スキャン",
+  "openings.progress.coverage": "{{covered}} / {{total}} 局面を解析済み",
   "openings.progress.analyzing": "定跡ノードを解析中 ({{completed}}/{{total}})",
   "openings.empty.title": "対局数が不足しています",
   "openings.empty.body": "{{color}}の対局を5局以上インポートすると表示されます。",

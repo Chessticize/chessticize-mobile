@@ -893,6 +893,7 @@ export function selectRepertoireEvalTargetsWithMeta(
     parent: RepertoireEvalTarget;
     children: RepertoireEvalTarget[];
     bundlePriority: number;
+    isSharpCliff: boolean;
   }
 
   const bundles: CandidateBundle[] = [];
@@ -909,7 +910,17 @@ export function selectRepertoireEvalTargetsWithMeta(
       ? 0.2
       : 0.5 + (node.visits > 0 ? node.recentVisits / node.visits : 0);
     const deficitBoost = 1 + Math.max(0, baseline - node.scorePct) / 25;
-    const parentPriority = round3(node.weightedVisits * recencyMultiplier * deficitBoost * 1.5);
+    // Detect sharp win-rate cliffs (e.g. opponent gambits/traps like Alien Gambit where
+    // score craters to <= 25% across >= 2-3 games) so they are NOT crowded out of the
+    // initial eval budget by high-frequency normal mainlines.
+    const isNodeSharpCliff =
+      !isDormant &&
+      ((node.visits >= 3 && node.scorePct <= Math.min(30, baseline - 20)) ||
+        (node.visits >= 2 && node.scorePct <= Math.min(20, baseline - 25)));
+    const nodeSharpBoost = isNodeSharpCliff ? (node.visits >= 3 ? 3.2 : 2.4) : 1.0;
+    const parentPriority = round3(
+      node.weightedVisits * recencyMultiplier * deficitBoost * nodeSharpBoost * 1.5
+    );
 
     const parentTarget: RepertoireEvalTarget = {
       fenKey: node.fenKey,
@@ -923,13 +934,28 @@ export function selectRepertoireEvalTargetsWithMeta(
     allCandidateKeys.add(node.fenKey);
 
     const children: RepertoireEvalTarget[] = [];
+    let hasSharpCliffEdge = false;
     for (const edge of node.moves) {
       if (edge.count < 2) continue;
       // If the user completely stopped playing this move in >=3 recent visits, deprioritize it
       const edgeRecovered = node.recentVisits >= 3 && edge.recentCount === 0;
       const edgeDeficitBoost = 1 + Math.max(0, baseline - edge.scorePct) / 20;
+      const edgePlungeFromParent = node.scorePct - edge.scorePct;
+      const isEdgeSharpCliff =
+        !isDormant &&
+        !edgeRecovered &&
+        (edge.scorePct <= Math.min(25, baseline - 22) ||
+          (edgePlungeFromParent >= 20 && edge.scorePct <= baseline - 15));
+      if (isEdgeSharpCliff) {
+        hasSharpCliffEdge = true;
+      }
+      const edgeSharpBoost = isEdgeSharpCliff ? (edge.count >= 3 ? 3.0 : 2.3) : 1.0;
       const edgePriority = round3(
-        edge.weightedCount * (edgeRecovered ? 0.15 : recencyMultiplier) * edgeDeficitBoost * 1.35
+        edge.weightedCount *
+          (edgeRecovered ? 0.15 : recencyMultiplier) *
+          edgeDeficitBoost *
+          edgeSharpBoost *
+          1.35
       );
       const childNode = tree.nodes[edge.toFenKey];
       const observedReplyUcis = childNode
@@ -954,7 +980,8 @@ export function selectRepertoireEvalTargetsWithMeta(
     bundles.push({
       parent: parentTarget,
       children: children.slice(0, 3),
-      bundlePriority: Math.max(parentPriority, maxChildPriority)
+      bundlePriority: Math.max(parentPriority, maxChildPriority),
+      isSharpCliff: isNodeSharpCliff || hasSharpCliffEdge
     });
   }
 
@@ -966,23 +993,23 @@ export function selectRepertoireEvalTargetsWithMeta(
   );
 
   const selected = new Map<string, RepertoireEvalTarget>();
-  for (const bundle of bundles) {
-    if (selected.size >= maxTargets) break;
+  const addBundleToSelected = (bundle: CandidateBundle, budgetCap: number): void => {
+    if (selected.size >= budgetCap) return;
     const needParent = !selected.has(bundle.parent.fenKey);
     const firstChild = bundle.children[0];
     const needFirstChild = firstChild ? !selected.has(firstChild.fenKey) : false;
     const minPairCost = (needParent ? 1 : 0) + (needFirstChild ? 1 : 0);
 
     // Ensure at least the parent + primary child fit together when pairing
-    if (selected.size + minPairCost > maxTargets && needParent && needFirstChild) {
-      continue;
+    if (selected.size + minPairCost > budgetCap && needParent && needFirstChild) {
+      return;
     }
 
-    if (needParent && selected.size < maxTargets) {
+    if (needParent && selected.size < budgetCap) {
       selected.set(bundle.parent.fenKey, bundle.parent);
     }
     for (const child of bundle.children) {
-      if (selected.size >= maxTargets) break;
+      if (selected.size >= budgetCap) break;
       const existing = selected.get(child.fenKey);
       if (!existing) {
         selected.set(child.fenKey, child);
@@ -997,6 +1024,20 @@ export function selectRepertoireEvalTargetsWithMeta(
         });
       }
     }
+  };
+
+  // Reserve up to 30% of the budget for sharp win-rate-cliff traps/blunders first so low-frequency
+  // high-damage traps (e.g. Alien Gambit) are guaranteed engine coverage in large libraries.
+  const sharpReserveCap = Math.min(maxTargets, Math.floor(maxTargets * 0.3));
+  for (const bundle of bundles) {
+    if (selected.size >= sharpReserveCap) break;
+    if (bundle.isSharpCliff) {
+      addBundleToSelected(bundle, sharpReserveCap);
+    }
+  }
+  for (const bundle of bundles) {
+    if (selected.size >= maxTargets) break;
+    addBundleToSelected(bundle, maxTargets);
   }
 
   return {

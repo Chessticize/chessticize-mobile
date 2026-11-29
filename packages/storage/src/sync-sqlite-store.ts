@@ -187,6 +187,7 @@ import {
   storedUserPuzzleToPuzzle,
   type GameAnalysisStatus,
   type GameListFilter,
+  type ImportedGamesSummary,
   type LinkedGameAccount,
   type LinkedGameAccountPlatform,
   type ReplaceGameUserPuzzlesMeta,
@@ -2639,6 +2640,42 @@ export class SyncSQLiteStore implements PracticeStore {
       .prepare(`SELECT COUNT(*) AS count FROM imported_games ${whereSql}`)
       .get(...params) as { count: number };
     return row.count;
+  }
+
+  getImportedGamesSummary(): ImportedGamesSummary {
+    const totalRow = this.db
+      .prepare("SELECT COUNT(*) AS count FROM imported_games")
+      .get() as { count: number };
+    const completeRow = this.db
+      .prepare("SELECT COUNT(*) AS count FROM imported_games WHERE analysis_status = 'complete'")
+      .get() as { count: number };
+    const accountRows = this.db
+      .prepare("SELECT DISTINCT platform, username FROM imported_games")
+      .all() as Array<{ platform: ImportedGameRow["platform"]; username: string }>;
+    const timeClassRows = this.db
+      .prepare(
+        "SELECT DISTINCT time_class FROM imported_games WHERE time_class IS NOT NULL AND time_class != ''"
+      )
+      .all() as Array<{ time_class: string }>;
+    const totalCount = totalRow?.count ?? 0;
+    const completeCount = completeRow?.count ?? 0;
+    const distinctTimeClasses = Array.from(
+      new Set(
+        timeClassRows
+          .map((row) => row.time_class.trim().toLowerCase())
+          .filter((tc) => tc.length > 0)
+      )
+    );
+    return {
+      totalCount,
+      completeCount,
+      unanalyzedCount: Math.max(0, totalCount - completeCount),
+      distinctAccounts: accountRows.map((row) => ({
+        platform: row.platform,
+        username: row.username
+      })),
+      distinctTimeClasses
+    };
   }
 
   getImportedGame(gameId: string): StoredImportedGame | undefined {
@@ -7672,9 +7709,18 @@ function buildImportedGameFilterSql(
     clauses.push("platform = ?");
     params.push(filter.platform);
   }
-  if (filter?.timeClass !== undefined) {
-    clauses.push("time_class = ?");
-    params.push(filter.timeClass);
+  if (filter?.username !== undefined) {
+    clauses.push("LOWER(username) = ?");
+    params.push(filter.username.trim().toLowerCase());
+  }
+  if (filter?.timeClasses !== undefined && filter.timeClasses.length > 0) {
+    const normalized = filter.timeClasses.map((tc) => tc.trim().toLowerCase());
+    const placeholders = normalized.map(() => "?").join(", ");
+    clauses.push(`LOWER(time_class) IN (${placeholders})`);
+    params.push(...normalized);
+  } else if (filter?.timeClass !== undefined) {
+    clauses.push("LOWER(time_class) = ?");
+    params.push(filter.timeClass.trim().toLowerCase());
   }
   if (filter?.analysisStatus !== undefined) {
     if (filter.analysisStatus === "analyzed") {

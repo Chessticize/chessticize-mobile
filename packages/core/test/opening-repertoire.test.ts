@@ -659,3 +659,41 @@ test("isolates malformed PGNs without throwing and rejects objectively bad negat
     "sibling where Stockfish also flags the move as bad must be rejected"
   );
 });
+
+test("sharp opponent trap (Black vs Alien Gambit, 5 games, 0-20% score) gets priority eval budget and surfaces in practicalBlindSpots", () => {
+  // 25 normal Caro-Kann Advance/Classical games (50-60% score) + 5 Alien Gambit games where Black loses 4/5 across scattered replies
+  const alienPrefix = ["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5"];
+  const games: RepertoireGameInput[] = [
+    ...makeGames("ck-adv-1", "b", ["e4", "c6", "d4", "d5", "e5", "Bf5", "Nf3", "e6", "Be2", "c5"], { win: 10, loss: 6 }, 15),
+    ...makeGames("ck-ex-1", "b", ["e4", "c6", "d4", "d5", "exd5", "cxd5", "Bd3", "Nc6", "c3", "Nf6"], { win: 7, loss: 5 }, 12),
+    ...makeGames("alien-h6", "b", [...alienPrefix, "h6", "Nxf7", "Kxf7"], { loss: 2 }, 10),
+    ...makeGames("alien-bf5", "b", [...alienPrefix, "Bf5", "Bc4", "e6"], { loss: 1 }, 8),
+    ...makeGames("alien-e6", "b", [...alienPrefix, "e6", "Bc4", "Be7"], { loss: 1 }, 6),
+    ...makeGames("alien-g6", "b", [...alienPrefix, "g6", "Bc4", "Nd5"], { win: 1 }, 5)
+  ];
+
+  const blackTree = buildOpeningRepertoireTree(games, "b", { referenceTimestampMs: BASE_NOW_MS });
+  const alienFenKey = fenAfterSans(alienPrefix).fenKey;
+
+  // Even under a tight target budget (e.g. 8 targets), sharp-cliff reservation guarantees the Alien Gambit node is selected!
+  const targets = selectRepertoireEvalTargets(blackTree, 8);
+  assert.ok(
+    targets.some((t) => t.fenKey === alienFenKey),
+    "sharp win-rate-cliff trap (Alien Gambit, 5 games, 20% score) must be prioritized into tight eval budget"
+  );
+
+  // With Stockfish confirming Black is objectively better after 5.Ng5 (-120cp white = +120cp for Black),
+  // Alien Gambit surfaces in practicalBlindSpots even with only 5 games (< 8)!
+  const nodeEvals: RepertoireNodeEvalInput[] = [
+    makeEval(alienPrefix, [{ move: "h7h6", whiteCp: -120, pv: ["h7h6", "g5f7", "e8f7"] }])
+  ];
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+  assert.ok(
+    result.black.practicalBlindSpots.some((b) => b.fenKey === alienFenKey),
+    "objectively winning 5-game Alien Gambit collapse must surface in practicalBlindSpots"
+  );
+});

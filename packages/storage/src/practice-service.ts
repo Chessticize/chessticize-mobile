@@ -33,6 +33,7 @@ import {
   MAIA_TIME_CLASSES,
   maiaGameOutcomeForUser,
   namedThemesForSelection,
+  selectRepertoireEvalTargetsWithMeta,
   normalizeGameRatingToPuzzleScale,
   normalizeThemeSelection,
   practiceRunSprintConfig,
@@ -107,6 +108,7 @@ import type {
 import {
   USER_GAME_RATING_KEY_PREFIX,
   type GameListFilter,
+  type ImportedGamesSummary,
   type GameReviewStore,
   type LinkedGameAccount,
   type LinkedGameAccountPlatform,
@@ -310,6 +312,8 @@ export interface OpeningColorEvalCoverage {
   covered: number;
   total: number;
   totalCandidates: number;
+  /** Number of positions across ALL candidate nodes (not just initial 200 budget) cached at >= minEvalDepth. */
+  coveredAllCandidates?: number;
   pendingTargets: readonly RepertoireEvalTarget[];
   missingMaiaTargets: readonly RepertoireEvalTarget[];
 }
@@ -447,6 +451,10 @@ export class PracticeService {
     return this.store.countImportedGames(filter);
   }
 
+  getImportedGamesSummary(): ImportedGamesSummary {
+    return this.store.getImportedGamesSummary();
+  }
+
   getImportedGame(gameId: string): StoredImportedGame | undefined {
     return this.store.getImportedGame(gameId);
   }
@@ -512,7 +520,7 @@ export class PracticeService {
    * and older stretch puzzles unlock automatically as the player improves.
    */
   getEffectiveReviewBenchmarkRating(sourceGame?: StoredImportedGame): number | undefined {
-    const recentGames = this.store.listImportedGames({ limit: 50 });
+    const recentGames = this.store.listImportedGames({ limit: 50, omitPgn: true });
     const latestByPlatformTimeClass = new Map<string, { rating: number; platform: StoredImportedGame["platform"]; timeClass?: string }>();
     for (const game of recentGames) {
       if (game.platform === "maia") {
@@ -799,6 +807,35 @@ export class PracticeService {
 
   archiveOpeningPuzzle(puzzleId: string, archived?: boolean): void {
     this.store.archiveOpeningPuzzle(puzzleId, archived);
+  }
+
+  /**
+   * Select the next highest-priority uncovered candidate positions across an entire opening tree
+   * (beyond the initial 200-node budget) for on-demand Deep Scan blindspot mining.
+   */
+  listUncoveredDeepOpeningTargets(
+    tree: OpeningRepertoireTree,
+    minEvalDepth = 13,
+    batchSize = 300
+  ): RepertoireEvalTarget[] {
+    const { targets } = selectRepertoireEvalTargetsWithMeta(tree, Number.MAX_SAFE_INTEGER);
+    if (targets.length === 0) {
+      return [];
+    }
+    const cachedByFen = new Map(
+      this.store.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec])
+    );
+    const uncovered: RepertoireEvalTarget[] = [];
+    for (const target of targets) {
+      const cached = cachedByFen.get(target.fenKey);
+      if (!cached || cached.depth < minEvalDepth) {
+        uncovered.push(target);
+        if (uncovered.length >= batchSize) {
+          break;
+        }
+      }
+    }
+    return uncovered;
   }
 
   private parseGameToStoredOpeningMoves(
@@ -1170,6 +1207,7 @@ export class PracticeService {
     };
 
     const computeCoverage = (
+      tree: OpeningRepertoireTree,
       targets: readonly RepertoireEvalTarget[],
       totalCandidates: number
     ): OpeningColorEvalCoverage => {
@@ -1192,10 +1230,29 @@ export class PracticeService {
           }
         }
       }
+      // Count coverage across ALL candidate nodes in the tree so Deep Scan knows exact progress.
+      const seenCandidateKeys = new Set<string>();
+      for (const node of Object.values(tree.nodes)) {
+        if (!node.isUserTurn || node.visits < 2 || node.minPly < 1 || node.minPly > 24) continue;
+        seenCandidateKeys.add(node.fenKey);
+        for (const edge of node.moves) {
+          if (edge.count >= 2) {
+            seenCandidateKeys.add(edge.toFenKey);
+          }
+        }
+      }
+      let coveredAllCandidates = 0;
+      for (const key of seenCandidateKeys) {
+        const cached = cachedByFen.get(key);
+        if (cached && cached.depth >= minEvalDepth) {
+          coveredAllCandidates += 1;
+        }
+      }
       return {
         covered,
         total: targets.length,
         totalCandidates,
+        coveredAllCandidates,
         pendingTargets,
         missingMaiaTargets
       };
@@ -1206,8 +1263,16 @@ export class PracticeService {
       trees: analysis.trees,
       cachedEvalCount,
       evalCoverage: {
-        white: computeCoverage(analysis.white.evalTargets, analysis.white.totalEvalCandidates),
-        black: computeCoverage(analysis.black.evalTargets, analysis.black.totalEvalCandidates)
+        white: computeCoverage(
+          treeEntry.whiteTree,
+          analysis.white.evalTargets,
+          analysis.white.totalEvalCandidates
+        ),
+        black: computeCoverage(
+          treeEntry.blackTree,
+          analysis.black.evalTargets,
+          analysis.black.totalEvalCandidates
+        )
       },
       estimatedUserRating: treeEntry.estimatedUserRating,
       totalMatchingGames: treeEntry.totalMatchingGames,
