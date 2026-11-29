@@ -2,11 +2,11 @@ import React from "react";
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
 import {
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
-  type ImageSourcePropType
+  type ImageSourcePropType,
+  type ScrollView
 } from "react-native";
 import Chessboard, { type ChessboardRef, type MoveResult } from "react-native-chessboard";
 import type { Square } from "chess.js";
@@ -29,6 +29,7 @@ import {
 } from "../../PersonalBestChallengeDesign.tsx";
 import type { SprintRulesDesignPreview } from "../../PracticePocScreen.tsx";
 import { PausedSessionPanel } from "../home/PracticeHome.tsx";
+import { AdaptiveBoardStageLayout } from "../shared/AdaptiveBoardStageLayout.tsx";
 import type { BoardMove } from "../shared/boardMove.ts";
 import { chessboardColorsFor } from "../shared/chessboardColors.ts";
 import { moveSideDisplayName, type MoveSide } from "../shared/moveSide.ts";
@@ -593,148 +594,86 @@ export function PracticeSessionStage({
     return null;
   }
 
-  // Keep the native Chessboard under the same parents when the session
-  // switches between stacked and rail layouts. Moving it between conditional
-  // branches remounts Skia and can leave the piece sprite atlas blank while
-  // the board background is already visible after rotation.
   return (
-    <View
-                    style={sessionLayoutUsesRail
-                      ? [
-                          styles.activeSessionAdaptiveLayout,
-                          {
-                            gap: adaptiveLayout.sessionRailGap,
-                            width: sessionPackedRowWidth
-                          }
-                        ]
-                      : styles.activeSessionStack}
-                    testID={sessionLayoutUsesRail ? "active-session-adaptive-layout" : "stacked-session-layout"}
-                  >
-                    <View
-                      style={sessionLayoutUsesRail
-                        ? [styles.activeSessionBoardLane, { width: boardSize }]
-                        : styles.activeSessionStack}
-                      testID={sessionLayoutUsesRail ? "active-session-board-lane" : undefined}
-                    >
-                      {!sessionLayoutUsesRail ? sessionLayout.status : null}
-                      {!sessionLayoutUsesRail ? sessionLayout.paused : null}
-                      {!sessionLayoutUsesRail ? sessionLayout.prompt : null}
-                      {sessionLayout.board}
-                      {!sessionLayoutUsesRail ? sessionLayout.error : null}
-                      {!sessionLayoutUsesRail ? sessionLayout.bottomFeedback : null}
-                    </View>
-                    {sessionLayoutUsesRail ? (
-                      <ScrollView
-                        ref={sessionRailScrollRef}
-                        // The confirmation owns scrolling while open; a gesture
-                        // inside it must not nudge the underlying HUD or counts.
-                        scrollEnabled={!practiceExitConfirmationVisible}
-                        style={[
-                          styles.activeSessionControlRailScroll,
-                          {
-                            height: boardSize,
-                            width: adaptiveLayout.sessionRailWidth
-                          }
-                        ]}
-                        contentContainerStyle={[
-                          styles.activeSessionControlRailScrollContent,
-                          {
-                            minHeight: boardSize,
-                            width: adaptiveLayout.sessionRailWidth
-                          }
-                        ]}
-                        testID="active-session-control-rail"
-                      >
-                        <View
-                          style={[
-                            styles.activeSessionControlRail,
-                            adaptiveLayout.sessionCentersRow
-                              ? null
-                              : styles.activeSessionControlRailCompact,
-                            {
-                              minHeight: boardSize,
-                              width: adaptiveLayout.sessionRailWidth
-                            }
-                          ]}
-                          testID="active-session-control-rail-content"
-                        >
-                          {adaptiveLayout.sessionCentersRow ? (
-                            <>
-                              <View
-                                style={[
-                                  styles.activeSessionControlRailCore,
-                                  styles.activeSessionControlRailCoreCentered
-                                ]}
-                                testID="active-session-control-rail-core"
-                              >
-                                {sessionLayout.status}
-                                {sessionLayout.prompt}
-                                {sessionLayout.timing}
-                                {sessionLayout.score}
-                                {sessionLayout.error}
-                              </View>
-                              <View
-                                style={[
-                                  styles.activeSessionControlRailFeedbackSlot,
-                                  { minHeight: adaptiveLayout.sessionRailFeedbackReserveHeight },
-                                  { width: adaptiveLayout.sessionRailWidth }
-                                ]}
-                                testID="active-session-control-rail-feedback-slot"
-                              >
-                                {sessionLayout.bottomFeedback}
-                              </View>
-                            </>
-                          ) : (
-                            <>
-                              {sessionLayout.status}
-                              {sessionLayout.prompt}
-                              {sessionLayout.timing}
-                              {sessionLayout.score}
-                              {sessionLayout.error}
-                              {sessionLayout.bottomFeedback}
-                            </>
-                          )}
-                        </View>
-                      </ScrollView>
-                    ) : null}
-                  </View>
+    <AdaptiveBoardStageLayout
+      board={sessionLayout.board}
+      boardSize={boardSize}
+      packedRowWidth={sessionPackedRowWidth}
+      railBoardLaneTestID="active-session-board-lane"
+      railContent={adaptiveLayout.sessionCentersRow ? (
+        <>
+          <View
+            style={[
+              styles.activeSessionControlRailCore,
+              styles.activeSessionControlRailCoreCentered
+            ]}
+            testID="active-session-control-rail-core"
+          >
+            {sessionLayout.status}
+            {sessionLayout.prompt}
+            {sessionLayout.timing}
+            {sessionLayout.score}
+            {sessionLayout.error}
+          </View>
+          <View
+            style={[
+              styles.activeSessionControlRailFeedbackSlot,
+              { minHeight: adaptiveLayout.sessionRailFeedbackReserveHeight },
+              { width: adaptiveLayout.sessionRailWidth }
+            ]}
+            testID="active-session-control-rail-feedback-slot"
+          >
+            {sessionLayout.bottomFeedback}
+          </View>
+        </>
+      ) : (
+        <>
+          {sessionLayout.status}
+          {sessionLayout.prompt}
+          {sessionLayout.timing}
+          {sessionLayout.score}
+          {sessionLayout.error}
+          {sessionLayout.bottomFeedback}
+        </>
+      )}
+      railContentCompact={!adaptiveLayout.sessionCentersRow}
+      railContentTestID="active-session-control-rail-content"
+      railGap={adaptiveLayout.sessionRailGap}
+      railLayoutTestID="active-session-adaptive-layout"
+      // The confirmation owns scrolling while open; a gesture inside it must
+      // not nudge the underlying HUD or counts.
+      railScrollEnabled={!practiceExitConfirmationVisible}
+      railScrollRef={sessionRailScrollRef}
+      railScrollTestID="active-session-control-rail"
+      railWidth={adaptiveLayout.sessionRailWidth}
+      stackedAboveBoard={(
+        <>
+          {sessionLayout.status}
+          {sessionLayout.paused}
+          {sessionLayout.prompt}
+        </>
+      )}
+      stackedBelowBoard={(
+        <>
+          {sessionLayout.error}
+          {sessionLayout.bottomFeedback}
+        </>
+      )}
+      stackedBoardLaneStyle={styles.activeSessionStack}
+      stackedLayoutStyle={styles.activeSessionStack}
+      stackedLayoutTestID="stacked-session-layout"
+      usesRail={sessionLayoutUsesRail}
+    />
   );
 }
 
 const useStyles = makeStyles((theme) => ({
   ...pickPracticeStyles(theme, ["reviewDueHiddenMetric"]),
-  activeSessionAdaptiveLayout: {
-    alignSelf: "center",
-    alignItems: "center",
-    flexDirection: "row"
-  },
   activeSessionStack: {
     gap: 12
   },
-  activeSessionBoardLane: {
-    alignItems: "center",
-    flexGrow: 0,
-    flexShrink: 0,
-    gap: 12,
-    justifyContent: "center",
-    minWidth: 0
-  },
   sessionTestMetadata: {
     position: "absolute"
-  },
-  activeSessionControlRailScroll: {
-    flexGrow: 0,
-    flexShrink: 0,
-    maxHeight: "100%"
-  },
-  activeSessionControlRailScrollContent: {
-    paddingBottom: 4
-  },
-  activeSessionControlRail: {
-    flexGrow: 1
-  },
-  activeSessionControlRailCompact: {
-    gap: 10
   },
   activeSessionControlRailCore: {
     gap: 10
