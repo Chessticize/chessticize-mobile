@@ -4,14 +4,11 @@ import {
   AppState,
   Linking,
   Platform,
-  Pressable,
   ScrollView,
   StatusBar,
-  StyleSheet,
   Text,
   View
 } from "react-native";
-import Chessboard from "react-native-chessboard";
 import {
   GestureHandlerRootView,
   LegacyScrollView,
@@ -32,7 +29,6 @@ import {
   RATING_FLOOR,
   resetContextualOnboardingGuides,
   resetSprintGuideProgress,
-  resolvePuzzleTimingPolicy,
   SERVER_CURATED_THEME_PRESENTATION
 } from "../../../../packages/core/src/index.ts";
 import type {
@@ -142,7 +138,6 @@ import {
 import {
   PersonalBestChallengeHub,
   PersonalBestGuide,
-  PersonalBestProgressBanner,
   type PersonalBestChallengeDesignPreview
 } from "./PersonalBestChallengeDesign.tsx";
 import { SprintResultScreen } from "./SprintResultScreen.tsx";
@@ -225,7 +220,6 @@ import {
   type NativeRunReorderMeasureElement,
   type NativeRunReorderScrollController,
   type NativeRunReorderScrollSnapshot,
-  PausedSessionPanel,
   PracticeHome,
   type PracticeModeSummary,
   type RunReorderDesignPreview,
@@ -235,37 +229,16 @@ import {
 } from "./practice/home/PracticeHome.tsx";
 import { TestPuzzleSourceControl } from "./practice/home/TestPuzzleSourceControl.tsx";
 import {
-  moveSideDisplayName,
   sideToMoveAccessibilityLabel
 } from "./practice/shared/moveSide.ts";
 import {
-  ArrowCandidateOverlay,
-  ArrowDuelWhatIfOverlay,
-  BoardCoordinateOverlay,
-  BoardInputBlocker,
-  kingGlyphSizeForBoard,
-  LastMoveOverlay,
-  MoveFeedbackOverlay,
-  sessionBoardAccessibilityLabel
-} from "./practice/session/boardOverlays.tsx";
-import {
-  PuzzleTimingIndicator,
-  SessionScoreStrip,
-  SessionStatusBar,
-  SessionAbandonConfirmation,
-  type SessionTimingState
+  SessionAbandonConfirmation
 } from "./practice/session/SessionStatusBar.tsx";
 import {
-  ArrowDuelReplyChallengePrompt,
-  ErrorPanel,
-  PracticePrompt,
-  PreviousAttemptNotice,
-  UnclearAttemptPrompt
+  ErrorPanel
 } from "./practice/session/PracticePrompt.tsx";
-import {
-  buildSessionGuideStageNodes,
-  type SessionLayoutNodes,
-  type SprintSessionGuideDesignPreview
+import type {
+  SprintSessionGuideDesignPreview
 } from "./practice/session/sessionGuideStage.tsx";
 import {
   useSessionGuideController
@@ -280,8 +253,7 @@ import {
   SPRINT_RULES_PREVIEW_UNCLEAR_ATTEMPT_ID,
   usePracticeSessionController
 } from "./practice/session/usePracticeSessionController.tsx";
-import { CHESSBOARD_DURATIONS } from "./practice/shared/sessionTiming.ts";
-import { chessboardColorsFor } from "./practice/shared/chessboardColors.ts";
+import { PracticeSessionStage } from "./practice/session/PracticeSessionStage.tsx";
 import {
   HistoryAttemptReplayUnavailable,
   ReviewSession
@@ -2337,6 +2309,89 @@ export function PracticePocScreen({
                     onClose={closePersonalBestGuide}
                   />
                 ) : null}
+                <PracticeSessionStage
+                  abandonSprint={abandonSprint}
+                  activeSessionMetricsRef={activeSessionMetricsRef}
+                  adaptiveLayout={adaptiveLayout}
+                  arrowDuelBoardRenderKey={arrowDuelBoardRenderKey}
+                  arrowDuelPromptSide={arrowDuelPromptSide}
+                  arrowDuelReplyChallengeDisplayPhase={arrowDuelReplyChallengeDisplayPhase}
+                  arrowDuelReplyChallengePreviewVisible={arrowDuelReplyChallengePreviewVisible}
+                  arrowDuelReplyChallengeVisible={arrowDuelReplyChallengeVisible}
+                  arrowDuelReplyPreparationAcknowledged={arrowDuelReplyPreparationAcknowledged}
+                  arrowDuelReplyReady={arrowDuelReplyReady}
+                  arrowDuelReplySecondsRemaining={arrowDuelReplySecondsRemaining}
+                  arrowDuelWhatIfDetail={arrowDuelWhatIfDetail}
+                  arrowDuelWhatIfVisible={arrowDuelWhatIfVisible}
+                  boardFeedback={boardFeedback}
+                  boardFlipped={boardFlipped}
+                  boardGestureEnabled={boardGestureEnabled}
+                  boardRef={boardRef}
+                  boardSize={boardSize}
+                  chessboardDebugEvents={chessboardDebugEvents}
+                  displayedBoardFen={displayedBoardFen}
+                  displayedLastBoardMove={displayedLastBoardMove}
+                  displayedPuzzle={displayedPuzzle}
+                  displayedSideToMove={displayedSideToMove}
+                  effectiveSessionNowMs={effectiveSessionNowMs}
+                  errorNode={errorNode}
+                  explicitReplySideCopy={explicitReplySideCopy}
+                  feedbackSnapshot={feedbackSnapshot}
+                  isActive={isActive}
+                  isOpenSession={isOpenSession}
+                  isPaused={isPaused}
+                  isSessionGuideVisible={isSessionGuideVisible}
+                  isShowingFeedbackSnapshot={isShowingFeedbackSnapshot}
+                  isSurvivalPauseVisible={isSurvivalPauseVisible}
+                  isSurvivalState={isSurvivalState}
+                  leavePersonalBestPaused={leavePersonalBestPaused}
+                  markArrowDuelBoardReady={markArrowDuelBoardReady}
+                  measureActiveAbandonAnchor={measureActiveAbandonAnchor}
+                  mode={mode}
+                  onAcknowledgeArrowDuelReplyPreparation={() => {
+                    if (productionReplyCuePresentation?.confirmationRequired === true) {
+                      service.acknowledgeArrowDuelReplyCue();
+                      setSettingsRevision((current) => current + 1);
+                    }
+                    acknowledgeArrowDuelReplyPreparation();
+                  }}
+                  onDismissSessionGuide={dismissSessionGuide}
+                  onSessionGuideTargetLayout={() => {
+                    setSessionGuideTargetRevision((current) => current + 1);
+                  }}
+                  openUserGameSourceInReview={openUserGameSourceInReview}
+                  opponentReplySettingsHint={opponentReplySettingsHint}
+                  pauseActiveSprint={pauseActiveSprint}
+                  pausePersonalBestChallenge={pausePersonalBestChallenge}
+                  personalBestActivePresentation={personalBestActivePresentation}
+                  pieceSprite={pieceSprite}
+                  practiceExitConfirmationVisible={practiceExitConfirmationVisible}
+                  previousAttemptNotice={previousAttemptNotice}
+                  productionReplyCueConfirmationRequired={
+                    productionReplyCuePresentation?.confirmationRequired === true
+                  }
+                  readyArrowDuelBoardKey={readyArrowDuelBoardKey}
+                  resumePersonalBestChallenge={resumePersonalBestChallenge}
+                  resumeSprint={resumeSprint}
+                  sessionBoardCallbacks={sessionBoardCallbacks}
+                  sessionBoardSquareTints={sessionBoardSquareTints}
+                  sessionGuidePresentation={sessionGuidePresentation}
+                  sessionGuideStep={sessionGuideStep}
+                  sessionGuideTargetRef={sessionGuideTargetRef}
+                  sessionLayoutUsesRail={sessionLayoutUsesRail}
+                  sessionPackedRowWidth={sessionPackedRowWidth}
+                  sessionRailScrollRef={sessionRailScrollRef}
+                  sessionUsesRail={sessionUsesRail}
+                  setPracticeExitConfirmationVisible={setPracticeExitConfirmationVisible}
+                  shouldShowSessionBoard={shouldShowSessionBoard}
+                  sprintGuidanceEnabled={sprintGuidanceEnabled}
+                  sprintRulesDesignPreview={sprintRulesDesignPreview}
+                  state={state}
+                  submittedMoveForCurrentPuzzle={submittedMoveForCurrentPuzzle}
+                  timerText={timerText}
+                  toggleUnclearPrompt={toggleUnclearPrompt}
+                  unclearPrompt={unclearPrompt}
+                />
 
                 {tacticalProfileFlowVisible && resolvedTacticalProfilePresentation ? (
                   <TacticalProfileFlow presentation={resolvedTacticalProfilePresentation} />
@@ -3054,7 +3109,7 @@ function readRating(service: PracticeService, ratingKey: string): number {
 
 
 const useStyles = makeStyles((theme) => ({
-  ...pickPracticeStyles(theme, ["historyPanel", "historyPanelWide", "reviewDueHiddenMetric"]),
+  ...pickPracticeStyles(theme, ["historyPanel", "historyPanelWide"]),
   accessibilityAnnouncement: {
     height: 1,
     left: -10000,

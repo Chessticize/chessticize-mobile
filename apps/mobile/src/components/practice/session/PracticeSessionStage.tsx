@@ -1,3 +1,227 @@
+import React from "react";
+import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ImageSourcePropType
+} from "react-native";
+import Chessboard, { type ChessboardRef, type MoveResult } from "react-native-chessboard";
+import type { Square } from "chess.js";
+import {
+  resolvePuzzleTimingPolicy,
+  type CurrentPuzzleState,
+  type SprintMode,
+  type SprintSessionGuideStep,
+  type SprintState
+} from "../../../../../../packages/core/src/index.ts";
+import { useTranslation } from "../../../i18n/index.ts";
+import { isStoreAssetCaptureEnabled } from "../../../platform/testLaunchConfig.ts";
+import { arePracticeTestControlsEnabled, isPracticeDebugEnabled } from "../../../releaseConfig.ts";
+import { makeStyles, useTheme } from "../../../theme/index.ts";
+import type { buildPracticeAdaptiveLayout } from "../../adaptivePracticeLayout.ts";
+import type { ArrowDuelReplyChallengePhase } from "../../arrowDuelReplyChallengePreview.ts";
+import {
+  PersonalBestProgressBanner,
+  type PersonalBestChallengeDesignPreview
+} from "../../PersonalBestChallengeDesign.tsx";
+import type { SprintRulesDesignPreview } from "../../PracticePocScreen.tsx";
+import { PausedSessionPanel } from "../home/PracticeHome.tsx";
+import type { BoardMove } from "../shared/boardMove.ts";
+import { chessboardColorsFor } from "../shared/chessboardColors.ts";
+import { moveSideDisplayName, type MoveSide } from "../shared/moveSide.ts";
+import { pickPracticeStyles } from "../shared/practiceStyles.tsx";
+import type { SessionFeedback } from "../shared/practiceUtils.ts";
+import { CHESSBOARD_DURATIONS } from "../shared/sessionTiming.ts";
+import {
+  ArrowCandidateOverlay,
+  ArrowDuelWhatIfOverlay,
+  BoardCoordinateOverlay,
+  BoardInputBlocker,
+  kingGlyphSizeForBoard,
+  LastMoveOverlay,
+  MoveFeedbackOverlay,
+  sessionBoardAccessibilityLabel
+} from "./boardOverlays.tsx";
+import {
+  ArrowDuelReplyChallengePrompt,
+  PracticePrompt,
+  PreviousAttemptNotice,
+  UnclearAttemptPrompt
+} from "./PracticePrompt.tsx";
+import {
+  buildSessionGuideStageNodes,
+  type SessionLayoutNodes,
+  type SprintSessionGuidePresentation
+} from "./sessionGuideStage.tsx";
+import {
+  PuzzleTimingIndicator,
+  SessionScoreStrip,
+  SessionStatusBar,
+  type SessionTimingState
+} from "./SessionStatusBar.tsx";
+import type {
+  PreviousAttemptNoticeState,
+  UnclearPromptState,
+  useSessionBoardEngine
+} from "./useSessionBoardEngine.tsx";
+
+interface PracticeSessionStageProps {
+  abandonSprint: () => void;
+  activeSessionMetricsRef: RefObject<View | null>;
+  adaptiveLayout: ReturnType<typeof buildPracticeAdaptiveLayout>;
+  arrowDuelBoardRenderKey: string | null;
+  arrowDuelPromptSide: MoveSide | null;
+  arrowDuelReplyChallengeDisplayPhase: ArrowDuelReplyChallengePhase;
+  arrowDuelReplyChallengePreviewVisible: boolean;
+  arrowDuelReplyChallengeVisible: boolean;
+  arrowDuelReplyPreparationAcknowledged: boolean;
+  arrowDuelReplyReady: boolean;
+  arrowDuelReplySecondsRemaining: number;
+  arrowDuelWhatIfDetail: string;
+  arrowDuelWhatIfVisible: boolean;
+  boardFeedback: SessionFeedback;
+  boardFlipped: boolean;
+  boardGestureEnabled: boolean;
+  boardRef: MutableRefObject<ChessboardRef | null>;
+  boardSize: number;
+  chessboardDebugEvents: string[];
+  displayedBoardFen: string | null;
+  displayedLastBoardMove: BoardMove | null;
+  displayedPuzzle: CurrentPuzzleState | undefined;
+  displayedSideToMove: MoveSide | null;
+  effectiveSessionNowMs: number;
+  errorNode: React.ReactNode;
+  explicitReplySideCopy: boolean;
+  feedbackSnapshot: ReturnType<typeof useSessionBoardEngine>["feedbackSnapshot"];
+  isActive: boolean;
+  isOpenSession: boolean;
+  isPaused: boolean;
+  isSessionGuideVisible: boolean;
+  isShowingFeedbackSnapshot: boolean;
+  isSurvivalPauseVisible: boolean;
+  isSurvivalState: boolean;
+  leavePersonalBestPaused: () => void;
+  markArrowDuelBoardReady: () => void;
+  measureActiveAbandonAnchor: () => void;
+  mode: SprintMode;
+  onAcknowledgeArrowDuelReplyPreparation: () => void;
+  onDismissSessionGuide: () => void;
+  onSessionGuideTargetLayout: () => void;
+  openUserGameSourceInReview: (gameId: string) => void;
+  opponentReplySettingsHint: string | undefined;
+  pauseActiveSprint: (reason: string) => void;
+  pausePersonalBestChallenge: () => void;
+  personalBestActivePresentation: PersonalBestChallengeDesignPreview | undefined;
+  pieceSprite: ImageSourcePropType;
+  practiceExitConfirmationVisible: boolean;
+  previousAttemptNotice: PreviousAttemptNoticeState | null;
+  productionReplyCueConfirmationRequired: boolean;
+  readyArrowDuelBoardKey: string | null;
+  resumePersonalBestChallenge: (sprint: SprintState) => void;
+  resumeSprint: (sprint: SprintState) => void;
+  sessionBoardCallbacks: {
+    onIllegalMove: (from: Square, to: Square) => void;
+    onMove: (result: MoveResult) => void;
+  };
+  sessionBoardSquareTints: ReturnType<typeof useSessionBoardEngine>["sessionBoardSquareTints"];
+  sessionGuidePresentation: SprintSessionGuidePresentation | null | undefined;
+  sessionGuideStep: SprintSessionGuideStep | null | undefined;
+  sessionGuideTargetRef: RefObject<View | null>;
+  sessionLayoutUsesRail: boolean;
+  sessionPackedRowWidth: number;
+  sessionRailScrollRef: RefObject<ScrollView | null>;
+  sessionUsesRail: boolean;
+  setPracticeExitConfirmationVisible: Dispatch<SetStateAction<boolean>>;
+  shouldShowSessionBoard: boolean;
+  sprintGuidanceEnabled: boolean;
+  sprintRulesDesignPreview?: SprintRulesDesignPreview;
+  state: SprintState | null;
+  submittedMoveForCurrentPuzzle: BoardMove | null;
+  timerText: string;
+  toggleUnclearPrompt: () => void;
+  unclearPrompt: UnclearPromptState | null;
+}
+
+export function PracticeSessionStage({
+  abandonSprint,
+  activeSessionMetricsRef,
+  adaptiveLayout,
+  arrowDuelBoardRenderKey,
+  arrowDuelPromptSide,
+  arrowDuelReplyChallengeDisplayPhase,
+  arrowDuelReplyChallengePreviewVisible,
+  arrowDuelReplyChallengeVisible,
+  arrowDuelReplyPreparationAcknowledged,
+  arrowDuelReplyReady,
+  arrowDuelReplySecondsRemaining,
+  arrowDuelWhatIfDetail,
+  arrowDuelWhatIfVisible,
+  boardFeedback,
+  boardFlipped,
+  boardGestureEnabled,
+  boardRef,
+  boardSize,
+  chessboardDebugEvents,
+  displayedBoardFen,
+  displayedLastBoardMove,
+  displayedPuzzle,
+  displayedSideToMove,
+  effectiveSessionNowMs,
+  errorNode,
+  explicitReplySideCopy,
+  feedbackSnapshot,
+  isActive,
+  isOpenSession,
+  isPaused,
+  isSessionGuideVisible,
+  isShowingFeedbackSnapshot,
+  isSurvivalPauseVisible,
+  isSurvivalState,
+  leavePersonalBestPaused,
+  markArrowDuelBoardReady,
+  measureActiveAbandonAnchor,
+  mode,
+  onAcknowledgeArrowDuelReplyPreparation,
+  onDismissSessionGuide,
+  onSessionGuideTargetLayout,
+  openUserGameSourceInReview,
+  opponentReplySettingsHint,
+  pauseActiveSprint,
+  pausePersonalBestChallenge,
+  personalBestActivePresentation,
+  pieceSprite,
+  practiceExitConfirmationVisible,
+  previousAttemptNotice,
+  productionReplyCueConfirmationRequired,
+  readyArrowDuelBoardKey,
+  resumePersonalBestChallenge,
+  resumeSprint,
+  sessionBoardCallbacks,
+  sessionBoardSquareTints,
+  sessionGuidePresentation,
+  sessionGuideStep,
+  sessionGuideTargetRef,
+  sessionLayoutUsesRail,
+  sessionPackedRowWidth,
+  sessionRailScrollRef,
+  sessionUsesRail,
+  setPracticeExitConfirmationVisible,
+  shouldShowSessionBoard,
+  sprintGuidanceEnabled,
+  sprintRulesDesignPreview,
+  state,
+  submittedMoveForCurrentPuzzle,
+  timerText,
+  toggleUnclearPrompt,
+  unclearPrompt
+}: PracticeSessionStageProps): React.JSX.Element | null {
+  const styles = useStyles();
+  const appTheme = useTheme();
+  const { locale, t } = useTranslation();
+
   const resolvedPuzzleTiming = state
     ? resolvePuzzleTimingPolicy(
         state.config.puzzleTiming,
@@ -170,20 +394,14 @@
           <ArrowDuelWhatIfOverlay
             actionLabel={(sprintRulesDesignPreview?.arrowDuelReplyChallenge
               ?.preparationConfirmationRequired === true
-              || productionReplyCuePresentation?.confirmationRequired === true)
+              || productionReplyCueConfirmationRequired)
               && !arrowDuelReplyPreparationAcknowledged
               ? t("common.gotIt")
               : undefined}
             compactTitle={boardSize < 300}
             detail={arrowDuelWhatIfDetail}
             optionalSettingsHint={opponentReplySettingsHint}
-            onAction={() => {
-              if (productionReplyCuePresentation?.confirmationRequired === true) {
-                service.acknowledgeArrowDuelReplyCue();
-                setSettingsRevision((current) => current + 1);
-              }
-              acknowledgeArrowDuelReplyPreparation();
-            }}
+            onAction={onAcknowledgeArrowDuelReplyPreparation}
             testIDPrefix="arrow-duel"
             title={explicitReplySideCopy && arrowDuelPromptSide
               ? t("session.prompt.arrowDuelReplyTitle", {
@@ -349,8 +567,8 @@
         step: sessionGuideStep,
         styles,
         targetRef: sessionGuideTargetRef,
-        onExit: dismissSessionGuide,
-        onTargetLayout: () => setSessionGuideTargetRevision((current) => current + 1)
+        onExit: onDismissSessionGuide,
+        onTargetLayout: onSessionGuideTargetLayout
       })
     : null;
   const sessionLayout: SessionLayoutNodes = sessionGuideStageNodes ?? {
@@ -371,13 +589,16 @@
     || practicePromptNode !== null
     || sessionBottomFeedbackNode !== null
     || errorNode !== null;
-                {/* Keep the native Chessboard under the same parents when the
-                    session switches between stacked and rail layouts. Moving
-                    it between conditional branches remounts Skia and can leave
-                    the piece sprite atlas blank while the board background is
-                    already visible after rotation. */}
-                {hasSessionLayoutContent ? (
-                  <View
+  if (!hasSessionLayoutContent) {
+    return null;
+  }
+
+  // Keep the native Chessboard under the same parents when the session
+  // switches between stacked and rail layouts. Moving it between conditional
+  // branches remounts Skia and can leave the piece sprite atlas blank while
+  // the board background is already visible after rotation.
+  return (
+    <View
                     style={sessionLayoutUsesRail
                       ? [
                           styles.activeSessionAdaptiveLayout,
@@ -477,7 +698,11 @@
                       </ScrollView>
                     ) : null}
                   </View>
-                ) : null}
+  );
+}
+
+const useStyles = makeStyles((theme) => ({
+  ...pickPracticeStyles(theme, ["reviewDueHiddenMetric"]),
   activeSessionAdaptiveLayout: {
     alignSelf: "center",
     alignItems: "center",
@@ -580,4 +805,5 @@
     fontSize: 9,
     lineHeight: 12,
     marginTop: 6
-  },
+  }
+}));
