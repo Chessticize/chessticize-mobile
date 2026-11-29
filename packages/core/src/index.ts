@@ -90,6 +90,7 @@ export {
   isWithinReviewDifficultyBand,
   maxReviewDifficultyMarginForSource,
   computeEffectiveReviewBenchmarkRating,
+  computeFilterRatingForDifficulty,
   maia2EloCategory,
   maintainsAdvantage,
   mateScore,

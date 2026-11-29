@@ -397,7 +397,7 @@ export function useGamesBatchAnalysis({
       try {
         const rawUserRating =
           latestGame.userColor === "w" ? latestGame.white.rating : latestGame.black.rating;
-        const userRating =
+        const singleGameRating =
           rawUserRating !== undefined && Number.isFinite(rawUserRating)
             ? normalizeGameRatingToPuzzleScale(
                 rawUserRating,
@@ -405,6 +405,11 @@ export function useGamesBatchAnalysis({
                 latestGame.timeClass
               )
             : undefined;
+        const benchmarkRating = practiceService?.getEffectiveReviewBenchmarkRating(latestGame);
+        const userRating =
+          benchmarkRating !== undefined && Number.isFinite(benchmarkRating)
+            ? benchmarkRating
+            : singleGameRating;
         const result = await runFullGameReviewPipeline({
           gameId: latestGame.id,
           pgn: latestGame.pgn,

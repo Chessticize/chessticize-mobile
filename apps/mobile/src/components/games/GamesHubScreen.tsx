@@ -9,6 +9,7 @@ import {
   type AppStateStatus
 } from "react-native";
 import {
+  DEFAULT_MAX_REVIEW_ABOVE_USER_RATING,
   curatedPuzzleThemes,
   defaultOnboardingGuideProgress,
   diagnoseInGameWeaknesses,
@@ -24,7 +25,8 @@ import {
   type GamePlatform,
   type GameReviewEngine,
   type PuzzleExtractionEngine,
-  type RepertoireColor
+  type RepertoireColor,
+  type TacticalProfileTaskFamily
 } from "../../../../../packages/core/src/index.ts";
 import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES
@@ -143,6 +145,11 @@ export interface GamesHubScreenProps {
   getNowMs?: () => number;
   onOpenGameReview: (gameId: string) => void;
   onPracticeMyGamePuzzles?: (options?: MyGamePuzzlesLaunchOptions) => void;
+  onPracticeBlindspotFocusedRun?: (request: {
+    theme: string;
+    taskFamily: TacticalProfileTaskFamily;
+    preferRecognitionMix: boolean;
+  }) => void;
   onPlayWithMaia?: () => void;
   onOpenOpeningNode?: (selection: OpeningNodeSelection) => void;
   hubView?: GamesHubView;
@@ -177,6 +184,7 @@ export function GamesHubScreen({
   getNowMs,
   onOpenGameReview,
   onPracticeMyGamePuzzles,
+  onPracticeBlindspotFocusedRun,
   onPlayWithMaia,
   onOpenOpeningNode,
   hubView: controlledHubView,
@@ -621,13 +629,17 @@ export function GamesHubScreen({
     );
     return diagnoseInGameWeaknesses({
       games: gamesInScope,
-      puzzles: puzzlesInGameScope
+      puzzles: puzzlesInGameScope,
+      ...(snapshot.effectiveBenchmarkRating !== undefined
+        ? { userRating: snapshot.effectiveBenchmarkRating }
+        : {})
     });
   }, [
     effectiveTimeClassFilter,
     matchesAccountFilter,
     puzzlesInGameScope,
-    snapshot.allGames
+    snapshot.allGames,
+    snapshot.effectiveBenchmarkRating
   ]);
 
   const visibleGames = useMemo(
@@ -1757,6 +1769,20 @@ export function GamesHubScreen({
                       <AppText tone="secondary" variant="caption">
                         {t("games.puzzles.recommendedCriteriaBody")}
                       </AppText>
+                      {snapshot.effectiveBenchmarkRating !== undefined ? (
+                        <AppText
+                          testID="games-puzzles-recommended-rating-cap"
+                          tone="accent"
+                          variant="caption"
+                        >
+                          {t("games.puzzles.recommendedCriteriaCurrentCap", {
+                            level: Math.round(snapshot.effectiveBenchmarkRating),
+                            maxRating:
+                              Math.round(snapshot.effectiveBenchmarkRating) +
+                              DEFAULT_MAX_REVIEW_ABOVE_USER_RATING
+                          })}
+                        </AppText>
+                      ) : null}
                     </View>
                   ) : null}
                 </View>
@@ -1923,8 +1949,26 @@ export function GamesHubScreen({
               <InGameDiagnosisCard
                 diagnosis={filteredDiagnosis}
                 onPracticeBlindspotTheme={
-                  onPracticeMyGamePuzzles
-                    ? (theme) => {
+                  onPracticeBlindspotFocusedRun || onPracticeMyGamePuzzles
+                    ? (theme, blindspot) => {
+                        if (blindspot?.statisticallySignificant && onPracticeBlindspotFocusedRun) {
+                          const profileSnapshot = service.getTacticalProfileSnapshot?.();
+                          const matchedQ1Signal = profileSnapshot?.evaluation.signals.find(
+                            (signal) =>
+                              signal.status === "recommended" &&
+                              signal.theme === theme &&
+                              signal.provenance === "pack_and_games"
+                          );
+                          onPracticeBlindspotFocusedRun({
+                            theme,
+                            taskFamily: matchedQ1Signal?.taskFamily ?? "arrow_duel",
+                            preferRecognitionMix: matchedQ1Signal === undefined
+                          });
+                          return;
+                        }
+                        if (!onPracticeMyGamePuzzles) {
+                          return;
+                        }
                         const matchingIds = puzzlesInGameScope
                           .filter((puzzle) =>
                             puzzle.themes.some(

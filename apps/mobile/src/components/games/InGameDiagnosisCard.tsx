@@ -2,16 +2,17 @@ import React from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import type {
   DiagnosisHeadlineKind,
+  InGameBlindspot,
   InGameWeaknessDiagnosis
 } from "../../../../../packages/core/src/index.ts";
 import { customThemeLabel } from "../practice/shared/themeCatalog.ts";
 import { useTranslation, type TranslateFn } from "../../i18n/index.ts";
 import { makeStyles, useTheme } from "../../theme/index.ts";
-import { AppText, Badge, Section } from "../ui/index.tsx";
+import { AppText, Badge, Button, Section } from "../ui/index.tsx";
 
 export interface InGameDiagnosisCardProps {
   diagnosis: InGameWeaknessDiagnosis;
-  onPracticeBlindspotTheme?: (theme: string) => void;
+  onPracticeBlindspotTheme?: (theme: string, blindspot?: InGameBlindspot) => void;
 }
 
 function headlinePresentation(
@@ -135,27 +136,57 @@ export function InGameDiagnosisCard({
           showsHorizontalScrollIndicator={false}
           testID="games-diagnosis-blindspots"
         >
-          {[...diagnosis.topBlindspots]
-            .sort((left, right) => right.totalCount - left.totalCount)
+          {diagnosis.topBlindspots
             .slice(0, 6)
-            .map((spot) => (
-            <Pressable
-              key={spot.theme}
-              accessibilityRole={onPracticeBlindspotTheme ? "button" : "text"}
-              disabled={!onPracticeBlindspotTheme}
-              style={({ pressed }) => [
-                styles.blindspotChip,
-                pressed && onPracticeBlindspotTheme ? styles.blindspotChipPressed : null
-              ]}
-              testID={`games-diagnosis-blindspot-${spot.theme}`}
-              onPress={() => onPracticeBlindspotTheme?.(spot.theme)}
-            >
-              <AppText style={styles.blindspotChipText} variant="caption">
-                {`${customThemeLabel(spot.theme, locale)} (${spot.totalCount})`}
-              </AppText>
-            </Pressable>
-          ))}
+            .map((spot) => {
+              const isSignificant = spot.statisticallySignificant;
+              return (
+                <Pressable
+                  key={spot.theme}
+                  accessibilityRole={onPracticeBlindspotTheme ? "button" : "text"}
+                  disabled={!onPracticeBlindspotTheme}
+                  style={({ pressed }) => [
+                    styles.blindspotChip,
+                    isSignificant ? styles.blindspotChipSignificant : styles.blindspotChipObserving,
+                    pressed && onPracticeBlindspotTheme ? styles.blindspotChipPressed : null
+                  ]}
+                  testID={`games-diagnosis-blindspot-${spot.theme}`}
+                  onPress={() => onPracticeBlindspotTheme?.(spot.theme, spot)}
+                >
+                  <AppText
+                    style={
+                      isSignificant
+                        ? styles.blindspotChipText
+                        : styles.blindspotChipObservingText
+                    }
+                    variant="caption"
+                  >
+                    {`${customThemeLabel(spot.theme, locale)} (${spot.totalCount})`}
+                  </AppText>
+                </Pressable>
+              );
+            })}
         </ScrollView>
+      ) : null}
+
+      {onPracticeBlindspotTheme && diagnosis.significantBlindspots.length > 0 ? (
+        <View style={styles.ctaRow}>
+          <Badge
+            label={t("tacticalProfile.provenance.fromGames")}
+            testID="games-diagnosis-provenance-badge"
+            tone="accent"
+          />
+          <Button
+            label={t("games.insights.practiceBlindspot")}
+            size="compact"
+            testID="games-diagnosis-practice-blindspot"
+            variant="secondary"
+            onPress={() => {
+              const lead = diagnosis.significantBlindspots[0]!;
+              onPracticeBlindspotTheme(lead.theme, lead);
+            }}
+          />
+        </View>
       ) : null}
     </Section>
   );
@@ -195,11 +226,16 @@ const useStyles = makeStyles((theme) => ({
   },
   blindspotChip: {
     backgroundColor: theme.colors.surfaceSunken,
-    borderColor: theme.colors.accent.s400,
     borderRadius: theme.shape.capsule,
     borderWidth: 1,
     paddingHorizontal: 10,
     paddingVertical: 5
+  },
+  blindspotChipSignificant: {
+    borderColor: theme.colors.accent.s400
+  },
+  blindspotChipObserving: {
+    borderColor: theme.colors.border.default
   },
   blindspotChipPressed: {
     opacity: 0.78
@@ -207,5 +243,16 @@ const useStyles = makeStyles((theme) => ({
   blindspotChipText: {
     color: theme.colors.text.primary,
     fontWeight: "600"
+  },
+  blindspotChipObservingText: {
+    color: theme.colors.text.secondary,
+    fontWeight: "500"
+  },
+  ctaRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    justifyContent: "space-between"
   }
 }));

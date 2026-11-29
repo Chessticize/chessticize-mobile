@@ -1,4 +1,5 @@
 import type {
+  TacticalFocusProvenance,
   TacticalProfileCalibrationAssurance,
   TacticalProfileTaskFamily
 } from "../../../../packages/core/src/index.ts";
@@ -15,6 +16,9 @@ export type TacticalProfileSignal = {
   distinctSessionCount: number;
   priorityLabel: string;
   status: "recommended" | "watch";
+  provenance?: TacticalFocusProvenance;
+  inGameGameCount?: number;
+  inGamePuzzleCount?: number;
 };
 
 export type TacticalProfilePhase =

@@ -6162,6 +6162,29 @@ export function PracticePocScreen({
                     setOpeningColor(selection.color);
                     setActiveOpeningNode(selection);
                   }}
+                  onPracticeBlindspotFocusedRun={(request) => {
+                    const startDrill = (): void => {
+                      try {
+                        const sprint = service.startBlindspotFocusedRun(
+                          request,
+                          captureLiveNowIso()
+                        );
+                        setTab("practice");
+                        adoptStartedSprint(sprint);
+                      } catch (caught) {
+                        if (caught instanceof ActiveSprintConflictError) {
+                          refreshState();
+                          holdStartForUnfinishedRun(startDrill);
+                          return;
+                        }
+                        startMyGamePuzzlesSessionForOptions({ themes: [request.theme] });
+                      }
+                    };
+                    if (holdStartForUnfinishedRun(startDrill)) {
+                      return;
+                    }
+                    startDrill();
+                  }}
                   onPlayWithMaia={() => setMaiaPlayLaunch({ kind: "standard" })}
                 />
               )

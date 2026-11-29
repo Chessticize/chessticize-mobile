@@ -119,6 +119,13 @@ export interface ExportedTreeEnsemble {
   /** Schema v2 nested point model + piecewise isotonic calibration knots `[raw, calibrated]`. */
   pointModel?: ExportedTreePointModel;
   isotonicCalibration?: readonly (readonly [number, number])[];
+  /**
+   * Conservative piecewise-linear filter calibration knots `[displayedPred, filterRating]`
+   * calibrated on natural-distribution holdouts so `Math.round(filterRating) > ceiling`
+   * keeps false-drop of truly learnable puzzles (`trueRating <= ceiling`) <= 4%.
+   * Displayed rating always remains the unbiased `pred`.
+   */
+  filterCalibration?: readonly (readonly [number, number])[];
   metrics?: Readonly<Record<string, number>>;
 }
 
@@ -279,15 +286,54 @@ export function solvePromptedArrowDuelRating(
 }
 
 /**
+ * Maps a puzzle's unbiased displayed rating (`pred`) to its conservative
+ * integer `filterRating` for queue/review ceiling decisions (`<= benchmark + 300`).
+ *
+ * Uses bare piecewise-linear knot interpolation (no `Math.max` clamp) so
+ * truly learnable puzzles near the player's ceiling are not falsely dropped by
+ * regression variance. Display ratings remain unbiased `pred`.
+ */
+export function computeFilterRatingForDifficulty(
+  displayedRating: number,
+  ratingSource?: UserGamePuzzleRatingSource,
+  models?: {
+    sfHeuristicModel?: ExportedTreeEnsemble;
+    maia2SfModel?: ExportedTreeEnsemble;
+  }
+): number {
+  if (!Number.isFinite(displayedRating)) {
+    return displayedRating;
+  }
+  const model =
+    ratingSource === "maia2_sf_v2"
+      ? (models?.maia2SfModel ?? defaultMaia2SfModel)
+      : ratingSource === "sf_heuristic_v2"
+        ? (models?.sfHeuristicModel ?? defaultSfHeuristicModel)
+        : undefined;
+  const knots = model?.filterCalibration;
+  if (!knots || knots.length === 0) {
+    return Math.round(displayedRating);
+  }
+  const minR = model?.minRating ?? DIFFICULTY_MIN_RATING;
+  const maxR = model?.maxRating ?? DIFFICULTY_MAX_RATING;
+  const mapped = interpolatePiecewise(displayedRating, knots);
+  return Math.round(clampRating(mapped, minR, maxR));
+}
+
+/**
  * Returns the review band upper margin above a player's benchmark rating for a given
- * rating source. Fallback `sf_heuristic_v2` uses a slightly wider provisional +400 margin
- * (due to higher variance and mild low-band bias prior to Maia-2 backfill), while
- * `maia2_sf_v2` and legacy sources use the standard +300 margin.
+ * rating source. When v2 `filterCalibration` knots are present (default), both
+ * `maia2_sf_v2` and `sf_heuristic_v2` use the uniform +300 margin against their
+ * respective calibrated `filterRating`. An uncalibrated custom `sf_heuristic_v2`
+ * model without `filterCalibration` falls back to the wider provisional +400 margin.
  */
 export function maxReviewDifficultyMarginForSource(
   ratingSource?: UserGamePuzzleRatingSource
 ): number {
-  if (ratingSource === "sf_heuristic_v2") {
+  if (
+    ratingSource === "sf_heuristic_v2" &&
+    !(defaultSfHeuristicModel?.filterCalibration && defaultSfHeuristicModel.filterCalibration.length > 0)
+  ) {
     return SF_HEURISTIC_V2_MAX_REVIEW_ABOVE_USER_RATING;
   }
   return DEFAULT_MAX_REVIEW_ABOVE_USER_RATING;
@@ -295,8 +341,12 @@ export function maxReviewDifficultyMarginForSource(
 
 /**
  * Checks whether a puzzle's estimated difficulty falls within a player's review target
- * ceiling (default: `userRating + 300`, or `userRating + 400` for provisional `sf_heuristic_v2`).
- * Equality (`puzzleRating === ceiling`) keeps the puzzle.
+ * ceiling (default: `userRating + 300`).
+ *
+ * For v2 rated puzzles (`maia2_sf_v2`, `sf_heuristic_v2`), compares the calibrated
+ * conservative `filterRating` against `userRating + margin` so learnable puzzles are
+ * kept while keeping displayed ratings unbiased. Equality (`filterRating === ceiling`)
+ * keeps the puzzle.
  */
 export function isWithinReviewDifficultyBand(
   puzzleRating: number,
@@ -311,7 +361,8 @@ export function isWithinReviewDifficultyBand(
     return true;
   }
   const margin = maxAboveUserRating ?? maxReviewDifficultyMarginForSource(ratingSource);
-  return puzzleRating <= userRating + margin;
+  const effectiveForFilter = computeFilterRatingForDifficulty(puzzleRating, ratingSource);
+  return effectiveForFilter <= userRating + margin;
 }
 
 const CHESS_COM_BLITZ_TO_LICHESS_ANCHORS: readonly (readonly [number, number])[] = [
@@ -1047,16 +1098,61 @@ function ratingSourceForModel(
 }
 
 /**
+ * Checks whether an Arrow Duel `punishmentLine` represents a concrete tactical
+ * refutation (net material gain >= 2 pawns for the punisher relative to the
+ * pre-blunder decision position, or checkmate) rather than a quiet defensive
+ * holding move or an equal-material recapture in a pure missed-win position.
+ */
+function punishmentWinsMaterialOrMate(
+  decisionFen: string,
+  blunderMove: string,
+  punishmentLine: readonly string[]
+): boolean {
+  if (!blunderMove || punishmentLine.length === 0) {
+    return false;
+  }
+  let board: Chess;
+  try {
+    board = new Chess(decisionFen);
+  } catch {
+    return false;
+  }
+  const punisher: "w" | "b" = board.turn() === "w" ? "b" : "w";
+  const matBefore = boardMaterial(board, punisher).diff;
+  if (!tryPlayUci(board, blunderMove)) {
+    return false;
+  }
+  let playedAnyPunishment = false;
+  for (const uci of punishmentLine) {
+    if (!tryPlayUci(board, uci)) {
+      break;
+    }
+    playedAnyPunishment = true;
+  }
+  if (!playedAnyPunishment) {
+    return false;
+  }
+  if (board.isCheckmate()) {
+    return true;
+  }
+  const matAfter = boardMaterial(board, punisher).diff;
+  return matAfter - matBefore >= 2;
+}
+
+/**
  * Estimates offline difficulty rating for an extracted personal-game puzzle (`line` or `arrow_duel`).
  *
  * Uses `maia2_sf_v2` (400–3200) when `humanPolicy` is provided; gracefully falls back to `sf_heuristic_v2`.
  * For Arrow Duels, a solver succeeds by EITHER spotting why `blunderMove` gets refuted (`R_refute`)
  * OR spotting why `bestMove` wins (`R_verify`):
  * - Pure defensive blunders (`blunderEvalMover <= -150 && bestEvalMover < 150`): rate `R_refute` only.
- * - Pure missed wins (`blunderEvalMover >= 50` or no refutation): rate `R_verify` only.
- * - Overlapping thrown-win / dual-reason duels (`-150 < blunderEvalMover < 50`, or losing blunder when
- *   `bestEvalMover >= 150`): rate both applicable routes and take `min(R_refute, R_verify)` so an
- *   obvious tactical refutation is never masked by a subtle quiet best move (or vice versa).
+ * - Pure missed wins (`blunderEvalMover >= 50` without a concrete tactical material/mate punishment):
+ *   rate `R_verify` only.
+ * - Overlapping thrown-win / dual-reason duels (`-150 < blunderEvalMover < 50`, losing blunder when
+ *   `bestEvalMover >= 150`, OR a large-advantage tactical blunder that drops >= 200 cp and hands
+ *   the opponent >= 2 pawns of net material or mate even if `blunderEvalMover >= 50`): rate both
+ *   applicable routes and take `min(R_refute, R_verify)` so an obvious tactical refutation (e.g. a
+ *   1-move rook skewer while up two pieces) is never masked by a subtle quiet best move.
  */
 export async function estimateGamePuzzleDifficulty(
   puzzle: Pick<ExtractedGamePuzzle, "puzzleKind" | "initialFen" | "solutionMoves" | "arrowDuel">,
@@ -1122,8 +1218,17 @@ export async function estimateGamePuzzleDifficulty(
     const blunderEvalMover =
       mover === "w" ? puzzle.arrowDuel.blunderEvalWhite : -puzzle.arrowDuel.blunderEvalWhite;
     const hasRefutation = puzzle.arrowDuel.punishmentLine.length > 0;
+    const isTacticalMaterialRefutation =
+      hasRefutation &&
+      bestEvalMover - blunderEvalMover >= 200 &&
+      punishmentWinsMaterialOrMate(
+        decisionFen,
+        puzzle.arrowDuel.blunderMove,
+        puzzle.arrowDuel.punishmentLine
+      );
 
-    const shouldRateRefute = hasRefutation && blunderEvalMover < 50;
+    const shouldRateRefute =
+      hasRefutation && (blunderEvalMover < 50 || isTacticalMaterialRefutation);
     const shouldRateVerify = !hasRefutation || blunderEvalMover > -150 || bestEvalMover >= 150;
 
     const results: Array<{ rating: number; ratingSource: UserGamePuzzleRatingSource }> = [];

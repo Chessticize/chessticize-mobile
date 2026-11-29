@@ -1403,6 +1403,10 @@ export const enMessages = {
   "tacticalProfile.summary.speed": "You solve these correctly, but more slowly than comparable puzzles.",
   "tacticalProfile.summary.both": "You complete these less reliably and solve completed puzzles more slowly than comparable puzzles.",
   "tacticalProfile.summary.solveRate": "You complete these less reliably than comparable puzzles.",
+  "tacticalProfile.summary.fromGames": "You miss this pattern more often than expected in your games.",
+  "tacticalProfile.provenance.fromGames": "From your games",
+  "tacticalProfile.provenance.packAndGames": "Pack + Games",
+  "tacticalProfile.inGameEvidenceCount": "{{count}} in {{games}} games",
   "tacticalProfile.heading.unavailable": "{{family}} insights aren't ready",
   "tacticalProfile.heading.opportunities": "Your clearest training opportunities",
   "tacticalProfile.heading.fallback": "Your tactical profile",
@@ -1584,6 +1588,7 @@ export const enMessages = {
   "games.puzzles.recommendedInfoA11y": "Recommended puzzles criteria",
   "games.puzzles.recommendedCriteriaTitle": "How recommended puzzles are selected",
   "games.puzzles.recommendedCriteriaBody": "Excludes time-pressure (<=15s, or <=10s in Bullet) and impulsive (<=2s) blunders, calibrates ratings to the Lichess scale using your highest current level (+300 cap), skips puzzles already removed from Review, and picks up to 2 top puzzles per game.",
+  "games.puzzles.recommendedCriteriaCurrentCap": "Current benchmark: {{level}} · Max recommended: {{maxRating}} (+300)",
   "games.action.select": "Select",
   "games.selection.selectAllFiltered": "Select all ({{count}})",
   "games.selection.deselectAll": "Deselect all",
@@ -1619,6 +1624,7 @@ export const enMessages = {
   "games.insights.headline.insufficient": "Analyze more games",
   "games.insights.clockSummary": "Time trouble {{timeTrouble}}% · Impulsive {{impulsive}}% · Deliberate {{deliberate}}%",
   "games.insights.tacticsFallback": "Tactics",
+  "games.insights.practiceBlindspot": "Practice blindspot",
 
   // Game Review
   "gameReview.header.back": "Back",

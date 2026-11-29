@@ -1697,3 +1697,61 @@ test("extractGamePuzzles does not label a final-ply own blunder with no opponent
   assert.equal(result.puzzles[0]!.puzzleKind, "arrow_duel");
   assert.equal(result.puzzles[0]!.momentKind, "own_blunder_punished");
 });
+
+test("extractGamePuzzles preserves intrinsic caliberScore on stretch puzzles instead of permanently penalizing them", async () => {
+  const decisionFen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4";
+  const plies = buildPliesFromStart(decisionFen, [{ uci: "c4f7" }, { uci: "e8f7" }], 11);
+  plies[0]!.evalAfter = whiteCp(-450, plies[0]!.fenAfter);
+  plies[1]!.evalAfter = whiteCp(-450, plies[1]!.fenAfter);
+
+  const makeEngine = () =>
+    createScriptedEngine((req) => {
+      const key = fenPositionKey(req.fen);
+      if (key === fenPositionKey(decisionFen)) {
+        if (req.searchMoves?.[0] === "c4f7") {
+          return [line(req.fen, "c4f7", whiteCp(-450, req.fen), { pv: ["c4f7", "e8f7"] })];
+        }
+        return [line(req.fen, "e1g1", whiteCp(20, req.fen), { pv: ["e1g1"] })];
+      }
+      if (key === fenPositionKey(plies[0]!.fenAfter)) {
+        return [
+          line(req.fen, "e8f7", whiteCp(-450, req.fen), { multipv: 1, pv: ["e8f7"] }),
+          line(req.fen, "e8e7", whiteCp(-440, req.fen), { multipv: 2, pv: ["e8e7"] })
+        ];
+      }
+      return [line(req.fen, "d2d3", whiteCp(-450, req.fen))];
+    });
+
+  const baseline = await extractGamePuzzles(
+    {
+      gameId: "intrinsic-caliber-base",
+      userColor: "w",
+      plies,
+      initialEval: whiteCp(20, decisionFen)
+    },
+    makeEngine(),
+    { estimateDifficulty: true }
+  );
+  const lowRatingRun = await extractGamePuzzles(
+    {
+      gameId: "intrinsic-caliber-stretch",
+      userColor: "w",
+      plies,
+      initialEval: whiteCp(20, decisionFen)
+    },
+    makeEngine(),
+    { estimateDifficulty: true, userRating: 800 }
+  );
+
+  assert.equal(baseline.puzzles.length, 1);
+  assert.equal(lowRatingRun.puzzles.length, 1);
+  assert.ok(
+    (lowRatingRun.puzzles[0]!.estimatedRating ?? 0) > 1100,
+    "expected puzzle rating to exceed userRating + 300 so stretch ranking path runs"
+  );
+  assert.equal(
+    lowRatingRun.puzzles[0]!.caliberScore,
+    baseline.puzzles[0]!.caliberScore,
+    "stretch ranking penalty must not permanently mutate persisted caliberScore"
+  );
+});
