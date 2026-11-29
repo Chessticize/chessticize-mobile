@@ -97,6 +97,33 @@ export function withCompanionOpeningPuzzleIds(
   return [...base, ...uniqueIds.map((id) => `${OPENING_COMPANION_THEME_PREFIX}${id}`)];
 }
 
+/**
+ * Returns companion puzzle IDs owned by `removedPrimaryId` that are NOT still referenced
+ * by any other currently-enrolled opening puzzle, so unenrolling one leak never strips
+ * a shared sibling companion out from under another enrolled leak.
+ */
+export function removableCompanionOpeningPuzzleIds(params: {
+  removedPrimaryId: string;
+  allOpeningPuzzles: readonly StoredOpeningPuzzle[];
+  isEnrolled: (puzzleId: string, puzzleKind: OpeningPuzzleKind) => boolean;
+}): string[] {
+  const { removedPrimaryId, allOpeningPuzzles, isEnrolled } = params;
+  const removed = allOpeningPuzzles.find((p) => p.id === removedPrimaryId);
+  if (!removed) return [];
+  const candidateIds = extractCompanionOpeningPuzzleIds(removed.themes);
+  if (candidateIds.length === 0) return [];
+
+  const stillReferenced = new Set<string>();
+  for (const other of allOpeningPuzzles) {
+    if (other.id === removedPrimaryId || other.archived) continue;
+    if (!isEnrolled(other.id, other.puzzleKind)) continue;
+    for (const compId of extractCompanionOpeningPuzzleIds(other.themes)) {
+      stillReferenced.add(compId);
+    }
+  }
+  return candidateIds.filter((id) => !stillReferenced.has(id));
+}
+
 function fnv1a64Hex(input: string, seed: bigint): string {
   let hash = seed;
   for (let i = 0; i < input.length; i++) {
@@ -491,9 +518,11 @@ export function buildContrastiveSiblingDuelFromFinding(params: {
       }
     | undefined;
 
+  const bestTopMove = bestLine.move.trim().toLowerCase();
   for (const rawCandidate of candidateList) {
     const norm = rawCandidate.trim().toLowerCase();
-    if (!norm || norm === correctUci || seenCandidates.has(norm)) continue;
+    // Never grade the correct move or the sibling board's top engine move as wrong!
+    if (!norm || norm === correctUci || norm === bestTopMove || seenCandidates.has(norm)) continue;
     seenCandidates.add(norm);
 
     const afterDistractor = new Chess(sibling.fullFen);
@@ -502,19 +531,33 @@ export function buildContrastiveSiblingDuelFromFinding(params: {
     const afterDistractorKey = normalizeRepertoireFenKey(afterDistractor.fen());
     const afterDistractorLine = evalByFen.get(afterDistractorKey)?.lines[0];
     const multiPvLine = siblingEval.lines.find((l) => l.move.toLowerCase() === norm);
-    const candEvalLine = afterDistractorLine ?? multiPvLine;
-    // Never grade an unscored move as wrong!
-    if (!candEvalLine) continue;
+    const evalLinesToVerify = [afterDistractorLine, multiPvLine].filter(
+      (line): line is RepertoireEngineLine => line !== undefined
+    );
+    // Never grade an unscored move as wrong, and require BOTH parent MultiPV and child eval
+    // (whenever both are cached) to agree that the gap clears the mistake threshold!
+    if (evalLinesToVerify.length === 0) continue;
 
-    const candWinPct = winPercent(candEvalLine.score, pov);
-    const candWhiteCp = lineScoreWhiteCp(candEvalLine);
-    if (candWhiteCp === undefined) continue;
-
-    const winGapPct = correctWinPct - candWinPct;
-    const cpGap = (correctWhiteCp - candWhiteCp) * sign;
-    if (winGapPct < MIN_CONTRASTIVE_SIBLING_WIN_GAP_PCT || cpGap < MIN_CONTRASTIVE_SIBLING_CP_GAP) {
-      continue;
+    let allAgree = true;
+    for (const evalLine of evalLinesToVerify) {
+      const candWinPct = winPercent(evalLine.score, pov);
+      const candWhiteCp = lineScoreWhiteCp(evalLine);
+      if (candWhiteCp === undefined) {
+        allAgree = false;
+        break;
+      }
+      const winGapPct = correctWinPct - candWinPct;
+      const cpGap = (correctWhiteCp - candWhiteCp) * sign;
+      if (winGapPct < MIN_CONTRASTIVE_SIBLING_WIN_GAP_PCT || cpGap < MIN_CONTRASTIVE_SIBLING_CP_GAP) {
+        allAgree = false;
+        break;
+      }
     }
+    if (!allAgree) continue;
+
+    const primaryCandLine = afterDistractorLine ?? multiPvLine!;
+    const candWhiteCp = lineScoreWhiteCp(primaryCandLine);
+    if (candWhiteCp === undefined) continue;
 
     const validRefutation: string[] = [];
     const rawPv = afterDistractorLine?.pv ?? (multiPvLine?.pv ? multiPvLine.pv.slice(1) : []);

@@ -84,6 +84,7 @@ import {
   buildOpeningPuzzleFromFinding,
   extractCompanionOpeningPuzzleIds,
   openingPuzzleIdFor,
+  removableCompanionOpeningPuzzleIds,
   withCompanionOpeningPuzzleIds
 } from "../../../../packages/storage/src/opening-repertoire-store.ts";
 import {
@@ -5504,7 +5505,17 @@ export function PracticePocScreen({
                     const existing = service.getOpeningPuzzle(id);
                     if (existing && service.getReviewQueueState(ctx)) {
                       service.removeReview(ctx);
-                      for (const companionId of extractCompanionOpeningPuzzleIds(existing.themes)) {
+                      const removableCompanions = removableCompanionOpeningPuzzleIds({
+                        removedPrimaryId: existing.id,
+                        allOpeningPuzzles: service.listOpeningPuzzles(),
+                        isEnrolled: (otherId, otherKind) =>
+                          Boolean(
+                            service.getReviewQueueState(
+                              userPuzzleReviewContextFor({ id: otherId, puzzleKind: otherKind })
+                            )
+                          )
+                      });
+                      for (const companionId of removableCompanions) {
                         service.removeReview(
                           userPuzzleReviewContextFor({
                             id: companionId,

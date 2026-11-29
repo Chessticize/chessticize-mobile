@@ -24,6 +24,7 @@ import {
   MemoryStore,
   openingPuzzleIdFor,
   PracticeService,
+  removableCompanionOpeningPuzzleIds,
   SQLiteStore,
   userPuzzleReviewContextFor,
   withCompanionOpeningPuzzleIds,
@@ -775,16 +776,97 @@ test("Contrastive sibling Arrow Duel pair, Maia-ranked Line Drill replies, and t
     "unscored distractor must NOT be graded as wrong"
   );
 
-  // Durable companion puzzle ID association is preserved in opening_puzzles but stripped from visible puzzle themes
+  // Guardrail: sibling top engine move & disagreeing parent-MultiPV vs child eval MUST be rejected!
+  const afterE4Key = fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "e4"]);
+  const topMoveConflictMap = new Map(evalByFen);
+  topMoveConflictMap.set(sibKey, {
+    ...evalByFen.get(sibKey)!,
+    lines: [
+      { move: "e2e4", score: createRepertoireCpScore(60, "w"), pv: ["e2e4", "d5e4"] },
+      { move: "g2g4", score: createRepertoireCpScore(55, "w"), pv: ["g2g4", "f5g6"] }
+    ]
+  });
+  topMoveConflictMap.set(afterE4Key, {
+    fenKey: afterE4Key,
+    depth: 12,
+    lines: [{ move: "d5e4", score: createRepertoireCpScore(-80, "b"), pv: ["d5e4"] }],
+    updatedAt: "2026-11-28T10:01:00.000Z"
+  });
+  assert.equal(
+    buildContrastiveSiblingDuelFromFinding({
+      finding: leak!,
+      tree: snapshot.trees.white,
+      evalByFen: topMoveConflictMap,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: "2026-11-28T10:02:00.000Z"
+    }),
+    null,
+    "sibling board top engine move must NEVER be graded as wrong even if a stale child eval disagrees"
+  );
+
+  const disagreeingEvalMap = new Map(evalByFen);
+  disagreeingEvalMap.set(sibKey, {
+    ...evalByFen.get(sibKey)!,
+    lines: [
+      { move: "g2g4", score: createRepertoireCpScore(55, "w"), pv: ["g2g4", "f5g6"] },
+      { move: "e2e4", score: createRepertoireCpScore(40, "w"), pv: ["e2e4", "d5e4"] }
+    ]
+  });
+  disagreeingEvalMap.set(afterE4Key, {
+    fenKey: afterE4Key,
+    depth: 12,
+    lines: [{ move: "d5e4", score: createRepertoireCpScore(-80, "b"), pv: ["d5e4"] }],
+    updatedAt: "2026-11-28T10:01:00.000Z"
+  });
+  assert.equal(
+    buildContrastiveSiblingDuelFromFinding({
+      finding: leak!,
+      tree: snapshot.trees.white,
+      evalByFen: disagreeingEvalMap,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: "2026-11-28T10:02:00.000Z"
+    }),
+    null,
+    "candidate where parent MultiPV and child eval disagree on the gap must NOT be graded as wrong"
+  );
+
+  // Durable companion puzzle ID association is preserved in opening_puzzles, stripped from visible puzzle themes,
+  // and reference-counted so removing one primary leak never unenrolls a companion still owned by another enrolled leak!
   const primaryWithCompanion = service.upsertOpeningPuzzle({
     ...primaryDuel,
     themes: withCompanionOpeningPuzzleIds(primaryDuel.themes, [siblingDuel.id])
+  });
+  const secondPrimary = service.upsertOpeningPuzzle({
+    ...primaryDuel,
+    id: `${primaryDuel.id}_other`,
+    themes: withCompanionOpeningPuzzleIds(["opening"], [siblingDuel.id])
   });
   assert.deepEqual(extractCompanionOpeningPuzzleIds(primaryWithCompanion.themes), [siblingDuel.id]);
   const visiblePrimaryPuzzle = store.getPuzzle(primaryWithCompanion.id)!;
   assert.ok(
     !visiblePrimaryPuzzle.themes.some((t) => t.startsWith("opening_companion:")),
     "internal companion ID tag must not leak into user-visible puzzle themes"
+  );
+
+  const enrolledSet = new Set<string>([primaryWithCompanion.id, secondPrimary.id, siblingDuel.id]);
+  assert.deepEqual(
+    removableCompanionOpeningPuzzleIds({
+      removedPrimaryId: primaryWithCompanion.id,
+      allOpeningPuzzles: service.listOpeningPuzzles(),
+      isEnrolled: (id) => enrolledSet.has(id)
+    }),
+    [],
+    "removing primary A must preserve shared companion while primary B is still enrolled"
+  );
+  enrolledSet.delete(primaryWithCompanion.id);
+  assert.deepEqual(
+    removableCompanionOpeningPuzzleIds({
+      removedPrimaryId: secondPrimary.id,
+      allOpeningPuzzles: service.listOpeningPuzzles(),
+      isEnrolled: (id) => enrolledSet.has(id)
+    }),
+    [siblingDuel.id],
+    "removing the last enrolled primary referencing the companion must unenroll it cleanly"
   );
 
   // 2. Maia-ranked opponent reply drives Short-Line Drill continuation
