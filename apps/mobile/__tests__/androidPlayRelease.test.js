@@ -677,7 +677,7 @@ function signedAabFixture({ appendUnsigned = false, addUnexpectedSigner = false 
 }
 
 describe('Android Play release contract', () => {
-  it('pins the Android release to public version 2.0.0 build 28', () => {
+  it('pins the Android release to public version 2.0.0 build 29', () => {
     const sourceTag = canonicalAndroidSourceTag(
       releaseVersion.publicVersion,
       releaseVersion.androidVersionCode,
@@ -708,10 +708,10 @@ describe('Android Play release contract', () => {
     expect(releaseVersion).toEqual(
       expect.objectContaining({
         publicVersion: '2.0.0',
-        androidVersionCode: 28,
+        androidVersionCode: 29,
       }),
     );
-    expect(sourceTag).toBe('android-v2.0.0-build-28');
+    expect(sourceTag).toBe('android-v2.0.0-build-29');
     expect(ownerEvidenceExample.candidate).toEqual(
       expect.objectContaining(expectedIdentityBinding),
     );
@@ -724,10 +724,10 @@ describe('Android Play release contract', () => {
       ownerEvidenceExample.sourceRelease.reference.endsWith(sourceTag),
     ).toBe(true);
     expect(runbook).toContain(
-      'Android version code: `apps/mobile/release-version.json` (`28`)',
+      'Android version code: `apps/mobile/release-version.json` (`29`)',
     );
     expect(releaseNote).toContain('Public version: `2.0.0`');
-    expect(releaseNote).toContain('Build or version code: `28`');
+    expect(releaseNote).toContain('Build or version code: `29`');
     expect(releaseNote).toContain(`Source tag: \`${sourceTag}\``);
     const storeCopy = releaseNote.match(
       /## Store copy \(`en-US`\)\n\n```text\n([\s\S]+?)\n```/,
