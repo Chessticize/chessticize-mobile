@@ -41,6 +41,7 @@ than maintain copies. Current user instructions take precedence.
 | PR completion, authorization and incremental review | [PR workflow](docs/agents/pr-workflow.md) |
 | New UI flows and design approval | [UI flow design](docs/agents/ui-flow-design.md) |
 | Automated pre-handoff UI design review | [UI design review skill](.codex/skills/chessticize-ui-design-review/SKILL.md) |
+| Automated pre-handoff blind user playtest | [User playtest skill](.codex/skills/chessticize-user-playtest/SKILL.md) |
 | Storybook publication and access | [Storybook deployment](docs/STORYBOOK_DEPLOYMENT.md) |
 | Issues and PRDs | [Issue tracker](docs/agents/issue-tracker.md) |
 | Feedback triage | [Triage skill](.codex/skills/chessticize-issue-triage/SKILL.md), [rubric](docs/agents/issue-triage.md), [labels](docs/agents/triage-labels.md) |
