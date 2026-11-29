@@ -1588,6 +1588,7 @@ export const enMessages = {
   "games.puzzles.recommendedInfoA11y": "Recommended puzzles criteria",
   "games.puzzles.recommendedCriteriaTitle": "How recommended puzzles are selected",
   "games.puzzles.recommendedCriteriaBody": "Excludes time-pressure (<=15s, or <=10s in Bullet) and impulsive (<=2s) blunders, calibrates ratings to the Lichess scale using your highest current level (+300 cap), skips puzzles already removed from Review, and picks up to 2 top puzzles per game.",
+  "games.puzzles.recommendedCriteriaCurrentCap": "Current benchmark: {{level}} · Max recommended: {{maxRating}} (+300)",
   "games.action.select": "Select",
   "games.selection.selectAllFiltered": "Select all ({{count}})",
   "games.selection.deselectAll": "Deselect all",

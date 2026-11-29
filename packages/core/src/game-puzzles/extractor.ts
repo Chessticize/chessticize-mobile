@@ -15,6 +15,7 @@ import {
 } from "../game-review/pgn-parser.ts";
 import {
   DEFAULT_MAX_REVIEW_ABOVE_USER_RATING,
+  computeFilterRatingForDifficulty,
   estimateGamePuzzleDifficulty
 } from "./difficulty.ts";
 import {
@@ -528,6 +529,7 @@ export async function extractGamePuzzles(
 
   let candidates = [...dedupedByKey.values()];
 
+  const rankingCaliberByCandidate = new Map<ExtractedGamePuzzle, number>();
   if (options.estimateDifficulty && candidates.length > 0) {
     const maxAbove = options.maxReviewAboveUserRating ?? DEFAULT_MAX_REVIEW_ABOVE_USER_RATING;
     const ratedCandidates: ExtractedGamePuzzle[] = [];
@@ -539,28 +541,39 @@ export async function extractGamePuzzles(
         ...(options.humanPolicy !== undefined ? { humanPolicy: options.humanPolicy } : {}),
         ...(signal !== undefined ? { signal } : {})
       });
-      let adjustedCaliber = candidate.caliberScore;
+      // Softly adjust ranking score ONLY for per-game slot competition, while
+      // preserving intrinsic `caliberScore` so live cross-mode benchmark ratings
+      // (and future rating growth) govern recommendation eligibility cleanly.
+      let rankingCaliber = candidate.caliberScore;
       if (options.userRating !== undefined && Number.isFinite(options.userRating)) {
-        const overBy = estimate.rating - (options.userRating + maxAbove);
+        const effectiveFilterRating = computeFilterRatingForDifficulty(
+          estimate.rating,
+          estimate.ratingSource
+        );
+        const overBy = effectiveFilterRating - (options.userRating + maxAbove);
         if (overBy > 0) {
-          // Softly down-rank puzzles far above the player's current rating so
-          // high-ROI learning-zone puzzles win the per-game puzzle budget.
-          adjustedCaliber = Math.round((adjustedCaliber - Math.min(60, 20 + overBy * 0.1)) * 100) / 100;
+          rankingCaliber = Math.round((rankingCaliber - Math.min(60, 20 + overBy * 0.1)) * 100) / 100;
         } else if (estimate.rating >= options.userRating - 400 && estimate.rating <= options.userRating + 250) {
-          adjustedCaliber = Math.round((adjustedCaliber + 8) * 100) / 100;
+          rankingCaliber = Math.round((rankingCaliber + 8) * 100) / 100;
         }
       }
-      ratedCandidates.push({
+      const ratedCandidate: ExtractedGamePuzzle = {
         ...candidate,
-        caliberScore: adjustedCaliber,
         estimatedRating: estimate.rating,
         ratingSource: estimate.ratingSource
-      });
+      };
+      rankingCaliberByCandidate.set(ratedCandidate, rankingCaliber);
+      ratedCandidates.push(ratedCandidate);
     }
     candidates = ratedCandidates;
   }
 
   const ranked = candidates.sort((a, b) => {
+    const aRank = rankingCaliberByCandidate.get(a) ?? a.caliberScore;
+    const bRank = rankingCaliberByCandidate.get(b) ?? b.caliberScore;
+    if (bRank !== aRank) {
+      return bRank - aRank;
+    }
     if (b.caliberScore !== a.caliberScore) {
       return b.caliberScore - a.caliberScore;
     }

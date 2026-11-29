@@ -1588,6 +1588,7 @@ export const ptBRMessages = {
   "games.puzzles.recommendedInfoA11y": "Critérios dos recomendados",
   "games.puzzles.recommendedCriteriaTitle": "Como os recomendados são escolhidos",
   "games.puzzles.recommendedCriteriaBody": "Exclui erros em apuro de tempo (≤15 s; Bullet ≤10 s) e impulsivos (≤2 s), calibra para a escala Lichess usando seu maior nível atual (+300), ignora os já removidos da Revisão e escolhe até os 2 melhores por partida.",
+  "games.puzzles.recommendedCriteriaCurrentCap": "Nível de referência: {{level}} · Máximo recomendado: {{maxRating}} (+300)",
   "games.action.select": "Selecionar",
   "games.selection.selectAllFiltered": "Selecionar tudo ({{count}})",
   "games.selection.deselectAll": "Limpar seleção",

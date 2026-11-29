@@ -1446,6 +1446,13 @@ describe("GamesHubScreen", () => {
     expect(hasTestID(renderer, "games-puzzles-recommended-criteria")).toBe(false);
     press(renderer, "games-puzzles-recommended-info");
     expect(hasTestID(renderer, "games-puzzles-recommended-criteria")).toBe(true);
+    const expectedBenchmark = service.getEffectiveReviewBenchmarkRating();
+    expect(expectedBenchmark).toBeDefined();
+    const ratingCapText = textContent(
+      findByTestID(renderer, "games-puzzles-recommended-rating-cap")
+    );
+    expect(ratingCapText).toContain(String(expectedBenchmark));
+    expect(ratingCapText).toContain(String(expectedBenchmark! + 300));
 
     // Add Recommended enrolls only the 1 recommended puzzle; Add All enrolls all 3.
     press(renderer, "games-puzzles-add-recommended-review");
