@@ -2,4 +2,8 @@
     <string name="app_name">Chessticize</string>
     <string name="review_reminders_channel_name">Review reminders</string>
     <string name="review_reminders_channel_description">Reminders for review work that is ready in Chessticize</string>
+    <string name="batch_analysis_progress_channel_name">Game analysis progress</string>
+    <string name="batch_analysis_progress_channel_description">Shows progress while Chessticize analyzes imported games</string>
+    <string name="batch_analysis_complete_channel_name">Game analysis complete</string>
+    <string name="batch_analysis_complete_channel_description">Notifies when background game analysis finishes</string>
 </resources>

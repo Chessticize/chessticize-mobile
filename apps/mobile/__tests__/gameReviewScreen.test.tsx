@@ -20,6 +20,7 @@ import {
   type GameReviewLiveEngine
 } from "../src/components/gameReview/index.tsx";
 import { PracticeViewportProvider } from "../src/components/PracticeViewport.tsx";
+import { I18nProvider, translate } from "../src/i18n/index.ts";
 import { FakeMoveFeedbackClient } from "../src/platform/moveFeedback.ts";
 import { ThemeProvider } from "../src/theme/index.ts";
 
@@ -1329,5 +1330,69 @@ describe("GameReviewScreen (#767)", () => {
     expect(boardTexts.filter((label) => label === "8")).toHaveLength(1);
 
     act(() => renderer.unmount());
+  });
+
+  it("renders localized Game Review error states instead of raw English engine/parse errors", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const badPgnGame = createSampleGame({
+      id: "game-bad-pgn",
+      pgn: "1. Zz9 ??? invalid",
+      analysisStatus: "none"
+    });
+    store.upsertImportedGames([badPgnGame], badPgnGame.createdAt);
+
+    let badRenderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      badRenderer = TestRenderer.create(
+        <I18nProvider languagePreference="zh-Hans" preferredLanguages={["zh-Hans-CN"]}>
+          <ThemeProvider appearance="light">
+            <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+              <GameReviewScreen
+                BoardComponent={MockReviewBoard}
+                game={store.getImportedGame(badPgnGame.id)!}
+                practiceService={service}
+                store={store}
+              />
+            </PracticeViewportProvider>
+          </ThemeProvider>
+        </I18nProvider>
+      );
+    });
+    await flushAsync(4);
+    expect(textContent(findByTestId(badRenderer, "game-review-parse-error"))).toBe(
+      translate("zh-Hans", "games.error.invalidPgn")
+    );
+    act(() => badRenderer.unmount());
+
+    const failingEngine: GameReviewLiveEngine = {
+      analyze: () => Promise.reject(new Error("Raw English Stockfish failure"))
+    };
+    const { store: okStore, service: okService, game: okGame } = setupAnalyzedStore();
+    let engineRenderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      engineRenderer = TestRenderer.create(
+        <I18nProvider languagePreference="zh-Hans" preferredLanguages={["zh-Hans-CN"]}>
+          <ThemeProvider appearance="light">
+            <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+              <GameReviewScreen
+                BoardComponent={MockReviewBoard}
+                engine={failingEngine}
+                game={okGame}
+                initialFreeAnalysisOpen
+                initialMode="moves"
+                practiceService={okService}
+                store={okStore}
+              />
+            </PracticeViewportProvider>
+          </ThemeProvider>
+        </I18nProvider>
+      );
+    });
+    await flushAsync(8);
+    expect(textContent(findByTestId(engineRenderer, "game-review-engine-panel-error"))).toBe(
+      translate("zh-Hans", "gameReview.engine.unavailable")
+    );
+    act(() => engineRenderer.unmount());
   });
 });
