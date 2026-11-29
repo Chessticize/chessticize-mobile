@@ -208,15 +208,28 @@ export function userGamePuzzleIdFor(
   return `${USER_GAME_PUZZLE_ID_PREFIX}${high}${low.slice(0, 8)}`;
 }
 
-export function userPuzzleDecisionKey(
-  puzzle: Pick<StoredUserPuzzle, "gameId" | "puzzleKind" | "initialFen" | "solutionMoves">
+/**
+ * Cross-game and cross-source canonical decision position key (`"<solverColor>|<4-field FEN>"`).
+ * Independent of `gameId` and `puzzleKind`:
+ * - For `line` puzzles, advances past the opponent's auto-played setup move (`solutionMoves[0]`)
+ *   to the exact position where the solver chooses a move.
+ * - For `arrow_duel` puzzles, `initialFen` is already the decision position.
+ */
+export function puzzleDecisionPositionKey(
+  puzzle: Pick<StoredUserPuzzle, "puzzleKind" | "initialFen" | "solutionMoves">
 ): string {
   const decisionFen =
     puzzle.puzzleKind === "line" && puzzle.solutionMoves[0]
       ? (fenAfterUci(puzzle.initialFen, puzzle.solutionMoves[0]) ?? puzzle.initialFen)
       : puzzle.initialFen;
   const solverColor = fenSideToMove(decisionFen);
-  return `${puzzle.gameId}|${solverColor}|${fenPositionKey(decisionFen)}`;
+  return `${solverColor}|${fenPositionKey(decisionFen)}`;
+}
+
+export function userPuzzleDecisionKey(
+  puzzle: Pick<StoredUserPuzzle, "gameId" | "puzzleKind" | "initialFen" | "solutionMoves">
+): string {
+  return `${puzzle.gameId}|${puzzleDecisionPositionKey(puzzle)}`;
 }
 
 /**

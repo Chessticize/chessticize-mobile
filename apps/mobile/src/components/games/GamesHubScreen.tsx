@@ -38,7 +38,10 @@ import type {
   OpeningRepertoireSnapshot,
   PracticeService
 } from "../../../../../packages/storage/src/practice-service.ts";
-import { isOpeningPuzzleId } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
+import {
+  isOpeningPuzzleId,
+  type OpeningPuzzlesColorSummary
+} from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import {
   USER_GAME_RATING_KEY_PREFIX,
   type GameListFilter,
@@ -412,10 +415,7 @@ export function GamesHubScreen({
       };
     }
     const analyzedGames = service.listImportedGames({ analysisStatus: "analyzed", omitPgn: true });
-    const userPuzzles = [
-      ...service.listUserPuzzles(),
-      ...service.listOpeningPuzzlesAsUserPuzzles()
-    ];
+    const userPuzzles = service.listDeduplicatedPracticePuzzles();
     const gameById = new Map<string, StoredImportedGame>();
     const gameOrderById = new Map<string, number>();
     analyzedGames.forEach((game, index) => {
@@ -1327,6 +1327,52 @@ export function GamesHubScreen({
     [openingSnapshot, service, startOpeningNodeAnalysisFn]
   );
 
+  const [openingPuzzlesByColor, setOpeningPuzzlesByColor] = useState<{
+    white: OpeningPuzzlesColorSummary;
+    black: OpeningPuzzlesColorSummary;
+  } | null>(null);
+  const lastSyncedOpeningSnapshotRef = useRef<OpeningRepertoireSnapshot | null>(null);
+
+  useEffect(() => {
+    if (effectiveHubView !== "openings" || !openingSnapshot) {
+      lastSyncedOpeningSnapshotRef.current = null;
+      return;
+    }
+    if (lastSyncedOpeningSnapshotRef.current === openingSnapshot) {
+      return;
+    }
+    lastSyncedOpeningSnapshotRef.current = openingSnapshot;
+    const synced = service.syncOpeningPuzzlesFromSnapshot(
+      openingSnapshot,
+      new Date(nowMs ?? Date.now()).toISOString()
+    );
+    setOpeningPuzzlesByColor({ white: synced.white, black: synced.black });
+    if (synced.upserted > 0) {
+      setRevision((value) => value + 1);
+    }
+  }, [effectiveHubView, nowMs, openingSnapshot, service]);
+
+  const handlePracticeOpeningPuzzles = useCallback(
+    (color: RepertoireColor) => {
+      if (!onPracticeMyGamePuzzles || !openingSnapshot) {
+        return;
+      }
+      const synced = service.syncOpeningPuzzlesFromSnapshot(
+        openingSnapshot,
+        new Date(nowMs ?? Date.now()).toISOString()
+      );
+      setOpeningPuzzlesByColor({ white: synced.white, black: synced.black });
+      if (synced.upserted > 0) {
+        setRevision((value) => value + 1);
+      }
+      const puzzleIds = color === "w" ? synced.white.puzzleIds : synced.black.puzzleIds;
+      if (puzzleIds.length > 0) {
+        onPracticeMyGamePuzzles({ puzzleIds });
+      }
+    },
+    [nowMs, onPracticeMyGamePuzzles, openingSnapshot, service]
+  );
+
   // Gently auto-start Phase 2 background analysis once when user enters Openings tab with pending targets
   const autoStartedOpeningKeyRef = useRef<string | null>(null);
   const openingNodeAnalysisStatus = openingNodeAnalysis.state.status;
@@ -1924,6 +1970,10 @@ export function GamesHubScreen({
                 whiteAnalysis={openingSnapshot.analysis.white}
                 whiteTree={openingSnapshot.trees.white}
                 {...(onOpeningColorChange ? { onColorChange: onOpeningColorChange } : {})}
+                {...(openingPuzzlesByColor ? { openingPuzzles: openingPuzzlesByColor } : {})}
+                {...(onPracticeMyGamePuzzles
+                  ? { onPracticeOpeningPuzzles: handlePracticeOpeningPuzzles }
+                  : {})}
                 onPausePhase2={openingNodeAnalysis.pause}
                 onResumePhase2={openingNodeAnalysis.resume}
                 onRetryPhase2={openingNodeAnalysis.retry}

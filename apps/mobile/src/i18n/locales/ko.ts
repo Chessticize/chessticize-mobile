@@ -1757,7 +1757,7 @@ export const koMessages = {
   "openings.drift.label": "최근 변화: {{from}} -> {{to}}",
   "openings.back": "뒤로",
   "openings.section.repertoire": "내 레퍼토리",
-  "openings.action.browseTree": "트리 탐색",
+  "openings.action.browseTree": "변화 탐색",
   "openings.badge.historical": "이전",
   "openings.continuations.yourMoves": "내 응수",
   "openings.continuations.opponentReplies": "상대 응수",
@@ -1801,5 +1801,7 @@ export const koMessages = {
   "openings.help.body": "상단 전체 카드를 눌러 1수부터 트리를 탐색할 수 있습니다. 승률은 무승부를 0.5승으로 계산합니다.",
   "openings.action.stepBack": "한 수 뒤로",
   "openings.badge.transposed": "+{{count}}국 수순 전환",
-  "openings.loading": "오프닝 레퍼토리를 정리하는 중…"
+  "openings.loading": "오프닝 레퍼토리를 정리하는 중…",
+  "openings.puzzles.title": "오프닝 퍼즐",
+  "openings.puzzles.practice": "연습"
 } as const satisfies LocaleCatalog;

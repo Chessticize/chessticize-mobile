@@ -17,6 +17,7 @@ import {
   type RepertoireNodeMaiaInput
 } from "../../core/src/index.ts";
 import {
+  puzzleDecisionPositionKey,
   storedUserPuzzleToPuzzle,
   type StoredUserPuzzle
 } from "./game-review-store.ts";
@@ -802,4 +803,137 @@ export function toRepertoireNodeMaiaInput(
     ...(record.maiaRatingBand !== undefined ? { ratingBand: record.maiaRatingBand } : {}),
     moveProbabilities: record.maiaMoveProbabilities
   };
+}
+
+export interface OpeningPuzzlesColorSummary {
+  puzzleIds: string[];
+  arrowDuelCount: number;
+  lineCount: number;
+}
+
+export interface OpeningPuzzlesSyncResult {
+  upserted: number;
+  white: OpeningPuzzlesColorSummary;
+  black: OpeningPuzzlesColorSummary;
+}
+
+/**
+ * Checks whether an existing `StoredOpeningPuzzle` already carries identical graded
+ * content and metadata so idempotent syncs avoid redundant SQLite writes.
+ */
+export function openingPuzzleSignatureMatches(
+  existing: StoredOpeningPuzzle,
+  candidate: StoredOpeningPuzzle
+): boolean {
+  if (
+    existing.puzzleKind !== candidate.puzzleKind ||
+    existing.initialFen !== candidate.initialFen ||
+    existing.stockfishBestMove !== candidate.stockfishBestMove ||
+    existing.stockfishEval !== candidate.stockfishEval ||
+    existing.stockfishEvalAfterFirstMove !== candidate.stockfishEvalAfterFirstMove ||
+    existing.rating !== candidate.rating ||
+    existing.caliberScore !== candidate.caliberScore ||
+    existing.canonicalLine !== candidate.canonicalLine ||
+    existing.sampleGameId !== candidate.sampleGameId ||
+    existing.archived !== candidate.archived
+  ) {
+    return false;
+  }
+  if (existing.solutionMoves.length !== candidate.solutionMoves.length) {
+    return false;
+  }
+  for (let i = 0; i < existing.solutionMoves.length; i += 1) {
+    if (existing.solutionMoves[i] !== candidate.solutionMoves[i]) {
+      return false;
+    }
+  }
+  const existingPunish = existing.punishmentLine ?? [];
+  const candidatePunish = candidate.punishmentLine ?? [];
+  if (existingPunish.length !== candidatePunish.length) {
+    return false;
+  }
+  for (let i = 0; i < existingPunish.length; i += 1) {
+    if (existingPunish[i] !== candidatePunish[i]) {
+      return false;
+    }
+  }
+  if (existing.themes.length !== candidate.themes.length) {
+    return false;
+  }
+  for (let i = 0; i < existing.themes.length; i += 1) {
+    if (existing.themes[i] !== candidate.themes[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function compareDedupeCandidatePriority(
+  candidate: StoredUserPuzzle,
+  incumbent: StoredUserPuzzle,
+  isEnrolled?: (puzzle: StoredUserPuzzle) => boolean
+): number {
+  const candidateEnrolled = isEnrolled ? isEnrolled(candidate) : false;
+  const incumbentEnrolled = isEnrolled ? isEnrolled(incumbent) : false;
+  if (candidateEnrolled !== incumbentEnrolled) {
+    return candidateEnrolled ? 1 : -1;
+  }
+  const candidateOpening = isOpeningPuzzleId(candidate.id);
+  const incumbentOpening = isOpeningPuzzleId(incumbent.id);
+  if (candidateOpening !== incumbentOpening) {
+    return candidateOpening ? 1 : -1;
+  }
+  const candidateCaliber = candidate.caliberScore ?? -1;
+  const incumbentCaliber = incumbent.caliberScore ?? -1;
+  if (candidateCaliber !== incumbentCaliber) {
+    return candidateCaliber > incumbentCaliber ? 1 : -1;
+  }
+  const candidatePlayed = candidate.playedAt ?? "";
+  const incumbentPlayed = incumbent.playedAt ?? "";
+  if (candidatePlayed !== incumbentPlayed) {
+    return candidatePlayed > incumbentPlayed ? 1 : -1;
+  }
+  return candidate.id < incumbent.id ? 1 : -1;
+}
+
+/**
+ * Deduplicate merged `user_puzzles` and `opening_puzzles` by canonical decision position
+ * (`"<solverColor>|<4-field FEN>"`), preventing the same opening mistake from appearing
+ * multiple times across games or across both `Games` and `Openings`.
+ *
+ * Winner precedence for colliding decision positions:
+ * 1. Currently enrolled in Review (preserves active SRS status in UI).
+ * 2. Opening puzzle over single-game puzzle (aggregates across games, survives game delete).
+ * 3. Higher `caliberScore`, then newer `playedAt`, then deterministic `id`.
+ */
+export function dedupePuzzlesByDecisionPosition(params: {
+  userPuzzles: readonly StoredUserPuzzle[];
+  openingPuzzles: readonly StoredUserPuzzle[];
+  isEnrolled?: (puzzle: StoredUserPuzzle) => boolean;
+}): StoredUserPuzzle[] {
+  const { userPuzzles, openingPuzzles, isEnrolled } = params;
+  const winners = new Map<string, StoredUserPuzzle>();
+  const keyOrder: string[] = [];
+
+  const consider = (puzzle: StoredUserPuzzle): void => {
+    const key = puzzleDecisionPositionKey(puzzle);
+    const existing = winners.get(key);
+    if (!existing) {
+      winners.set(key, puzzle);
+      keyOrder.push(key);
+      return;
+    }
+    if (compareDedupeCandidatePriority(puzzle, existing, isEnrolled) > 0) {
+      winners.set(key, puzzle);
+    }
+  };
+
+  for (const puzzle of openingPuzzles) {
+    consider(puzzle);
+  }
+  for (const puzzle of userPuzzles) {
+    consider(puzzle);
+  }
+
+  return keyOrder.map((key) => winners.get(key)!);
 }

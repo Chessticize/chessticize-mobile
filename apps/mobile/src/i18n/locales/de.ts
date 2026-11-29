@@ -1788,7 +1788,7 @@ export const deMessages = {
   "openings.drift.label": "Neuer Wechsel: {{from}} -> {{to}}",
   "openings.back": "Zurück",
   "openings.section.repertoire": "Dein Repertoire",
-  "openings.action.browseTree": "Baum öffnen",
+  "openings.action.browseTree": "Varianten ansehen",
   "openings.badge.historical": "Früher",
   "openings.continuations.yourMoves": "Deine Züge",
   "openings.continuations.opponentReplies": "Gegnerantworten",
@@ -1832,5 +1832,7 @@ export const deMessages = {
   "openings.help.body": "Tippe auf Gesamt, um ab Zug 1 den Baum zu durchsuchen. Remis zählt bei der Siegquote als halber Sieg.",
   "openings.action.stepBack": "Einen Zug zurück",
   "openings.badge.transposed": "+{{count}} Zugumstellung",
-  "openings.loading": "Eröffnungsrepertoire wird geladen…"
+  "openings.loading": "Eröffnungsrepertoire wird geladen…",
+  "openings.puzzles.title": "Eröffnungsaufgaben",
+  "openings.puzzles.practice": "Üben"
 } as const satisfies LocaleCatalog;
