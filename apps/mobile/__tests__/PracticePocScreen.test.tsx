@@ -11457,6 +11457,89 @@ describe("PracticePocScreen", () => {
     await settleFeedbackSnapshot();
   });
 
+  it("does not let a rejected move from an abandoned run remove a newer run's identical suppression entry", async () => {
+    const seedService = createMobilePracticeService("random1000");
+    seedService.startSprint(defaultSprintConfig("standard"), "2026-08-03T12:00:00.000Z");
+    const sequencePuzzle = activeSprintForTest(seedService).currentPuzzle!.puzzle;
+    const store = new MemoryStore();
+    store.seedPuzzles([sequencePuzzle]);
+    const service = new PracticeService(store);
+    const trace: PracticeDebugTraceEvent[] = [];
+    const renderer = renderScreen({
+      debugTrace: (event) => trace.push(event),
+      practiceService: service
+    });
+
+    let rejectRunAMove: ((error: Error) => void) | null = null;
+    let resolveRunBMove: ((value: unknown) => void) | null = null;
+    let runBOpponentMove: { from: string; to: string; promotion?: string } | null = null;
+
+    startStandardSprint(renderer);
+    const runAMockMove = findByTestId(renderer, "mock-chessboard").props.mockImperativeMove as jest.Mock;
+    runAMockMove.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectRunAMove = reject;
+    }));
+
+    // Run A registers its opponent reply in run A's suppression array while native move is pending.
+    await boardMove(renderer, "e2e6");
+    await act(async () => {
+      jest.advanceTimersByTime(250);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(rejectRunAMove).not.toBeNull();
+
+    // Abandon run A (which replaces suppressedBoardMovesRef) and start run B with the same puzzle.
+    abandonSprint(renderer);
+    press(renderer, "back-practice-button");
+    startStandardSprint(renderer);
+    const runBMockMove = findByTestId(renderer, "mock-chessboard").props.mockImperativeMove as jest.Mock;
+    runBMockMove.mockImplementationOnce((move: { from: string; to: string; promotion?: string }) => {
+      runBOpponentMove = move;
+      return new Promise((resolve) => {
+        resolveRunBMove = resolve;
+      });
+    });
+
+    // Run B registers the identical opponent reply in run B's fresh suppression array.
+    await boardMove(renderer, "e2e6");
+    await act(async () => {
+      jest.advanceTimersByTime(250);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(resolveRunBMove).not.toBeNull();
+    expect(runBOpponentMove).not.toBeNull();
+    const expectedSuppressedUci = `${runBOpponentMove!.from}${runBOpponentMove!.to}${runBOpponentMove!.promotion ?? ""}`;
+
+    // Reject run A's stale deferred move AFTER run B registered the same UCI move.
+    await act(async () => {
+      rejectRunAMove?.(new Error("stale run A move rejected"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Run B's native onMove callback for the auto-played reply must still be suppressed, not treated as locked/reset.
+    const lockedEventsBefore = trace.filter(
+      (event) => event.type === "move-ignored" && event.reason === "board-locked"
+    ).length;
+    await boardMove(renderer, expectedSuppressedUci);
+    expect(trace.some((event) =>
+      event.type === "move-ignored" &&
+      event.reason === "suppressed-auto-move" &&
+      event.move === expectedSuppressedUci
+    )).toBe(true);
+    expect(trace.filter(
+      (event) => event.type === "move-ignored" && event.reason === "board-locked"
+    )).toHaveLength(lockedEventsBefore);
+
+    await act(async () => {
+      resolveRunBMove?.({ from: runBOpponentMove!.from, to: runBOpponentMove!.to });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  });
+
   it("pauses Sprint and puzzle clocks during reply, then times out without redundant copy", async () => {
     let wallClockMs = Date.parse("2026-08-03T12:00:00.000Z");
     const service = createMobilePracticeService("familiar15");

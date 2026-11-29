@@ -1439,8 +1439,9 @@ export function useSessionBoardEngine({
         return;
       }
       const suppressedMove = boardMoveToUci(move);
+      const suppressedMoves = suppressedBoardMovesRef.current;
       const preMoveFen = boardRef.current.getState().fen;
-      suppressedBoardMovesRef.current.push(suppressedMove);
+      suppressedMoves.push(suppressedMove);
       let playedMove: unknown;
       try {
         playedMove = await boardRef.current.move({
@@ -1449,15 +1450,15 @@ export function useSessionBoardEngine({
           ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
         });
       } catch (caught) {
-        consumeSuppressedBoardMove(suppressedMove, suppressedBoardMovesRef.current);
+        consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
         throw caught;
       }
       if (shouldContinue && !shouldContinue()) {
-        consumeSuppressedBoardMove(suppressedMove, suppressedBoardMovesRef.current);
+        consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
         return;
       }
       if (!playedMove) {
-        consumeSuppressedBoardMove(suppressedMove, suppressedBoardMovesRef.current);
+        consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
         commitBoardFen(finalFen);
       } else {
         playCommittedMoveFeedback("opponent", suppressedMove, preMoveFen);
