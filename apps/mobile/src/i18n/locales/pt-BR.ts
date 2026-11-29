@@ -1805,5 +1805,11 @@ export const ptBRMessages = {
   "openings.quadrant.coreStrength": "Ponto forte",
   "openings.quadrant.resolved": "Corrigido",
   "openings.metric.punished": "Punido {{pct}}%",
-  "openings.metric.refutation": "Refutação: {{line}}"
+  "openings.metric.refutation": "Refutação: {{line}}",
+  "openings.column.line": "Linha · Freq.",
+  "openings.column.findingLine": "Linha",
+  "openings.column.move": "Lance · Freq.",
+  "openings.column.score": "Pont.",
+  "openings.column.eval": "Aval.",
+  "openings.column.scoreEval": "Pont. · Aval."
 } as const satisfies LocaleCatalog;

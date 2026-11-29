@@ -1805,5 +1805,11 @@ export const deMessages = {
   "openings.quadrant.coreStrength": "Stärke",
   "openings.quadrant.resolved": "Behoben",
   "openings.metric.punished": "Bestraft {{pct}}%",
-  "openings.metric.refutation": "Widerlegung: {{line}}"
+  "openings.metric.refutation": "Widerlegung: {{line}}",
+  "openings.column.line": "Variante · Anteil",
+  "openings.column.findingLine": "Variante",
+  "openings.column.move": "Zug · Anteil",
+  "openings.column.score": "Quote",
+  "openings.column.eval": "Bew.",
+  "openings.column.scoreEval": "Quote · Bew."
 } as const satisfies LocaleCatalog;

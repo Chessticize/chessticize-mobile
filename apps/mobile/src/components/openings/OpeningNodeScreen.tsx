@@ -877,6 +877,16 @@ export function OpeningNodeScreen({
       {!showingSibling ? (
         node && node.moves.length > 0 ? (
           <Section header={continuationsHeader} rows testID="opening-continuations">
+            <View style={styles.contColumnHeaderRow} testID="opening-continuations-column-header">
+              <AppText numberOfLines={1} style={styles.contColumnHeaderLeft} variant="caption">
+                {t("openings.column.move")}
+              </AppText>
+              <AppText numberOfLines={1} style={styles.contColumnHeaderRight} variant="caption">
+                {visibleContinuations.some((edge) => Boolean(evalByFen?.get(edge.toFenKey)?.lines[0]?.score))
+                  ? t("openings.column.scoreEval")
+                  : t("openings.column.score")}
+              </AppText>
+            </View>
             {visibleContinuations.map((edge) => {
               const sharePct =
                 totalBranchVisits > 0 ? Math.round((100 * edge.count) / totalBranchVisits) : 0;
@@ -1233,6 +1243,24 @@ const useStyles = makeStyles((theme) => ({
     paddingVertical: 10,
     minHeight: 52,
     gap: 10
+  },
+  contColumnHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    gap: 10
+  },
+  contColumnHeaderLeft: {
+    flex: 1,
+    color: theme.colors.text.secondary,
+    fontWeight: "600"
+  },
+  contColumnHeaderRight: {
+    color: theme.colors.text.secondary,
+    fontWeight: "600",
+    paddingRight: 24
   },
   contRowPressed: {
     backgroundColor: theme.colors.surfaceSunken

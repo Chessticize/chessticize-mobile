@@ -1805,5 +1805,11 @@ export const esMessages = {
   "openings.quadrant.coreStrength": "Fortaleza",
   "openings.quadrant.resolved": "Corregido",
   "openings.metric.punished": "Castigado {{pct}}%",
-  "openings.metric.refutation": "Refutación: {{line}}"
+  "openings.metric.refutation": "Refutación: {{line}}",
+  "openings.column.line": "Línea · Cuota",
+  "openings.column.findingLine": "Línea",
+  "openings.column.move": "Jugada · Cuota",
+  "openings.column.score": "Punt.",
+  "openings.column.eval": "Eval.",
+  "openings.column.scoreEval": "Punt. · Eval."
 } as const satisfies LocaleCatalog;

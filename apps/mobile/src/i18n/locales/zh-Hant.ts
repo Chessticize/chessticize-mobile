@@ -1774,5 +1774,11 @@ export const zhHantMessages = {
   "openings.quadrant.coreStrength": "核心強項",
   "openings.quadrant.resolved": "已改正",
   "openings.metric.punished": "被懲罰 {{pct}}%",
-  "openings.metric.refutation": "反擊：{{line}}"
+  "openings.metric.refutation": "反擊：{{line}}",
+  "openings.column.line": "變化 · 佔比",
+  "openings.column.findingLine": "變化",
+  "openings.column.move": "著法 · 佔比",
+  "openings.column.score": "勝率",
+  "openings.column.eval": "評估",
+  "openings.column.scoreEval": "勝率 · 評估"
 } as const satisfies LocaleCatalog;

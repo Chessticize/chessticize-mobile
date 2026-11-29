@@ -1805,5 +1805,11 @@ export const frMessages = {
   "openings.quadrant.coreStrength": "Point fort",
   "openings.quadrant.resolved": "Corrigé",
   "openings.metric.punished": "Puni {{pct}}%",
-  "openings.metric.refutation": "Réfutation : {{line}}"
+  "openings.metric.refutation": "Réfutation : {{line}}",
+  "openings.column.line": "Ligne · Part",
+  "openings.column.findingLine": "Ligne",
+  "openings.column.move": "Coup · Part",
+  "openings.column.score": "Score",
+  "openings.column.eval": "Éval.",
+  "openings.column.scoreEval": "Score · Éval."
 } as const satisfies LocaleCatalog;

@@ -1805,7 +1805,13 @@ export const enMessages = {
   "openings.quadrant.coreStrength": "Core Strength",
   "openings.quadrant.resolved": "Fixed",
   "openings.metric.punished": "Punished {{pct}}%",
-  "openings.metric.refutation": "Refutation: {{line}}"
+  "openings.metric.refutation": "Refutation: {{line}}",
+  "openings.column.line": "Line · Share",
+  "openings.column.findingLine": "Line",
+  "openings.column.move": "Move · Share",
+  "openings.column.score": "Score",
+  "openings.column.eval": "Eval",
+  "openings.column.scoreEval": "Score · Eval"
 } as const satisfies Record<string, MessageValue>;
 
 export type EnMessages = typeof enMessages;

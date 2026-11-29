@@ -1775,5 +1775,11 @@ export const jaMessages = {
   "openings.quadrant.coreStrength": "得意形",
   "openings.quadrant.resolved": "改善済み",
   "openings.metric.punished": "咎め率 {{pct}}%",
-  "openings.metric.refutation": "反撃: {{line}}"
+  "openings.metric.refutation": "反撃: {{line}}",
+  "openings.column.line": "変化 · 割合",
+  "openings.column.findingLine": "変化",
+  "openings.column.move": "着手 · 割合",
+  "openings.column.score": "勝率",
+  "openings.column.eval": "評価",
+  "openings.column.scoreEval": "勝率 · 評価"
 } as const satisfies LocaleCatalog;

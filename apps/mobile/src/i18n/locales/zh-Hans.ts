@@ -1774,5 +1774,11 @@ export const zhHansMessages = {
   "openings.quadrant.coreStrength": "核心强项",
   "openings.quadrant.resolved": "已改正",
   "openings.metric.punished": "被惩罚 {{pct}}%",
-  "openings.metric.refutation": "反击：{{line}}"
+  "openings.metric.refutation": "反击：{{line}}",
+  "openings.column.line": "变化 · 占比",
+  "openings.column.findingLine": "变化",
+  "openings.column.move": "着法 · 占比",
+  "openings.column.score": "胜率",
+  "openings.column.eval": "评估",
+  "openings.column.scoreEval": "胜率 · 评估"
 } as const satisfies LocaleCatalog;

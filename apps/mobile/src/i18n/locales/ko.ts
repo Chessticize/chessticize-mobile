@@ -1774,5 +1774,11 @@ export const koMessages = {
   "openings.quadrant.coreStrength": "핵심 강점",
   "openings.quadrant.resolved": "교정됨",
   "openings.metric.punished": "응징률 {{pct}}%",
-  "openings.metric.refutation": "반격: {{line}}"
+  "openings.metric.refutation": "반격: {{line}}",
+  "openings.column.line": "라인 · 비중",
+  "openings.column.findingLine": "라인",
+  "openings.column.move": "수 · 비중",
+  "openings.column.score": "승률",
+  "openings.column.eval": "평가",
+  "openings.column.scoreEval": "승률 · 평가"
 } as const satisfies LocaleCatalog;

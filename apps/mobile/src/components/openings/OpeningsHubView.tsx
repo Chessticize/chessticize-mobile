@@ -359,11 +359,25 @@ export function OpeningsHubView({
     );
   }
 
+  const renderColumnHeader = (leftLabel: string, rightLabel: string, testID: string) => (
+    <View key={testID} style={styles.columnHeaderRow} testID={testID}>
+      <AppText numberOfLines={1} style={styles.columnHeaderLeft} variant="caption">
+        {leftLabel}
+      </AppText>
+      <AppText numberOfLines={1} style={styles.columnHeaderRight} variant="caption">
+        {rightLabel}
+      </AppText>
+    </View>
+  );
+
   const displayedLeaks = showAllLeaks ? analysis.activeLeaks : analysis.activeLeaks.slice(0, 6);
   const displayedBlindSpots = showAllBlindSpots
     ? analysis.practicalBlindSpots
     : analysis.practicalBlindSpots.slice(0, 6);
   const resolvedHabits = analysis.resolvedHabits ?? [];
+  const activeLeaksRightHeader = displayedLeaks.some((leak) => Boolean(formatEvalDrop(leak)))
+    ? t("openings.column.eval")
+    : t("openings.column.score");
 
   const repertoireSection = (
     <Section
@@ -386,7 +400,14 @@ export function OpeningsHubView({
       testID="openings-repertoire-section"
     >
       {analysis.mainLines.length > 0 ? (
-        analysis.mainLines.slice(0, 6).map((line) => renderMainLineRow(line))
+        [
+          renderColumnHeader(
+            t("openings.column.line"),
+            t("openings.column.score"),
+            "openings-repertoire-column-header"
+          ),
+          ...analysis.mainLines.slice(0, 6).map((line) => renderMainLineRow(line))
+        ]
       ) : (
         <View style={styles.emptyBox}>
           <AppText style={styles.emptyBody} variant="caption">
@@ -436,6 +457,11 @@ export function OpeningsHubView({
           rows
           testID="openings-active-leaks-section"
         >
+          {renderColumnHeader(
+            t("openings.column.findingLine"),
+            activeLeaksRightHeader,
+            "openings-active-leaks-column-header"
+          )}
           {displayedLeaks.map((leak) => renderFindingRow(leak, "negative"))}
           {!showAllLeaks && analysis.activeLeaks.length > 6 ? (
             <Pressable
@@ -467,6 +493,11 @@ export function OpeningsHubView({
           rows
           testID="openings-blind-spots-section"
         >
+          {renderColumnHeader(
+            t("openings.column.findingLine"),
+            t("openings.column.score"),
+            "openings-blind-spots-column-header"
+          )}
           {displayedBlindSpots.map((spot) => renderFindingRow(spot, "warning"))}
           {!showAllBlindSpots && analysis.practicalBlindSpots.length > 6 ? (
             <Pressable
@@ -500,6 +531,11 @@ export function OpeningsHubView({
           rows
           testID="openings-strengths-section"
         >
+          {renderColumnHeader(
+            t("openings.column.findingLine"),
+            t("openings.column.score"),
+            "openings-strengths-column-header"
+          )}
           {analysis.coreStrengths.slice(0, 4).map((strength) => renderFindingRow(strength, "positive"))}
         </Section>
       ) : null}
@@ -735,6 +771,24 @@ const useStyles = makeStyles((theme) => ({
     paddingVertical: 12,
     minHeight: 56,
     gap: 12
+  },
+  columnHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    gap: 12
+  },
+  columnHeaderLeft: {
+    flex: 1,
+    color: theme.colors.text.secondary,
+    fontWeight: "600"
+  },
+  columnHeaderRight: {
+    color: theme.colors.text.secondary,
+    fontWeight: "600",
+    paddingRight: 22
   },
   rowMuted: {
     opacity: 0.65
