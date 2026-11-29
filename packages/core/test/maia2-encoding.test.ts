@@ -150,4 +150,13 @@ test("createMaia2HumanPolicyModel batches positions x Elos, computes masked soft
   const probs = decodeMaia2MaskedProbabilities([0, 2, 0], ["a", "b"], [0, 1]);
   assert.ok(Math.abs((probs["a"]! + probs["b"]!) - 1) < 1e-9);
   assert.ok(probs["b"]! > probs["a"]!);
+
+  // Verify includeAllLegalMoves returns all 20 starting legal moves (not just requested moves)
+  const fullResults = await model.scoreMoves([
+    { fen: startFen, moves: ["e2e4"], elos: [1500], includeAllLegalMoves: true }
+  ]);
+  const fullProbs = fullResults[0]?.byElo[1500]?.probs ?? {};
+  assert.equal(Object.keys(fullProbs).length, 20);
+  const fullSum = Object.values(fullProbs).reduce((acc, p) => acc + p, 0);
+  assert.ok(Math.abs(fullSum - 1) < 1e-6);
 });

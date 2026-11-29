@@ -971,6 +971,7 @@ export function selectRepertoireEvalTargetsWithMeta(
         visits: edge.count,
         isUserTurn: false,
         priority: edgePriority,
+        parentFenKeys: [node.fenKey],
         ...(observedReplyUcis && observedReplyUcis.length > 0 ? { observedReplyUcis } : {})
       });
       allCandidateKeys.add(edge.toFenKey);
@@ -1000,14 +1001,24 @@ export function selectRepertoireEvalTargetsWithMeta(
     const existing = selected.get(child.fenKey);
     if (!existing) {
       selected.set(child.fenKey, child);
-    } else if (child.observedReplyUcis && child.observedReplyUcis.length > 0) {
-      const mergedReplies = Array.from(
-        new Set([...(existing.observedReplyUcis ?? []), ...child.observedReplyUcis])
-      );
+    } else {
+      const mergedReplies =
+        existing.observedReplyUcis || child.observedReplyUcis
+          ? Array.from(
+              new Set([...(existing.observedReplyUcis ?? []), ...(child.observedReplyUcis ?? [])])
+            )
+          : undefined;
+      const mergedParents =
+        existing.parentFenKeys || child.parentFenKeys
+          ? Array.from(
+              new Set([...(existing.parentFenKeys ?? []), ...(child.parentFenKeys ?? [])])
+            )
+          : undefined;
       selected.set(child.fenKey, {
         ...existing,
         priority: Math.max(existing.priority, child.priority),
-        observedReplyUcis: mergedReplies
+        ...(mergedReplies && mergedReplies.length > 0 ? { observedReplyUcis: mergedReplies } : {}),
+        ...(mergedParents && mergedParents.length > 0 ? { parentFenKeys: mergedParents } : {})
       });
     }
   };

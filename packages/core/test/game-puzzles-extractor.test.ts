@@ -1755,3 +1755,157 @@ test("extractGamePuzzles preserves intrinsic caliberScore on stretch puzzles ins
     "stretch ranking penalty must not permanently mutate persisted caliberScore"
   );
 });
+
+test("checkIfUserFoundLine lazily skips target-board Stockfish search on exact match and immediate resignation, and respects AbortSignal", async () => {
+  const board = new Chess();
+  board.move("e4");
+  const fenAfterBlunder = board.fen();
+  board.move("e5");
+  const fenAfterExact = board.fen();
+
+  const plies: GamePlyEvalInput[] = [
+    {
+      ply: 1,
+      san: "e4",
+      uci: "e2e4",
+      fenBefore: new Chess().fen(),
+      fenAfter: fenAfterBlunder,
+      evalAfter: whiteCp(-300, fenAfterBlunder)
+    },
+    {
+      ply: 2,
+      san: "e5",
+      uci: "e7e5",
+      fenBefore: fenAfterBlunder,
+      fenAfter: fenAfterExact,
+      evalAfter: whiteCp(-300, fenAfterExact)
+    }
+  ];
+
+  let engineCalls = 0;
+  const countingEngine: PuzzleExtractionEngine = {
+    async analyze() {
+      engineCalls += 1;
+      return [
+        {
+          multipv: 1,
+          depth: 12,
+          move: "g1f3",
+          score: whiteCp(-300, fenAfterExact),
+          pv: ["g1f3"]
+        }
+      ];
+    }
+  };
+
+  // Exact match must return true with ZERO engine calls
+  const foundExact = await checkIfUserFoundLine({
+    engine: countingEngine,
+    plies,
+    startPlyIndex: 0,
+    solutionMoves: ["e7e5"],
+    winner: "b"
+  });
+  assert.equal(foundExact, true);
+  assert.equal(engineCalls, 0);
+
+  // Immediate resignation after blunder (no ply 2) must return true with ZERO engine calls
+  const foundResign = await checkIfUserFoundLine({
+    engine: countingEngine,
+    plies: [plies[0]!],
+    startPlyIndex: 0,
+    solutionMoves: ["e7e5"],
+    winner: "b",
+    gameResult: "0-1"
+  });
+  assert.equal(foundResign, true);
+  assert.equal(engineCalls, 0);
+
+  // Pre-aborted signal must still reject even on exact match
+  const abortController = new AbortController();
+  abortController.abort();
+  await assert.rejects(
+    () =>
+      checkIfUserFoundLine({
+        engine: countingEngine,
+        plies,
+        startPlyIndex: 0,
+        solutionMoves: ["e7e5"],
+        winner: "b",
+        signal: abortController.signal
+      }),
+    (err: unknown) => err instanceof Error && err.name === "AbortError"
+  );
+  assert.equal(engineCalls, 0);
+});
+
+test("extractGamePuzzles uses MultiPV=2 in getNextMoves and reuses cookMate root search on own-blunder mate fallback", async () => {
+  // Position where White blunders into a non-unique forced mate for Black:
+  // cookMate searches the root once via getNextMoves, rejects due to 2nd winning mate move,
+  // and falls through to own_blunder Arrow Duel — must NOT re-search the root!
+  const beforeFen = "6k1/5ppp/8/8/8/8/rr3PPP/3R2K1 w - - 0 1";
+  const blunderBoard = new Chess(beforeFen);
+  blunderBoard.move("Rd2"); // allows Ra1+ and Rb1+ (non-unique mate)
+  const afterFen = blunderBoard.fen();
+
+  const rootSearchCalls: Array<{ multiPv?: number; nodes?: number | undefined }> = [];
+  const stubEngine: PuzzleExtractionEngine = {
+    async analyze(req) {
+      if (req.fen === afterFen && req.multiPv && req.multiPv >= 2) {
+        rootSearchCalls.push({ multiPv: req.multiPv, nodes: req.nodes });
+        return [
+          {
+            multipv: 1,
+            depth: 16,
+            move: "a2a1",
+            score: { kind: "mate", sideToMoveMate: 2, whiteMate: -2 },
+            pv: ["a2a1", "d2d1", "a1d1"]
+          },
+          {
+            multipv: 2,
+            depth: 16,
+            move: "b2b1",
+            score: { kind: "mate", sideToMoveMate: 2, whiteMate: -2 },
+            pv: ["b2b1", "d2d1", "b1d1"]
+          }
+        ];
+      }
+      return [
+        {
+          multipv: 1,
+          depth: 16,
+          move: "d1d8",
+          score: whiteCp(20, req.fen),
+          pv: ["d1d8"]
+        }
+      ];
+    }
+  };
+
+  await extractGamePuzzles(
+    {
+      gameId: "cookmate-root-reuse",
+      userColor: "w",
+      plies: [
+        {
+          ply: 1,
+          san: "Rd2",
+          uci: "d1d2",
+          fenBefore: beforeFen,
+          fenAfter: afterFen,
+          evalAfter: { kind: "mate", sideToMoveMate: 2, whiteMate: -2 }
+        }
+      ],
+      initialEval: whiteCp(20, beforeFen)
+    },
+    stubEngine,
+    {
+      deepLimit: { depth: 16, nodes: 250_000 },
+      estimateDifficulty: false
+    }
+  );
+
+  assert.equal(rootSearchCalls.length, 1, "mate fallback must reuse cookMate root getNextMoves result");
+  assert.equal(rootSearchCalls[0]?.multiPv, 2, "getNextMoves must request multiPv: 2");
+  assert.equal(rootSearchCalls[0]?.nodes, 150_000, "getNextMoves must apply matched 0.6x node budget");
+});

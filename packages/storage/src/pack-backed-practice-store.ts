@@ -595,6 +595,10 @@ export class PackBackedPracticeStore implements PracticeStore {
     this.userStore.upsertOpeningNodeEval(record);
   }
 
+  upsertOpeningNodeEvals(records: readonly StoredOpeningNodeEval[]): void {
+    this.userStore.upsertOpeningNodeEvals(records);
+  }
+
   deleteOpeningNodeEvals(): void {
     this.userStore.deleteOpeningNodeEvals();
   }

@@ -13,6 +13,7 @@ import {
   repertoireGameFromSans,
   selectRepertoireEvalTargets,
   selectRepertoireEvalTargetsWithMeta,
+  shouldUpgradeOpeningChildMultiPv,
   type RepertoireColor,
   type RepertoireGameInput,
   type RepertoireGameOutcome,
@@ -767,4 +768,35 @@ test("winning-position collapse surfaces 0/3 Alien Gambit (+250cp) vs realistic 
     result.black.practicalBlindSpots.some((b) => b.fenKey === alienFenKey),
     "0/3 collapse in a +250cp winning gambit refutation must surface in practicalBlindSpots"
   );
+});
+
+test("selectRepertoireEvalTargetsWithMeta attaches parentFenKeys and shouldUpgradeOpeningChildMultiPv guards mistake band", () => {
+  const games = makeGames("parent-link", "w", ["e4", "e5", "Nf3", "Nc6", "Bc4"], { win: 2, loss: 2 }, 5);
+  const tree = buildOpeningRepertoireTree(games, "w", { referenceTimestampMs: BASE_NOW_MS });
+  const { targets } = selectRepertoireEvalTargetsWithMeta(tree, 50);
+
+  const childTargets = targets.filter((t) => !t.isUserTurn);
+  assert.ok(childTargets.length > 0);
+  for (const child of childTargets) {
+    assert.ok(
+      child.parentFenKeys && child.parentFenKeys.length > 0,
+      `expected parentFenKeys on child target ${child.fenKey}`
+    );
+  }
+
+  const parentEval: RepertoireNodeEvalInput = {
+    fenKey: "parent",
+    lines: [{ move: "g1f3", score: createRepertoireCpScore(35, "w") }]
+  };
+  const soundChildEval: RepertoireNodeEvalInput = {
+    fenKey: "sound",
+    lines: [{ move: "b8c6", score: createRepertoireCpScore(15, "w") }]
+  };
+  const mistakeChildEval: RepertoireNodeEvalInput = {
+    fenKey: "mistake",
+    lines: [{ move: "d8h4", score: createRepertoireCpScore(-140, "w") }]
+  };
+
+  assert.equal(shouldUpgradeOpeningChildMultiPv([parentEval], soundChildEval, "w"), false);
+  assert.equal(shouldUpgradeOpeningChildMultiPv([parentEval], mistakeChildEval, "w"), true);
 });

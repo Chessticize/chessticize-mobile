@@ -128,6 +128,7 @@ import {
   stripOpeningTreeForCache,
   toRepertoireNodeEvalInput,
   toRepertoireNodeMaiaInput,
+  type OpeningNodeEvalPatch,
   type OpeningPuzzleFilter,
   type StoredOpeningGameMoves,
   type StoredOpeningNodeEval,
@@ -784,10 +785,74 @@ export class PracticeService {
   }
 
   saveOpeningNodeEval(record: StoredOpeningNodeEval): void {
-    this.store.upsertOpeningNodeEval(record);
-    this.openingNodeEvalsCache?.set(record.fenKey, record);
+    this.saveOpeningNodeEvals([record]);
+  }
+
+  saveOpeningNodeEvals(records: readonly StoredOpeningNodeEval[]): void {
+    if (records.length === 0) {
+      return;
+    }
+    this.store.upsertOpeningNodeEvals(records);
+    if (this.openingNodeEvalsCache) {
+      for (const record of records) {
+        this.openingNodeEvalsCache.set(record.fenKey, record);
+      }
+    }
     this.repertoireEvalsRevision += 1;
     this.repertoireSnapshotCache.clear();
+  }
+
+  /**
+   * Field-level merge for concurrent Stockfish + independent Maia-2 lanes so a late
+   * Maia write never clobbers a Stockfish eval (and vice versa), committed in a single
+   * SQLite transaction.
+   */
+  mergeOpeningNodeEvalPatches(patches: readonly OpeningNodeEvalPatch[]): StoredOpeningNodeEval[] {
+    if (patches.length === 0) {
+      return [];
+    }
+    const mergedByFen = new Map<string, StoredOpeningNodeEval>();
+    for (const patch of patches) {
+      const existing = mergedByFen.get(patch.fenKey) ?? this.getOpeningNodeEval(patch.fenKey);
+      let depth = existing?.depth ?? 0;
+      let requestedMultiPv = existing?.requestedMultiPv;
+      let lines: readonly StoredOpeningNodeEval["lines"][number][] = existing?.lines ?? [];
+      if (patch.stockfish) {
+        const prevWidth = existing?.requestedMultiPv ?? (existing && existing.lines.length > 0 ? 3 : 0);
+        const shouldReplaceSf =
+          !existing ||
+          existing.lines.length === 0 ||
+          patch.stockfish.depth > existing.depth ||
+          (patch.stockfish.depth === existing.depth &&
+            patch.stockfish.requestedMultiPv >= prevWidth);
+        if (shouldReplaceSf) {
+          depth = Math.max(depth, patch.stockfish.depth);
+          requestedMultiPv = patch.stockfish.requestedMultiPv;
+          lines = patch.stockfish.lines;
+        }
+      }
+      let maiaRatingBand = existing?.maiaRatingBand;
+      let maiaMoveProbabilities = existing?.maiaMoveProbabilities;
+      let maiaFullLegal = existing?.maiaFullLegal;
+      if (patch.maia) {
+        maiaRatingBand = patch.maia.ratingBand;
+        maiaMoveProbabilities = patch.maia.moveProbabilities;
+        maiaFullLegal = patch.maia.fullLegal ?? maiaFullLegal;
+      }
+      mergedByFen.set(patch.fenKey, {
+        fenKey: patch.fenKey,
+        depth,
+        ...(requestedMultiPv !== undefined ? { requestedMultiPv } : {}),
+        lines,
+        ...(maiaRatingBand !== undefined ? { maiaRatingBand } : {}),
+        ...(maiaMoveProbabilities !== undefined ? { maiaMoveProbabilities } : {}),
+        ...(maiaFullLegal ? { maiaFullLegal: true } : {}),
+        updatedAt: patch.updatedAt
+      });
+    }
+    const mergedRecords = [...mergedByFen.values()];
+    this.saveOpeningNodeEvals(mergedRecords);
+    return mergedRecords;
   }
 
   clearOpeningNodeEvals(): void {
@@ -1407,6 +1472,26 @@ export class PracticeService {
   }
 
   /**
+   * Persist an already-built in-memory opening repertoire snapshot to SQLite when
+   * background analysis pauses or finishes (so mid-scan UI refreshes skip expensive
+   * JSON serialization of both trees on the JS thread).
+   */
+  persistCachedOpeningRepertoireSnapshot(
+    filter?: OpeningRepertoireCohortFilter,
+    options?: RepertoireAnalysisOptions,
+    minEvalDepth = 13
+  ): boolean {
+    const treeKey = this.repertoireFilterCacheKey(filter, options);
+    const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
+    const memSnap = this.repertoireSnapshotCache.get(snapKey);
+    if (!memSnap) {
+      return false;
+    }
+    this.savePersistentRepertoireSnapshot(filter, options, minEvalDepth, memSnap);
+    return true;
+  }
+
+  /**
    * Non-blocking chunked opening repertoire snapshot builder for mobile UI (Hermes).
    * Yields to the JS event loop between small game-parse slices and tree/classification
    * stages so opening the Openings tab or running background analysis never freezes touches.
@@ -1416,11 +1501,13 @@ export class PracticeService {
     options?: RepertoireAnalysisOptions,
     minEvalDepth = 13,
     signal?: AbortSignal,
-    onProgress?: (progress: OpeningRepertoireBuildProgress) => void
+    onProgress?: (progress: OpeningRepertoireBuildProgress) => void,
+    persistSnapshot = true
   ): Promise<OpeningRepertoireSnapshot> {
     const yieldFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const startEvalsRevision = this.repertoireEvalsRevision;
     const treeKey = this.repertoireFilterCacheKey(filter, options);
-    const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
+    const snapKey = `${treeKey}|${startEvalsRevision}|${minEvalDepth}`;
     const cachedSnap =
       this.repertoireSnapshotCache.get(snapKey) ??
       this.loadPersistentRepertoireSnapshot(filter, options, minEvalDepth, snapKey);
@@ -1573,11 +1660,15 @@ export class PracticeService {
       minEvalDepth,
       resolvedOptions.referenceTimestampMs ?? 0
     );
-    if (this.repertoireSnapshotCache.size >= 6) {
-      this.repertoireSnapshotCache.clear();
+    if (this.repertoireEvalsRevision === startEvalsRevision) {
+      if (this.repertoireSnapshotCache.size >= 6) {
+        this.repertoireSnapshotCache.clear();
+      }
+      this.repertoireSnapshotCache.set(snapKey, snapshot);
+      if (persistSnapshot) {
+        this.savePersistentRepertoireSnapshot(filter, options, minEvalDepth, snapshot);
+      }
     }
-    this.repertoireSnapshotCache.set(snapKey, snapshot);
-    this.savePersistentRepertoireSnapshot(filter, options, minEvalDepth, snapshot);
     return snapshot;
   }
 

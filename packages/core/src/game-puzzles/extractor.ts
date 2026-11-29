@@ -219,31 +219,47 @@ export async function checkIfUserFoundLine(params: {
   if (!startPly || solutionMoves.length === 0) {
     return false;
   }
+  if (signal?.aborted) {
+    const abortError = new Error("Aborted");
+    abortError.name = "AbortError";
+    throw abortError;
+  }
 
-  // Evaluate target board at the end of the engine's solution line.
-  const targetBoard = new Chess(startPly.fenAfter);
-  for (const move of solutionMoves) {
-    if (!tryPlayUci(targetBoard, move)) {
-      break;
+  // Lazily evaluate the target board at the end of the engine's solution line only when a
+  // deviation or non-exact tail actually needs a score comparison. Exact matches, immediate
+  // resignations, and checkmate endings return without paying a 60k-node Stockfish search.
+  let puzzleFinalScoreResolved = false;
+  let cachedPuzzleFinalScore: RelativeScore | null = null;
+  const resolvePuzzleFinalScore = async (): Promise<RelativeScore | null> => {
+    if (puzzleFinalScoreResolved) {
+      return cachedPuzzleFinalScore;
     }
-  }
-  const puzzleFinalScore = await evaluatePositionForPov(
-    engine,
-    targetBoard,
-    winner,
-    depth,
-    signal
-  );
-  if (!puzzleFinalScore) {
-    return false;
-  }
+    puzzleFinalScoreResolved = true;
+    const targetBoard = new Chess(startPly.fenAfter);
+    for (const move of solutionMoves) {
+      if (!tryPlayUci(targetBoard, move)) {
+        break;
+      }
+    }
+    cachedPuzzleFinalScore = await evaluatePositionForPov(
+      engine,
+      targetBoard,
+      winner,
+      depth,
+      signal
+    );
+    return cachedPuzzleFinalScore;
+  };
 
-  const isShortForcedMate =
-    puzzleFinalScore.kind === "mate" &&
-    puzzleFinalScore.mate >= 0 &&
-    solutionMoves.length <= 3;
-
-  const preservesExpectedOutcome = (score: RelativeScore): boolean => {
+  const preservesExpectedOutcome = async (score: RelativeScore): Promise<boolean> => {
+    const puzzleFinalScore = await resolvePuzzleFinalScore();
+    if (!puzzleFinalScore) {
+      return false;
+    }
+    const isShortForcedMate =
+      puzzleFinalScore.kind === "mate" &&
+      puzzleFinalScore.mate >= 0 &&
+      solutionMoves.length <= 3;
     if (isShortForcedMate) {
       return score.kind === "mate" && score.mate >= 0;
     }
@@ -291,7 +307,7 @@ export async function checkIfUserFoundLine(params: {
         signal,
         actualPly.evalAfter
       );
-      if (!altScore || !preservesExpectedOutcome(altScore)) {
+      if (!altScore || !(await preservesExpectedOutcome(altScore))) {
         return false;
       }
     }
@@ -793,6 +809,7 @@ async function analyzePosition(params: {
     winChances(currentScore) > winChances(prevScore) + WIN_CHANCE_SWING_THRESHOLD;
 
   let mateFallbackOwnBlunder = false;
+  const rootPairOut: { value: NextMovesPair | null } = { value: null };
   if (isMateOpportunity) {
     const mateSolution = await cookMate({
       engine,
@@ -801,6 +818,8 @@ async function analyzePosition(params: {
       deepLimit,
       mateDefenseLimit,
       remainingPlies: MAX_MATE_SOON * 2,
+      depth: 0,
+      rootPairOut,
       ...(signal !== undefined ? { signal } : {})
     });
     if (!mateSolution || mateSolution.length === 0) {
@@ -846,7 +865,6 @@ async function analyzePosition(params: {
     }
   }
   if (!candidate && (matchesStandardAdvantage || isThrownWinOwnBlunder || mateFallbackOwnBlunder)) {
-    const rootPairOut: { value: NextMovesPair | null } = { value: null };
     const cooked = isThrownWinOwnBlunder || mateFallbackOwnBlunder
       ? null
       : await cookAdvantage({
@@ -1378,10 +1396,18 @@ async function getNextMoves(
     return null;
   }
 
+  // MultiPV=2 reaches the same search depth as MultiPV=3 in ~55-60% of the node budget
+  // (no caller reads a 3rd candidate line), so scale the node cap proportionally while
+  // keeping `limit.depth` intact and preserving the full `deepLimit` for Arrow Duel checks.
+  const cookLimit: SearchLimitConfig =
+    limit.nodes !== undefined
+      ? { ...limit, nodes: Math.max(40_000, Math.round(limit.nodes * 0.6)) }
+      : limit;
+
   const rawLines = await engine.analyze({
     fen,
-    ...limit,
-    multiPv: 3,
+    ...cookLimit,
+    multiPv: 2,
     priority: "batch",
     ...(signal !== undefined ? { signal } : {})
   });
@@ -1410,9 +1436,21 @@ async function cookMate(params: {
   deepLimit: SearchLimitConfig;
   mateDefenseLimit: SearchLimitConfig;
   remainingPlies: number;
+  depth?: number;
+  rootPairOut?: { value: NextMovesPair | null };
   signal?: AbortSignal;
 }): Promise<string[] | null> {
-  const { engine, fen, winner, deepLimit, mateDefenseLimit, remainingPlies, signal } = params;
+  const {
+    engine,
+    fen,
+    winner,
+    deepLimit,
+    mateDefenseLimit,
+    remainingPlies,
+    depth = 0,
+    rootPairOut,
+    signal
+  } = params;
   const board = new Chess(fen);
 
   if (board.isCheckmate()) {
@@ -1425,6 +1463,9 @@ async function cookMate(params: {
   let move: string | null = null;
   if (board.turn() === winner) {
     const pair = await getNextMoves(engine, fen, winner, deepLimit, signal);
+    if (depth === 0 && rootPairOut) {
+      rootPairOut.value = pair;
+    }
     if (!pair || !isValidAttack(pair.best, pair.second)) {
       return null;
     }
@@ -1460,6 +1501,7 @@ async function cookMate(params: {
     deepLimit,
     mateDefenseLimit,
     remainingPlies: remainingPlies - 1,
+    depth: depth + 1,
     ...(signal !== undefined ? { signal } : {})
   });
   if (followUp === null) {
