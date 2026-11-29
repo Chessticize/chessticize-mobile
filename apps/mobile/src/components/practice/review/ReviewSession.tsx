@@ -90,7 +90,11 @@ import {
   sleep
 } from "../shared/practiceUtils.ts";
 import { pickPracticeStyles } from "../shared/practiceStyles.tsx";
-import { boardMoveToUci, consumeSuppressedBoardMove } from "../../boardMoveSuppression.ts";
+import {
+  boardMoveToUci,
+  consumeSuppressedBoardMove,
+  runSuppressedBoardMove
+} from "../../boardMoveSuppression.ts";
 import { fenAfterMove, fenAfterMoves, normalizeUci } from "../../../backend/premove.ts";
 import { ArrowDuelReplyChallengePrompt, PracticePrompt } from "../session/PracticePrompt.tsx";
 import { arePracticeTestControlsEnabled } from "../../../releaseConfig.ts";
@@ -826,17 +830,13 @@ export function ReviewSession({
       return;
     }
 
-    if (boardRef.current) {
-      const suppressedMove = boardMoveToUci(parsed);
-      reviewSuppressedBoardMovesRef.current.push(suppressedMove);
-      const playedMove = await boardRef.current.move({
+    const board = boardRef.current;
+    if (board) {
+      await runSuppressedBoardMove(parsed, reviewSuppressedBoardMovesRef, () => board.move({
         from: parsed.from as Square,
         to: parsed.to as Square,
         ...(parsed.promotion ? { promotion: parsed.promotion as PieceSymbol } : {})
-      });
-      if (!playedMove) {
-        consumeSuppressedBoardMove(suppressedMove, reviewSuppressedBoardMovesRef.current);
-      }
+      }));
     }
 
     applyAnalysisMove(move);
@@ -1121,16 +1121,18 @@ export function ReviewSession({
     }
 
     for (const move of parsedMoves) {
+      const board = boardRef.current;
+      if (!board) {
+        return;
+      }
       const suppressedMove = boardMoveToUci(move);
-      const preMoveFen = boardRef.current.getState().fen;
-      reviewSuppressedBoardMovesRef.current.push(suppressedMove);
-      const playedMove = await boardRef.current.move({
+      const preMoveFen = board.getState().fen;
+      const playedMove = await runSuppressedBoardMove(move, reviewSuppressedBoardMovesRef, () => board.move({
         from: move.from as Square,
         to: move.to as Square,
         ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
-      });
+      }));
       if (!playedMove) {
-        consumeSuppressedBoardMove(suppressedMove, reviewSuppressedBoardMovesRef.current);
         boardRef.current?.resetBoard(finalFen);
       } else {
         playReviewMoveFeedback("opponent", suppressedMove, preMoveFen);
