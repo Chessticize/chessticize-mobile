@@ -42,8 +42,8 @@ import type {
   ArrowDuelReplyChallengePreviewTransition
 } from "../../arrowDuelReplyChallengePreview.ts";
 import {
-  boardMoveToUci,
-  consumeSuppressedBoardMove
+  consumeSuppressedBoardMove,
+  runCancelableSuppressedBoardMove
 } from "../../boardMoveSuppression.ts";
 import { puzzleEntryPreviewPlan } from "../../puzzleEntryPreview.ts";
 import { usePuzzleEntryPreview } from "../../usePuzzleEntryPreview.ts";
@@ -1438,27 +1438,22 @@ export function useSessionBoardEngine({
       if (shouldContinue && !shouldContinue()) {
         return;
       }
-      const suppressedMove = boardMoveToUci(move);
-      const suppressedMoves = suppressedBoardMovesRef.current;
-      const preMoveFen = boardRef.current.getState().fen;
-      suppressedMoves.push(suppressedMove);
-      let playedMove: unknown;
-      try {
-        playedMove = await boardRef.current.move({
-          from: move.from as Square,
-          to: move.to as Square,
-          ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
-        });
-      } catch (caught) {
-        consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
-        throw caught;
-      }
+      const preMoveFen = boardRef.current!.getState().fen;
+      const { played: playedMove, release, uci: suppressedMove } =
+        await runCancelableSuppressedBoardMove(
+          move,
+          suppressedBoardMovesRef,
+          () => boardRef.current!.move({
+            from: move.from as Square,
+            to: move.to as Square,
+            ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
+          })
+        );
       if (shouldContinue && !shouldContinue()) {
-        consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
+        release();
         return;
       }
       if (!playedMove) {
-        consumeSuppressedBoardMove(suppressedMove, suppressedMoves);
         commitBoardFen(finalFen);
       } else {
         playCommittedMoveFeedback("opponent", suppressedMove, preMoveFen);
