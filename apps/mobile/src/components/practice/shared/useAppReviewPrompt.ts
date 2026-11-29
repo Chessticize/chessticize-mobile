@@ -1,3 +1,13 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  type MutableRefObject
+} from "react";
+import type { SprintState } from "../../../../../../packages/core/src/index.ts";
+import type { PracticeService } from "../../../../../../packages/storage/src/practice-service.ts";
+import type { MobilePlatformCapabilities } from "../../../platform/mobilePlatformCapabilities.ts";
+
 const APP_REVIEW_REQUEST_IDLE_MS = 1_000;
 
 export function isAppReviewRequestSurfaceBlocked(input: {
@@ -14,16 +24,49 @@ export function isAppReviewRequestSurfaceBlocked(input: {
     input.hasError;
 }
 
+interface UseAppReviewPromptInput {
+  appStoreReviewRequestClient: MobilePlatformCapabilities["appReview"]["client"];
+  appVersion: string;
+  currentTimeMs: () => number;
+  hasError: boolean;
+  hasModalOrGuide: boolean;
+  hasNavigationPreview: boolean;
+  isAnalysisOpen: boolean;
+  isFinished: boolean;
+  isPracticeTab: boolean;
+  isShowingFeedbackSnapshot: boolean;
+  service: PracticeService;
+  state: SprintState | null;
+  stateRef: MutableRefObject<SprintState | null>;
+}
+
+// Schedules the native in-app review prompt after a short idle period on a
+// completed won sprint result when no competing surface blocks it.
+export function useAppReviewPrompt({
+  appStoreReviewRequestClient,
+  appVersion,
+  currentTimeMs,
+  hasError,
+  hasModalOrGuide,
+  hasNavigationPreview,
+  isAnalysisOpen,
+  isFinished,
+  isPracticeTab,
+  isShowingFeedbackSnapshot,
+  service,
+  state,
+  stateRef
+}: UseAppReviewPromptInput) {
   const appReviewCancelledSessionIdsRef = useRef(new Set<string>());
+  const cancelAppReviewSession = useCallback((sessionId: string) => {
+    appReviewCancelledSessionIdsRef.current.add(sessionId);
+  }, []);
   const appReviewRequestBlocked = isAppReviewRequestSurfaceBlocked({
-    hasError: error !== null,
-    hasModalOrGuide: topBackTransient !== null
-      || personalBestGuideVisible
-      || personalBestHubVisible
-      || personalBestRecordsVisible,
-    hasNavigationPreview: mobileBackPreview !== null,
-    isAnalysisOpen: reviewAnalysisOpen,
-    isPracticeTab: tab === "practice"
+    hasError,
+    hasModalOrGuide,
+    hasNavigationPreview,
+    isAnalysisOpen,
+    isPracticeTab
   });
 
   useEffect(() => {
@@ -41,8 +84,6 @@ export function isAppReviewRequestSurfaceBlocked(input: {
       return undefined;
     }
 
-    const appVersion =
-      platformCapabilities.applicationMetadata.versionName;
     if (!service.getAppReviewRequestEligibility(
       current.id,
       appVersion,
@@ -97,11 +138,17 @@ export function isAppReviewRequestSurfaceBlocked(input: {
   }, [
     appReviewRequestBlocked,
     appStoreReviewRequestClient,
+    appVersion,
     currentTimeMs,
     isFinished,
     isShowingFeedbackSnapshot,
-    platformCapabilities.applicationMetadata.versionName,
     service,
-    state
+    state,
+    stateRef
   ]);
+
+  return {
+    cancelAppReviewSession
+  };
+}
 

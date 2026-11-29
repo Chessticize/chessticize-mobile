@@ -18,7 +18,7 @@ import type { SprintRulesGuidePresentation } from "../home/PracticeHome.tsx";
 import type { BoardMove } from "../shared/boardMove.ts";
 import { chessPieceSpriteFor } from "../shared/chessPieceSprite.ts";
 import { chessboardColorsFor } from "../shared/chessboardColors.ts";
-import { BOARD_MOVE_ANIMATION_MS } from "../shared/sessionTiming.ts";
+import { CHESSBOARD_DURATIONS } from "../shared/sessionTiming.ts";
 import {
   ArrowCandidateOverlay,
   BoardCoordinateOverlay,
@@ -37,8 +37,6 @@ import {
   SessionScoreStrip,
   SessionStatusBar
 } from "./SessionStatusBar.tsx";
-
-const CHESSBOARD_DURATIONS = { move: BOARD_MOVE_ANIMATION_MS } as const;
 
 export type SprintSessionGuidePresentation = SprintRulesGuidePresentation & {
   arrowDuelReplyChallenge?: boolean;
