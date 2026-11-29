@@ -2,4 +2,8 @@
     <string name="app_name">Chessticize</string>
     <string name="review_reminders_channel_name">Lembretes de revisão</string>
     <string name="review_reminders_channel_description">Lembretes para revisões prontas no Chessticize</string>
+    <string name="batch_analysis_progress_channel_name">Progresso da análise de partidas</string>
+    <string name="batch_analysis_progress_channel_description">Mostra o progresso enquanto o Chessticize analisa partidas importadas</string>
+    <string name="batch_analysis_complete_channel_name">Análise de partidas concluída</string>
+    <string name="batch_analysis_complete_channel_description">Avisa quando a análise de partidas em segundo plano termina</string>
 </resources>

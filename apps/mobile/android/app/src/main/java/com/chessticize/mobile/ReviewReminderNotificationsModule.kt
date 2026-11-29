@@ -365,6 +365,7 @@ class ReviewReminderLifecycleReceiver : BroadcastReceiver() {
     }
     if (intent?.action == Intent.ACTION_LOCALE_CHANGED) {
       ReviewReminderNotifications.ensureChannel(context)
+      BatchAnalysisNotificationHelper.ensureChannels(context)
     }
     ReviewReminderAlarmScheduler.rebuild(context)
   }

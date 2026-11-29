@@ -2,4 +2,8 @@
     <string name="app_name">Chessticize</string>
     <string name="review_reminders_channel_name">Wiederholungserinnerungen</string>
     <string name="review_reminders_channel_description">Erinnerungen für fällige Wiederholungen in Chessticize</string>
+    <string name="batch_analysis_progress_channel_name">Fortschritt der Partienanalyse</string>
+    <string name="batch_analysis_progress_channel_description">Zeigt den Fortschritt an, während Chessticize importierte Partien analysiert</string>
+    <string name="batch_analysis_complete_channel_name">Partienanalyse abgeschlossen</string>
+    <string name="batch_analysis_complete_channel_description">Benachrichtigt dich, wenn die Hintergrundanalyse abgeschlossen ist</string>
 </resources>

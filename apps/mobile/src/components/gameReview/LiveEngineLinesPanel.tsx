@@ -81,7 +81,7 @@ export function LiveEngineLinesPanel({
 
       {error ? (
         <AppText testID={`${testID}-error`} tone="negative" variant="footnote">
-          {error}
+          {t("gameReview.engine.unavailable")}
         </AppText>
       ) : lines.length === 0 ? (
         <AppText testID={`${testID}-status`} tone="secondary" variant="footnote">
