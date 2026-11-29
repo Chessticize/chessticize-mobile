@@ -1270,6 +1270,50 @@ test("turning Sync Off while a pull is in flight prevents imports and pushes", a
   }
 });
 
+test("no-op ProgressV2 pull skips full exportData snapshot read", async () => {
+  const store = new SQLiteStore(":memory:");
+  store.migrate();
+  const service = new PracticeService(store);
+  service.saveSettings({ ...service.getSettings(), sync: { iCloudEnabled: true } });
+  const transport = new FakeProgressV2Transport();
+
+  try {
+    // Initial sync establishes sealed manifest and token.
+    await syncPracticeProgressV2(service, transport, {
+      desiredPhase: "sealed",
+      deviceId: "noop-device",
+      now: () => "2026-08-09T12:00:00.000Z"
+    });
+
+    // Spy on progressV2.exportData during a subsequent empty pull.
+    let exportCalls = 0;
+    const origExport = service.progressV2.exportData.bind(service.progressV2);
+    service.progressV2.exportData = () => {
+      exportCalls += 1;
+      return origExport();
+    };
+
+    const second = await syncPracticeProgressV2(service, transport, {
+      desiredPhase: "sealed",
+      deviceId: "noop-device",
+      now: () => "2026-08-09T12:05:00.000Z"
+    });
+    assert.equal(second.status, "synced");
+    assert.equal(exportCalls, 0, "ProgressV2 pull without rating deletions must not read full database via exportData()");
+
+    const third = await syncPracticeProgressV2(service, transport, {
+      desiredPhase: "sealed",
+      deviceId: "noop-device",
+      now: () => "2026-08-09T12:06:00.000Z"
+    });
+    assert.equal(third.status, "synced");
+    assert.equal(third.pulledRecordCount, 0);
+    assert.equal(exportCalls, 0, "no-op ProgressV2 pull must not read full database via exportData()");
+  } finally {
+    store.close();
+  }
+});
+
 function samplePreferencesRecord(): ProgressV2Record {
   const identity = { kind: "preferences" as const, entityKey: "default" };
   return {

@@ -212,11 +212,23 @@ export async function syncPracticeProgressV2(
     pulledRecordCount += page.records.length + page.deletedRecords.length;
     token = page.nextToken;
     moreComing = page.moreComing;
-    const local = store.progressV2.exportData();
-    const physical = planPhysicalRecordDeletions(local, page.deletedRecords, now());
+    if (page.records.length === 0 && page.deletedRecords.length === 0) {
+      store.progressV2.writeState({
+        serverChangeToken: token,
+        serverChangeTokenFingerprint: fingerprintOpaqueToken(token),
+        lastPullAt: now()
+      });
+      continue;
+    }
+    const needsLocalRatings = page.deletedRecords.some((item) => {
+      const identity = parseProgressV2RecordName(item.recordName);
+      return identity?.kind === "rating";
+    });
+    const localRatings = needsLocalRatings ? store.progressV2.exportData().ratings : [];
+    const physical = planPhysicalRecordDeletions(localRatings, page.deletedRecords, now());
     const physicallyDeletedNames = new Set(page.deletedRecords.map((item) => item.recordName));
     const decoded = incrementalImportForRecords(
-      local,
+      store.getSettings(),
       page.records.filter((record) => !physicallyDeletedNames.has(record.recordName)),
       {
         currentPhase: store.progressV2.readState().phase,
@@ -236,6 +248,10 @@ export async function syncPracticeProgressV2(
       [...physical.restage, ...decoded.restage]
     );
     addImportResult(imported, batchResult);
+    if (moreComing) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assertCurrent(options);
+    }
   }
 
   state = store.progressV2.readState();
@@ -358,10 +374,16 @@ async function flushProgressV2Outbox(
   now: () => string
 ): Promise<number> {
   let pushed = 0;
+  let batchCount = 0;
   while (true) {
+    assertCurrent(options);
     const outbox = persistence.listOutbox();
     if (outbox.length === 0) {
       return pushed;
+    }
+    if (batchCount > 0) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assertCurrent(options);
     }
     const localOnly = outbox.filter(isUserGameProgressV2Identity);
     if (localOnly.length > 0) {
@@ -371,7 +393,10 @@ async function flushProgressV2Outbox(
     if (syncableOutbox.length === 0) {
       continue;
     }
-    const records = encodeOutbox(persistence, syncableOutbox, persistence.readState());
+    batchCount += 1;
+    const needsSnapshot = syncableOutbox.some((entry) => entry.kind !== "manifest");
+    const snapshot = needsSnapshot ? buildProgressV2OutboxLookup(persistence) : undefined;
+    const records = encodeOutbox(syncableOutbox, persistence.readState(), snapshot);
     const modified = await transport.modifyRecords({ saving: records, deleting: [] });
     assertCurrent(options);
     const confirmed = new Set(modified.savedRecordNames);
@@ -387,7 +412,7 @@ async function flushProgressV2Outbox(
 }
 
 function incrementalImportForRecords(
-  local: ReturnType<ProgressV2Persistence["exportData"]>,
+  currentSettings: PracticeSettings,
   records: readonly ProgressV2Record[],
   options: { currentPhase: ProgressV2Phase; skipRemotePreferences: boolean }
 ): {
@@ -404,7 +429,7 @@ function incrementalImportForRecords(
 } {
   const data: LocalDataImport = {
     schemaVersion: 1,
-    settings: local.settings,
+    settings: currentSettings,
     ratings: [],
     attempts: [],
     reviewQueue: [],
@@ -532,14 +557,14 @@ function incrementalImportForRecords(
 }
 
 function planPhysicalRecordDeletions(
-  local: ReturnType<ProgressV2Persistence["exportData"]>,
+  localRatingList: readonly RatingRecord[],
   deletedRecords: readonly ProgressV2DeletedRecord[],
   deletedAt: string
 ): { tombstones: ProgressV2Tombstone[]; restage: ProgressV2RecordIdentity[] } {
   const tombstones: ProgressV2Tombstone[] = [];
   const restage: ProgressV2RecordIdentity[] = [];
   const localRatings = new Set(
-    local.ratings.map((rating) => ratingEntityKey(rating.key, rating.generation))
+    localRatingList.map((rating) => ratingEntityKey(rating.key, rating.generation))
   );
   for (const deletedRecord of deletedRecords) {
     const identity = parseProgressV2RecordName(deletedRecord.recordName);
@@ -611,11 +636,9 @@ export function decodeProgressV2Record(record: ProgressV2Record): ProgressV2Payl
   return parsed;
 }
 
-function encodeOutbox(
-  persistence: ProgressV2Persistence,
-  outbox: readonly ProgressV2OutboxEntry[],
-  state: ProgressV2LocalState
-): ProgressV2Record[] {
+function buildProgressV2OutboxLookup(
+  persistence: ProgressV2Persistence
+): { values: Map<string, unknown>; tombstones: Map<string, ProgressV2Tombstone> } {
   const data = persistence.exportData();
   const values = new Map<string, unknown>();
   values.set(identityMapKey({ kind: "preferences", entityKey: "default" }), {
@@ -649,6 +672,16 @@ function encodeOutbox(
   const tombstones = new Map(
     persistence.listTombstones().map((item) => [identityMapKey(item), item])
   );
+  return { values, tombstones };
+}
+
+function encodeOutbox(
+  outbox: readonly ProgressV2OutboxEntry[],
+  state: ProgressV2LocalState,
+  snapshot?: { values: Map<string, unknown>; tombstones: Map<string, ProgressV2Tombstone> }
+): ProgressV2Record[] {
+  const values = snapshot?.values ?? new Map<string, unknown>();
+  const tombstones = snapshot?.tombstones ?? new Map<string, ProgressV2Tombstone>();
 
   return outbox.map((entry) => {
     let payload: ProgressV2Payload;

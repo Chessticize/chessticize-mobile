@@ -540,24 +540,62 @@ export function useSettingsController({
         });
         let gamesApplied: GamesV1ApplyResult | undefined;
         let notifiedGamesApplied = false;
+        let pendingRemoteApplied: GamesV1ApplyResult | null = null;
+        let lastRemoteNotifyAtMs = 0;
+        const REMOTE_NOTIFY_THROTTLE_MS = 350;
+        const flushPendingRemoteApplied = () => {
+          if (!pendingRemoteApplied || !isCurrent()) {
+            pendingRemoteApplied = null;
+            return;
+          }
+          const batchToNotify = pendingRemoteApplied;
+          pendingRemoteApplied = null;
+          lastRemoteNotifyAtMs = currentTimeMs();
+          notifiedGamesApplied = true;
+          onGamesV1RemoteAppliedRef.current?.(batchToNotify);
+          refreshState();
+        };
         if (iCloudSyncClient.createZoneTransport && isCurrent()) {
-          const gamesResult = await syncGamesV1(
-            service,
-            iCloudSyncClient.createZoneTransport(GAMES_V1_ZONE_NAME),
-            {
-              now: nowIso,
-              isCurrent,
-              onRemoteApplied: (appliedBatch) => {
-                if (!isCurrent()) {
-                  return;
+          try {
+            const gamesResult = await syncGamesV1(
+              service,
+              iCloudSyncClient.createZoneTransport(GAMES_V1_ZONE_NAME),
+              {
+                now: nowIso,
+                isCurrent,
+                onRemoteApplied: (appliedBatch) => {
+                  if (!isCurrent()) {
+                    return;
+                  }
+                  if (pendingRemoteApplied) {
+                    pendingRemoteApplied = {
+                      linkedAccounts: pendingRemoteApplied.linkedAccounts + appliedBatch.linkedAccounts,
+                      importedGames: pendingRemoteApplied.importedGames + appliedBatch.importedGames,
+                      userPuzzles: pendingRemoteApplied.userPuzzles + appliedBatch.userPuzzles,
+                      openingPuzzles: pendingRemoteApplied.openingPuzzles + appliedBatch.openingPuzzles,
+                      openingNodeEvals: pendingRemoteApplied.openingNodeEvals + appliedBatch.openingNodeEvals,
+                      ugAttempts: pendingRemoteApplied.ugAttempts + appliedBatch.ugAttempts,
+                      ugReviewQueue: pendingRemoteApplied.ugReviewQueue + appliedBatch.ugReviewQueue,
+                      maiaRatedGames: pendingRemoteApplied.maiaRatedGames + appliedBatch.maiaRatedGames,
+                      tombstonesApplied: pendingRemoteApplied.tombstonesApplied + appliedBatch.tombstonesApplied
+                    };
+                  } else {
+                    pendingRemoteApplied = { ...appliedBatch };
+                  }
+                  const nowMs = currentTimeMs();
+                  if (
+                    lastRemoteNotifyAtMs === 0 ||
+                    nowMs - lastRemoteNotifyAtMs >= REMOTE_NOTIFY_THROTTLE_MS
+                  ) {
+                    flushPendingRemoteApplied();
+                  }
                 }
-                notifiedGamesApplied = true;
-                onGamesV1RemoteAppliedRef.current?.(appliedBatch);
-                refreshState();
               }
-            }
-          );
-          gamesApplied = gamesResult.applied;
+            );
+            gamesApplied = gamesResult.applied;
+          } finally {
+            flushPendingRemoteApplied();
+          }
         }
         lastICloudSyncCompletedAtMsRef.current = currentTimeMs();
         if (!notifiedGamesApplied && gamesApplied && hasGamesV1RemoteChanges(gamesApplied)) {

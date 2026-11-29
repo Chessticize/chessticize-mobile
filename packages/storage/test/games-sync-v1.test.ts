@@ -33,6 +33,8 @@ import {
   type StoredOpeningPuzzle,
   type StoredUserPuzzle
 } from "../src/index.ts";
+import { hashCanonicalValue } from "../src/games-sync-v1.ts";
+import { ProgressV2SyncCancelledError } from "../src/progress-sync-v2.ts";
 
 interface StoreHarness {
   label: string;
@@ -1788,6 +1790,173 @@ test("GamesV1 invokes onRemoteApplied right after Phase-1 pull even if Phase-2 p
     );
 
     assert.deepEqual(events, ["remote-applied:1", "push-attempted"]);
+  } finally {
+    await devA.cleanup();
+    await devB.cleanup();
+  }
+});
+
+test("openingEvalShardKey matches 64-bit FNV-1a mod 64 bit-for-bit and hashCanonicalValue is key-order invariant", () => {
+  const referenceBigIntShardKey = (fenKey: string): string => {
+    let hash = 0xcbf29ce484222325n;
+    for (let i = 0; i < fenKey.length; i += 1) {
+      hash ^= BigInt(fenKey.charCodeAt(i));
+      hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+    }
+    return `s${String(Number(hash % 64n)).padStart(2, "0")}`;
+  };
+
+  for (let i = 0; i < 500; i += 1) {
+    const fenKey = `rnbqkbnr/pppp${i % 8}ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R ${i % 2 === 0 ? "w" : "b"} KQkq - ${i}`;
+    assert.equal(openingEvalShardKey(fenKey), referenceBigIntShardKey(fenKey));
+  }
+
+  const h1 = hashCanonicalValue({ b: 2, a: 1, nested: { y: "hello", x: [1, 2, undefined], z: undefined } });
+  const h2 = hashCanonicalValue({ nested: { x: [1, 2, null], y: "hello" }, a: 1, b: 2 });
+  const h3 = hashCanonicalValue({ a: 1, b: 3, nested: { x: [1, 2, null], y: "hello" } });
+  assert.equal(h1.length, 32);
+  assert.equal(h1, h2);
+  assert.notEqual(h1, h3);
+});
+
+test("GamesV1 chunked pull yields incrementally, stays crash-safe when cancelled mid-pull, and resumes cleanly without false restage", async () => {
+  const devA = await HARNESSES[1]!.create();
+  const devB = await HARNESSES[1]!.create();
+  const zone = new FakeGamesV1ZoneTransport(GAMES_V1_ZONE_NAME);
+
+  try {
+    const drafts: ImportedGameDraft[] = [];
+    for (let i = 0; i < 60; i += 1) {
+      drafts.push(sampleGameDraft(`chess_com:chunked-game-${String(i).padStart(3, "0")}`));
+    }
+    devA.service.upsertImportedGames(drafts, "2026-11-29T10:00:00.000Z");
+    for (let i = 0; i < 60; i += 1) {
+      const gameId = `chess_com:chunked-game-${String(i).padStart(3, "0")}`;
+      devA.service.replaceGameUserPuzzles(
+        gameId,
+        [sampleExtractedPuzzle(gameId, { ply: 6 + (i % 4) })],
+        { nowIso: "2026-11-29T10:01:00.000Z" }
+      );
+    }
+
+    await syncGamesV1(devA.service, zone, { now: () => "2026-11-29T10:02:00.000Z" });
+
+    // Cancel after 2 remote apply chunks (30 games landed) — serverChangeToken MUST NOT advance!
+    const progressiveCounts: number[] = [];
+    let yieldCount = 0;
+    let keepRunning = true;
+    await assert.rejects(
+      () =>
+        syncGamesV1(devB.service, zone, {
+          now: () => "2026-11-29T10:03:00.000Z",
+          isCurrent: () => keepRunning,
+          yieldToEventLoop: async () => {
+            yieldCount += 1;
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          },
+          onRemoteApplied: () => {
+            const count = devB.service.getImportedGamesSummary().totalCount;
+            progressiveCounts.push(count);
+            if (progressiveCounts.length === 2) {
+              keepRunning = false;
+            }
+          }
+        }),
+      ProgressV2SyncCancelledError
+    );
+
+    assert.ok(yieldCount >= 4, `expected repeated yields during decode/apply, got ${yieldCount}`);
+    assert.deepEqual(progressiveCounts, [15, 30]);
+    assert.equal(devB.service.getImportedGamesSummary().totalCount, 30);
+    assert.equal(
+      devB.service.gamesV1.readState().serverChangeToken,
+      undefined,
+      "serverChangeToken must remain uncommitted when chunked pull is interrupted"
+    );
+
+    // Resume sync cleanly: finishes all 60 games & 60 puzzles with 0 spurious outbox restage!
+    const resumeCounts: number[] = [];
+    const resumed = await syncGamesV1(devB.service, zone, {
+      now: () => "2026-11-29T10:04:00.000Z",
+      onRemoteApplied: () => {
+        resumeCounts.push(devB.service.getImportedGamesSummary().totalCount);
+      }
+    });
+    assert.equal(resumed.status, "synced");
+    assert.equal(devB.service.getImportedGamesSummary().totalCount, 60);
+    assert.equal(devB.service.listUserPuzzles().length, 60);
+    assert.ok(resumeCounts.length >= 4, `expected progressive chunk callbacks, got ${resumeCounts.length}`);
+    assert.equal(resumeCounts[resumeCounts.length - 1], 60);
+    assert.ok(devB.service.gamesV1.readState().serverChangeToken !== undefined);
+    // Co-located game+puzzle chunks must keep puzzle_count accurate with zero spurious game restage.
+    assert.equal(
+      devB.service.listImportedGames().every((g) => g.puzzleCount === 1),
+      true
+    );
+  } finally {
+    await devA.cleanup();
+    await devB.cleanup();
+  }
+});
+
+test("1,000-game GamesV1 pull stays time-sliced with bounded per-slice latency on SQLite", async () => {
+  const devA = await HARNESSES[1]!.create();
+  const devB = await HARNESSES[1]!.create();
+  const zone = new FakeGamesV1ZoneTransport(GAMES_V1_ZONE_NAME);
+
+  try {
+    const GAME_COUNT = 1000;
+    const drafts: ImportedGameDraft[] = [];
+    for (let i = 0; i < GAME_COUNT; i += 1) {
+      drafts.push(sampleGameDraft(`chess_com:bench-1k-${String(i).padStart(4, "0")}`));
+    }
+    devA.service.upsertImportedGames(drafts, "2026-11-29T10:00:00.000Z");
+
+    await syncGamesV1(devA.service, zone, { now: () => "2026-11-29T10:01:00.000Z" });
+
+    // Measure synchronous slice durations between yields while pulling all 1,000 games into fresh SQLite.
+    const sliceDurationsMs: number[] = [];
+    let sliceStartMs = performance.now();
+    let remoteNotifications = 0;
+
+    const pullResult = await syncGamesV1(devB.service, zone, {
+      now: () => "2026-11-29T10:02:00.000Z",
+      yieldToEventLoop: async () => {
+        sliceDurationsMs.push(performance.now() - sliceStartMs);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        sliceStartMs = performance.now();
+      },
+      onRemoteApplied: () => {
+        remoteNotifications += 1;
+      }
+    });
+    sliceDurationsMs.push(performance.now() - sliceStartMs);
+
+    const sorted = [...sliceDurationsMs].sort((a, b) => a - b);
+    const maxSliceMs = sorted[sorted.length - 1] ?? 0;
+    const p95SliceMs = sorted[Math.floor(sorted.length * 0.95)] ?? 0;
+    const totalActiveMs = sliceDurationsMs.reduce((sum, v) => sum + v, 0);
+
+    console.log(
+      `[GamesV1 1,000-game pull bench] slices=${sliceDurationsMs.length}, ` +
+        `p95=${p95SliceMs.toFixed(1)}ms, max=${maxSliceMs.toFixed(1)}ms, ` +
+        `totalActive=${totalActiveMs.toFixed(1)}ms, liveUpdates=${remoteNotifications}`
+    );
+
+    assert.equal(pullResult.applied.importedGames, GAME_COUNT);
+    assert.equal(devB.service.getImportedGamesSummary().totalCount, GAME_COUNT);
+    assert.ok(
+      sliceDurationsMs.length >= 100,
+      `expected >=100 non-blocking slices across decode/apply/seed, got ${sliceDurationsMs.length}`
+    );
+    assert.ok(
+      remoteNotifications >= 50,
+      `expected progressive live UI updates during 1k pull, got ${remoteNotifications}`
+    );
+    assert.ok(
+      p95SliceMs < 150,
+      `expected p95 sync slice < 150ms even on slow CI runners, got ${p95SliceMs.toFixed(1)}ms`
+    );
   } finally {
     await devA.cleanup();
     await devB.cleanup();
