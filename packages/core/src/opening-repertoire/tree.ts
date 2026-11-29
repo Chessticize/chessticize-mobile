@@ -1051,6 +1051,12 @@ export function selectRepertoireEvalTargetsWithMeta(
       node.weightedVisits * recencyMultiplier * deficitBoost * nodeSharpBoost * 1.5
     );
 
+    const needsMultiPv2 =
+      node.visits >= 3 &&
+      node.minPly >= 1 &&
+      node.minPly <= 22 &&
+      node.scorePct <= baseline - 10;
+
     const parentTarget: RepertoireEvalTarget = {
       fenKey: node.fenKey,
       fullFen: node.fullFen,
@@ -1058,7 +1064,8 @@ export function selectRepertoireEvalTargetsWithMeta(
       ply: node.minPly,
       visits: node.visits,
       isUserTurn: true,
-      priority: parentPriority
+      priority: parentPriority,
+      ...(needsMultiPv2 ? { needsMultiPv2: true } : {})
     };
     allCandidateKeys.add(node.fenKey);
 

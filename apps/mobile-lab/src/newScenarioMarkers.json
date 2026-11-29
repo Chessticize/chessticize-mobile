@@ -11,7 +11,7 @@
     "issues": [
       {
         "issueNumber": 807,
-        "changeNote": "Games > Openings 4-quadrant layout: Active Leaks, Practical Blind Spots, Core Strengths, and collapsed Watchlist for Working Traps."
+        "changeNote": "Games > Openings splits Tactical vs Positional Blind Spots (Tactical first) and adds per-category How to study guidance."
       }
     ]
   },
@@ -27,7 +27,7 @@
     "issues": [
       {
         "issueNumber": 807,
-        "changeNote": "Opening Node Inspector with contrastive red/green arrows, negative-transfer sibling switcher, and 1-tap Arrow Duel / Review / Spar with Maia actions."
+        "changeNote": "Opening Node Inspector adds Watch refutation animated playback, How to study guidance, and Spar after best move."
       }
     ]
   },
@@ -36,6 +36,14 @@
       {
         "issueNumber": 807,
         "changeNote": "Working Trap watchlist inspection displaying practical winning lines calmly without nagging."
+      }
+    ]
+  },
+  "openings-node-inspector-tactical-blind-spot": {
+    "issues": [
+      {
+        "issueNumber": 807,
+        "changeNote": "Tactical Blind Spot Node Inspector with one-tap Line Drill primary CTA and How to study guidance."
       }
     ]
   },

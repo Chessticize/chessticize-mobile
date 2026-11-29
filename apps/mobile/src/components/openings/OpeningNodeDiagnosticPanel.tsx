@@ -1,35 +1,62 @@
 import React from "react";
 import { ScrollView, View } from "react-native";
 import type {
-  RepertoireFinding,
-  RepertoireQuadrant
+  RepertoireFinding
 } from "../../../../../packages/core/src/index.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import { makeStyles } from "../../theme/index.ts";
 import { AppText, Badge, Button, SegmentedControl } from "../ui/index.tsx";
 
-function quadrantBadgeInfo(
-  quadrant: RepertoireQuadrant
+function findingBadgeInfo(
+  finding: RepertoireFinding
 ): {
   key:
     | "openings.quadrant.activeLeak"
     | "openings.quadrant.workingTrap"
-    | "openings.quadrant.blindSpot"
+    | "openings.quadrant.tacticalBlindSpot"
+    | "openings.quadrant.positionalBlindSpot"
     | "openings.quadrant.coreStrength"
     | "openings.quadrant.resolved";
   tone: "negative" | "warning" | "positive" | "neutral" | "accent";
 } {
-  switch (quadrant) {
+  switch (finding.quadrant) {
     case "active_leak":
       return { key: "openings.quadrant.activeLeak", tone: "negative" };
     case "working_trap":
       return { key: "openings.quadrant.workingTrap", tone: "neutral" };
     case "practical_blind_spot":
-      return { key: "openings.quadrant.blindSpot", tone: "warning" };
+      return finding.blindSpotKind === "tactical"
+        ? { key: "openings.quadrant.tacticalBlindSpot", tone: "warning" }
+        : { key: "openings.quadrant.positionalBlindSpot", tone: "accent" };
     case "core_strength":
       return { key: "openings.quadrant.coreStrength", tone: "positive" };
     case "resolved_habit":
-      return { key: "openings.quadrant.resolved", tone: "accent" };
+      return { key: "openings.quadrant.resolved", tone: "positive" };
+  }
+}
+
+function studyTipKeyForFinding(
+  finding: RepertoireFinding
+):
+  | "openings.studyGuide.activeLeaks"
+  | "openings.studyGuide.tacticalBlindSpots"
+  | "openings.studyGuide.positionalBlindSpots"
+  | "openings.studyGuide.strengths"
+  | "openings.studyGuide.watchlist"
+  | "openings.studyGuide.fixedHabits" {
+  switch (finding.quadrant) {
+    case "active_leak":
+      return "openings.studyGuide.activeLeaks";
+    case "practical_blind_spot":
+      return finding.blindSpotKind === "tactical"
+        ? "openings.studyGuide.tacticalBlindSpots"
+        : "openings.studyGuide.positionalBlindSpots";
+    case "core_strength":
+      return "openings.studyGuide.strengths";
+    case "working_trap":
+      return "openings.studyGuide.watchlist";
+    case "resolved_habit":
+      return "openings.studyGuide.fixedHabits";
   }
 }
 
@@ -43,10 +70,16 @@ export interface OpeningNodeDiagnosticPanelProps {
   isLargeText: boolean;
   usesSessionRail: boolean;
   canArrowDuel: boolean;
+  canLineDrill: boolean;
+  canWatchRefutation: boolean;
   canToggleReview: boolean;
   currentInReview: boolean;
   canSparMaia: boolean;
+  sparButtonLabel: string;
+  sparPrimary?: boolean;
   onLaunchArrowDuel?: (finding: RepertoireFinding) => void;
+  onLaunchLineDrill?: (finding: RepertoireFinding) => void;
+  onWatchRefutation?: () => void;
   onToggleReview?: (finding: RepertoireFinding) => void;
   onSparWithMaiaPress: () => void;
 }
@@ -61,10 +94,16 @@ export function OpeningNodeDiagnosticPanel({
   isLargeText,
   usesSessionRail,
   canArrowDuel,
+  canLineDrill,
+  canWatchRefutation,
   canToggleReview,
   currentInReview,
   canSparMaia,
+  sparButtonLabel,
+  sparPrimary = false,
   onLaunchArrowDuel,
+  onLaunchLineDrill,
+  onWatchRefutation,
   onToggleReview,
   onSparWithMaiaPress
 }: OpeningNodeDiagnosticPanelProps): React.JSX.Element {
@@ -73,10 +112,41 @@ export function OpeningNodeDiagnosticPanel({
 
   const quadrantBadge = resolvedNodeFinding
     ? (() => {
-        const info = quadrantBadgeInfo(resolvedNodeFinding.quadrant);
+        const info = findingBadgeInfo(resolvedNodeFinding);
         return { label: t(info.key), tone: info.tone };
       })()
     : null;
+  const studyTipText = resolvedNodeFinding ? t(studyTipKeyForFinding(resolvedNodeFinding)) : null;
+  const hasPrimaryDrill = canArrowDuel || canLineDrill;
+  const renderPrimaryDrillButton = () => {
+    if (canArrowDuel) {
+      return (
+        <Button
+          icon="arrowDuel"
+          label={t("openings.action.arrowDuel")}
+          size="compact"
+          stretch
+          testID="opening-action-arrow-duel"
+          variant="primary"
+          onPress={() => onLaunchArrowDuel!(resolvedNodeFinding!)}
+        />
+      );
+    }
+    if (canLineDrill) {
+      return (
+        <Button
+          icon="standard"
+          label={t("openings.action.lineDrill")}
+          size="compact"
+          stretch
+          testID="opening-action-line-drill"
+          variant="primary"
+          onPress={() => onLaunchLineDrill!(resolvedNodeFinding!)}
+        />
+      );
+    }
+    return null;
+  };
 
   return (
     <>
@@ -131,8 +201,29 @@ export function OpeningNodeDiagnosticPanel({
           </ScrollView>
 
           {!showingSibling && resolvedNodeFinding.refutationPvSan ? (
-            <AppText numberOfLines={2} style={styles.refutationLine} variant="caption">
-              {t("openings.metric.refutation", { line: resolvedNodeFinding.refutationPvSan })}
+            <View style={styles.refutationRow}>
+              <AppText numberOfLines={2} style={styles.refutationLine} variant="caption">
+                {t("openings.metric.refutation", { line: resolvedNodeFinding.refutationPvSan })}
+              </AppText>
+              {canWatchRefutation && onWatchRefutation ? (
+                <Button
+                  icon="play"
+                  label={t("openings.action.watchRefutation")}
+                  size="compact"
+                  testID="opening-action-watch-refutation"
+                  variant="secondary"
+                  onPress={onWatchRefutation}
+                />
+              ) : null}
+            </View>
+          ) : null}
+
+          {!showingSibling && studyTipText ? (
+            <AppText style={styles.studyTipText} tone="secondary" testID="opening-node-study-tip" variant="caption">
+              <AppText style={styles.studyTipLabel} variant="caption">
+                {`${t("openings.studyGuide.label")}: `}
+              </AppText>
+              {studyTipText}
             </AppText>
           ) : null}
 
@@ -165,20 +256,10 @@ export function OpeningNodeDiagnosticPanel({
         />
       ) : null}
 
-      {canArrowDuel || canToggleReview || canSparMaia ? (
+      {hasPrimaryDrill || canToggleReview || canSparMaia ? (
         isLargeText ? (
           <View style={styles.actionBarStacked} testID="opening-reinforcement-bar">
-            {canArrowDuel ? (
-              <Button
-                icon="arrowDuel"
-                label={t("openings.action.arrowDuel")}
-                size="compact"
-                stretch
-                testID="opening-action-arrow-duel"
-                variant="primary"
-                onPress={() => onLaunchArrowDuel!(resolvedNodeFinding!)}
-              />
-            ) : null}
+            {renderPrimaryDrillButton()}
             {canToggleReview ? (
               <Button
                 icon="review"
@@ -193,26 +274,18 @@ export function OpeningNodeDiagnosticPanel({
             {canSparMaia ? (
               <Button
                 icon="play"
-                label={t("openings.action.sparMaia")}
+                label={sparButtonLabel}
                 size="compact"
                 stretch
                 testID="opening-action-spar-maia"
-                variant="secondary"
+                variant={sparPrimary ? "primary" : "secondary"}
                 onPress={onSparWithMaiaPress}
               />
             ) : null}
           </View>
-        ) : !usesSessionRail && canArrowDuel && (canToggleReview || canSparMaia) ? (
+        ) : !usesSessionRail && hasPrimaryDrill && (canToggleReview || canSparMaia) ? (
           <View style={styles.actionBarStacked} testID="opening-reinforcement-bar">
-            <Button
-              icon="arrowDuel"
-              label={t("openings.action.arrowDuel")}
-              size="compact"
-              stretch
-              testID="opening-action-arrow-duel"
-              variant="primary"
-              onPress={() => onLaunchArrowDuel!(resolvedNodeFinding!)}
-            />
+            {renderPrimaryDrillButton()}
             <View style={styles.actionBarRow}>
               {canToggleReview ? (
                 <View style={styles.actionFlex}>
@@ -231,11 +304,11 @@ export function OpeningNodeDiagnosticPanel({
                 <View style={styles.actionFlex}>
                   <Button
                     icon="play"
-                    label={t("openings.action.sparMaia")}
+                    label={sparButtonLabel}
                     size="compact"
                     stretch
                     testID="opening-action-spar-maia"
-                    variant="secondary"
+                    variant={sparPrimary ? "primary" : "secondary"}
                     onPress={onSparWithMaiaPress}
                   />
                 </View>
@@ -244,17 +317,9 @@ export function OpeningNodeDiagnosticPanel({
           </View>
         ) : (
           <View style={styles.actionBarRow} testID="opening-reinforcement-bar">
-            {canArrowDuel ? (
+            {hasPrimaryDrill ? (
               <View style={styles.actionFlex}>
-                <Button
-                  icon="arrowDuel"
-                  label={t("openings.action.arrowDuel")}
-                  size="compact"
-                  stretch
-                  testID="opening-action-arrow-duel"
-                  variant="primary"
-                  onPress={() => onLaunchArrowDuel!(resolvedNodeFinding!)}
-                />
+                {renderPrimaryDrillButton()}
               </View>
             ) : null}
             {canToggleReview ? (
@@ -274,11 +339,11 @@ export function OpeningNodeDiagnosticPanel({
               <View style={styles.actionFlex}>
                 <Button
                   icon="play"
-                  label={t("openings.action.sparMaia")}
+                  label={sparButtonLabel}
                   size="compact"
                   stretch
                   testID="opening-action-spar-maia"
-                  variant="secondary"
+                  variant={sparPrimary ? "primary" : "secondary"}
                   onPress={onSparWithMaiaPress}
                 />
               </View>
@@ -299,8 +364,24 @@ const useStyles = makeStyles((theme) => ({
     alignItems: "center",
     gap: 6
   },
+  refutationRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8
+  },
   refutationLine: {
+    flex: 1,
+    minWidth: 160,
     color: theme.colors.text.secondary
+  },
+  studyTipText: {
+    lineHeight: 18
+  },
+  studyTipLabel: {
+    color: theme.colors.text.primary,
+    fontWeight: theme.fontWeight.semibold
   },
   actionBarRow: {
     flexDirection: "row",

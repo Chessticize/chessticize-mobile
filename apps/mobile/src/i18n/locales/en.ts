@@ -1835,7 +1835,26 @@ export const enMessages = {
   "openings.badge.transposed": "+{{count}} transposed",
   "openings.loading": "Mapping your opening repertoire…",
   "openings.puzzles.title": "Opening Puzzles",
-  "openings.puzzles.practice": "Practice"
+  "openings.puzzles.practice": "Practice",
+  "openings.section.tacticalBlindSpots": "Tactical Blind Spots",
+  "openings.section.positionalBlindSpots": "Positional Blind Spots",
+  "openings.quadrant.tacticalBlindSpot": "Tactical Blind Spot",
+  "openings.quadrant.positionalBlindSpot": "Positional Blind Spot",
+  "openings.help.desc.tacticalBlindSpots": "Sharp positions with one critical best move where alternatives lose ground.",
+  "openings.help.desc.positionalBlindSpots": "Sound multi-option positions where practical results drop later from middlegame plans.",
+  "openings.studyGuide.label": "How to study",
+  "openings.studyGuide.toggleA11y": "How to study {{category}}",
+  "openings.studyGuide.activeLeaks": "Drill the Arrow Duel, watch the refutation on the board, then spar the follow-up against Maia.",
+  "openings.studyGuide.tacticalBlindSpots": "Run the Line Drill to lock in the critical move, then add it to Review.",
+  "openings.studyGuide.positionalBlindSpots": "Spar from here against Maia and review your recent games to master the middlegame plan.",
+  "openings.studyGuide.strengths": "Your highest-scoring lines — keep steering opponents here and browse continuations to stay sharp.",
+  "openings.studyGuide.watchlist": "Watch the refutation so you recognize the risk before stronger opponents start punishing it.",
+  "openings.studyGuide.fixedHabits": "Already corrected in recent games — no drilling needed unless the old move creeps back.",
+  "openings.action.lineDrill": "Line Drill",
+  "openings.action.watchRefutation": "Watch refutation",
+  "openings.action.stopRefutation": "Stop",
+  "openings.action.sparAfterBest": "Spar after {{move}}",
+  "openings.study.watchingRefutation": "Refutation",
 } as const satisfies Record<string, MessageValue>;
 
 export type EnMessages = typeof enMessages;

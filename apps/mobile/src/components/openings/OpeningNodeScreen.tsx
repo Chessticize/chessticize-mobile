@@ -71,6 +71,7 @@ export interface OpeningNodeScreenProps {
   onNodeChange?: (fenKey: string, finding?: RepertoireFinding) => void;
   BoardComponent?: OpeningNodeBoardComponent;
   onLaunchArrowDuel?: (finding: RepertoireFinding) => void;
+  onLaunchLineDrill?: (finding: RepertoireFinding) => void;
   onToggleReview?: (finding: RepertoireFinding) => void;
   onSparWithMaia?: (params: {
     initialFen: string;
@@ -144,6 +145,7 @@ export function OpeningNodeScreen({
   onNodeChange,
   BoardComponent = Chessboard as unknown as OpeningNodeBoardComponent,
   onLaunchArrowDuel,
+  onLaunchLineDrill,
   onToggleReview,
   onSparWithMaia,
   onOpenGameReview,
@@ -162,7 +164,26 @@ export function OpeningNodeScreen({
     buildRepertoireBreadcrumbs(tree, initialFenKey, finding?.canonicalLine)
   );
   const [exploreSteps, setExploreSteps] = useState<ExploreMoveStep[]>([]);
+  const [refutationPlaybackActive, setRefutationPlaybackActive] = useState(false);
+  const refutationTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [flipped, setFlipped] = useState<boolean>(color === "b");
+
+  const stopRefutationPlayback = useCallback(() => {
+    if (refutationTimerRef.current !== null) {
+      clearInterval(refutationTimerRef.current);
+      refutationTimerRef.current = null;
+    }
+    setRefutationPlaybackActive(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (refutationTimerRef.current !== null) {
+        clearInterval(refutationTimerRef.current);
+        refutationTimerRef.current = null;
+      }
+    };
+  }, []);
   const [siblingMode, setSiblingMode] = useState<"current" | "sibling">("current");
   const [sourceGamesOpen, setSourceGamesOpen] = useState(false);
   const [showAllContinuations, setShowAllContinuations] = useState(false);
@@ -320,6 +341,24 @@ export function OpeningNodeScreen({
       resolvedNodeFinding.playedUci !== resolvedNodeFinding.bestUci &&
       onLaunchArrowDuel
   );
+  // Gate one-tap Line Drill to Tactical Blind Spots with a verified critical best move
+  const canLineDrill = Boolean(
+    resolvedNodeFinding &&
+      resolvedNodeFinding.quadrant === "practical_blind_spot" &&
+      resolvedNodeFinding.blindSpotKind === "tactical" &&
+      resolvedNodeFinding.bestUci &&
+      onLaunchLineDrill
+  );
+  const canWatchRefutation = Boolean(
+    !isExploring &&
+      !showingSibling &&
+      resolvedNodeFinding &&
+      (resolvedNodeFinding.quadrant === "active_leak" ||
+        resolvedNodeFinding.quadrant === "working_trap") &&
+      resolvedNodeFinding.playedUci &&
+      resolvedNodeFinding.refutationPvUci &&
+      resolvedNodeFinding.refutationPvUci.length > 0
+  );
   // Gate Add to Review strictly to actionable findings with a known best move
   const canToggleReview = Boolean(
     resolvedNodeFinding &&
@@ -334,6 +373,38 @@ export function OpeningNodeScreen({
       : inReview
     : false;
   const canSparMaia = Boolean(onSparWithMaia);
+  const sparAfterBest = useMemo(() => {
+    if (
+      isExploring ||
+      showingSibling ||
+      resolvedNodeFinding?.quadrant !== "active_leak" ||
+      !resolvedNodeFinding.bestUci ||
+      !resolvedNodeFinding.bestSan
+    ) {
+      return null;
+    }
+    try {
+      const chess = new Chess(displayFen);
+      const uci = resolvedNodeFinding.bestUci;
+      const mv = chess.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        ...(uci[4] ? { promotion: uci[4] } : {})
+      });
+      if (!mv) return null;
+      return { fen: chess.fen(), moveSan: resolvedNodeFinding.bestSan };
+    } catch {
+      return null;
+    }
+  }, [displayFen, isExploring, resolvedNodeFinding, showingSibling]);
+  const sparButtonLabel = sparAfterBest
+    ? t("openings.action.sparAfterBest", { move: sparAfterBest.moveSan })
+    : t("openings.action.sparMaia");
+  const sparPrimary = Boolean(
+    resolvedNodeFinding &&
+      resolvedNodeFinding.quadrant === "practical_blind_spot" &&
+      resolvedNodeFinding.blindSpotKind !== "tactical"
+  );
   const sparTargetPlies = useMemo(() => {
     const matchedAction = analysis?.reinforcementActions.find(
       (action) =>
@@ -344,13 +415,82 @@ export function OpeningNodeScreen({
     return matchedAction?.targetPlies ?? 20;
   }, [analysis, displayFenKey, resolvedNodeFinding]);
   const handleSparWithMaiaPress = useCallback(() => {
+    stopRefutationPlayback();
     onSparWithMaia?.({
-      initialFen: displayFen,
+      initialFen: sparAfterBest?.fen ?? displayFen,
       userColor: color,
       openingLabel: headerTitle,
       targetPlies: sparTargetPlies
     });
-  }, [color, displayFen, headerTitle, onSparWithMaia, sparTargetPlies]);
+  }, [
+    color,
+    displayFen,
+    headerTitle,
+    onSparWithMaia,
+    sparAfterBest,
+    sparTargetPlies,
+    stopRefutationPlayback
+  ]);
+
+  const handleWatchRefutation = useCallback(() => {
+    if (
+      !resolvedNodeFinding?.playedUci ||
+      !resolvedNodeFinding.refutationPvUci ||
+      resolvedNodeFinding.refutationPvUci.length === 0
+    ) {
+      return;
+    }
+    stopRefutationPlayback();
+    const uciSequence = [
+      resolvedNodeFinding.playedUci,
+      ...resolvedNodeFinding.refutationPvUci.slice(0, 5)
+    ];
+    const builtSteps: ExploreMoveStep[] = [];
+    try {
+      const chess = new Chess(displayFen);
+      const basePly = breadcrumbs.length - 1;
+      for (const uci of uciSequence) {
+        if (uci.length < 4) break;
+        const mv = chess.move({
+          from: uci.slice(0, 2),
+          to: uci.slice(2, 4),
+          ...(uci[4] ? { promotion: uci[4] } : {})
+        });
+        if (!mv) break;
+        const totalPriorMoves = basePly + builtSteps.length;
+        const moveNum = Math.floor(totalPriorMoves / 2) + 1;
+        const label = totalPriorMoves % 2 === 0 ? `${moveNum}. ${mv.san}` : mv.san;
+        const nextFullFen = chess.fen();
+        builtSteps.push({
+          fenKey: normalizeRepertoireFenKey(nextFullFen),
+          fullFen: nextFullFen,
+          ply: totalPriorMoves + 1,
+          label,
+          moveSan: mv.san,
+          moveUci: `${mv.from}${mv.to}${mv.promotion ?? ""}`
+        });
+      }
+    } catch {
+      return;
+    }
+    if (builtSteps.length === 0) {
+      return;
+    }
+    // Step 1 immediately (the habitual mistake), then play the refutation moves on a cadence.
+    setExploreSteps([builtSteps[0]!]);
+    if (builtSteps.length === 1) {
+      return;
+    }
+    setRefutationPlaybackActive(true);
+    let nextIndex = 1;
+    refutationTimerRef.current = setInterval(() => {
+      nextIndex += 1;
+      setExploreSteps(builtSteps.slice(0, nextIndex));
+      if (nextIndex >= builtSteps.length) {
+        stopRefutationPlayback();
+      }
+    }, 850);
+  }, [breadcrumbs.length, displayFen, resolvedNodeFinding, stopRefutationPlayback]);
 
   const sampleGameIds = useMemo(() => {
     if (resolvedNodeFinding?.sampleGameIds?.length) {
@@ -371,6 +511,7 @@ export function OpeningNodeScreen({
   const playMoveOnBoard = useCallback(
     (uci: string) => {
       if (showingSibling || uci.length < 4) return;
+      stopRefutationPlayback();
       try {
         const chess = new Chess(displayFen);
         const mv = chess.move({
@@ -424,7 +565,7 @@ export function OpeningNodeScreen({
         // Ignore illegal board drags
       }
     },
-    [breadcrumbs.length, displayFen, exploreSteps.length, isExploring, node, showingSibling]
+    [breadcrumbs.length, displayFen, exploreSteps.length, isExploring, node, showingSibling, stopRefutationPlayback]
   );
 
   const handleBoardMove = useCallback(
@@ -441,6 +582,7 @@ export function OpeningNodeScreen({
 
   const canStepBack = exploreSteps.length > 0 || breadcrumbs.length > 1;
   const handleStepBack = useCallback(() => {
+    stopRefutationPlayback();
     if (exploreSteps.length > 0) {
       setExploreSteps((prev) => prev.slice(0, -1));
       return;
@@ -449,7 +591,7 @@ export function OpeningNodeScreen({
       setBreadcrumbs((prev) => prev.slice(0, -1));
       setSiblingMode("current");
     }
-  }, [breadcrumbs.length, exploreSteps.length]);
+  }, [breadcrumbs.length, exploreSteps.length, stopRefutationPlayback]);
 
   const incomingEdgeCount = useMemo(() => {
     if (isExploring || breadcrumbs.length < 2) {
@@ -619,6 +761,7 @@ export function OpeningNodeScreen({
                 style={[styles.crumbPill, isActive ? styles.crumbPillActive : null]}
                 testID={`opening-crumb-${index}`}
                 onPress={() => {
+                  stopRefutationPlayback();
                   setBreadcrumbs((prev) => prev.slice(0, index + 1));
                   setExploreSteps([]);
                   setSiblingMode("current");
@@ -641,7 +784,10 @@ export function OpeningNodeScreen({
                 accessibilityRole="button"
                 style={[styles.crumbPill, styles.crumbPillExplore, isActive ? styles.crumbPillActive : null]}
                 testID={`opening-explore-crumb-${index}`}
-                onPress={() => setExploreSteps((prev) => prev.slice(0, index + 1))}
+                onPress={() => {
+                  stopRefutationPlayback();
+                  setExploreSteps((prev) => prev.slice(0, index + 1));
+                }}
               >
                 <AppText
                   style={isActive ? styles.crumbTextActive : styles.crumbText}
@@ -657,21 +803,44 @@ export function OpeningNodeScreen({
 
       {isExploring ? (
         <View style={styles.exploreStrip} testID="opening-explore-strip">
-          <Badge label={t("openings.study.exploring")} tone="accent" />
-          <Button
-            label={t("openings.study.backToLine")}
-            size="compact"
-            testID="opening-reset-explore"
-            variant="plain"
-            onPress={() => setExploreSteps([])}
+          <Badge
+            label={
+              refutationPlaybackActive
+                ? t("openings.study.watchingRefutation")
+                : t("openings.study.exploring")
+            }
+            tone={refutationPlaybackActive ? "negative" : "accent"}
           />
+          <View style={styles.exploreActions}>
+            {refutationPlaybackActive ? (
+              <Button
+                label={t("openings.action.stopRefutation")}
+                size="compact"
+                testID="opening-stop-refutation"
+                variant="plain"
+                onPress={stopRefutationPlayback}
+              />
+            ) : null}
+            <Button
+              label={t("openings.study.backToLine")}
+              size="compact"
+              testID="opening-reset-explore"
+              variant="plain"
+              onPress={() => {
+                stopRefutationPlayback();
+                setExploreSteps([]);
+              }}
+            />
+          </View>
         </View>
       ) : null}
 
       <OpeningNodeDiagnosticPanel
         canArrowDuel={canArrowDuel}
+        canLineDrill={canLineDrill}
         canSparMaia={canSparMaia}
         canToggleReview={canToggleReview}
+        canWatchRefutation={canWatchRefutation}
         currentInReview={currentInReview}
         hasSibling={hasSibling}
         isLargeText={layout.isLargeText}
@@ -679,11 +848,15 @@ export function OpeningNodeScreen({
         showingSibling={showingSibling}
         siblingDiffChips={siblingDiffChips}
         siblingMode={siblingMode}
+        sparButtonLabel={sparButtonLabel}
+        sparPrimary={sparPrimary}
         usesSessionRail={layout.usesSessionRail}
         onLaunchArrowDuel={onLaunchArrowDuel}
+        onLaunchLineDrill={onLaunchLineDrill}
         onSiblingModeChange={setSiblingMode}
         onSparWithMaiaPress={handleSparWithMaiaPress}
         onToggleReview={onToggleReview}
+        onWatchRefutation={handleWatchRefutation}
       />
 
       {/* Live Stockfish MultiPV Study Panel */}
@@ -962,7 +1135,13 @@ const useStyles = makeStyles((theme) => ({
   exploreStrip: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between"
+    justifyContent: "space-between",
+    gap: 8
+  },
+  exploreActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4
   },
   engineRow: {
     flexDirection: "row",
