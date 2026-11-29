@@ -1377,6 +1377,10 @@ export const zhHansMessages = {
   "tacticalProfile.summary.speed": "此类题目你能答对，但用时比同类题目更慢。",
   "tacticalProfile.summary.both": "此类题目稳定度较低，且答对时耗时也长于同类题目。",
   "tacticalProfile.summary.solveRate": "此类题目的完成稳定度低于同类题目。",
+  "tacticalProfile.summary.fromGames": "你在实战中漏掉该战术模式的频率高于同分段水平。",
+  "tacticalProfile.provenance.fromGames": "来自实战",
+  "tacticalProfile.provenance.packAndGames": "题库 + 实战",
+  "tacticalProfile.inGameEvidenceCount": "{{games}} 盘对局出现 {{count}} 次",
   "tacticalProfile.heading.unavailable": "{{family}}洞察尚未就绪",
   "tacticalProfile.heading.opportunities": "你最明确的提升方向",
   "tacticalProfile.heading.fallback": "你的战术画像",
@@ -1589,6 +1593,7 @@ export const zhHansMessages = {
   "games.insights.headline.insufficient": "分析更多对局",
   "games.insights.clockSummary": "时间紧张 {{timeTrouble}}% · 冲动落子 {{impulsive}}% · 思考失误 {{deliberate}}%",
   "games.insights.tacticsFallback": "战术",
+  "games.insights.practiceBlindspot": "练习盲点",
 
   // Game Review
   "gameReview.header.back": "返回",

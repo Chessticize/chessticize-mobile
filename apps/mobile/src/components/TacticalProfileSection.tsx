@@ -56,6 +56,9 @@ export function TacticalProfileHomeCard({
               {content.status}
             </Text>
           </View>
+          {primarySignal ? (
+            <SignalProvenanceBadge provenance={primarySignal.provenance} testID="training-focus-provenance-badge" />
+          ) : null}
           {presentation.assurance === "provisional" ? (
             <Text numberOfLines={2} style={styles.earlyEstimateLabel} testID="training-focus-early-estimate">
               {t("history.progress.earlyEstimate")}
@@ -272,6 +275,10 @@ function RecommendationExplanation({
       <Section>
         <View style={styles.metaLine}>
           <SignalKindBadge kind={signal.kind} />
+          <SignalProvenanceBadge
+            provenance={signal.provenance}
+            testID={`tactical-profile-provenance-${signal.id}`}
+          />
           <AppText tone="secondary" variant="footnote">{taskFamilyLabel(signal.taskFamily, locale)}</AppText>
         </View>
         <AppText accessibilityRole="header" variant="title">{signalSummary(signal, locale)}</AppText>
@@ -451,7 +458,13 @@ function SignalRow({
             <AppText tone="secondary" variant="subheadline">{signal.priorityLabel}</AppText>
           </View>
         </View>
-        <SignalKindBadge kind={signal.kind} />
+        <View style={styles.metaLine}>
+          <SignalKindBadge kind={signal.kind} />
+          <SignalProvenanceBadge
+            provenance={signal.provenance}
+            testID={`tactical-profile-provenance-${signal.id}`}
+          />
+        </View>
         <AppText variant="body">{signalSummary(signal, locale)}</AppText>
         <EvidenceLine signal={signal} variant="flow" />
         <Button
@@ -527,7 +540,12 @@ function EvidenceLine({
 }): React.JSX.Element {
   const styles = useStyles();
   const { t } = useTranslation();
-  const text = `${t("tacticalProfile.differentPuzzlesCount", { count: signal.distinctPuzzleCount })} · ${t("common.sessionsCount", { count: signal.distinctSessionCount })}`;
+  const text = signal.provenance === "games"
+    ? t("tacticalProfile.inGameEvidenceCount", {
+        count: signal.inGamePuzzleCount ?? signal.distinctPuzzleCount,
+        games: signal.inGameGameCount ?? signal.distinctSessionCount
+      })
+    : `${t("tacticalProfile.differentPuzzlesCount", { count: signal.distinctPuzzleCount })} · ${t("common.sessionsCount", { count: signal.distinctSessionCount })}`;
   if (variant === "flow") {
     return (
       <AppText
@@ -545,6 +563,35 @@ function EvidenceLine({
       {text}
     </Text>
   );
+}
+
+function SignalProvenanceBadge({
+  provenance,
+  testID
+}: {
+  provenance?: TacticalProfileSignal["provenance"];
+  testID?: string;
+}): React.JSX.Element | null {
+  const { t } = useTranslation();
+  if (provenance === "games") {
+    return (
+      <Badge
+        label={t("tacticalProfile.provenance.fromGames")}
+        testID={testID}
+        tone="accent"
+      />
+    );
+  }
+  if (provenance === "pack_and_games") {
+    return (
+      <Badge
+        label={t("tacticalProfile.provenance.packAndGames")}
+        testID={testID}
+        tone="positive"
+      />
+    );
+  }
+  return null;
 }
 
 function SignalKindBadge({
@@ -641,6 +688,9 @@ function selectedSignalFor(
 }
 
 function signalSummary(signal: TacticalProfileSignal, locale: SupportedLocale): string {
+  if (signal.provenance === "games") {
+    return translate(locale, "tacticalProfile.summary.fromGames");
+  }
   if (signal.kind === "speed") {
     return translate(locale, "tacticalProfile.summary.speed");
   }

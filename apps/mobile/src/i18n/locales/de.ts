@@ -1403,6 +1403,10 @@ export const deMessages = {
   "tacticalProfile.summary.speed": "Du löst diese richtig, aber langsamer als vergleichbare Aufgaben.",
   "tacticalProfile.summary.both": "Du löst diese weniger sicher und langsamer als vergleichbare Aufgaben.",
   "tacticalProfile.summary.solveRate": "Du löst diese weniger sicher als vergleichbare Aufgaben.",
+  "tacticalProfile.summary.fromGames": "Du übersiehst dieses Motiv in deinen Partien häufiger als erwartet.",
+  "tacticalProfile.provenance.fromGames": "Aus deinen Partien",
+  "tacticalProfile.provenance.packAndGames": "Paket + Partien",
+  "tacticalProfile.inGameEvidenceCount": "{{count}}× in {{games}} Partien",
   "tacticalProfile.heading.unavailable": "{{family}}-Auswertung nicht bereit",
   "tacticalProfile.heading.opportunities": "Deine klarsten Trainingschancen",
   "tacticalProfile.heading.fallback": "Dein Taktikprofil",
@@ -1619,6 +1623,7 @@ export const deMessages = {
   "games.insights.headline.insufficient": "Mehr Partien analysieren",
   "games.insights.clockSummary": "Zeitnot {{timeTrouble}}% · Impulsiv {{impulsive}}% · Bedacht {{deliberate}}%",
   "games.insights.tacticsFallback": "Taktik",
+  "games.insights.practiceBlindspot": "Schwachstelle üben",
 
   // Game Review
   "gameReview.header.back": "Zurück",

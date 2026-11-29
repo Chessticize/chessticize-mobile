@@ -1377,6 +1377,10 @@ export const koMessages = {
   "tacticalProfile.summary.speed": "정답은 맞히지만 비슷한 문제보다 시간이 더 걸립니다.",
   "tacticalProfile.summary.both": "정답 안정성이 낮고, 맞힐 때도 비슷한 문제보다 느립니다.",
   "tacticalProfile.summary.solveRate": "비슷한 문제에 비해 정답 안정성이 낮습니다.",
+  "tacticalProfile.summary.fromGames": "실전 대국에서 이 패턴을 예상보다 자주 놓치고 있습니다.",
+  "tacticalProfile.provenance.fromGames": "실전 대국",
+  "tacticalProfile.provenance.packAndGames": "문제집 + 실전",
+  "tacticalProfile.inGameEvidenceCount": "{{games}}판 중 {{count}}회",
   "tacticalProfile.heading.unavailable": "{{family}} 인사이트 준비 중",
   "tacticalProfile.heading.opportunities": "가장 뚜렷한 성장 기회",
   "tacticalProfile.heading.fallback": "내 전술 프로필",
@@ -1589,6 +1593,7 @@ export const koMessages = {
   "games.insights.headline.insufficient": "대국을 더 분석하세요",
   "games.insights.clockSummary": "시간 압박 {{timeTrouble}}% · 성급함 {{impulsive}}% · 숙고 실수 {{deliberate}}%",
   "games.insights.tacticsFallback": "전술",
+  "games.insights.practiceBlindspot": "약점 연습",
 
   // Game Review
   "gameReview.header.back": "뒤로",

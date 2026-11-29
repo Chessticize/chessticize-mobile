@@ -24,10 +24,24 @@ const TACTICAL_PROFILE_SPEED_BASELINE_THEME =
 export const TACTICAL_PROFILE_SPEED_FEATURE_COUNT = 6;
 
 export type TacticalFocusReason = "solve_rate" | "completed_speed" | "both";
+export type TacticalFocusProvenance = "pack" | "games" | "pack_and_games";
+export type TacticalFocusQuadrant =
+  | "q1_confirmed_gap"
+  | "q2_unprompted_blindspot"
+  | "q3_pack_gap";
+
+export type InGameBlindspotEvidenceSummary = {
+  totalCount: number;
+  gameCount: number;
+  expectedExcessPer100: number;
+  posteriorExcessConfidence: number;
+};
 
 export type RankedTacticalFocus = {
   theme: string;
   reason: TacticalFocusReason;
+  provenance?: TacticalFocusProvenance;
+  preferRecognitionMix?: boolean;
 };
 
 export type TaskFamilyRankedTacticalFocus = RankedTacticalFocus & {
@@ -37,6 +51,8 @@ export type TaskFamilyRankedTacticalFocus = RankedTacticalFocus & {
 export type TacticalFocus = {
   theme: string;
   reason: TacticalFocusReason;
+  provenance?: TacticalFocusProvenance;
+  preferRecognitionMix?: boolean;
 };
 
 export type TacticalFocusCutoffs = {
@@ -119,16 +135,26 @@ export function applyTacticalFocusCutoffs(
 export function applyTacticalFocusCutoffsByTaskFamily(
   ranked: readonly TaskFamilyRankedTacticalFocus[]
 ): Readonly<Record<TacticalProfileTaskFamily, TacticalFocusCutoffs>> {
+  const stripTaskFamily = (
+    focus: TaskFamilyRankedTacticalFocus
+  ): RankedTacticalFocus => ({
+    theme: focus.theme,
+    reason: focus.reason,
+    ...(focus.provenance !== undefined ? { provenance: focus.provenance } : {}),
+    ...(focus.preferRecognitionMix !== undefined
+      ? { preferRecognitionMix: focus.preferRecognitionMix }
+      : {})
+  });
   return {
     line: applyTacticalFocusCutoffs(
       ranked
         .filter((focus) => focus.taskFamily === "line")
-        .map(({ theme, reason }) => ({ theme, reason }))
+        .map(stripTaskFamily)
     ),
     arrow_duel: applyTacticalFocusCutoffs(
       ranked
         .filter((focus) => focus.taskFamily === "arrow_duel")
-        .map(({ theme, reason }) => ({ theme, reason }))
+        .map(stripTaskFamily)
     )
   };
 }
@@ -156,7 +182,14 @@ export function buildFocusedRunPlan(input: {
     return unavailable("no_focus");
   }
 
-  const allocation = focusedRunAllocation(input.runSize, focuses.length);
+  const preferRecognitionMix = focuses.some(
+    (focus) => focus.preferRecognitionMix === true || focus.provenance === "games"
+  );
+  const allocation = focusedRunAllocation(
+    input.runSize,
+    focuses.length,
+    preferRecognitionMix
+  );
   if (allocation === undefined) {
     return unavailable("invalid_input");
   }
@@ -227,31 +260,61 @@ function distinctTacticalFocuses(ranked: readonly RankedTacticalFocus[]): Tactic
     const existingIndex = indexByTheme.get(theme);
     if (existingIndex === undefined) {
       indexByTheme.set(theme, distinct.length);
-      distinct.push({ theme, reason: candidate.reason });
+      distinct.push({
+        theme,
+        reason: candidate.reason,
+        ...(candidate.provenance !== undefined ? { provenance: candidate.provenance } : {}),
+        ...(candidate.preferRecognitionMix !== undefined
+          ? { preferRecognitionMix: candidate.preferRecognitionMix }
+          : {})
+      });
       continue;
     }
     const existing = distinct[existingIndex] as TacticalFocus;
-    if (existing.reason !== candidate.reason) {
-      distinct[existingIndex] = { ...existing, reason: "both" };
-    }
+    const mergedProvenance =
+      existing.provenance === "pack_and_games" || candidate.provenance === "pack_and_games"
+        ? "pack_and_games"
+        : existing.provenance && candidate.provenance && existing.provenance !== candidate.provenance
+          ? "pack_and_games"
+          : existing.provenance ?? candidate.provenance;
+    const mergedRecognitionMix =
+      existing.preferRecognitionMix || candidate.preferRecognitionMix ? true : undefined;
+    distinct[existingIndex] = {
+      ...existing,
+      ...(existing.reason !== candidate.reason ? { reason: "both" as const } : {}),
+      ...(mergedProvenance !== undefined ? { provenance: mergedProvenance } : {}),
+      ...(mergedRecognitionMix !== undefined ? { preferRecognitionMix: mergedRecognitionMix } : {})
+    };
   }
   return distinct;
 }
 
 function focusedRunAllocation(
   runSize: number,
-  focusCount: number
+  focusCount: number,
+  preferRecognitionMix = false
 ): { themeCounts: readonly number[]; mixedCount: number } | undefined {
-  const shares = focusCount === 1
-    ? [
-        { id: "primary", share: 0.7, tiePriority: 1 },
-        { id: "mixed", share: 0.3, tiePriority: 2 }
-      ]
-    : [
-        { id: "primary", share: 0.6, tiePriority: 1 },
-        { id: "secondary", share: 0.2, tiePriority: 2 },
-        { id: "mixed", share: 0.2, tiePriority: 3 }
-      ];
+  const shares = preferRecognitionMix
+    ? focusCount === 1
+      ? [
+          { id: "primary", share: 0.5, tiePriority: 1 },
+          { id: "mixed", share: 0.5, tiePriority: 2 }
+        ]
+      : [
+          { id: "primary", share: 0.4, tiePriority: 1 },
+          { id: "secondary", share: 0.2, tiePriority: 2 },
+          { id: "mixed", share: 0.4, tiePriority: 3 }
+        ]
+    : focusCount === 1
+      ? [
+          { id: "primary", share: 0.7, tiePriority: 1 },
+          { id: "mixed", share: 0.3, tiePriority: 2 }
+        ]
+      : [
+          { id: "primary", share: 0.6, tiePriority: 1 },
+          { id: "secondary", share: 0.2, tiePriority: 2 },
+          { id: "mixed", share: 0.2, tiePriority: 3 }
+        ];
   const counts = largestRemainder(runSize, shares);
   const mixedCount = counts.get("mixed") ?? 0;
   const themeCounts = focusCount === 1
@@ -591,6 +654,9 @@ export type TacticalProfileModelSignal = {
   expectedFailuresPer100: number;
   completedTimeMultiplier: number;
   actionPriority: number;
+  provenance?: TacticalFocusProvenance;
+  quadrant?: TacticalFocusQuadrant;
+  inGameEvidence?: InGameBlindspotEvidenceSummary;
 };
 
 export type TacticalProfileEvaluation = {

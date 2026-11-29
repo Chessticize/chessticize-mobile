@@ -3,8 +3,11 @@ import {
   buildFocusedRunPlan,
   buildSprintConfig,
   buildTacticalProfileDailyCells,
+  computeEffectiveReviewBenchmarkRating,
+  diagnoseInGameWeaknesses,
   estimateTacticalProfileThemes,
   evaluateTacticalProfile,
+  mergeInGameBlindspotsIntoFocuses,
   namedThemesForSelection,
   tacticalProfileCalibrationAssurance,
   tacticalProfileUsualSolveSeconds,
@@ -13,6 +16,7 @@ import {
 } from "../../core/src/index.ts";
 import type {
   FocusedRunPlan,
+  InGameWeaknessDiagnosis,
   Puzzle,
   PuzzlePackManifest,
   SprintConfig,
@@ -65,6 +69,8 @@ export type TacticalProfileFocusedRunPolicy = NonNullable<
   TacticalProfileCalibrationArtifact["focusedRun"]
 >;
 
+const IN_GAME_BLINDSPOT_STATE_PREFIX = "games_blindspot:";
+
 export type TacticalProfileSnapshot = {
   phase: "building" | TacticalProfileEvaluation["phase"];
   assurance: TacticalProfileCalibrationAssurance;
@@ -73,6 +79,7 @@ export type TacticalProfileSnapshot = {
   buildState: TacticalProfileBuildState;
   unavailableFamilies: Readonly<Partial<Record<TacticalProfileTaskFamily, string>>>;
   homeLeadSignalId?: string;
+  inGameDiagnosis?: InGameWeaknessDiagnosis;
 };
 
 export type TacticalProfileProgressSnapshot = {
@@ -287,22 +294,45 @@ export class TacticalProfileService {
       hadDirtyDays || buildState.evaluatedAt === undefined
         ? now
         : buildState.evaluatedAt;
-    const evaluation = evaluateTacticalProfile({
+    const previousPackSignalIds = buildState.recommendedSignalIds?.filter(
+      (id) => !id.startsWith(IN_GAME_BLINDSPOT_STATE_PREFIX)
+    );
+    const previousSignificantInGameThemes = buildState.recommendedSignalIds
+      ?.filter((id) => id.startsWith(IN_GAME_BLINDSPOT_STATE_PREFIX))
+      .map((id) => id.slice(IN_GAME_BLINDSPOT_STATE_PREFIX.length))
+      .filter((theme) => theme.length > 0);
+    const packEvaluation = evaluateTacticalProfile({
       cells: this.repository.listDailyCells(this.identity),
       calibration: this.calibration,
       naturalFrequency: this.currentNaturalFrequency(buildState),
       now: evaluatedAt,
-      ...(buildState.recommendedSignalIds === undefined
+      ...(previousPackSignalIds === undefined
         ? {}
-        : { previousRecommendedSignalIds: buildState.recommendedSignalIds })
+        : { previousRecommendedSignalIds: previousPackSignalIds })
     });
+    const unavailable = unavailableFamilies(this.calibration);
+    const inGameDiagnosis = this.computeInGameDiagnosis(previousSignificantInGameThemes);
+    const evaluation = inGameDiagnosis
+      ? mergeInGameBlindspotsIntoFocuses({
+          evaluation: packEvaluation,
+          blindspots: inGameDiagnosis.significantBlindspots,
+          unavailableFamilies: unavailable
+        })
+      : packEvaluation;
+    const persistedPackRecommendedIds = packEvaluation.signals
+      .filter((signal) => signal.status === "recommended")
+      .map((signal) => signal.id);
+    const persistedInGameIds = (inGameDiagnosis?.significantBlindspots ?? []).map(
+      (spot) => `${IN_GAME_BLINDSPOT_STATE_PREFIX}${spot.theme}`
+    );
     const completedBuildState = buildState.dirtyDayCount === 0
       ? {
           ...buildState,
           evaluatedAt,
-          recommendedSignalIds: evaluation.signals
-            .filter((signal) => signal.status === "recommended")
-            .map((signal) => signal.id)
+          recommendedSignalIds: [
+            ...persistedPackRecommendedIds,
+            ...persistedInGameIds
+          ]
         }
       : buildState;
     if (buildState.dirtyDayCount === 0) {
@@ -321,11 +351,84 @@ export class TacticalProfileService {
       evaluation,
       cutoffs: applyTacticalFocusCutoffsByTaskFamily(evaluation.rankedFocuses),
       buildState: completedBuildState,
-      unavailableFamilies: unavailableFamilies(this.calibration),
+      unavailableFamilies: unavailable,
       // A provisional artifact may order suggestions for the explicit trial,
       // but the presentation must disclose that this is not validated yet.
-      ...(homeLeadSignalId === undefined ? {} : { homeLeadSignalId })
+      ...(homeLeadSignalId === undefined ? {} : { homeLeadSignalId }),
+      ...(inGameDiagnosis === undefined ? {} : { inGameDiagnosis })
     };
+  }
+
+  private computeInGameDiagnosis(
+    previousSignificantThemes?: readonly string[]
+  ): InGameWeaknessDiagnosis | undefined {
+    const games = this.progressStore.listImportedGames();
+    if (!games || games.length === 0) {
+      return undefined;
+    }
+    const puzzles = this.progressStore.listUserPuzzles({ includeArchived: false });
+    const userRating = this.computeEffectiveUserRating(games);
+    return diagnoseInGameWeaknesses({
+      games: games.map((game) => ({
+        id: game.id,
+        timeClass: game.timeClass,
+        userColor: game.userColor,
+        ...(game.whiteAccuracy !== undefined ? { whiteAccuracy: game.whiteAccuracy } : {}),
+        ...(game.blackAccuracy !== undefined ? { blackAccuracy: game.blackAccuracy } : {}),
+        analysisStatus: game.analysisStatus,
+        ...(game.playedAt !== undefined ? { playedAt: game.playedAt } : {})
+      })),
+      puzzles: puzzles.map((puzzle) => ({
+        gameId: puzzle.gameId,
+        ...(puzzle.gamePly !== undefined ? { gamePly: puzzle.gamePly } : {}),
+        momentKind: puzzle.momentKind,
+        puzzleKind: puzzle.puzzleKind,
+        themes: puzzle.themes,
+        ...(puzzle.timeClass !== undefined ? { timeClass: puzzle.timeClass } : {}),
+        ...(puzzle.clockRemainingSec !== undefined
+          ? { clockRemainingSec: puzzle.clockRemainingSec }
+          : {}),
+        ...(puzzle.timeSpentSec !== undefined ? { timeSpentSec: puzzle.timeSpentSec } : {}),
+        ...(puzzle.caliberScore !== undefined ? { caliberScore: puzzle.caliberScore } : {}),
+        rating: puzzle.rating,
+        ...(puzzle.ratingSource !== undefined ? { ratingSource: puzzle.ratingSource } : {}),
+        archived: puzzle.archived
+      })),
+      ...(userRating !== undefined ? { userRating } : {}),
+      ...(previousSignificantThemes !== undefined && previousSignificantThemes.length > 0
+        ? { previousSignificantThemes }
+        : {})
+    });
+  }
+
+  private computeEffectiveUserRating(
+    games?: ReturnType<PracticeStore["listImportedGames"]>
+  ): number | undefined {
+    const importedGames = games ?? this.progressStore.listImportedGames?.() ?? [];
+    const recentGameRatings = importedGames
+      .slice(0, 50)
+      .flatMap((game) => {
+        const rating = game.userColor === "w" ? game.white.rating : game.black.rating;
+        return rating !== undefined && Number.isFinite(rating) && rating > 0
+          ? [{
+              rating,
+              platform: game.platform,
+              ...(game.timeClass !== undefined ? { timeClass: game.timeClass } : {})
+            }]
+          : [];
+      });
+    const puzzleRatings = this.progressStore
+      .listRatings()
+      .filter((entry) => entry.games > 0)
+      .map((entry) => ({ rating: entry.rating, games: entry.games }));
+    const maiaRatings = (this.progressStore.listMaiaRatings?.() ?? [])
+      .filter((entry) => entry.games > 0)
+      .map((entry) => ({ rating: entry.rating, games: entry.games }));
+    return computeEffectiveReviewBenchmarkRating({
+      recentGameRatings,
+      puzzleRatings,
+      maiaRatings
+    });
   }
 
   markAttemptDayDirty(completedAt: string): void {
@@ -518,13 +621,16 @@ export class TacticalProfileService {
       return { status: "unavailable", reason: "no_focus" };
     }
 
+    const hasInGameFocus = rankedFocuses.some((focus) => focus.provenance === "games");
     const anchor = snapshot.buildState.ratingAnchors?.[taskFamily];
-    if (!anchor) {
+    if (!anchor && !hasInGameFocus) {
       return { status: "unavailable", reason: "no_mixed_run" };
     }
     const focusedRunWatermark =
       snapshot.buildState.focusedRunWatermarks?.[taskFamily];
     if (
+      anchor &&
+      !hasInGameFocus &&
       focusedRunWatermark &&
       focusedRunWatermark.completedAt >= anchor.completedAt
     ) {
@@ -533,7 +639,11 @@ export class TacticalProfileService {
     if (!this.inventoryUpperBound) {
       return { status: "available" };
     }
-    const rating = this.progressStore.getRating(anchor.ratingKey).rating;
+    const ratingKey =
+      anchor?.ratingKey ?? (taskFamily === "arrow_duel" ? "arrow_duel" : "standard");
+    const rating = anchor
+      ? this.progressStore.getRating(anchor.ratingKey).rating
+      : (this.computeEffectiveUserRating() ?? this.progressStore.getRating(ratingKey).rating);
     const runFocuses = distinctRunFocuses(rankedFocuses);
     for (const halfWidth of this.focusedRunPolicy.ratingBandHalfWidths) {
       const minRating = Math.max(0, rating - halfWidth);
@@ -550,7 +660,7 @@ export class TacticalProfileService {
       const result = buildFocusedRunPlan({
         taskFamily,
         ratingAnchor: {
-          ratingKey: anchor.ratingKey,
+          ratingKey,
           rating
         },
         rankedFocuses: runFocuses,
@@ -594,6 +704,7 @@ export class TacticalProfileService {
     if (rankedFocuses.length === 0) {
       return { status: "unavailable", reason: "no_focus" };
     }
+    const hasInGameFocus = rankedFocuses.some((focus) => focus.provenance === "games");
     const sessions = this.progressStore.listSprintSessions();
     const latestMixed = latestOrdinaryMixedSession(
       sessions,
@@ -604,29 +715,123 @@ export class TacticalProfileService {
           sessionId
         }).length > 0
     );
-    if (!latestMixed?.config) {
+    if (!latestMixed?.config && !hasInGameFocus) {
       return { status: "unavailable", reason: "no_mixed_run" };
     }
     const latestFocused = latestFocusedSession(sessions, taskFamily);
     if (
+      !hasInGameFocus &&
       latestFocused?.completedAt &&
-      latestMixed.completedAt &&
+      latestMixed?.completedAt &&
       latestFocused.completedAt >= latestMixed.completedAt
     ) {
       return { status: "unavailable", reason: "no_fresh_evidence" };
     }
 
+    const fallbackConfig = buildSprintConfig({
+      mode: taskFamily === "arrow_duel" ? "arrow_duel" : "standard",
+      durationSeconds: 300,
+      perPuzzleSeconds: 30
+    });
+    const sourceConfig = latestMixed?.config ?? fallbackConfig;
     const anchor = {
-      ratingKey: latestMixed.config.ratingKey,
-      rating: this.progressStore.getRating(latestMixed.config.ratingKey).rating
+      ratingKey: sourceConfig.ratingKey,
+      rating: latestMixed?.config
+        ? this.progressStore.getRating(latestMixed.config.ratingKey).rating
+        : (this.computeEffectiveUserRating() ??
+          this.progressStore.getRating(sourceConfig.ratingKey).rating)
     };
+    const runFocuses = distinctRunFocuses(rankedFocuses);
+    return this.prepareFocusedRunForFocuses({
+      taskFamily,
+      anchor,
+      sourceConfig,
+      runFocuses,
+      now,
+      randomSeed
+    });
+  }
+
+  /**
+   * Prepares a focused run directly for an in-game blindspot theme (e.g. from
+   * Games -> Insights CTA), defaulting to Arrow Duel with 50% theme / 50% mixed
+   * recognition distractors for Q2 unprompted blindspots.
+   */
+  prepareBlindspotFocusedRun(
+    input: {
+      theme: string;
+      taskFamily?: TacticalProfileTaskFamily;
+      preferRecognitionMix?: boolean;
+    },
+    now = new Date().toISOString(),
+    randomSeed: string | number = now
+  ): PrepareFocusedRunResult {
+    if (!this.focusedRunPolicy) {
+      return { status: "unavailable", reason: "policy_unavailable" };
+    }
+    const theme = input.theme.trim();
+    if (theme.length === 0) {
+      return { status: "unavailable", reason: "no_focus" };
+    }
+    const taskFamily = input.taskFamily ?? "arrow_duel";
+    const preferRecognitionMix = input.preferRecognitionMix ?? true;
+    const sessions = this.progressStore.listSprintSessions();
+    const latestMixed = latestOrdinaryMixedSession(
+      sessions,
+      taskFamily,
+      (sessionId) =>
+        this.progressStore.listAttempts({
+          source: "sprint",
+          sessionId
+        }).length > 0
+    );
+    const fallbackConfig = buildSprintConfig({
+      mode: taskFamily === "arrow_duel" ? "arrow_duel" : "standard",
+      durationSeconds: 300,
+      perPuzzleSeconds: 30
+    });
+    const sourceConfig = latestMixed?.config ?? fallbackConfig;
+    const anchor = {
+      ratingKey: sourceConfig.ratingKey,
+      rating: latestMixed?.config
+        ? this.progressStore.getRating(latestMixed.config.ratingKey).rating
+        : (this.computeEffectiveUserRating() ??
+          this.progressStore.getRating(sourceConfig.ratingKey).rating)
+    };
+    const runFocuses: TaskFamilyRankedTacticalFocus[] = [
+      {
+        taskFamily,
+        theme,
+        reason: "solve_rate",
+        provenance: preferRecognitionMix ? "games" : "pack_and_games",
+        preferRecognitionMix
+      }
+    ];
+    return this.prepareFocusedRunForFocuses({
+      taskFamily,
+      anchor,
+      sourceConfig,
+      runFocuses,
+      now,
+      randomSeed
+    });
+  }
+
+  private prepareFocusedRunForFocuses(params: {
+    taskFamily: TacticalProfileTaskFamily;
+    anchor: { ratingKey: string; rating: number };
+    sourceConfig: SprintConfig;
+    runFocuses: readonly TaskFamilyRankedTacticalFocus[];
+    now: string;
+    randomSeed: string | number;
+  }): PrepareFocusedRunResult {
+    const { taskFamily, anchor, sourceConfig, runFocuses, now, randomSeed } = params;
     const exclusions = this.recentAndReviewPuzzleIds(
       now,
-      this.focusedRunPolicy.recentPuzzleDays
+      this.focusedRunPolicy!.recentPuzzleDays
     );
-    const runFocuses = distinctRunFocuses(rankedFocuses);
     const viableHalfWidths: number[] = [];
-    for (const halfWidth of this.focusedRunPolicy.ratingBandHalfWidths) {
+    for (const halfWidth of this.focusedRunPolicy!.ratingBandHalfWidths) {
       const minRating = Math.max(0, anchor.rating - halfWidth);
       const maxRating = anchor.rating + halfWidth;
       const upperBound = this.inventoryUpperBound?.(
@@ -671,7 +876,7 @@ export class TacticalProfileService {
           : "standard" as const,
       excludeIds: exclusions,
       randomSeed,
-      limit: this.focusedRunPolicy.runSize
+      limit: this.focusedRunPolicy!.runSize
     };
     const candidatesByThemeAndBand = new Map(
       runFocuses.map((focus) => [
@@ -723,14 +928,14 @@ export class TacticalProfileService {
         taskFamily,
         ratingAnchor: anchor,
         rankedFocuses: runFocuses,
-        runSize: this.focusedRunPolicy.runSize,
+        runSize: this.focusedRunPolicy!.runSize,
         inventoryBands: [inventoryBand],
         excludePuzzleIds: exclusions,
-        ...(this.focusedRunPolicy.themeShortfallBackfill === undefined
+        ...(this.focusedRunPolicy!.themeShortfallBackfill === undefined
           ? {}
           : {
               themeShortfallBackfill:
-                this.focusedRunPolicy.themeShortfallBackfill
+                this.focusedRunPolicy!.themeShortfallBackfill
             })
       });
       if (planResult.status !== "ready") {
@@ -738,7 +943,7 @@ export class TacticalProfileService {
       }
       const prepared = this.selectPlanPuzzles(
         planResult.plan,
-        latestMixed.config,
+        sourceConfig,
         candidatesByTheme,
         mixedCandidates
       );

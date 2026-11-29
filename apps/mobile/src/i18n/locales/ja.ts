@@ -1378,6 +1378,10 @@ export const jaMessages = {
   "tacticalProfile.summary.speed": "正解はできていますが、同種の問題より時間がかかっています。",
   "tacticalProfile.summary.both": "安定度が低めで、正解時も同種の問題より時間がかかっています。",
   "tacticalProfile.summary.solveRate": "同種の問題と比べて正解の安定度が低めです。",
+  "tacticalProfile.summary.fromGames": "対局でこの手筋を見落とす頻度が想定より高めです。",
+  "tacticalProfile.provenance.fromGames": "実戦から",
+  "tacticalProfile.provenance.packAndGames": "問題集 + 実戦",
+  "tacticalProfile.inGameEvidenceCount": "{{games}}局中 {{count}}回",
   "tacticalProfile.heading.unavailable": "{{family}}の分析は準備中",
   "tacticalProfile.heading.opportunities": "最も明確な伸びしろ",
   "tacticalProfile.heading.fallback": "あなたの戦術プロフィール",
@@ -1590,6 +1594,7 @@ export const jaMessages = {
   "games.insights.headline.insufficient": "さらに多くの対局を解析",
   "games.insights.clockSummary": "時間切迫 {{timeTrouble}}% · 早指し {{impulsive}}% · 熟考ミス {{deliberate}}%",
   "games.insights.tacticsFallback": "タクティクス",
+  "games.insights.practiceBlindspot": "弱点を練習",
 
   // Game Review
   "gameReview.header.back": "戻る",
