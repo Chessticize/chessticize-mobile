@@ -46,6 +46,10 @@ export interface UseOpeningNodeAnalysisParams {
   engine?: GameReviewEngine | null;
   /** Optional lazy engine resolver so analysis survives tab switches cleanly. */
   getEngine?: () => GameReviewEngine | null;
+  /** Optional multi-worker batch pool acquirer (e.g. shared-NNUE Stockfish workers). */
+  acquireBatchEngines?: () => Promise<readonly GameReviewEngine[]>;
+  /** Releases batch worker engines acquired via `acquireBatchEngines` on pause/finish/unmount. */
+  releaseBatchEngines?: () => void;
   policyModel?: HumanPolicyModel | null;
   /** When true (default), lazily loads on-device Maia-2 if `policyModel` is omitted. */
   useNativePolicyFallback?: boolean;
@@ -68,8 +72,9 @@ export const DEFAULT_OPENING_NODE_DEPTH = 13;
 const DEFAULT_OPENING_NODE_MULTIPV = 3;
 const DEFAULT_REFRESH_THROTTLE_MS = 6000;
 const REFRESH_BATCH_SIZE = 15;
-const PROGRESS_UI_THROTTLE_MS = 800;
-const INTER_NODE_YIELD_MS = 20;
+const PROGRESS_UI_THROTTLE_MS = 500;
+const INTER_NODE_YIELD_SINGLE_MS = 16;
+const INTER_NODE_YIELD_MULTI_MS = 4;
 
 function clampMaiaRatingBand(rating: number): number {
   return Math.max(800, Math.min(2000, Math.round(rating / 100) * 100));
@@ -111,6 +116,8 @@ export function useOpeningNodeAnalysis({
   service,
   engine = null,
   getEngine,
+  acquireBatchEngines,
+  releaseBatchEngines,
   policyModel,
   useNativePolicyFallback = true,
   suspended = false,
@@ -128,7 +135,8 @@ export function useOpeningNodeAnalysis({
   );
 
   const queueRef = useRef<RepertoireEvalTarget[]>([]);
-  const cursorRef = useRef(0);
+  const completedFensRef = useRef<Set<string>>(new Set());
+  const nextClaimIndexRef = useRef(0);
   const ratingRef = useRef(1400);
   const targetColorRef = useRef<OpeningNodeAnalysisTargetColor | undefined>(
     initialState?.targetColor
@@ -148,11 +156,22 @@ export function useOpeningNodeAnalysis({
   engineRef.current = engine;
   const getEngineRef = useRef(getEngine);
   getEngineRef.current = getEngine;
+  const acquireBatchEnginesRef = useRef(acquireBatchEngines);
+  acquireBatchEnginesRef.current = acquireBatchEngines;
+  const releaseBatchEnginesRef = useRef(releaseBatchEngines);
+  releaseBatchEnginesRef.current = releaseBatchEngines;
   const onBeforeStartOrResumeRef = useRef(onBeforeStartOrResume);
   onBeforeStartOrResumeRef.current = onBeforeStartOrResume;
-  const abortRef = useRef<AbortController | null>(null);
+  const activeAbortControllersRef = useRef<Set<AbortController>>(new Set());
   const onNodeEvaluatedRef = useRef(onNodeEvaluated);
   onNodeEvaluatedRef.current = onNodeEvaluated;
+
+  const abortAllActiveWorkers = useCallback((): void => {
+    for (const controller of activeAbortControllersRef.current) {
+      controller.abort();
+    }
+    activeAbortControllersRef.current.clear();
+  }, []);
 
   const ownedNativePolicyRef = useRef<ManagedHumanPolicyModel | null | undefined>(undefined);
   const policyUnavailableRef = useRef(false);
@@ -355,8 +374,8 @@ export function useOpeningNodeAnalysis({
   }, [disabled, policyModel, useNativePolicyFallback]);
 
   const runLoop = useCallback(async () => {
-    const activeEngine = resolveEngine();
-    if (!activeEngine) return;
+    const fallbackEngine = resolveEngine();
+    if (!fallbackEngine && !acquireBatchEnginesRef.current) return;
     if (runningRef.current) {
       pendingRestartRef.current = true;
       return;
@@ -366,8 +385,55 @@ export function useOpeningNodeAnalysis({
     runGenerationRef.current += 1;
     const myGeneration = runGenerationRef.current;
 
+    const shouldStop = (): boolean =>
+      !mountedRef.current ||
+      myGeneration !== runGenerationRef.current ||
+      pausedRef.current ||
+      pausedByInteractiveRef.current ||
+      pausedByBackgroundRef.current ||
+      pausedByLockRef.current ||
+      suspendedRef.current;
+
+    let acquiredPool = false;
+    let workerEngines: readonly GameReviewEngine[] = [];
+    try {
+      if (acquireBatchEnginesRef.current) {
+        const pool = await acquireBatchEnginesRef.current();
+        if (pool.length > 0) {
+          workerEngines = pool;
+          acquiredPool = true;
+        }
+      }
+    } catch {
+      workerEngines = [];
+    }
+    if (workerEngines.length === 0) {
+      const single = resolveEngine();
+      if (!single) {
+        runningRef.current = false;
+        return;
+      }
+      workerEngines = [single];
+    }
+
+    if (shouldStop()) {
+      runningRef.current = false;
+      if (acquiredPool) {
+        releaseBatchEnginesRef.current?.();
+      }
+      if (!pausedByLockRef.current) {
+        stopBackgroundSession();
+      }
+      return;
+    }
+
+    const totalTargets = queueRef.current.length;
+    const remainingTargets = Math.max(0, totalTargets - completedFensRef.current.size);
+    const activeWorkers = workerEngines.slice(0, Math.max(1, Math.min(workerEngines.length, remainingTargets)));
+    const yieldMs = activeWorkers.length > 1 ? INTER_NODE_YIELD_MULTI_MS : INTER_NODE_YIELD_SINGLE_MS;
+
     if (!backgroundSessionActiveRef.current) {
-      startBackgroundSession(cursorRef.current, queueRef.current.length, myGeneration);
+      startBackgroundSession(completedFensRef.current.size, totalTargets, myGeneration);
     }
 
     let dirtySinceRefresh = 0;
@@ -375,19 +441,21 @@ export function useOpeningNodeAnalysis({
     let lastProgressUiMs = 0;
     const publishRunningProgress = (force: boolean) => {
       const now = Date.now();
-      const finished = cursorRef.current >= queueRef.current.length;
+      const completed = completedFensRef.current.size;
+      const total = queueRef.current.length;
+      const finished = completed >= total;
       if (force || finished || now - lastProgressUiMs >= PROGRESS_UI_THROTTLE_MS) {
         lastProgressUiMs = now;
-        if (mountedRef.current) {
+        if (mountedRef.current && myGeneration === runGenerationRef.current) {
           setState({
             status: finished ? "done" : "running",
-            completed: cursorRef.current,
-            total: queueRef.current.length,
+            completed,
+            total,
             ...(targetColorRef.current ? { targetColor: targetColorRef.current } : {})
           });
         }
       }
-      pushBackgroundProgress(cursorRef.current, queueRef.current.length, force || finished);
+      pushBackgroundProgress(completed, total, force || finished);
     };
     const flushRefresh = (force: boolean) => {
       if (dirtySinceRefresh === 0) return;
@@ -399,54 +467,59 @@ export function useOpeningNodeAnalysis({
       }
     };
 
-    try {
-      const targetBand = clampMaiaRatingBand(ratingRef.current);
+    nextClaimIndexRef.current = 0;
+    const claimNextTarget = (): RepertoireEvalTarget | null => {
+      while (nextClaimIndexRef.current < queueRef.current.length) {
+        const idx = nextClaimIndexRef.current;
+        nextClaimIndexRef.current += 1;
+        const candidate = queueRef.current[idx];
+        if (!candidate || completedFensRef.current.has(candidate.fenKey)) {
+          continue;
+        }
+        return candidate;
+      }
+      return null;
+    };
+
+    let maiaQueue: Promise<void> = Promise.resolve();
+    const runSerializedMaia = <T,>(task: () => Promise<T>): Promise<T> => {
+      const next = maiaQueue.then(task, task);
+      maiaQueue = next.then(
+        () => undefined,
+        () => undefined
+      );
+      return next;
+    };
+
+    const fatalErrorBox: { value: unknown } = { value: null };
+    const targetBand = clampMaiaRatingBand(ratingRef.current);
+
+    const runWorker = async (workerEngine: GameReviewEngine): Promise<void> => {
       let skippedInBurst = 0;
 
-      while (cursorRef.current < queueRef.current.length) {
-        const currentEngine = resolveEngine();
-        if (
-          !mountedRef.current ||
-          pausedRef.current ||
-          pausedByInteractiveRef.current ||
-          pausedByBackgroundRef.current ||
-          pausedByLockRef.current ||
-          suspendedRef.current ||
-          !currentEngine
-        ) {
-          flushRefresh(true);
-          if (!pausedByLockRef.current) {
-            stopBackgroundSession();
-          }
-          if (mountedRef.current) {
-            setState((prev) =>
-              prev.status === "running"
-                ? { ...prev, status: "paused", completed: cursorRef.current }
-                : prev
-            );
-          }
+      while (!shouldStop() && fatalErrorBox.value === null) {
+        const target = claimNextTarget();
+        if (!target) {
           return;
         }
 
-        const target = queueRef.current[cursorRef.current];
-        if (!target) break;
-
         const activePolicy = policyUnavailableRef.current ? null : resolvePolicyModel();
         const cached = service.getOpeningNodeEval(target.fenKey);
+        const terminal = isTerminalFen(target.fullFen);
         const hasFreshStockfish = Boolean(
-          cached && cached.depth >= depth && (cached.lines.length > 0 || isTerminalFen(target.fullFen))
+          cached && cached.depth >= depth && (cached.lines.length > 0 || terminal)
         );
         const needsMaiaBackfill = Boolean(
           activePolicy &&
             !target.isUserTurn &&
-            !isTerminalFen(target.fullFen) &&
+            !terminal &&
             (!cached?.maiaMoveProbabilities ||
               Object.keys(cached.maiaMoveProbabilities).length === 0 ||
               cached.maiaRatingBand !== targetBand)
         );
 
         if (hasFreshStockfish && !needsMaiaBackfill) {
-          cursorRef.current += 1;
+          completedFensRef.current.add(target.fenKey);
           skippedInBurst += 1;
           publishRunningProgress(false);
           if (skippedInBurst >= 10) {
@@ -461,43 +534,35 @@ export function useOpeningNodeAnalysis({
         let lines: RepertoireEngineLine[] = hasFreshStockfish && cached ? [...cached.lines] : [];
         if (!hasFreshStockfish) {
           const controller = new AbortController();
-          abortRef.current = controller;
-          const analyzedLines = await currentEngine.analyze({
-            fen: target.fullFen,
-            depth,
-            multiPv,
-            priority: "batch",
-            signal: controller.signal
-          });
-          abortRef.current = null;
-          if (
-            controller.signal.aborted ||
-            !mountedRef.current ||
-            pausedRef.current ||
-            pausedByInteractiveRef.current ||
-            pausedByBackgroundRef.current ||
-            pausedByLockRef.current ||
-            suspendedRef.current ||
-            !resolveEngine()
-          ) {
-            flushRefresh(true);
-            if (!pausedByLockRef.current) {
-              stopBackgroundSession();
+          activeAbortControllersRef.current.add(controller);
+          try {
+            const analyzedLines = await workerEngine.analyze({
+              fen: target.fullFen,
+              depth,
+              multiPv,
+              priority: "batch",
+              signal: controller.signal
+            });
+            activeAbortControllersRef.current.delete(controller);
+            if (controller.signal.aborted || shouldStop() || fatalErrorBox.value !== null) {
+              return;
             }
-            if (mountedRef.current) {
-              setState((prev) =>
-                prev.status === "running"
-                  ? { ...prev, status: "paused", completed: cursorRef.current }
-                  : prev
-              );
+            lines = analyzedLines.map((line) => ({
+              move: line.move,
+              score: line.score,
+              ...(line.pv ? { pv: line.pv } : {})
+            }));
+          } catch (error) {
+            activeAbortControllersRef.current.delete(controller);
+            if (controller.signal.aborted || shouldStop()) {
+              return;
+            }
+            if (fatalErrorBox.value === null) {
+              fatalErrorBox.value = error;
+              abortAllActiveWorkers();
             }
             return;
           }
-          lines = analyzedLines.map((line) => ({
-            move: line.move,
-            score: line.score,
-            ...(line.pv ? { pv: line.pv } : {})
-          }));
         }
 
         let maiaMoveProbabilities: Record<string, number> | undefined = cached?.maiaMoveProbabilities
@@ -510,9 +575,14 @@ export function useOpeningNodeAnalysis({
             const candidateMoves = Array.from(
               new Set([...lines.map((l) => l.move), ...(target.observedReplyUcis ?? [])])
             );
-            const [policy] = await activePolicy.scoreMoves([
-              { fen: target.fullFen, moves: candidateMoves, elos: [targetBand] }
-            ]);
+            const [policy] = await runSerializedMaia(() =>
+              activePolicy.scoreMoves([
+                { fen: target.fullFen, moves: candidateMoves, elos: [targetBand] }
+              ])
+            );
+            if (shouldStop() || fatalErrorBox.value !== null) {
+              return;
+            }
             const eloStats = policy?.byElo[targetBand];
             if (eloStats && Object.keys(eloStats.probs).length > 0) {
               maiaRatingBand = targetBand;
@@ -527,7 +597,11 @@ export function useOpeningNodeAnalysis({
           }
         }
 
-        if (lines.length > 0 || isTerminalFen(target.fullFen)) {
+        if (shouldStop() || fatalErrorBox.value !== null) {
+          return;
+        }
+
+        if (lines.length > 0 || terminal) {
           service.saveOpeningNodeEval({
             fenKey: target.fenKey,
             depth: hasFreshStockfish && cached ? Math.max(cached.depth, depth) : depth,
@@ -540,27 +614,65 @@ export function useOpeningNodeAnalysis({
           flushRefresh(false);
         }
 
-        cursorRef.current += 1;
+        completedFensRef.current.add(target.fenKey);
         publishRunningProgress(false);
         if (
-          INTER_NODE_YIELD_MS > 0 &&
+          yieldMs > 0 &&
           Date.now() - nodeStartedAtMs >= 10 &&
-          cursorRef.current < queueRef.current.length &&
-          !pausedRef.current &&
-          !pausedByInteractiveRef.current &&
-          !pausedByBackgroundRef.current &&
-          !pausedByLockRef.current &&
-          !suspendedRef.current
+          completedFensRef.current.size < queueRef.current.length &&
+          !shouldStop() &&
+          fatalErrorBox.value === null
         ) {
-          await new Promise<void>((resolve) => setTimeout(resolve, INTER_NODE_YIELD_MS));
+          await new Promise<void>((resolve) => setTimeout(resolve, yieldMs));
         }
       }
+    };
+
+    try {
+      await Promise.all(activeWorkers.map((workerEngine) => runWorker(workerEngine)));
 
       flushRefresh(true);
       if (myGeneration !== runGenerationRef.current) {
         return;
       }
-      if (queueRef.current.length > 0 && cursorRef.current >= queueRef.current.length) {
+
+      if (fatalErrorBox.value !== null) {
+        if (!pausedByLockRef.current) {
+          stopBackgroundSession();
+        }
+        if (mountedRef.current) {
+          const err = fatalErrorBox.value;
+          setState((prev) => ({
+            ...prev,
+            status: "error",
+            errorMessage: err instanceof Error ? err.message : String(err)
+          }));
+        }
+        return;
+      }
+
+      if (
+        !mountedRef.current ||
+        pausedRef.current ||
+        pausedByInteractiveRef.current ||
+        pausedByBackgroundRef.current ||
+        pausedByLockRef.current ||
+        suspendedRef.current
+      ) {
+        if (!pausedByLockRef.current) {
+          stopBackgroundSession();
+        }
+        if (mountedRef.current) {
+          setState((prev) =>
+            prev.status === "running"
+              ? { ...prev, status: "paused", completed: completedFensRef.current.size }
+              : prev
+          );
+        }
+        return;
+      }
+
+      if (queueRef.current.length > 0 && completedFensRef.current.size >= queueRef.current.length) {
         finishBackgroundSession(queueRef.current.length);
         if (mountedRef.current) {
           setState({
@@ -573,41 +685,12 @@ export function useOpeningNodeAnalysis({
       } else {
         stopBackgroundSession();
       }
-    } catch (error) {
-      flushRefresh(true);
-      if (myGeneration !== runGenerationRef.current) {
-        return;
-      }
-      if (!pausedByLockRef.current) {
-        stopBackgroundSession();
-      }
-      if (!mountedRef.current) {
-        return;
-      }
-      if (
-        pausedRef.current ||
-        pausedByInteractiveRef.current ||
-        pausedByBackgroundRef.current ||
-        pausedByLockRef.current ||
-        suspendedRef.current ||
-        !resolveEngine()
-      ) {
-        setState((prev) => ({
-          ...prev,
-          status: "paused",
-          completed: cursorRef.current,
-          ...(targetColorRef.current ? { targetColor: targetColorRef.current } : {})
-        }));
-      } else {
-        setState((prev) => ({
-          ...prev,
-          status: "error",
-          errorMessage: error instanceof Error ? error.message : String(error)
-        }));
-      }
     } finally {
       runningRef.current = false;
-      abortRef.current = null;
+      activeAbortControllersRef.current.clear();
+      if (acquiredPool && !pendingRestartRef.current) {
+        releaseBatchEnginesRef.current?.();
+      }
       if (
         pendingRestartRef.current &&
         mountedRef.current &&
@@ -616,14 +699,15 @@ export function useOpeningNodeAnalysis({
         !pausedByBackgroundRef.current &&
         !pausedByLockRef.current &&
         !suspendedRef.current &&
-        resolveEngine() &&
-        cursorRef.current < queueRef.current.length
+        (resolveEngine() || acquireBatchEnginesRef.current) &&
+        completedFensRef.current.size < queueRef.current.length
       ) {
         pendingRestartRef.current = false;
         void runLoop();
       }
     }
   }, [
+    abortAllActiveWorkers,
     depth,
     finishBackgroundSession,
     multiPv,
@@ -642,14 +726,14 @@ export function useOpeningNodeAnalysis({
     pausedByBackgroundRef.current = false;
     pausedByLockRef.current = false;
     pendingRestartRef.current = false;
-    abortRef.current?.abort();
+    abortAllActiveWorkers();
     stopBackgroundSession();
     setState((prev) =>
       prev.status === "running"
-        ? { ...prev, status: "paused", completed: cursorRef.current }
+        ? { ...prev, status: "paused", completed: completedFensRef.current.size }
         : prev
     );
-  }, [stopBackgroundSession]);
+  }, [abortAllActiveWorkers, stopBackgroundSession]);
 
   const start = useCallback(
     (
@@ -658,7 +742,7 @@ export function useOpeningNodeAnalysis({
       explicitTargetColor?: OpeningNodeAnalysisTargetColor
     ) => {
       const activeEngine = resolveEngine();
-      if (!activeEngine || targets.length === 0) return;
+      if ((!activeEngine && !acquireBatchEnginesRef.current) || targets.length === 0) return;
       onBeforeStartOrResumeRef.current?.();
       const activePolicy = resolvePolicyModel();
       const targetBand = clampMaiaRatingBand(userRating);
@@ -717,10 +801,11 @@ export function useOpeningNodeAnalysis({
       if (runningRef.current) {
         runGenerationRef.current += 1;
         pendingRestartRef.current = true;
-        abortRef.current?.abort();
+        abortAllActiveWorkers();
       }
       queueRef.current = pending;
-      cursorRef.current = 0;
+      completedFensRef.current.clear();
+      nextClaimIndexRef.current = 0;
       ratingRef.current = userRating;
       targetColorRef.current = resolvedColor;
       pausedRef.current = false;
@@ -735,13 +820,13 @@ export function useOpeningNodeAnalysis({
       });
       void runLoop();
     },
-    [depth, resolveEngine, resolvePolicyModel, runLoop, service, stopBackgroundSession]
+    [abortAllActiveWorkers, depth, resolveEngine, resolvePolicyModel, runLoop, service, stopBackgroundSession]
   );
 
   const resumeInternal = useCallback(
     (notifyPeer: boolean) => {
-      if (queueRef.current.length <= cursorRef.current) return;
-      if (!resolveEngine()) return;
+      if (queueRef.current.length <= completedFensRef.current.size) return;
+      if (!resolveEngine() && !acquireBatchEnginesRef.current) return;
       if (notifyPeer) {
         onBeforeStartOrResumeRef.current?.();
       }
@@ -749,7 +834,7 @@ export function useOpeningNodeAnalysis({
       pausedByInteractiveRef.current = false;
       pausedByBackgroundRef.current = false;
       pausedByLockRef.current = false;
-      setState((prev) => ({ ...prev, status: "running", completed: cursorRef.current }));
+      setState((prev) => ({ ...prev, status: "running", completed: completedFensRef.current.size }));
       void runLoop();
     },
     [resolveEngine, runLoop]
@@ -760,8 +845,8 @@ export function useOpeningNodeAnalysis({
   }, [resumeInternal]);
 
   const retry = useCallback(() => {
-    if (queueRef.current.length <= cursorRef.current) return;
-    if (!resolveEngine()) return;
+    if (queueRef.current.length <= completedFensRef.current.size) return;
+    if (!resolveEngine() && !acquireBatchEnginesRef.current) return;
     onBeforeStartOrResumeRef.current?.();
     pausedRef.current = false;
     pausedByInteractiveRef.current = false;
@@ -769,14 +854,17 @@ export function useOpeningNodeAnalysis({
     pausedByLockRef.current = false;
     setState({
       status: "running",
-      completed: cursorRef.current,
-      total: queueRef.current.length
+      completed: completedFensRef.current.size,
+      total: queueRef.current.length,
+      ...(targetColorRef.current ? { targetColor: targetColorRef.current } : {})
     });
     void runLoop();
   }, [resolveEngine, runLoop]);
 
   // Interactive Stockfish / missing engine suspend & auto-resume
-  const effectiveEngineAvailable = Boolean(getEngine ? getEngine() : engine);
+  const effectiveEngineAvailable = Boolean(
+    acquireBatchEngines || (getEngine ? getEngine() : engine)
+  );
   useEffect(() => {
     if (disabled) {
       return;
@@ -784,7 +872,7 @@ export function useOpeningNodeAnalysis({
     if (suspended || !effectiveEngineAvailable) {
       if (runningRef.current) {
         pausedByInteractiveRef.current = true;
-        abortRef.current?.abort();
+        abortAllActiveWorkers();
       }
       return;
     }
@@ -793,11 +881,11 @@ export function useOpeningNodeAnalysis({
       !pausedRef.current &&
       !pausedByBackgroundRef.current &&
       !pausedByLockRef.current &&
-      queueRef.current.length > cursorRef.current
+      queueRef.current.length > completedFensRef.current.size
     ) {
       resumeInternal(false);
     }
-  }, [disabled, effectiveEngineAvailable, resumeInternal, suspended]);
+  }, [abortAllActiveWorkers, disabled, effectiveEngineAvailable, resumeInternal, suspended]);
 
   // Native background bridge events (Android notification actions, iOS lock/unlock, OS expiration)
   useEffect(() => {
@@ -822,7 +910,7 @@ export function useOpeningNodeAnalysis({
       } else if (event.type === "lock_paused") {
         pausedByLockRef.current = true;
         pausedByBackgroundRef.current = true;
-        abortRef.current?.abort();
+        abortAllActiveWorkers();
       } else if (event.type === "unlock_resumed") {
         pausedByLockRef.current = false;
         if (
@@ -837,13 +925,13 @@ export function useOpeningNodeAnalysis({
         pausedByLockRef.current = false;
         if (runningRef.current) {
           pausedByBackgroundRef.current = true;
-          abortRef.current?.abort();
+          abortAllActiveWorkers();
         } else {
           stopBackgroundSession();
         }
       }
     });
-  }, [disabled, pause, resolveBackgroundBridge, resumeInternal, stopBackgroundSession]);
+  }, [abortAllActiveWorkers, disabled, pause, resolveBackgroundBridge, resumeInternal, stopBackgroundSession]);
 
   // Keep running when app enters background if native background session is active;
   // otherwise pause cleanly and auto-resume on foreground return.
@@ -855,7 +943,7 @@ export function useOpeningNodeAnalysis({
       if (nextAppState === "background" && runningRef.current) {
         if (!backgroundSessionActiveRef.current) {
           pausedByBackgroundRef.current = true;
-          abortRef.current?.abort();
+          abortAllActiveWorkers();
         }
       } else if (
         nextAppState === "active" &&
@@ -870,7 +958,7 @@ export function useOpeningNodeAnalysis({
     return () => {
       subscription.remove();
     };
-  }, [disabled, resumeInternal]);
+  }, [abortAllActiveWorkers, disabled, resumeInternal]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -878,7 +966,8 @@ export function useOpeningNodeAnalysis({
       mountedRef.current = false;
       pausedRef.current = true;
       pendingRestartRef.current = false;
-      abortRef.current?.abort();
+      abortAllActiveWorkers();
+      releaseBatchEnginesRef.current?.();
       stopBackgroundSession();
       const owned = ownedNativePolicyRef.current;
       ownedNativePolicyRef.current = undefined;
@@ -886,7 +975,7 @@ export function useOpeningNodeAnalysis({
         void owned.unload().catch(() => undefined);
       }
     };
-  }, [stopBackgroundSession]);
+  }, [abortAllActiveWorkers, stopBackgroundSession]);
 
   const hasPolicyModel = !disabled && policyAvailable && Boolean(resolvePolicyModel());
   return useMemo(

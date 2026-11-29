@@ -757,6 +757,7 @@ export function PracticePocScreen({
     activeGameReviewId,
     activeGameReviewInitialPly,
     activeReviewGame,
+    acquireOpeningEngines,
     clearGamesActiveSurface,
     closeGameReview,
     exitGamePractice,
@@ -770,6 +771,7 @@ export function PracticePocScreen({
     openGamePracticeSourceGame,
     openGameReview: openInternalGameReview,
     openUserGameSourceInReview,
+    releaseOpeningEngines,
     setActiveGameReviewId,
     setGamesImportModalOpen,
     startMyGamePuzzlesSessionForOptions
@@ -792,6 +794,8 @@ export function PracticePocScreen({
   const openingNodeAnalysis = useOpeningNodeAnalysis({
     service,
     getEngine: getSharedGameReviewArbiter,
+    acquireBatchEngines: acquireOpeningEngines,
+    releaseBatchEngines: releaseOpeningEngines,
     onBeforeStartOrResume: () => gamesBatchAnalysis.pause(),
     suspended: interactiveStockfishActive || openingInspectorOpen,
     onNodeEvaluated: bumpOpeningRevision

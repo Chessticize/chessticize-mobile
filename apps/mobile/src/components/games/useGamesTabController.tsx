@@ -75,20 +75,31 @@ export function useGamesTabController({
   const gamePracticeReturnTabRef = useRef<MobileBackTab>("games");
   const gameReviewArbiterRef = useRef<UciEngineArbiter | null>(null);
   const batchWorkerArbitersRef = useRef<UciEngineArbiter[]>([]);
-  const releaseBatchEngines = useCallback((): void => {
+  const batchWorkerOwnerRef = useRef<"games" | "openings" | null>(null);
+  const releaseBatchEnginesUnchecked = useCallback((): void => {
     const workers = batchWorkerArbitersRef.current;
     batchWorkerArbitersRef.current = [];
+    batchWorkerOwnerRef.current = null;
     for (const worker of workers) {
       worker.terminate();
     }
   }, []);
+  const releaseBatchEnginesFor = useCallback(
+    (owner: "games" | "openings"): void => {
+      if (batchWorkerOwnerRef.current !== owner) {
+        return;
+      }
+      releaseBatchEnginesUnchecked();
+    },
+    [releaseBatchEnginesUnchecked]
+  );
   useEffect(() => {
     return () => {
-      releaseBatchEngines();
+      releaseBatchEnginesUnchecked();
       gameReviewArbiterRef.current?.terminate();
       gameReviewArbiterRef.current = null;
     };
-  }, [releaseBatchEngines]);
+  }, [releaseBatchEnginesUnchecked]);
   const getSharedGameReviewArbiter = useCallback((): UciEngineArbiter | null => {
     if (gameReviewArbiterRef.current) {
       return gameReviewArbiterRef.current;
@@ -100,44 +111,66 @@ export function useGamesTabController({
     gameReviewArbiterRef.current = new UciEngineArbiter(transport);
     return gameReviewArbiterRef.current;
   }, [stockfish]);
-  const acquireBatchEngines = useCallback(async (): Promise<readonly UciEngineArbiter[]> => {
-    if (!stockfish.createWorkerTransport || !stockfish.getRecommendedBatchWorkers) {
-      const single = getSharedGameReviewArbiter();
-      return single ? [single] : [];
-    }
-    const recommended = await stockfish.getRecommendedBatchWorkers().catch(() => 1);
-    const workerCount = Math.max(1, Math.min(3, Math.floor(recommended)));
-    if (workerCount <= 1) {
-      const single = getSharedGameReviewArbiter();
-      return single ? [single] : [];
-    }
-    if (batchWorkerArbitersRef.current.length === workerCount) {
-      return batchWorkerArbitersRef.current;
-    }
-    releaseBatchEngines();
-    const created: UciEngineArbiter[] = [];
-    for (let workerId = 1; workerId <= workerCount; workerId += 1) {
-      const workerTransport = stockfish.createWorkerTransport(workerId, {
-        threads: 1,
-        hashMb: 16
-      });
-      if (!workerTransport) {
-        break;
+  const acquireBatchEnginesFor = useCallback(
+    async (owner: "games" | "openings"): Promise<readonly UciEngineArbiter[]> => {
+      if (!stockfish.createWorkerTransport || !stockfish.getRecommendedBatchWorkers) {
+        const single = getSharedGameReviewArbiter();
+        return single ? [single] : [];
       }
-      created.push(
-        new UciEngineArbiter(workerTransport, {
-          defaultThreads: 1,
-          initialThreads: 1
-        })
-      );
-    }
-    if (created.length === 0) {
-      const single = getSharedGameReviewArbiter();
-      return single ? [single] : [];
-    }
-    batchWorkerArbitersRef.current = created;
-    return created;
-  }, [getSharedGameReviewArbiter, releaseBatchEngines, stockfish]);
+      const recommended = await stockfish.getRecommendedBatchWorkers().catch(() => 1);
+      const workerCount = Math.max(1, Math.min(3, Math.floor(recommended)));
+      if (workerCount <= 1) {
+        const single = getSharedGameReviewArbiter();
+        return single ? [single] : [];
+      }
+      batchWorkerOwnerRef.current = owner;
+      if (batchWorkerArbitersRef.current.length === workerCount) {
+        return batchWorkerArbitersRef.current;
+      }
+      releaseBatchEnginesUnchecked();
+      batchWorkerOwnerRef.current = owner;
+      const created: UciEngineArbiter[] = [];
+      for (let workerId = 1; workerId <= workerCount; workerId += 1) {
+        const workerTransport = stockfish.createWorkerTransport(workerId, {
+          threads: 1,
+          hashMb: 16
+        });
+        if (!workerTransport) {
+          break;
+        }
+        created.push(
+          new UciEngineArbiter(workerTransport, {
+            defaultThreads: 1,
+            initialThreads: 1
+          })
+        );
+      }
+      if (created.length === 0) {
+        batchWorkerOwnerRef.current = null;
+        const single = getSharedGameReviewArbiter();
+        return single ? [single] : [];
+      }
+      batchWorkerArbitersRef.current = created;
+      return created;
+    },
+    [getSharedGameReviewArbiter, releaseBatchEnginesUnchecked, stockfish]
+  );
+  const acquireBatchEngines = useCallback(
+    () => acquireBatchEnginesFor("games"),
+    [acquireBatchEnginesFor]
+  );
+  const releaseBatchEngines = useCallback(
+    () => releaseBatchEnginesFor("games"),
+    [releaseBatchEnginesFor]
+  );
+  const acquireOpeningEngines = useCallback(
+    () => acquireBatchEnginesFor("openings"),
+    [acquireBatchEnginesFor]
+  );
+  const releaseOpeningEngines = useCallback(
+    () => releaseBatchEnginesFor("openings"),
+    [releaseBatchEnginesFor]
+  );
   const activeReviewGame = useMemo(
     () => (tab === "games" && activeGameReviewId !== null
       ? service.getImportedGame(activeGameReviewId) ?? null
@@ -257,6 +290,7 @@ export function useGamesTabController({
   }
 
   return {
+    acquireOpeningEngines,
     activeGameReviewId,
     activeGameReviewInitialPly,
     activeReviewGame,
@@ -273,6 +307,7 @@ export function useGamesTabController({
     openGamePracticeSourceGame,
     openGameReview,
     openUserGameSourceInReview,
+    releaseOpeningEngines,
     setActiveGameReviewId,
     setGamesImportModalOpen,
     startMyGamePuzzlesSessionForOptions

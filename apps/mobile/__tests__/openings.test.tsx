@@ -1087,4 +1087,98 @@ describe("Openings Repertoire UI (#807)", () => {
       renderer.unmount();
     });
   });
+
+  test("useOpeningNodeAnalysis fans out targets across multi-worker batch engines and releases the pool on completion", async () => {
+    const service = buildSeededService();
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const resolvers: Array<() => void> = [];
+    const makeWorker = (): GameReviewEngine => ({
+      analyze: jest.fn(({ fen }) => {
+        inFlight += 1;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        return new Promise((resolve) => {
+          resolvers.push(() => {
+            inFlight -= 1;
+            resolve([
+              {
+                multipv: 1,
+                move: fen.includes(" b ") ? "d7d5" : "e2e4",
+                depth: 13,
+                score: createRepertoireCpScore(15, "w"),
+                pv: [fen.includes(" b ") ? "d7d5" : "e2e4"]
+              }
+            ]);
+          });
+        });
+      })
+    });
+    const worker1 = makeWorker();
+    const worker2 = makeWorker();
+    const acquireBatchEngines = jest.fn(async () => [worker1, worker2]);
+    const releaseBatchEngines = jest.fn();
+
+    let controller!: OpeningNodeAnalysisController;
+    function Harness() {
+      controller = useOpeningNodeAnalysis({
+        service,
+        acquireBatchEngines,
+        releaseBatchEngines,
+        policyModel: null,
+        backgroundBridge: null
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+
+    const targets = [
+      {
+        fenKey: "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq -",
+        fullFen: "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1",
+        color: "w" as const,
+        ply: 1,
+        visits: 10,
+        isUserTurn: false,
+        priority: 10
+      },
+      {
+        fenKey: "rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b KQkq -",
+        fullFen: "rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b KQkq - 0 1",
+        color: "w" as const,
+        ply: 1,
+        visits: 9,
+        isUserTurn: false,
+        priority: 9
+      }
+    ];
+
+    await act(async () => {
+      controller.start(targets, 1450, "w");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(acquireBatchEngines).toHaveBeenCalledTimes(1);
+    expect(peakInFlight).toBe(2);
+
+    await act(async () => {
+      for (const resolve of resolvers) {
+        resolve();
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(controller.state.status).toBe("done");
+    expect(controller.state.completed).toBe(2);
+    expect(releaseBatchEngines).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
 });
