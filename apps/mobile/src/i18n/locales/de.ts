@@ -1755,6 +1755,7 @@ export const deMessages = {
   "maiaPlay.endReason.threefoldRepetition": "Dreifache Stellungswiederholung",
   "maiaPlay.endReason.fiftyMoveRule": "50-Züge-Regel",
   "maiaPlay.endReason.drawAgreement": "Remis durch Vereinbarung",
+  "maiaPlay.endReason.sparTargetReached": "Sparring-Ziel erreicht",
   "maiaPlay.endReason.aborted": "Partie abgebrochen",
   "games.view.openingsTab": "Eröffnungen",
   "openings.color.white": "Weiß",

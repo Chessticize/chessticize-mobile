@@ -201,8 +201,18 @@ export function buildOpeningPuzzleFromFinding(params: {
   estimatedRating: number;
   nowIso: string;
   existingCreatedAt?: string;
+  expectedOpponentReplies?: readonly { uci: string }[];
+  evalByFen?: ReadonlyMap<string, StoredOpeningNodeEval>;
 }): StoredOpeningPuzzle | null {
-  const { finding, tree, estimatedRating, nowIso, existingCreatedAt } = params;
+  const {
+    finding,
+    tree,
+    estimatedRating,
+    nowIso,
+    existingCreatedAt,
+    expectedOpponentReplies,
+    evalByFen
+  } = params;
   if (!finding.bestUci) {
     return null;
   }
@@ -301,8 +311,41 @@ export function buildOpeningPuzzleFromFinding(params: {
   }
 
   const solutionMoves: string[] = [lastStep.moveUci, finding.bestUci];
-  // Extend to a 2-move user drill [oppSetup, userBest, oppReply, userFollowUp] when PV is legal
-  if (finding.bestPvUci && finding.bestPvUci.length >= 3) {
+  // Prefer the top Maia/observed human reply when a legal engine follow-up is known;
+  // otherwise fall back to Stockfish's principal variation [oppReply, userFollowUp].
+  const afterBestKey = normalizeRepertoireFenKey(chess.fen());
+  const rankedReplies: string[] = [];
+  if (expectedOpponentReplies && expectedOpponentReplies.length > 0) {
+    for (const r of expectedOpponentReplies) rankedReplies.push(r.uci);
+  } else {
+    const afterBestMaia = evalByFen?.get(afterBestKey)?.maiaMoveProbabilities;
+    if (afterBestMaia) {
+      const sortedMaia = Object.entries(afterBestMaia).sort((a, b) => b[1] - a[1]);
+      for (const [uci] of sortedMaia) rankedReplies.push(uci);
+    }
+  }
+  let extended = false;
+  for (const replyUci of rankedReplies) {
+    const branch = new Chess(chess.fen());
+    if (!tryPlayUciOnChess(branch, replyUci)) continue;
+    let userFollowUp: string | undefined;
+    if (
+      finding.bestPvUci &&
+      finding.bestPvUci.length >= 3 &&
+      finding.bestPvUci[1]?.toLowerCase() === replyUci.toLowerCase()
+    ) {
+      userFollowUp = finding.bestPvUci[2];
+    } else {
+      const afterReplyKey = normalizeRepertoireFenKey(branch.fen());
+      userFollowUp = evalByFen?.get(afterReplyKey)?.lines[0]?.move;
+    }
+    if (userFollowUp && tryPlayUciOnChess(branch, userFollowUp)) {
+      solutionMoves.push(replyUci, userFollowUp);
+      extended = true;
+      break;
+    }
+  }
+  if (!extended && finding.bestPvUci && finding.bestPvUci.length >= 3) {
     const oppReply = finding.bestPvUci[1];
     const userFollowUp = finding.bestPvUci[2];
     if (tryPlayUciOnChess(chess, oppReply) && tryPlayUciOnChess(chess, userFollowUp)) {
@@ -326,6 +369,132 @@ export function buildOpeningPuzzleFromFinding(params: {
     caliberScore: Math.round(finding.priorityScore),
     canonicalLine: finding.canonicalLine,
     ...(finding.sampleGameIds[0] ? { sampleGameId: finding.sampleGameIds[0] } : {}),
+    createdAt: existingCreatedAt ?? nowIso,
+    updatedAt: nowIso,
+    archived: false
+  };
+}
+
+function lineScoreWhiteCp(line: RepertoireEngineLine | undefined): number | undefined {
+  if (!line) return undefined;
+  const s = line.score;
+  if (s.kind === "cp") return s.whiteCentipawns;
+  return s.whiteMate > 0 ? 10_000 : -10_000;
+}
+
+/**
+ * Builds the companion Arrow Duel for a verified Negative-Transfer Sibling position:
+ * on `sibling.fullFen`, `sibling.sharedMoveUci` IS the sound move, contrasted against
+ * `finding.bestUci` (or a secondary non-best move on the sibling position) so the player
+ * practices BOTH halves of the contrastive pair.
+ */
+export function buildContrastiveSiblingDuelFromFinding(params: {
+  finding: RepertoireFinding;
+  tree: OpeningRepertoireTree;
+  evalByFen?: ReadonlyMap<string, StoredOpeningNodeEval>;
+  estimatedRating: number;
+  nowIso: string;
+  existingCreatedAt?: string;
+}): StoredOpeningPuzzle | null {
+  const { finding, tree, evalByFen, estimatedRating, nowIso, existingCreatedAt } = params;
+  const sibling = finding.negativeTransferSibling;
+  if (
+    finding.quadrant !== "active_leak" ||
+    !sibling ||
+    !sibling.engineVerified ||
+    !finding.bestUci
+  ) {
+    return null;
+  }
+
+  const correctUci = sibling.sharedMoveUci.trim().toLowerCase();
+  const checkCorrect = new Chess(sibling.fullFen);
+  if (!tryPlayUciOnChess(checkCorrect, correctUci)) {
+    return null;
+  }
+
+  const siblingEval = evalByFen?.get(sibling.fenKey);
+  const sign = finding.color === "w" ? 1 : -1;
+  const bestLine = siblingEval?.lines[0];
+  const correctLine = siblingEval?.lines.find((l) => l.move.toLowerCase() === correctUci);
+  const correctWhiteCp = lineScoreWhiteCp(correctLine ?? bestLine) ?? 0;
+  const correctUserCp = correctWhiteCp * sign;
+
+  const isAcceptableDistractor = (candidate: string | undefined): candidate is string => {
+    if (!candidate) return false;
+    const norm = candidate.trim().toLowerCase();
+    if (norm === correctUci) return false;
+    const probe = new Chess(sibling.fullFen);
+    if (!tryPlayUciOnChess(probe, norm)) return false;
+    if (siblingEval && siblingEval.lines.length > 0) {
+      const topMove = siblingEval.lines[0]?.move.toLowerCase();
+      if (topMove === norm && topMove !== correctUci) {
+        return false;
+      }
+      const candLine = siblingEval.lines.find((l) => l.move.toLowerCase() === norm);
+      const candWhiteCp = lineScoreWhiteCp(candLine);
+      if (candWhiteCp !== undefined && candWhiteCp * sign > correctUserCp + 15) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const candidates: string[] = [finding.bestUci];
+  if (siblingEval) {
+    for (const line of siblingEval.lines.slice(1)) {
+      candidates.push(line.move);
+    }
+  }
+  const siblingNode = tree.nodes[sibling.fenKey];
+  if (siblingNode) {
+    for (const edge of siblingNode.moves) {
+      candidates.push(edge.uci);
+    }
+  }
+
+  const distractorUci = candidates.find(isAcceptableDistractor)?.trim().toLowerCase();
+  if (!distractorUci) {
+    return null;
+  }
+
+  const afterDistractor = new Chess(sibling.fullFen);
+  tryPlayUciOnChess(afterDistractor, distractorUci);
+  const afterDistractorKey = normalizeRepertoireFenKey(afterDistractor.fen());
+  const afterDistractorEval = evalByFen?.get(afterDistractorKey);
+  const validRefutation: string[] = [];
+  for (const uci of afterDistractorEval?.lines[0]?.pv ?? []) {
+    if (!tryPlayUciOnChess(afterDistractor, uci)) break;
+    validRefutation.push(uci);
+  }
+  const blunderWhiteCp = lineScoreWhiteCp(afterDistractorEval?.lines[0]) ?? correctWhiteCp;
+
+  const id = openingPuzzleIdFor({
+    color: finding.color,
+    fenKey: sibling.fenKey,
+    playedUci: distractorUci,
+    bestUci: correctUci,
+    puzzleKind: "arrow_duel"
+  });
+
+  const ply = siblingNode?.minPly ?? finding.ply;
+  return {
+    id,
+    fenKey: sibling.fenKey,
+    color: finding.color,
+    ply,
+    moveNumber: Math.max(1, Math.floor(ply / 2) + 1),
+    puzzleKind: "arrow_duel",
+    initialFen: sibling.fullFen,
+    solutionMoves: [distractorUci, ...validRefutation],
+    stockfishEval: correctWhiteCp,
+    stockfishBestMove: correctUci,
+    stockfishEvalAfterFirstMove: blunderWhiteCp,
+    ...(validRefutation.length > 0 ? { punishmentLine: validRefutation } : {}),
+    themes: ["opening", "contrastive_pair"],
+    rating: Math.round(estimatedRating),
+    caliberScore: Math.round(finding.priorityScore),
+    canonicalLine: sibling.canonicalLine,
     createdAt: existingCreatedAt ?? nowIso,
     updatedAt: nowIso,
     archived: false

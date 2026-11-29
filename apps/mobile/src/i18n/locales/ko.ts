@@ -1724,6 +1724,7 @@ export const koMessages = {
   "maiaPlay.endReason.threefoldRepetition": "3회 동형 반복",
   "maiaPlay.endReason.fiftyMoveRule": "50수 규칙",
   "maiaPlay.endReason.drawAgreement": "합의 무승부",
+  "maiaPlay.endReason.sparTargetReached": "스파링 목표 달성",
   "maiaPlay.endReason.aborted": "대국 중단됨",
   "games.view.openingsTab": "오프닝",
   "openings.color.white": "백",

@@ -221,7 +221,9 @@ describe("Openings Repertoire UI (#807)", () => {
           onBack={() => actions.push("back")}
           onLaunchArrowDuel={() => actions.push("arrow_duel")}
           onOpenGameReview={(id, ply) => actions.push(`review_game:${id}:${ply ?? ""}`)}
-          onSparWithMaia={(seed) => actions.push(`spar:${seed.userColor}:${seed.initialFen}`)}
+          onSparWithMaia={(seed) =>
+            actions.push(`spar:${seed.userColor}:${seed.targetPlies ?? ""}:${seed.initialFen}`)
+          }
           onToggleReview={() => actions.push("toggle_review")}
         />
       );
@@ -257,7 +259,7 @@ describe("Openings Repertoire UI (#807)", () => {
 
     expect(actions).toContain("arrow_duel");
     expect(actions).toContain("toggle_review");
-    expect(actions.some((a) => a.startsWith(`spar:w:${leak.fullFen}`))).toBe(true);
+    expect(actions.some((a) => a.startsWith(`spar:w:20:${leak.fullFen}`))).toBe(true);
     expect(actions.some((a) => a.startsWith("review_game:") && a.endsWith(`:${leak.ply}`))).toBe(true);
     expect(actions).toContain("back");
 
@@ -560,6 +562,65 @@ describe("Openings Repertoire UI (#807)", () => {
     expect(controller.state.total).toBe(2);
     expect(service.getOpeningNodeEval(targets[0]!.fenKey)).toBeDefined();
     expect(service.getOpeningNodeEval(targets[1]!.fenKey)).toBeDefined();
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("useOpeningNodeAnalysis disables hasPolicyModel when Maia scoring fails so dead backfill prompt disappears", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const fen1 = "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1";
+    const target = {
+      fenKey: normalizeRepertoireFenKey(fen1),
+      fullFen: fen1,
+      color: "w" as const,
+      ply: 1,
+      visits: 10,
+      isUserTurn: false,
+      priority: 10
+    };
+
+    const engine: GameReviewEngine = {
+      async analyze() {
+        return [
+          { multipv: 1, move: "d7d5", depth: 13, score: createRepertoireCpScore(15, "b"), pv: ["d7d5"] }
+        ];
+      }
+    };
+    const failingPolicy = {
+      id: "broken-native-maia",
+      async scoreMoves() {
+        throw new Error("Native Maia-2 model is unavailable on this build.");
+      }
+    };
+
+    let controller!: OpeningNodeAnalysisController;
+    function Harness() {
+      controller = useOpeningNodeAnalysis({
+        service,
+        engine,
+        policyModel: failingPolicy,
+        useNativePolicyFallback: false,
+        refreshThrottleMs: 0
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+    expect(controller.hasPolicyModel).toBe(true);
+
+    await act(async () => {
+      controller.start([target], 1400);
+    });
+    // Stockfish eval still succeeded, AND hasPolicyModel flipped to false so UI stops offering Maia backfill!
+    expect(controller.state.status).toBe("done");
+    expect(service.getOpeningNodeEval(target.fenKey)?.lines[0]?.move).toBe("d7d5");
+    expect(controller.hasPolicyModel).toBe(false);
 
     await act(async () => {
       renderer.unmount();

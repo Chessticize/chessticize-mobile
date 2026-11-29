@@ -1755,6 +1755,7 @@ export const frMessages = {
   "maiaPlay.endReason.threefoldRepetition": "Triple répétition",
   "maiaPlay.endReason.fiftyMoveRule": "Règle des 50 coups",
   "maiaPlay.endReason.drawAgreement": "Nulle par accord mutuel",
+  "maiaPlay.endReason.sparTargetReached": "Objectif d’entraînement atteint",
   "maiaPlay.endReason.aborted": "Partie annulée",
   "games.view.openingsTab": "Ouvertures",
   "openings.color.white": "Blancs",

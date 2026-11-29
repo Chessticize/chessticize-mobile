@@ -18,6 +18,7 @@ import {
   type ImportedGameDraft
 } from "../../core/src/index.ts";
 import {
+  buildContrastiveSiblingDuelFromFinding,
   buildOpeningPuzzleFromFinding,
   MemoryStore,
   openingPuzzleIdFor,
@@ -579,4 +580,181 @@ test("SQLiteStore repairs Round-2 enrolled opening puzzles on upgrade while pres
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("Contrastive sibling Arrow Duel pair, Maia-ranked Line Drill replies, and targetPlies Maia sparring work end-to-end", () => {
+  const store = new MemoryStore();
+  const service = new PracticeService(store);
+
+  const games: ImportedGameDraft[] = [];
+  // Winning sibling: 5.g4 is objectively sound when Black has Nf6
+  for (let i = 0; i < 10; i++) {
+    games.push(
+      makeImportedGame(
+        `sib-${i}`,
+        "w",
+        i < 8 ? "w" : "b",
+        "1. d4 d5 2. Nc3 Nf6 3. Bf4 Bf5 4. f3 e6 5. g4 Bg6"
+      )
+    );
+  }
+  // Active Leak: 5.g4?! vs ...c6 where 5.e4! is best
+  for (let i = 0; i < 9; i++) {
+    games.push(
+      makeImportedGame(
+        `leak-${i}`,
+        "w",
+        i < 2 ? "w" : "b",
+        "1. d4 c6 2. Nc3 d5 3. Bf4 Bf5 4. f3 e6 5. g4 Bg6 6. h4"
+      )
+    );
+  }
+  // Practical Blind Spot: 1.d4 e5 2.dxe5 d6 (high entropy >= 1.5 bits across 3 moves + loses 8/9)
+  const spotLines = [
+    "1. d4 e5 2. dxe5 d6 3. exd6 Bxd6",
+    "1. d4 e5 2. dxe5 d6 3. Bf4 Nc6",
+    "1. d4 e5 2. dxe5 d6 3. Nc3 Nc6"
+  ];
+  for (let i = 0; i < 9; i++) {
+    games.push(
+      makeImportedGame(
+        `spot-${i}`,
+        "w",
+        i === 0 ? "w" : "b",
+        spotLines[i % spotLines.length]!
+      )
+    );
+  }
+  service.upsertImportedGames(games, "2026-11-28T10:00:00.000Z");
+
+  // Sibling eval (g2g4 best, e2e4 secondary)
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6"]),
+    depth: 14,
+    lines: [
+      { move: "g2g4", score: createRepertoireCpScore(55, "w"), pv: ["g2g4", "f5g6"] },
+      { move: "e2e4", score: createRepertoireCpScore(-10, "w"), pv: ["e2e4", "d5e4"] }
+    ],
+    updatedAt: "2026-11-28T10:01:00.000Z"
+  });
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4"]),
+    depth: 14,
+    lines: [{ move: "f5g6", score: createRepertoireCpScore(50, "b"), pv: ["f5g6", "h2h4"] }],
+    updatedAt: "2026-11-28T10:01:00.000Z"
+  });
+  // Leak eval (e2e4 best, g2g4 mistake)
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"]),
+    depth: 14,
+    lines: [{ move: "e2e4", score: createRepertoireCpScore(55, "w"), pv: ["e2e4", "f5g6"] }],
+    updatedAt: "2026-11-28T10:01:00.000Z"
+  });
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"]),
+    depth: 14,
+    lines: [{ move: "f5g6", score: createRepertoireCpScore(-60, "b"), pv: ["f5g6", "h2h4"] }],
+    updatedAt: "2026-11-28T10:01:00.000Z"
+  });
+  // Blind spot eval: Stockfish PV expects b8c6, but Maia-2 predicts d6e5 (68%!) with cached follow-up d1d8!
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "e5", "dxe5", "d6"]),
+    depth: 14,
+    lines: [{ move: "g1f3", score: createRepertoireCpScore(149, "w"), pv: ["g1f3", "b8c6", "e5d6"] }],
+    updatedAt: "2026-11-28T10:01:00.000Z"
+  });
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "e5", "dxe5", "d6", "Nf3"]),
+    depth: 14,
+    lines: [{ move: "b8c6", score: createRepertoireCpScore(140, "b"), pv: ["b8c6", "e5d6"] }],
+    maiaRatingBand: 1400,
+    maiaMoveProbabilities: { d6e5: 0.68, b8c6: 0.22 },
+    updatedAt: "2026-11-28T10:01:00.000Z"
+  });
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "e5", "dxe5", "d6", "Nf3", "dxe5"]),
+    depth: 14,
+    lines: [{ move: "d1d8", score: createRepertoireCpScore(165, "w"), pv: ["d1d8", "e8d8"] }],
+    updatedAt: "2026-11-28T10:01:00.000Z"
+  });
+
+  const snapshot = service.getOpeningRepertoireSnapshot();
+  const evalByFen = new Map(service.listOpeningNodeEvals().map((r) => [r.fenKey, r]));
+
+  // 1. Contrastive sibling Arrow Duel pair
+  const leak = snapshot.analysis.white.activeLeaks.find((l) => l.playedSan === "g4");
+  assert.ok(leak?.negativeTransferSibling?.engineVerified, "expected verified sibling");
+  const primaryDuel = buildOpeningPuzzleFromFinding({
+    finding: leak!,
+    tree: snapshot.trees.white,
+    evalByFen,
+    estimatedRating: snapshot.estimatedUserRating,
+    nowIso: "2026-11-28T10:02:00.000Z"
+  });
+  const siblingDuel = buildContrastiveSiblingDuelFromFinding({
+    finding: leak!,
+    tree: snapshot.trees.white,
+    evalByFen,
+    estimatedRating: snapshot.estimatedUserRating,
+    nowIso: "2026-11-28T10:02:00.000Z"
+  });
+  assert.ok(primaryDuel && siblingDuel, "expected both primary and contrastive sibling duels");
+  service.upsertOpeningPuzzle(primaryDuel);
+  service.upsertOpeningPuzzle(siblingDuel);
+
+  const primaryState = beginArrowDuelPuzzle(store.getPuzzle(primaryDuel.id)!, "pair-1");
+  const siblingState = beginArrowDuelPuzzle(store.getPuzzle(siblingDuel.id)!, "pair-2");
+  // Exact mirror: e2e4 wins on leak FEN, g2g4 wins on sibling FEN!
+  assert.equal(primaryState.correctMove, "e2e4");
+  assert.equal(primaryState.wrongMove, "g2g4");
+  assert.equal(siblingState.correctMove, "g2g4");
+  assert.equal(siblingState.wrongMove, "e2e4");
+  assert.equal(submitArrowDuelChoice(siblingState, "g2g4").feedback.result, "correct");
+  assert.equal(submitArrowDuelChoice(siblingState, "e2e4").feedback.result, "wrong");
+
+  // 2. Maia-ranked opponent reply drives Short-Line Drill continuation
+  const spot = snapshot.analysis.white.practicalBlindSpots.find(
+    (s) => s.canonicalLine === "1. d4 e5 2. dxe5 d6"
+  );
+  assert.ok(spot, "expected practical blind spot");
+  const drillAction = snapshot.analysis.white.reinforcementActions.find(
+    (a) => a.kind === "short_line_drill" && a.sourceFindingId === spot!.id
+  );
+  assert.ok(drillAction?.expectedOpponentReplies?.length, "expected Maia-ranked replies");
+  const lineDraft = buildOpeningPuzzleFromFinding({
+    finding: spot!,
+    tree: snapshot.trees.white,
+    expectedOpponentReplies: drillAction!.expectedOpponentReplies,
+    evalByFen,
+    estimatedRating: snapshot.estimatedUserRating,
+    nowIso: "2026-11-28T10:02:00.000Z"
+  });
+  assert.ok(lineDraft);
+  assert.deepEqual(lineDraft.solutionMoves, ["d7d6", "g1f3", "d6e5", "d1d8"]);
+  service.upsertOpeningPuzzle(lineDraft);
+  const lineState = beginLinePuzzle(store.getPuzzle(lineDraft.id)!);
+  const s1 = submitLineMove(lineState, "g1f3");
+  assert.equal(s1.feedback.result, "correct");
+  assert.equal(currentExpectedMove(s1.state), "d1d8");
+  const s2 = submitLineMove(s1.state, "d1d8");
+  assert.equal(s2.state.solved, true);
+
+  // 3. targetPlies-bounded Maia opening sparring finishes cleanly at the target ply count
+  let spar = createMaiaGameState({
+    id: "bounded-spar-1",
+    preferences: { ...DEFAULT_MAIA_SETUP_PREFERENCES, rated: true, colorPreference: "w" },
+    userRating: 1400,
+    initialFen: spot!.fullFen,
+    targetPlies: 4,
+    nowMs: 1_700_000_000_000,
+    nowIso: "2026-11-28T10:05:00.000Z"
+  });
+  assert.equal(spar.rated, false);
+  assert.equal(spar.targetPlies, 4);
+  for (const uci of ["g1f3", "b8c6", "e5d6", "f8d6"]) {
+    spar = applyMaiaGameMove(spar, uci, { nowMs: 1_700_000_005_000 }).state;
+  }
+  assert.equal(spar.status, "finished");
+  assert.equal(spar.endReason, "spar_target_reached");
+  assert.equal(spar.winner, "none");
 });

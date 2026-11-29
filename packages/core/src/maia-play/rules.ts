@@ -506,6 +506,8 @@ export function createMaiaGameState(input: {
   matchUserRating?: boolean;
   /** Optional custom starting FEN (e.g. opening blind-spot sparring). Forces `rated: false`. */
   initialFen?: string;
+  /** Optional bounded sparring ply target (e.g. 20 half-moves from `initialFen`). Forces `rated: false`. */
+  targetPlies?: number;
   nowMs?: number;
   nowIso?: string;
   rng?: () => number;
@@ -543,12 +545,17 @@ export function createMaiaGameState(input: {
         b: prefs.timeControl.initialMinutes * 60_000
       };
 
+  const resolvedTargetPlies =
+    input.targetPlies !== undefined && Number.isFinite(input.targetPlies) && input.targetPlies > 0
+      ? Math.round(input.targetPlies)
+      : undefined;
+
   return {
     id: input.id,
     startedAt: nowIso,
     timeControl: prefs.timeControl,
     timeClass,
-    rated: customInitialFen ? false : prefs.rated,
+    rated: customInitialFen || resolvedTargetPlies !== undefined ? false : prefs.rated,
     userColor,
     userRatingBefore,
     maiaRating,
@@ -561,7 +568,8 @@ export function createMaiaGameState(input: {
     // starting the clock on ply 0 avoids flagging before the user even sees the board on move 1.
     turnStartedAtMs: null,
     status: "playing",
-    winner: "none"
+    winner: "none",
+    ...(resolvedTargetPlies !== undefined ? { targetPlies: resolvedTargetPlies } : {})
   };
 }
 
@@ -774,6 +782,14 @@ export function applyMaiaGameMove(
     status = "finished";
     winner = "none";
     endReason = "fifty_move_rule";
+  } else if (
+    state.targetPlies !== undefined &&
+    state.targetPlies > 0 &&
+    state.moves.length + 1 >= state.targetPlies
+  ) {
+    status = "finished";
+    winner = "none";
+    endReason = "spar_target_reached";
   }
 
   const nextState: MaiaGameState = {
@@ -986,6 +1002,8 @@ function pgnTerminationLabel(endReason: MaiaGameEndReason | undefined): string {
       return "Fifty-move rule";
     case "draw_agreement":
       return "Draw by agreement";
+    case "spar_target_reached":
+      return "Sparring goal reached";
     case "aborted":
       return "Abandoned";
     default:
@@ -1007,6 +1025,7 @@ function importedGameTerminationFor(endReason: MaiaGameEndReason | undefined): G
     case "threefold_repetition":
     case "fifty_move_rule":
     case "draw_agreement":
+    case "spar_target_reached":
       return "draw";
     case "aborted":
       return "abandoned";

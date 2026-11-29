@@ -22,6 +22,7 @@ export interface MaiaOpeningSeed {
   userColor: GameColor;
   opponentRating?: number;
   openingLabel?: string;
+  targetPlies?: number;
 }
 
 export interface MaiaPlayScreenProps {
@@ -79,7 +80,8 @@ export function MaiaPlayScreen({
         preferences: seededPrefs,
         userRating: ratingRecord.rating,
         matchUserRating: seed.opponentRating === undefined,
-        initialFen: seed.initialFen
+        initialFen: seed.initialFen,
+        ...(seed.targetPlies !== undefined ? { targetPlies: seed.targetPlies } : {})
       });
     },
     [service]

@@ -1755,6 +1755,7 @@ export const esMessages = {
   "maiaPlay.endReason.threefoldRepetition": "Triple repetición",
   "maiaPlay.endReason.fiftyMoveRule": "Regla de los 50 movimientos",
   "maiaPlay.endReason.drawAgreement": "Tablas por acuerdo",
+  "maiaPlay.endReason.sparTargetReached": "Objetivo de práctica alcanzado",
   "maiaPlay.endReason.aborted": "Partida abortada",
   "games.view.openingsTab": "Aperturas",
   "openings.color.white": "Blancas",

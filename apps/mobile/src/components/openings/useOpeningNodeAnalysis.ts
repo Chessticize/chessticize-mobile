@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NativeModules } from "react-native";
 import {
   type GameReviewEngine,
   type HumanPolicyModel,
@@ -87,7 +88,13 @@ export function useOpeningNodeAnalysis({
   onNodeEvaluatedRef.current = onNodeEvaluated;
 
   const ownedNativePolicyRef = useRef<ManagedHumanPolicyModel | null | undefined>(undefined);
+  const policyUnavailableRef = useRef(false);
+  const [policyAvailable, setPolicyAvailable] = useState(true);
+
   const resolvePolicyModel = useCallback((): HumanPolicyModel | null => {
+    if (policyUnavailableRef.current) {
+      return null;
+    }
     if (policyModel !== undefined) {
       return policyModel;
     }
@@ -102,6 +109,41 @@ export function useOpeningNodeAnalysis({
       }
     }
     return ownedNativePolicyRef.current ?? null;
+  }, [policyModel, useNativePolicyFallback]);
+
+  // Reset availability whenever an explicit policyModel prop changes, and probe the
+  // native Maia-2 bridge asynchronously so devices with the bridge but missing model
+  // assets never display a dead Maia-backfill Analyze prompt.
+  useEffect(() => {
+    policyUnavailableRef.current = false;
+    setPolicyAvailable(true);
+    if (policyModel !== undefined || !useNativePolicyFallback) {
+      return;
+    }
+    const bridge = NativeModules?.NativeHumanPolicy as
+      | { isAvailable?: () => Promise<boolean> }
+      | undefined;
+    if (!bridge || typeof bridge.isAvailable !== "function") {
+      return;
+    }
+    let cancelled = false;
+    void bridge
+      .isAvailable()
+      .then((available) => {
+        if (!cancelled && !available) {
+          policyUnavailableRef.current = true;
+          setPolicyAvailable(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          policyUnavailableRef.current = true;
+          setPolicyAvailable(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [policyModel, useNativePolicyFallback]);
 
   useEffect(() => {
@@ -137,7 +179,6 @@ export function useOpeningNodeAnalysis({
     };
 
     try {
-      const activePolicy = resolvePolicyModel();
       const targetBand = clampMaiaRatingBand(ratingRef.current);
 
       while (cursorRef.current < queueRef.current.length) {
@@ -152,6 +193,7 @@ export function useOpeningNodeAnalysis({
         const target = queueRef.current[cursorRef.current];
         if (!target) break;
 
+        const activePolicy = policyUnavailableRef.current ? null : resolvePolicyModel();
         const cached = service.getOpeningNodeEval(target.fenKey);
         const hasFreshStockfish = Boolean(cached && cached.depth >= depth && cached.lines.length > 0);
         const needsMaiaBackfill = Boolean(
@@ -233,7 +275,11 @@ export function useOpeningNodeAnalysis({
               }
             }
           } catch {
-            // Optional Maia enrichment failure should never block Stockfish node caching.
+            // If native Maia-2 fails to load or score, mark unavailable so Maia-only
+            // backfill targets do not keep offering a dead Analyze button, while letting
+            // Stockfish node caching continue unaffected.
+            policyUnavailableRef.current = true;
+            setPolicyAvailable(false);
           }
         }
 
@@ -399,7 +445,7 @@ export function useOpeningNodeAnalysis({
 
   return {
     state,
-    hasPolicyModel: Boolean(resolvePolicyModel()),
+    hasPolicyModel: policyAvailable && Boolean(resolvePolicyModel()),
     start,
     pause,
     resume,

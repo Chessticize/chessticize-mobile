@@ -1725,6 +1725,7 @@ export const jaMessages = {
   "maiaPlay.endReason.threefoldRepetition": "千日手（3回同形反復）",
   "maiaPlay.endReason.fiftyMoveRule": "50手ルール",
   "maiaPlay.endReason.drawAgreement": "合意ドロー",
+  "maiaPlay.endReason.sparTargetReached": "スパーリング目標達成",
   "maiaPlay.endReason.aborted": "対局中止",
   "games.view.openingsTab": "定跡",
   "openings.color.white": "白番",

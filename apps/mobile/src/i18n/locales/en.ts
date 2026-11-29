@@ -1755,6 +1755,7 @@ export const enMessages = {
   "maiaPlay.endReason.threefoldRepetition": "Threefold repetition",
   "maiaPlay.endReason.fiftyMoveRule": "Fifty-move rule",
   "maiaPlay.endReason.drawAgreement": "Draw by agreement",
+  "maiaPlay.endReason.sparTargetReached": "Sparring goal reached",
   "maiaPlay.endReason.aborted": "Game aborted",
   "games.view.openingsTab": "Openings",
   "openings.color.white": "White",

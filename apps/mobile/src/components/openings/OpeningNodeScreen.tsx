@@ -74,6 +74,7 @@ export interface OpeningNodeScreenProps {
     initialFen: string;
     userColor: RepertoireColor;
     openingLabel?: string;
+    targetPlies?: number;
   }) => void;
   onOpenGameReview?: (gameId: string, ply?: number) => void;
   onBack: () => void;
@@ -345,6 +346,23 @@ export function OpeningNodeScreen({
       : inReview
     : false;
   const canSparMaia = Boolean(onSparWithMaia);
+  const sparTargetPlies = useMemo(() => {
+    const matchedAction = analysis?.reinforcementActions.find(
+      (action) =>
+        action.kind === "maia_sparring" &&
+        (action.fenKey === displayFenKey ||
+          (resolvedNodeFinding !== undefined && action.sourceFindingId === resolvedNodeFinding.id))
+    );
+    return matchedAction?.targetPlies ?? 20;
+  }, [analysis, displayFenKey, resolvedNodeFinding]);
+  const handleSparWithMaiaPress = useCallback(() => {
+    onSparWithMaia?.({
+      initialFen: displayFen,
+      userColor: color,
+      openingLabel: headerTitle,
+      targetPlies: sparTargetPlies
+    });
+  }, [color, displayFen, headerTitle, onSparWithMaia, sparTargetPlies]);
 
   const sampleGameIds = useMemo(() => {
     if (resolvedNodeFinding?.sampleGameIds?.length) {
@@ -733,13 +751,7 @@ export function OpeningNodeScreen({
                 stretch
                 testID="opening-action-spar-maia"
                 variant="secondary"
-                onPress={() =>
-                  onSparWithMaia!({
-                    initialFen: displayFen,
-                    userColor: color,
-                    openingLabel: headerTitle
-                  })
-                }
+                onPress={handleSparWithMaiaPress}
               />
             ) : null}
           </View>
@@ -777,13 +789,7 @@ export function OpeningNodeScreen({
                     stretch
                     testID="opening-action-spar-maia"
                     variant="secondary"
-                    onPress={() =>
-                      onSparWithMaia!({
-                        initialFen: displayFen,
-                        userColor: color,
-                        openingLabel: headerTitle
-                      })
-                    }
+                    onPress={handleSparWithMaiaPress}
                   />
                 </View>
               ) : null}
@@ -826,13 +832,7 @@ export function OpeningNodeScreen({
                   stretch
                   testID="opening-action-spar-maia"
                   variant="secondary"
-                  onPress={() =>
-                    onSparWithMaia!({
-                      initialFen: displayFen,
-                      userColor: color,
-                      openingLabel: headerTitle
-                    })
-                  }
+                  onPress={handleSparWithMaiaPress}
                 />
               </View>
             ) : null}

@@ -80,6 +80,7 @@ import {
   userPuzzleReviewContextFor
 } from "../../../../packages/storage/src/game-review-store.ts";
 import {
+  buildContrastiveSiblingDuelFromFinding,
   buildOpeningPuzzleFromFinding,
   openingPuzzleIdFor
 } from "../../../../packages/storage/src/opening-repertoire-store.ts";
@@ -5402,25 +5403,50 @@ export function PracticePocScreen({
                 return Boolean(service.getReviewQueueState(userPuzzleReviewContextFor({ id, puzzleKind })));
               };
 
-              const ensureOpeningPuzzleSaved = (target: RepertoireFinding): string | null => {
+              const ensureOpeningPuzzlesSaved = (
+                target: RepertoireFinding
+              ): { primaryId: string; siblingId: string | null } | null => {
                 if (!target.bestUci) {
                   return null;
                 }
                 const { id } = openingPuzzleIdentityFor(target);
                 const existing = service.getOpeningPuzzle(id);
                 const nowIso = new Date(currentTimeMs()).toISOString();
+                const matchingDrillAction = openingAnalysis.reinforcementActions.find(
+                  (action) => action.kind === "short_line_drill" && action.sourceFindingId === target.id
+                );
                 const draft = buildOpeningPuzzleFromFinding({
                   finding: target,
                   tree: openingTree,
                   estimatedRating: openingSnapshot.estimatedUserRating,
                   nowIso,
-                  ...(existing ? { existingCreatedAt: existing.createdAt } : {})
+                  ...(existing ? { existingCreatedAt: existing.createdAt } : {}),
+                  ...(matchingDrillAction?.expectedOpponentReplies
+                    ? { expectedOpponentReplies: matchingDrillAction.expectedOpponentReplies }
+                    : {}),
+                  evalByFen: openingCachedEvals
                 });
                 if (!draft) {
                   return null;
                 }
-                const saved = service.upsertOpeningPuzzle(draft);
-                return saved.id;
+                const savedPrimary = service.upsertOpeningPuzzle(draft);
+                let siblingId: string | null = null;
+                const siblingDraft = buildContrastiveSiblingDuelFromFinding({
+                  finding: target,
+                  tree: openingTree,
+                  evalByFen: openingCachedEvals,
+                  estimatedRating: openingSnapshot.estimatedUserRating,
+                  nowIso
+                });
+                if (siblingDraft) {
+                  const existingSibling = service.getOpeningPuzzle(siblingDraft.id);
+                  const savedSibling = service.upsertOpeningPuzzle({
+                    ...siblingDraft,
+                    ...(existingSibling ? { createdAt: existingSibling.createdAt } : {})
+                  });
+                  siblingId = savedSibling.id;
+                }
+                return { primaryId: savedPrimary.id, siblingId };
               };
 
               return (
@@ -5436,10 +5462,12 @@ export function PracticePocScreen({
                   tree={openingTree}
                   onBack={() => setActiveOpeningNode(null)}
                   onLaunchArrowDuel={(targetFinding) => {
-                    const savedId = ensureOpeningPuzzleSaved(targetFinding);
-                    if (savedId) {
+                    const saved = ensureOpeningPuzzlesSaved(targetFinding);
+                    if (saved) {
                       startMyGamePuzzlesSessionForOptions({
-                        puzzleIds: [savedId],
+                        puzzleIds: saved.siblingId
+                          ? [saved.primaryId, saved.siblingId]
+                          : [saved.primaryId],
                         initialIndex: 0
                       });
                     }
@@ -5462,10 +5490,35 @@ export function PracticePocScreen({
                     const existing = service.getOpeningPuzzle(id);
                     if (existing && service.getReviewQueueState(ctx)) {
                       service.removeReview(ctx);
+                      const siblingDraft = buildContrastiveSiblingDuelFromFinding({
+                        finding: targetFinding,
+                        tree: openingTree,
+                        evalByFen: openingCachedEvals,
+                        estimatedRating: openingSnapshot.estimatedUserRating,
+                        nowIso: new Date(currentTimeMs()).toISOString()
+                      });
+                      if (siblingDraft) {
+                        service.removeReview(
+                          userPuzzleReviewContextFor({
+                            id: siblingDraft.id,
+                            puzzleKind: "arrow_duel"
+                          })
+                        );
+                      }
                     } else {
-                      const savedId = ensureOpeningPuzzleSaved(targetFinding);
-                      if (savedId) {
-                        service.enrollReview(userPuzzleReviewContextFor({ id: savedId, puzzleKind }));
+                      const saved = ensureOpeningPuzzlesSaved(targetFinding);
+                      if (saved) {
+                        service.enrollReview(
+                          userPuzzleReviewContextFor({ id: saved.primaryId, puzzleKind })
+                        );
+                        if (saved.siblingId) {
+                          service.enrollReview(
+                            userPuzzleReviewContextFor({
+                              id: saved.siblingId,
+                              puzzleKind: "arrow_duel"
+                            })
+                          );
+                        }
                       }
                     }
                     refreshState();

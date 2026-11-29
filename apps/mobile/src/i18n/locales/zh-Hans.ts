@@ -1724,6 +1724,7 @@ export const zhHansMessages = {
   "maiaPlay.endReason.threefoldRepetition": "三次重复局面和棋",
   "maiaPlay.endReason.fiftyMoveRule": "五十步规则和棋",
   "maiaPlay.endReason.drawAgreement": "协议和棋",
+  "maiaPlay.endReason.sparTargetReached": "对练目标达成",
   "maiaPlay.endReason.aborted": "对局已中止",
   "games.view.openingsTab": "开局",
   "openings.color.white": "执白",

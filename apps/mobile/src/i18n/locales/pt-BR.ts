@@ -1755,6 +1755,7 @@ export const ptBRMessages = {
   "maiaPlay.endReason.threefoldRepetition": "Tripla repetição",
   "maiaPlay.endReason.fiftyMoveRule": "Regra dos 50 lances",
   "maiaPlay.endReason.drawAgreement": "Empate por acordo",
+  "maiaPlay.endReason.sparTargetReached": "Meta de treino alcançada",
   "maiaPlay.endReason.aborted": "Partida abortada",
   "games.view.openingsTab": "Aberturas",
   "openings.color.white": "Brancas",
