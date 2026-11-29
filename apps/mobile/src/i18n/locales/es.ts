@@ -1403,6 +1403,10 @@ export const esMessages = {
   "tacticalProfile.summary.speed": "Los resuelves bien, pero más despacio que ejercicios comparables.",
   "tacticalProfile.summary.both": "Los completas con menos fiabilidad y más despacio que ejercicios comparables.",
   "tacticalProfile.summary.solveRate": "Los completas con menos fiabilidad que ejercicios comparables.",
+  "tacticalProfile.summary.fromGames": "Se te escapa este patrón en tus partidas más de lo esperado.",
+  "tacticalProfile.provenance.fromGames": "De tus partidas",
+  "tacticalProfile.provenance.packAndGames": "Pack + Partidas",
+  "tacticalProfile.inGameEvidenceCount": "{{count}} en {{games}} partidas",
   "tacticalProfile.heading.unavailable": "Los análisis de {{family}} no están listos",
   "tacticalProfile.heading.opportunities": "Tus oportunidades más claras",
   "tacticalProfile.heading.fallback": "Tu perfil táctico",
@@ -1619,6 +1623,7 @@ export const esMessages = {
   "games.insights.headline.insufficient": "Analiza más partidas",
   "games.insights.clockSummary": "Apuro {{timeTrouble}}% · Impulsivas {{impulsive}}% · Pensadas {{deliberate}}%",
   "games.insights.tacticsFallback": "Táctica",
+  "games.insights.practiceBlindspot": "Practicar punto ciego",
 
   // Game Review
   "gameReview.header.back": "Atrás",

@@ -1264,6 +1264,48 @@ export class PracticeService {
     };
   }
 
+  prepareBlindspotFocusedRun(
+    input: {
+      theme: string;
+      taskFamily?: TacticalProfileTaskFamily;
+      preferRecognitionMix?: boolean;
+    },
+    now = new Date().toISOString(),
+    randomSeed: string | number = now
+  ): PrepareFocusedRunResult {
+    const result = this.tacticalProfile?.prepareBlindspotFocusedRun(input, now, randomSeed) ??
+      { status: "unavailable" as const, reason: "policy_unavailable" as const };
+    if (result.status !== "ready") {
+      return result;
+    }
+    return {
+      status: "ready",
+      prepared: {
+        ...result.prepared,
+        config: this.effectiveSprintConfig(result.prepared.config)
+      }
+    };
+  }
+
+  startBlindspotFocusedRun(
+    input: {
+      theme: string;
+      taskFamily?: TacticalProfileTaskFamily;
+      preferRecognitionMix?: boolean;
+    },
+    now = new Date().toISOString(),
+    randomSeed: string | number = now
+  ): SprintState {
+    if (this.activeSprint && isOpenSprint(this.activeSprint)) {
+      throw new ActiveSprintConflictError();
+    }
+    const result = this.prepareBlindspotFocusedRun(input, now, randomSeed);
+    if (result.status !== "ready") {
+      throw new FocusedRunUnavailableError(result.reason);
+    }
+    return this.startPreparedFocusedRun(result.prepared, now);
+  }
+
   startFocusedRun(
     taskFamily: TacticalProfileTaskFamily,
     now = new Date().toISOString(),

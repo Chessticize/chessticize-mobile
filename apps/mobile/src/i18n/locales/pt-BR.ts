@@ -1403,6 +1403,10 @@ export const ptBRMessages = {
   "tacticalProfile.summary.speed": "Você resolve corretamente, mas mais devagar que problemas comparáveis.",
   "tacticalProfile.summary.both": "Você acerta com menos constância e mais devagar que problemas comparáveis.",
   "tacticalProfile.summary.solveRate": "Você acerta com menos constância que problemas comparáveis.",
+  "tacticalProfile.summary.fromGames": "Você deixa escapar esse padrão nas suas partidas mais do que o esperado.",
+  "tacticalProfile.provenance.fromGames": "Das suas partidas",
+  "tacticalProfile.provenance.packAndGames": "Pacote + Partidas",
+  "tacticalProfile.inGameEvidenceCount": "{{count}} em {{games}} partidas",
   "tacticalProfile.heading.unavailable": "Análise de {{family}} indisponível",
   "tacticalProfile.heading.opportunities": "Suas melhores oportunidades",
   "tacticalProfile.heading.fallback": "Seu perfil tático",
@@ -1619,6 +1623,7 @@ export const ptBRMessages = {
   "games.insights.headline.insufficient": "Analise mais partidas",
   "games.insights.clockSummary": "Apuro {{timeTrouble}}% · Impulsivos {{impulsive}}% · Pensados {{deliberate}}%",
   "games.insights.tacticsFallback": "Tática",
+  "games.insights.practiceBlindspot": "Praticar ponto cego",
 
   // Game Review
   "gameReview.header.back": "Voltar",
