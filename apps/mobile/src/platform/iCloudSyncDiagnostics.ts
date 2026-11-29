@@ -21,7 +21,9 @@ export type ProgressV2SupportDiagnostics = {
 };
 
 export type ICloudSyncAttempt =
+  | "Analysis Checkpoint"
   | "App Background"
+  | "App Foreground"
   | "Enabled in Settings"
   | "Manual"
   | "Startup";
@@ -238,8 +240,19 @@ export function iCloudSyncAttemptLabel(reason: string): ICloudSyncAttempt {
       return "Startup";
     case "app-background":
       return "App Background";
+    case "app-active":
+      return "App Foreground";
     case "settings-enabled":
       return "Enabled in Settings";
+    case "batch-checkpoint":
+    case "batch-paused":
+    case "batch-completed":
+    case "opening-checkpoint":
+    case "opening-paused":
+    case "opening-completed":
+    case "game-review-updated":
+    case "games-imported":
+      return "Analysis Checkpoint";
     default:
       return "Manual";
   }

@@ -42,10 +42,10 @@ import {
 export type OpeningPuzzleKind = StoredUserPuzzle["puzzleKind"];
 
 /**
- * Device-local cached evaluation for a single normalized opening FEN node
+ * Cached evaluation for a single normalized opening FEN node
  * (Stockfish MultiPV lines + optional rating-band Maia2 move probabilities).
- * Excluded from CloudKit ProgressV2 / GamesV1 sync because it is deterministically
- * recomputable on-device from local Stockfish + bundled Maia2.
+ * Synced incrementally across devices in CloudKit `GamesV1` via deterministic
+ * `opening_eval_shard` buckets so multi-device opening analysis converges monotonically.
  */
 export interface StoredOpeningNodeEval {
   fenKey: string;
@@ -76,10 +76,10 @@ export interface OpeningNodeEvalPatch {
 }
 
 /**
- * Durable device-local opening reinforcement puzzle (Contrastive Arrow Duel or
- * Short-Line Drill). Owned by the opening repertoire rather than a single
- * `imported_games` row so re-analyzing or deleting one game never wipes it and
- * SQLite foreign keys are never violated.
+ * Durable opening reinforcement puzzle (Contrastive Arrow Duel or Short-Line Drill).
+ * Owned by the opening repertoire rather than a single `imported_games` row so
+ * re-analyzing or deleting one game never wipes it and SQLite foreign keys are
+ * never violated. Synced across devices via CloudKit `GamesV1` (`opening_puzzle`).
  */
 export interface StoredOpeningPuzzle {
   id: string;

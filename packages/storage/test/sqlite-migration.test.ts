@@ -33,6 +33,7 @@ const SNAPSHOT_TABLES = [
   "app_review_request_state",
   "app_settings",
   "game_ply_evals",
+  "games_v1_outbox",
   "games_v1_sync_state",
   "games_v1_synced_hashes",
   "games_v1_tombstones",

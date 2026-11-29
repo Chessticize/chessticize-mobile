@@ -1,6 +1,7 @@
 #import <CloudKit/CloudKit.h>
 #import <Foundation/Foundation.h>
 #import <React/RCTBridgeModule.h>
+#import <UIKit/UIKit.h>
 
 static NSString * const ChessticizeV1RecordType = @"ProgressSnapshot";
 static NSString * const ChessticizeV1RecordName = @"default";
@@ -19,11 +20,118 @@ static unsigned long long const ChessticizeV2CaptureMaximumBytes = 256ULL * 1024
 static NSTimeInterval const ChessticizeV2CaptureTimeoutSeconds = 120.0;
 
 @interface ICloudProgressSync : NSObject <RCTBridgeModule>
+@property (nonatomic, assign) UIBackgroundTaskIdentifier syncBackgroundTaskID;
+@property (nonatomic, assign) NSUInteger syncBackgroundTaskRefCount;
 @end
 
 @implementation ICloudProgressSync
 
 RCT_EXPORT_MODULE();
+
+- (instancetype)init
+{
+  self = [super init];
+  if (self != nil) {
+    _syncBackgroundTaskID = UIBackgroundTaskInvalid;
+    _syncBackgroundTaskRefCount = 0;
+  }
+  return self;
+}
+
+- (void)dealloc
+{
+  [self endSyncBackgroundTaskImmediately];
+}
+
+- (void)endSyncBackgroundTaskImmediately
+{
+  UIBackgroundTaskIdentifier taskID = UIBackgroundTaskInvalid;
+  @synchronized (self) {
+    taskID = self.syncBackgroundTaskID;
+    self.syncBackgroundTaskID = UIBackgroundTaskInvalid;
+    self.syncBackgroundTaskRefCount = 0;
+  }
+  if (taskID != UIBackgroundTaskInvalid) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [[UIApplication sharedApplication] endBackgroundTask:taskID];
+    });
+  }
+}
+
+RCT_EXPORT_METHOD(beginSyncBackgroundTask:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  __weak typeof(self) weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    __strong typeof(weakSelf) strongSelf = weakSelf;
+    if (strongSelf == nil) {
+      resolve(@NO);
+      return;
+    }
+    @synchronized (strongSelf) {
+      strongSelf.syncBackgroundTaskRefCount += 1;
+      if (strongSelf.syncBackgroundTaskID != UIBackgroundTaskInvalid) {
+        resolve(@YES);
+        return;
+      }
+    }
+    UIBackgroundTaskIdentifier taskID = [[UIApplication sharedApplication]
+      beginBackgroundTaskWithName:@"com.chessticize.icloud-sync"
+                expirationHandler:^{
+      __strong typeof(weakSelf) innerSelf = weakSelf;
+      if (innerSelf == nil) {
+        return;
+      }
+      [innerSelf endSyncBackgroundTaskImmediately];
+    }];
+    BOOL active = (taskID != UIBackgroundTaskInvalid);
+    @synchronized (strongSelf) {
+      if (strongSelf.syncBackgroundTaskRefCount == 0) {
+        if (active) {
+          [[UIApplication sharedApplication] endBackgroundTask:taskID];
+        }
+        resolve(@NO);
+        return;
+      }
+      if (strongSelf.syncBackgroundTaskID == UIBackgroundTaskInvalid) {
+        strongSelf.syncBackgroundTaskID = taskID;
+      } else if (active) {
+        [[UIApplication sharedApplication] endBackgroundTask:taskID];
+      }
+    }
+    resolve(@(active));
+  });
+}
+
+RCT_EXPORT_METHOD(endSyncBackgroundTask:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  __weak typeof(self) weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    __strong typeof(weakSelf) strongSelf = weakSelf;
+    if (strongSelf == nil) {
+      resolve(@NO);
+      return;
+    }
+    UIBackgroundTaskIdentifier taskToEnd = UIBackgroundTaskInvalid;
+    @synchronized (strongSelf) {
+      if (strongSelf.syncBackgroundTaskRefCount > 0) {
+        strongSelf.syncBackgroundTaskRefCount -= 1;
+      }
+      if (strongSelf.syncBackgroundTaskRefCount == 0 &&
+          strongSelf.syncBackgroundTaskID != UIBackgroundTaskInvalid) {
+        taskToEnd = strongSelf.syncBackgroundTaskID;
+        strongSelf.syncBackgroundTaskID = UIBackgroundTaskInvalid;
+      }
+    }
+    if (taskToEnd != UIBackgroundTaskInvalid) {
+      [[UIApplication sharedApplication] endBackgroundTask:taskToEnd];
+      resolve(@YES);
+      return;
+    }
+    resolve(@NO);
+  });
+}
 
 RCT_EXPORT_METHOD(getAccountStatus:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
@@ -534,6 +642,13 @@ RCT_EXPORT_METHOD(modifyZoneRecords:(NSString *)zoneName
                                               NSArray<CKRecordID *> *deletedRecordIDs,
                                               NSError *operationError) {
     if (operationError != nil && operationError.code != CKErrorPartialFailure) {
+      if ([operationError.domain isEqualToString:CKErrorDomain] &&
+          operationError.code == CKErrorLimitExceeded) {
+        reject(@"icloud_limit_exceeded",
+               @"CloudKit modify batch exceeded the request size limit.",
+               [self diagnosticError:operationError]);
+        return;
+      }
       reject(@"icloud_v2_modify_failed",
              @"CloudKit could not modify the Progress V2 records.",
              [self diagnosticError:operationError]);

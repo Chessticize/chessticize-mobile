@@ -15,6 +15,7 @@ import {
   progressV2RecordName,
   type ProgressV2Record
 } from "../../../packages/storage/src/progress-sync-v2";
+import { GamesV1LimitExceededError } from "../../../packages/storage/src/games-sync-v1";
 import type { ProgressSyncSnapshot } from "../../../packages/storage/src/progress-sync";
 
 describe("iCloud progress V2 bridge", () => {
@@ -301,6 +302,44 @@ describe("iCloud progress V2 bridge", () => {
 
     await gamesZone!.modifyRecords({ saving: [], deleting: [] });
     expect(modifyZoneRecords).toHaveBeenCalledWith("GamesV1", [], []);
+  });
+
+  it("maps native CKErrorLimitExceeded and icloud_limit_exceeded to GamesV1LimitExceededError and bridges sync background tasks", async () => {
+    const beginSyncBackgroundTask = jest.fn(async () => true);
+    const endSyncBackgroundTask = jest.fn(async () => true);
+    const modifyZoneRecords = jest.fn()
+      .mockRejectedValueOnce(Object.assign(new Error("limit exceeded"), { code: "icloud_limit_exceeded" }))
+      .mockRejectedValueOnce(Object.assign(new Error("legacy code 27"), {
+        code: "icloud_v2_modify_failed",
+        userInfo: { cloudKitCode: 27 }
+      }));
+
+    (NativeModules as Record<string, unknown>).ICloudProgressSync = completeNativeModule({
+      beginSyncBackgroundTask,
+      endSyncBackgroundTask,
+      ensureZone: jest.fn(async () => ({ created: false })),
+      fetchZoneChanges: jest.fn(async () => ({
+        records: [],
+        deletedRecords: [],
+        nextToken: "0",
+        moreComing: false
+      })),
+      modifyZoneRecords
+    });
+
+    const client = createNativeICloudProgressSyncClient();
+    expect(await client?.beginSyncBackgroundTask?.()).toBe(true);
+    expect(await client?.endSyncBackgroundTask?.()).toBe(true);
+    expect(beginSyncBackgroundTask).toHaveBeenCalledTimes(1);
+    expect(endSyncBackgroundTask).toHaveBeenCalledTimes(1);
+
+    const gamesZone = client?.createZoneTransport?.("GamesV1");
+    await expect(gamesZone!.modifyRecords({ saving: [], deleting: [] })).rejects.toBeInstanceOf(
+      GamesV1LimitExceededError
+    );
+    await expect(gamesZone!.modifyRecords({ saving: [], deleting: [] })).rejects.toBeInstanceOf(
+      GamesV1LimitExceededError
+    );
   });
 });
 

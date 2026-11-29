@@ -419,13 +419,17 @@ test("SQLite opening puzzles built from real findings start and grade cleanly in
       assert.equal(step2.state.solved, true);
     }
 
-    // 3. Verify games_v1 sync export excludes local-only opening puzzles (`ug_op_*`)
+    // 3. Verify games_v1 sync exports opening puzzles (`ug_op_*`) and their review enrollments
     const duelReviewCtx = userPuzzleReviewContextFor({ id: savedDuel.id, puzzleKind: "arrow_duel" });
     service.enrollReview(duelReviewCtx);
     const exported = store.gamesV1.exportGamesV1Snapshot();
     assert.ok(
-      !exported.ugReviewQueue.some((r) => r.puzzleId === savedDuel.id),
-      "games_v1 sync must NOT export local-only ug_op_* review enrollments"
+      exported.openingPuzzles.some((p) => p.id === savedDuel.id),
+      "games_v1 sync must export opening_puzzles definitions"
+    );
+    assert.ok(
+      exported.ugReviewQueue.some((r) => r.puzzleId === savedDuel.id),
+      "games_v1 sync must export ug_op_* review enrollments alongside opening_puzzles"
     );
     store.close();
   } finally {

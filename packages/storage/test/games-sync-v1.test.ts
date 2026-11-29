@@ -15,8 +15,12 @@ import {
   FakeGamesV1ZoneTransport,
   FakeProgressV2Transport,
   GAMES_V1_ZONE_NAME,
+  GamesV1LimitExceededError,
   MemoryStore,
   mergeStoredUserPuzzles,
+  openingEvalShardKey,
+  openingPuzzleIdFor,
+  packGamesV1ModifyBatches,
   PracticeService,
   ProgressV2ChangeTokenExpiredError,
   SQLiteStore,
@@ -25,6 +29,8 @@ import {
   type GamesV1ZoneTransport,
   type PracticeStore,
   type StoredGamePlyEval,
+  type StoredOpeningNodeEval,
+  type StoredOpeningPuzzle,
   type StoredUserPuzzle
 } from "../src/index.ts";
 
@@ -99,6 +105,33 @@ function sampleGameDraft(
     eco: "C20",
     opening: "King's Pawn Game",
     pgn: "1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#"
+  };
+}
+
+function samplePlyEval(gameId: string, ply: number, deep = false): StoredGamePlyEval {
+  const isWhite = ply % 2 === 1;
+  return {
+    gameId,
+    ply,
+    moveNumber: Math.ceil(ply / 2),
+    color: isWhite ? "w" : "b",
+    uci: isWhite ? "e2e4" : "e7e5",
+    san: isWhite ? "e4" : "e5",
+    fenBefore: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    fenAfter: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+    evalKind: "cp",
+    whiteScore: 20 + ply,
+    sideToMoveScore: isWhite ? 20 + ply : -(20 + ply),
+    whiteWinPercent: 52,
+    moverWinPercentBefore: 52,
+    moverWinPercentAfter: 51,
+    winPercentLoss: 1,
+    bestMove: isWhite ? "e2e4" : "c7c5",
+    classification: "good",
+    clockBucket: "deliberate",
+    isKeyMomentCandidate: false,
+    fromPreExistingEval: false,
+    deepVerified: deep
   };
 }
 
@@ -1297,6 +1330,419 @@ test("automatic reanalysis retirement restores same ID locally and via GamesV1 w
       assert.equal(devB.service.getUserPuzzle(storedB!.id)?.archived, true);
       assert.equal(devB.service.getUserPuzzle(storedB!.id)?.archiveReason, "user");
       assert.equal(devB.store.listAttempts({ puzzleId: storedA!.id }).length, 1);
+    } finally {
+      await devA.cleanup();
+      await devB.cleanup();
+    }
+  }
+});
+
+test("GamesV1 outbox pushes only dirty records without full snapshot export and preserves mid-flight revision updates", async () => {
+  for (const harness of HARNESSES) {
+    const devA = await harness.create();
+    const devB = await harness.create();
+    try {
+      const zone = new FakeGamesV1ZoneTransport();
+      const drafts = Array.from({ length: 5 }, (_, idx) =>
+        sampleGameDraft(`chess_com:outbox-${idx}`, `2026-11-28T0${idx}:00:00.000Z`)
+      );
+      devA.service.upsertImportedGames(drafts, "2026-11-28T09:00:00.000Z");
+
+      // Initial sync seeds and pushes all 5 games + preferences.
+      const first = await syncGamesV1(devA.service, zone, {
+        now: () => "2026-11-28T09:01:00.000Z"
+      });
+      assert.ok(first.pushedRecordCount >= 6);
+      assert.equal(devA.service.gamesV1.getOutboxStats().pendingCount, 0);
+      assert.ok(devA.service.gamesV1.readState().outboxSeededAt);
+
+      // Steady-state sync must NEVER call exportGamesV1Snapshot!
+      let snapshotExportCalls = 0;
+      const originalExport = devA.service.gamesV1.exportGamesV1Snapshot;
+      devA.service.gamesV1.exportGamesV1Snapshot = () => {
+        snapshotExportCalls += 1;
+        return originalExport();
+      };
+
+      // Analyze just 1 game -> only 1 record staged & pushed.
+      const targetId = drafts[2]!.id;
+      devA.service.saveGamePlyEvaluations(targetId, [samplePlyEval(targetId, 1, false)], {
+        analysisStatus: "pass1_done",
+        analysisCheckpointPly: 1,
+        whiteAccuracy: 82,
+        blackAccuracy: 78,
+        updatedAt: "2026-11-28T09:05:00.000Z"
+      });
+      assert.equal(devA.service.gamesV1.getOutboxStats().pendingCount, 1);
+
+      // Intercept the in-flight pass1_done push and upgrade the same game locally to `complete`
+      // before modifyRecords resolves -> optimistic revision check must keep it in outbox!
+      let upgradedMidFlight = false;
+      const midFlightTransport: GamesV1ZoneTransport = {
+        ensureZone: () => zone.ensureZone(),
+        fetchZoneChanges: (token) => zone.fetchZoneChanges(token),
+        modifyRecords: async (input) => {
+          if (!upgradedMidFlight) {
+            upgradedMidFlight = true;
+            devA.service.saveGamePlyEvaluations(
+              targetId,
+              [samplePlyEval(targetId, 1, true), samplePlyEval(targetId, 2, true)],
+              {
+                analysisStatus: "complete",
+                analysisCheckpointPly: 2,
+                whiteAccuracy: 86,
+                blackAccuracy: 81,
+                updatedAt: "2026-11-28T09:06:00.000Z"
+              }
+            );
+          }
+          return zone.modifyRecords(input);
+        }
+      };
+
+      const incremental = await syncGamesV1(devA.service, midFlightTransport, {
+        now: () => "2026-11-28T09:06:05.000Z"
+      });
+      assert.equal(snapshotExportCalls, 0, `${harness.label}: steady-state sync must not export full snapshot`);
+      // Both pass1_done and the newer complete revision were pushed before syncGamesV1 drained the outbox!
+      assert.equal(incremental.pushedRecordCount, 2);
+      assert.equal(devA.service.gamesV1.getOutboxStats().pendingCount, 0);
+
+      // Device B pulls and receives the `complete` game with 2 deep-verified ply evals!
+      await syncGamesV1(devB.service, zone, { now: () => "2026-11-28T09:07:00.000Z" });
+      assert.equal(devB.service.getImportedGame(targetId)?.analysisStatus, "complete");
+      assert.equal(devB.service.listGamePlyEvaluations(targetId).length, 2);
+      assert.equal(devB.service.gamesV1.getOutboxStats().pendingCount, 0);
+    } finally {
+      await devA.cleanup();
+      await devB.cleanup();
+    }
+  }
+});
+
+test("GamesV1 byte-budget batching and CKErrorLimitExceeded halve-and-retry push large analyzed games reliably", async () => {
+  const devA = await HARNESSES[1]!.create(); // SQLiteStore
+  const devB = await HARNESSES[1]!.create();
+  try {
+    const gameCount = 8;
+    const drafts = Array.from({ length: gameCount }, (_, idx) =>
+      sampleGameDraft(`chess_com:large-${idx}`, `2026-11-28T10:0${idx}:00.000Z`)
+    );
+    devA.service.upsertImportedGames(drafts, "2026-11-28T11:00:00.000Z");
+
+    // Populate each game with 40 ply evals (~22 KB JSON each -> 8 games ~176 KB).
+    for (const draft of drafts) {
+      const evals: StoredGamePlyEval[] = [];
+      for (let ply = 1; ply <= 40; ply += 1) {
+        evals.push(samplePlyEval(draft.id, ply, ply % 5 === 0));
+      }
+      devA.service.saveGamePlyEvaluations(draft.id, evals, {
+        analysisStatus: "complete",
+        analysisCheckpointPly: 40,
+        whiteAccuracy: 88,
+        blackAccuracy: 84,
+        updatedAt: "2026-11-28T11:05:00.000Z"
+      });
+    }
+
+    // Verify packGamesV1ModifyBatches splits strictly by byte budget.
+    const packed = packGamesV1ModifyBatches(
+      Array.from({ length: 10 }, (_, idx) => ({ id: idx, estimatedBytes: 30_000 })),
+      50,
+      70_000
+    );
+    assert.equal(packed.length, 5);
+    assert.ok(packed.every((batch) => batch.length === 2));
+
+    // Simulate CloudKit rejecting any modifyRecords call > 35 KB with CKErrorLimitExceeded,
+    // while giving syncGamesV1 a larger maxBatchBytes (200 KB) so halve-and-retry is exercised!
+    const zone = new FakeGamesV1ZoneTransport(GAMES_V1_ZONE_NAME, { maxModifyBytes: 35_000 });
+    const pushRes = await syncGamesV1(devA.service, zone, {
+      now: () => "2026-11-28T11:10:00.000Z",
+      maxBatchRecords: 50,
+      maxBatchBytes: 200_000
+    });
+    assert.equal(pushRes.pushedRecordCount, gameCount + 1); // 8 analyzed games + preferences
+    assert.equal(devA.service.gamesV1.getOutboxStats().pendingCount, 0);
+    // Confirm the transport actually saw oversized attempts before splitting down to fit!
+    assert.ok(zone.modifyBatches.some((b) => b.saving.length > 1));
+
+    // Confirm a single oversized record still surfaces GamesV1LimitExceededError cleanly.
+    const tinyZone = new FakeGamesV1ZoneTransport(GAMES_V1_ZONE_NAME, { maxModifyBytes: 50 });
+    devA.service.saveGamePlyEvaluations(drafts[0]!.id, [samplePlyEval(drafts[0]!.id, 1, true)], {
+      analysisStatus: "complete",
+      analysisCheckpointPly: 40,
+      updatedAt: "2026-11-28T11:11:00.000Z"
+    });
+    await assert.rejects(
+      () => syncGamesV1(devA.service, tinyZone, { now: () => "2026-11-28T11:11:05.000Z" }),
+      GamesV1LimitExceededError
+    );
+
+    // Device B pulls all 8 fully analyzed games from `zone`!
+    await syncGamesV1(devB.service, zone, { now: () => "2026-11-28T11:12:00.000Z" });
+    for (const draft of drafts) {
+      assert.equal(devB.service.getImportedGame(draft.id)?.analysisStatus, "complete");
+      assert.equal(devB.service.listGamePlyEvaluations(draft.id).length, 40);
+    }
+  } finally {
+    await devA.cleanup();
+    await devB.cleanup();
+  }
+});
+
+test("GamesV1 one-time upgrade seed enqueues only unsynced analyzed games from legacy synced_hashes", async () => {
+  const devA = await HARNESSES[1]!.create(); // SQLiteStore
+  try {
+    const zone = new FakeGamesV1ZoneTransport();
+    const drafts = Array.from({ length: 4 }, (_, idx) =>
+      sampleGameDraft(`chess_com:legacy-${idx}`, `2026-11-28T12:0${idx}:00.000Z`)
+    );
+    devA.service.upsertImportedGames(drafts, "2026-11-28T12:10:00.000Z");
+
+    // Sync all 4 unanalyzed games first, then simulate an upgraded DB where outbox is empty
+    // and outboxSeededAt is cleared, while 2 games were analyzed pre-upgrade!
+    await syncGamesV1(devA.service, zone, { now: () => "2026-11-28T12:11:00.000Z" });
+    devA.service.saveGamePlyEvaluations(drafts[0]!.id, [samplePlyEval(drafts[0]!.id, 1, true)], {
+      analysisStatus: "complete",
+      analysisCheckpointPly: 1,
+      whiteAccuracy: 91,
+      blackAccuracy: 85,
+      updatedAt: "2026-11-28T12:12:00.000Z"
+    });
+    devA.service.saveGamePlyEvaluations(drafts[1]!.id, [samplePlyEval(drafts[1]!.id, 1, true)], {
+      analysisStatus: "complete",
+      analysisCheckpointPly: 1,
+      whiteAccuracy: 84,
+      blackAccuracy: 80,
+      updatedAt: "2026-11-28T12:12:00.000Z"
+    });
+
+    // Clear outbox and reset outboxSeededAt to simulate upgrading from schema v37.
+    const pendingBefore = devA.service.gamesV1.listOutbox();
+    devA.service.gamesV1.acknowledgeOutbox(pendingBefore, "2026-11-28T12:11:00.000Z");
+    devA.service.gamesV1.writeState({ outboxSeededAt: null });
+
+    const batchesBefore = zone.modifyBatches.length;
+    const res = await syncGamesV1(devA.service, zone, { now: () => "2026-11-28T12:15:00.000Z" });
+    assert.equal(res.pushedRecordCount, 2, "must push only the 2 newly-analyzed games, not the 2 unchanged ones");
+    assert.ok(devA.service.gamesV1.readState().outboxSeededAt);
+    assert.equal(zone.modifyBatches.length, batchesBefore + 1);
+  } finally {
+    await devA.cleanup();
+  }
+});
+
+test("GamesV1 syncs opening_node_evals via sharded buckets with monotonic multi-device merge", async () => {
+  for (const harness of HARNESSES) {
+    const devA = await harness.create();
+    const devB = await harness.create();
+    try {
+      const zone = new FakeGamesV1ZoneTransport();
+
+      // Find two distinct FEN keys that map to the SAME shard so we test intra-shard union!
+      const fen1 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -";
+      const shard1 = openingEvalShardKey(fen1);
+      let fenSameShard = "";
+      for (let i = 1; i <= 500; i += 1) {
+        const candidate = `rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - #${i}`;
+        if (openingEvalShardKey(candidate) === shard1) {
+          fenSameShard = candidate;
+          break;
+        }
+      }
+      assert.ok(fenSameShard.length > 0);
+
+      const fenOverlap = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -";
+
+      const evalA1: StoredOpeningNodeEval = {
+        fenKey: fen1,
+        depth: 13,
+        requestedMultiPv: 3,
+        lines: [
+          {
+            move: "c7c5",
+            score: { kind: "cp", sideToMoveCentipawns: -25, whiteCentipawns: 25 },
+            pv: ["c7c5", "g1f3"]
+          }
+        ],
+        maiaRatingBand: 1500,
+        maiaMoveProbabilities: { c7c5: 0.42, e7e5: 0.31 },
+        maiaFullLegal: true,
+        updatedAt: "2026-11-28T13:00:00.000Z"
+      };
+      const evalAOverlap: StoredOpeningNodeEval = {
+        fenKey: fenOverlap,
+        depth: 13,
+        requestedMultiPv: 1,
+        lines: [{ move: "g1f3", score: { kind: "cp", sideToMoveCentipawns: 30, whiteCentipawns: 30 } }],
+        maiaRatingBand: 1500,
+        maiaMoveProbabilities: { g1f3: 0.65 },
+        maiaFullLegal: true,
+        updatedAt: "2026-11-28T13:00:00.000Z"
+      };
+      devA.service.mergeOpeningNodeEvalPatches([
+        {
+          fenKey: evalA1.fenKey,
+          stockfish: { depth: evalA1.depth, requestedMultiPv: 3, lines: evalA1.lines },
+          maia: {
+            ratingBand: evalA1.maiaRatingBand!,
+            moveProbabilities: evalA1.maiaMoveProbabilities!,
+            fullLegal: true
+          },
+          updatedAt: evalA1.updatedAt
+        },
+        {
+          fenKey: evalAOverlap.fenKey,
+          stockfish: { depth: evalAOverlap.depth, requestedMultiPv: 1, lines: evalAOverlap.lines },
+          maia: {
+            ratingBand: evalAOverlap.maiaRatingBand!,
+            moveProbabilities: evalAOverlap.maiaMoveProbabilities!,
+            fullLegal: true
+          },
+          updatedAt: evalAOverlap.updatedAt
+        }
+      ]);
+      await syncGamesV1(devA.service, zone, { now: () => "2026-11-28T13:01:00.000Z" });
+
+      // Device B independently analyzes:
+      // 1) a different FEN in the SAME shard (`fenSameShard`)
+      // 2) the overlapping FEN at deeper depth 16 with MultiPV=3 WITHOUT Maia probabilities
+      const evalBSameShard: StoredOpeningNodeEval = {
+        fenKey: fenSameShard,
+        depth: 13,
+        requestedMultiPv: 1,
+        lines: [{ move: "e7e5", score: { kind: "cp", sideToMoveCentipawns: -18, whiteCentipawns: 18 } }],
+        updatedAt: "2026-11-28T13:02:00.000Z"
+      };
+      const evalBOverlapDeeper: StoredOpeningNodeEval = {
+        fenKey: fenOverlap,
+        depth: 16,
+        requestedMultiPv: 3,
+        lines: [
+          {
+            move: "g1f3",
+            score: { kind: "cp", sideToMoveCentipawns: 34, whiteCentipawns: 34 },
+            pv: ["g1f3", "b8c6"]
+          }
+        ],
+        updatedAt: "2026-11-28T13:02:00.000Z"
+      };
+      devB.service.saveOpeningNodeEval(evalBSameShard);
+      devB.service.saveOpeningNodeEval(evalBOverlapDeeper);
+
+      // B syncs (pulls A, merges intra-shard union + preserves Maia on deeper overlap, pushes merged back)
+      const syncB = await syncGamesV1(devB.service, zone, { now: () => "2026-11-28T13:03:00.000Z" });
+      assert.ok(syncB.applied.openingNodeEvals >= 1);
+      // A pulls merged state from B
+      await syncGamesV1(devA.service, zone, { now: () => "2026-11-28T13:04:00.000Z" });
+
+      for (const dev of [devA, devB]) {
+        const synced1 = dev.service.getOpeningNodeEval(fen1);
+        assert.equal(synced1?.depth, 13);
+        assert.equal(synced1?.requestedMultiPv, 3);
+        assert.equal(synced1?.maiaFullLegal, true);
+        assert.equal(dev.service.getOpeningNodeEval(fenSameShard)?.depth, 13);
+        const mergedOverlap = dev.service.getOpeningNodeEval(fenOverlap);
+        assert.equal(mergedOverlap?.depth, 16, `${harness.label}: deeper Stockfish depth must win`);
+        assert.equal(mergedOverlap?.requestedMultiPv, 3, `${harness.label}: requestedMultiPv must round-trip`);
+        assert.equal(mergedOverlap?.maiaFullLegal, true, `${harness.label}: maiaFullLegal must be preserved`);
+        assert.deepEqual(
+          mergedOverlap?.maiaMoveProbabilities,
+          { g1f3: 0.65 },
+          `${harness.label}: Maia-2 move probabilities must be preserved when deeper copy lacked them`
+        );
+      }
+    } finally {
+      await devA.cleanup();
+      await devB.cleanup();
+    }
+  }
+});
+
+test("GamesV1 syncs opening_puzzles and ug_op_* review schedules/attempts while keeping ProgressV2 clean", async () => {
+  for (const harness of HARNESSES) {
+    const devA = await harness.create();
+    const devB = await harness.create();
+    try {
+      const gamesZone = new FakeGamesV1ZoneTransport();
+      const progressZone = new FakeProgressV2Transport();
+
+      const fenKey = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq -";
+      const openingPuzzleId = openingPuzzleIdFor({
+        color: "b",
+        fenKey,
+        playedUci: "f7f6",
+        bestUci: "b8c6",
+        puzzleKind: "arrow_duel"
+      });
+      const openingPuzzle: StoredOpeningPuzzle = {
+        id: openingPuzzleId,
+        fenKey,
+        color: "b",
+        ply: 4,
+        moveNumber: 2,
+        puzzleKind: "arrow_duel",
+        initialFen: `${fenKey} 1 2`,
+        solutionMoves: ["f7f6", "f3e5", "f6e5"],
+        stockfishEval: 180,
+        stockfishBestMove: "b8c6",
+        stockfishEvalAfterFirstMove: 180,
+        punishmentLine: ["f3e5", "f6e5"],
+        themes: ["opening", "openingLeak"],
+        rating: 1350,
+        caliberScore: 88,
+        canonicalLine: "1. e4 e5 2. Nf3",
+        createdAt: "2026-11-28T14:00:00.000Z",
+        updatedAt: "2026-11-28T14:00:00.000Z",
+        archived: false
+      };
+
+      devA.service.upsertOpeningPuzzle(openingPuzzle);
+      devA.service.enrollReview(
+        {
+          puzzleId: openingPuzzleId,
+          mode: "arrow_duel",
+          ratingKey: "ug_my_game_puzzles:arrow_duel"
+        },
+        "2026-11-28T14:01:00.000Z"
+      );
+      devA.service.recordReviewAttempt(
+        {
+          puzzleId: openingPuzzleId,
+          mode: "arrow_duel",
+          ratingKey: "ug_my_game_puzzles:arrow_duel",
+          result: "correct",
+          submittedMove: "b8c6",
+          expectedMove: "b8c6"
+        },
+        "2026-11-28T14:02:00.000Z"
+      );
+
+      await syncPracticeProgressV2(devA.service, progressZone, {
+        desiredPhase: "sealed",
+        deviceId: "dev-a",
+        now: () => "2026-11-28T14:03:00.000Z"
+      });
+      // ProgressV2 MUST NOT contain any ug_op_* record (1.4.2 backward-compatibility contract!)
+      assert.equal(
+        progressZone.records.some((r) => r.payload.includes("ug_op_")),
+        false,
+        `${harness.label}: ProgressV2 must remain free of ug_op_* opening puzzle records`
+      );
+
+      await syncGamesV1(devA.service, gamesZone, { now: () => "2026-11-28T14:03:05.000Z" });
+      const pullB = await syncGamesV1(devB.service, gamesZone, {
+        now: () => "2026-11-28T14:04:00.000Z"
+      });
+
+      assert.equal(pullB.applied.openingPuzzles, 1);
+      assert.equal(devB.service.getOpeningPuzzle(openingPuzzleId)?.canonicalLine, "1. e4 e5 2. Nf3");
+      assert.equal(
+        devB.store.listReviewQueue().some((item) => item.puzzleId === openingPuzzleId),
+        true
+      );
+      assert.equal(devB.store.listAttempts({ puzzleId: openingPuzzleId }).length, 1);
     } finally {
       await devA.cleanup();
       await devB.cleanup();

@@ -788,6 +788,9 @@ export function PracticePocScreen({
   );
 
   const pauseOpeningAnalysisRef = useRef<(() => void) | null>(null);
+  const requestQuietICloudSyncRef = useRef<
+    ((reason: string, options?: { minIntervalMs?: number }) => void) | null
+  >(null);
   const {
     activeGameReviewId,
     activeGameReviewInitialPly,
@@ -814,6 +817,9 @@ export function PracticePocScreen({
     captureLiveNowIso,
     initialGameReview,
     onBeforeStartOrResumeBatch: () => pauseOpeningAnalysisRef.current?.(),
+    onBatchSyncOpportunity: (reason) => {
+      requestQuietICloudSyncRef.current?.(reason);
+    },
     openingInspectorOpen,
     openingSnapshotLoading,
     refreshState,
@@ -834,7 +840,10 @@ export function PracticePocScreen({
     onBeforeStartOrResume: () => gamesBatchAnalysis.pause(),
     suspended: interactiveStockfishActive || openingInspectorOpen,
     resumeAfterSuspendDelayMs: 350,
-    onNodeEvaluated: bumpOpeningRevision
+    onNodeEvaluated: bumpOpeningRevision,
+    onSyncOpportunity: (reason) => {
+      requestQuietICloudSyncRef.current?.(reason);
+    }
   });
   pauseOpeningAnalysisRef.current = openingNodeAnalysis.pause;
   const openingAnalysisRunning = openingNodeAnalysis.state.status === "running";
@@ -859,13 +868,19 @@ export function PracticePocScreen({
       pendingRestoreGamesScrollYRef.current = savedGamesScrollYRef.current;
     }
     closeOpeningInspector();
-  }, [closeOpeningInspector]);
+    if (service.gamesV1.getOutboxStats().pendingCount > 0) {
+      requestQuietICloudSyncRef.current?.("opening-completed", { minIntervalMs: 15_000 });
+    }
+  }, [closeOpeningInspector, service]);
   const handleCloseGameReviewWithScroll = useCallback(() => {
     if (savedGamesScrollYRef.current !== null && savedGamesScrollYRef.current > 0) {
       pendingRestoreGamesScrollYRef.current = savedGamesScrollYRef.current;
     }
     closeGameReview();
-  }, [closeGameReview]);
+    if (service.gamesV1.getOutboxStats().pendingCount > 0) {
+      requestQuietICloudSyncRef.current?.("game-review-updated", { minIntervalMs: 15_000 });
+    }
+  }, [closeGameReview, service]);
 
   const gamesHubVisibleInMainScroll =
     tab === "games" &&
@@ -896,6 +911,9 @@ export function PracticePocScreen({
     onGamesMutated: () => {
       bumpOpeningRevision();
       refreshState();
+      if (service.gamesV1.getOutboxStats().pendingCount > 0) {
+        requestQuietICloudSyncRef.current?.("games-imported", { minIntervalMs: 15_000 });
+      }
     }
   });
 
@@ -1155,6 +1173,7 @@ export function PracticePocScreen({
     pieceSet,
     premoveMode,
     refreshReviewReminder,
+    requestQuietICloudSync,
     requestReviewReminderPermission,
     reviewReminderPermissionPromptVisible,
     reviewReminderPreference,
@@ -1185,11 +1204,15 @@ export function PracticePocScreen({
     iCloudSyncSupportBundle,
     nowIso,
     nowMsRef,
+    onGamesV1RemoteApplied: () => {
+      bumpOpeningRevision();
+    },
     platformCapabilities,
     refreshState,
     setSettingsRevision
   });
   premoveModeRef.current = premoveMode;
+  requestQuietICloudSyncRef.current = requestQuietICloudSync;
 
   useEffect(() => {
     let canceled = false;
@@ -1255,15 +1278,20 @@ export function PracticePocScreen({
           void runICloudProgressSync("app-background");
         }
       }
-      if (nextState === "active" && notificationClient) {
-        void notificationClient.getAuthorizationStatus().then((status) => {
-          setNotificationPermissionStatus(status);
-          if (status === "authorized") {
-            refreshReviewReminder("app-active", true);
-          }
-        }).catch(() => {
-          setNotificationPermissionStatus("unavailable");
-        });
+      if (nextState === "active") {
+        if (service.getSettings().sync.iCloudEnabled) {
+          requestQuietICloudSyncRef.current?.("app-active", { minIntervalMs: 30_000 });
+        }
+        if (notificationClient) {
+          void notificationClient.getAuthorizationStatus().then((status) => {
+            setNotificationPermissionStatus(status);
+            if (status === "authorized") {
+              refreshReviewReminder("app-active", true);
+            }
+          }).catch(() => {
+            setNotificationPermissionStatus("unavailable");
+          });
+        }
       }
     });
     return () => {
@@ -2722,6 +2750,7 @@ export function PracticePocScreen({
                   openingsUiState={openingsHubUiState}
                   service={service}
                   stockfish={stockfish}
+                  syncRevision={aggregateRevision}
                   onHubViewChange={handleGamesHubViewChange}
                   onOpeningsUiStateChange={setOpeningsHubUiState}
                   onVisibleGamesLimitChange={(next) => {

@@ -14,6 +14,7 @@ import {
 } from "../../../../packages/storage/src/progress-sync-v2.ts";
 import {
   FakeGamesV1ZoneTransport,
+  GamesV1LimitExceededError,
   type GamesV1Record,
   type GamesV1ZoneTransport
 } from "../../../../packages/storage/src/games-sync-v1.ts";
@@ -39,6 +40,8 @@ export interface ICloudProgressSyncClient extends ProgressV2Transport {
   getAccountStatus(): Promise<ICloudAccountStatus>;
   captureFullV2ZoneForSupport?(): Promise<NativeV2SupportCapture>;
   createZoneTransport?(zoneName: string): GamesV1ZoneTransport;
+  beginSyncBackgroundTask?(): Promise<boolean>;
+  endSyncBackgroundTask?(): Promise<boolean>;
 }
 
 export type ProgressV2SupportCapture = {
@@ -76,6 +79,8 @@ const MAX_SUPPORT_CAPTURE_BYTES = 256 * 1024 * 1024;
 
 type NativeICloudProgressSyncModule = {
   getAccountStatus?: () => Promise<string>;
+  beginSyncBackgroundTask?: () => Promise<boolean>;
+  endSyncBackgroundTask?: () => Promise<boolean>;
   ensureV2Zone?: () => Promise<unknown>;
   ensureZone?: (zoneName: string) => Promise<unknown>;
   fetchV2Changes?: (previousToken: string | null) => Promise<NativeV2ChangePage>;
@@ -225,6 +230,15 @@ export function createNativeICloudProgressSyncClient(): ICloudProgressSyncClient
     };
   }
   if (
+    typeof nativeModule.beginSyncBackgroundTask === "function" &&
+    typeof nativeModule.endSyncBackgroundTask === "function"
+  ) {
+    client.beginSyncBackgroundTask = async () =>
+      Boolean(await nativeModule.beginSyncBackgroundTask?.());
+    client.endSyncBackgroundTask = async () =>
+      Boolean(await nativeModule.endSyncBackgroundTask?.());
+  }
+  if (
     typeof nativeModule.ensureZone === "function" &&
     typeof nativeModule.fetchZoneChanges === "function" &&
     typeof nativeModule.modifyZoneRecords === "function"
@@ -256,15 +270,22 @@ export function createNativeICloudProgressSyncClient(): ICloudProgressSyncClient
         }
       },
       modifyRecords: async (input) => {
-        const result = await nativeModule.modifyZoneRecords?.(
-          zoneName,
-          input.saving,
-          input.deleting
-        );
-        if (!isNativeModifyResult(result)) {
-          throw new Error(`CloudKit returned an invalid ${zoneName} modify result`);
+        try {
+          const result = await nativeModule.modifyZoneRecords?.(
+            zoneName,
+            input.saving,
+            input.deleting
+          );
+          if (!isNativeModifyResult(result)) {
+            throw new Error(`CloudKit returned an invalid ${zoneName} modify result`);
+          }
+          return result;
+        } catch (error) {
+          if (isNativeLimitExceededError(error)) {
+            throw new GamesV1LimitExceededError();
+          }
+          throw error;
         }
-        return result;
       }
     });
   }
@@ -502,6 +523,21 @@ function isLegacyMetadata(value: unknown): value is ProgressV1MetadataResult {
 
 function isNativeErrorCode(error: unknown, code: string): boolean {
   return !!error && typeof error === "object" && (error as { code?: unknown }).code === code;
+}
+
+function isNativeLimitExceededError(error: unknown): boolean {
+  if (isNativeErrorCode(error, "icloud_limit_exceeded")) {
+    return true;
+  }
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const userInfo = (error as { userInfo?: Record<string, unknown> }).userInfo;
+  if (!userInfo || typeof userInfo !== "object") {
+    return false;
+  }
+  const cloudKitCode = userInfo.cloudKitCode ?? userInfo.nativeErrorCode ?? userInfo.CKErrorCode;
+  return cloudKitCode === 27 || cloudKitCode === "27";
 }
 
 function boundedCaptureReason(error: unknown, fallback: string): string {

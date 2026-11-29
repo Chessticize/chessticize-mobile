@@ -200,6 +200,8 @@ export interface GamesHubScreenProps {
   autoSyncOnMount?: boolean;
   autoSyncStaleMs?: number;
   devToolsEnabled?: boolean;
+  /** Optional external revision counter (e.g. bumped when iCloud sync finishes) that reloads GamesHub lists. */
+  syncRevision?: number;
   onStoreMutated?: () => void;
 }
 
@@ -240,6 +242,7 @@ export function GamesHubScreen({
   autoSyncOnMount = false,
   autoSyncStaleMs,
   devToolsEnabled = arePracticeTestControlsEnabled(),
+  syncRevision,
   onStoreMutated
 }: GamesHubScreenProps): React.JSX.Element {
   const nowMs = nowMsProp ?? Date.now();
@@ -261,6 +264,13 @@ export function GamesHubScreen({
     (viewport.width >= 860 && (viewport.fontScale ?? 1) < 1.5);
 
   const [revision, setRevision] = useState(0);
+  const lastSyncRevisionRef = useRef(syncRevision);
+  useEffect(() => {
+    if (syncRevision !== undefined && syncRevision !== lastSyncRevisionRef.current) {
+      lastSyncRevisionRef.current = syncRevision;
+      setRevision((current) => current + 1);
+    }
+  }, [syncRevision]);
   const [internalHubView, setInternalHubView] = useState<GamesHubView>(initialHubView);
   const hubView = controlledHubView ?? internalHubView;
   const setHubView = useCallback(

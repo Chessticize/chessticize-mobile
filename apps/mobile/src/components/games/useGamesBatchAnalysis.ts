@@ -84,6 +84,8 @@ export interface UseGamesBatchAnalysisOptions {
   backgroundBridge?: BackgroundBatchAnalysisBridge | null;
   /** Invoked before starting or resuming batch game analysis (e.g. to pause competing opening analysis). */
   onBeforeStartOrResume?: () => void;
+  /** Invoked at safe checkpoints, pauses, and completion so completed analysis syncs to iCloud promptly. */
+  onSyncOpportunity?: (reason: "batch-checkpoint" | "batch-paused" | "batch-completed") => void;
 }
 
 export interface GamesBatchAnalysisController {
@@ -107,6 +109,9 @@ const DEFAULT_MOBILE_BATCH_PASS2_DEEP_LIMIT = {
 
 const MAX_BATCH_FEN_CACHE_ENTRIES = 10_000;
 const PROGRESS_UI_THROTTLE_MS = 200;
+const SYNC_CHECKPOINT_MIN_GAMES = 5;
+const SYNC_CHECKPOINT_FORCE_GAMES = 15;
+const SYNC_CHECKPOINT_INTERVAL_MS = 45_000;
 
 function createBoundedFenEvalCache(): FenEvalCache {
   const map = new Map<string, CachedFenEval>();
@@ -138,7 +143,8 @@ export function useGamesBatchAnalysis({
   resumeAfterSuspendDelayMs = 0,
   disabled = false,
   backgroundBridge,
-  onBeforeStartOrResume
+  onBeforeStartOrResume,
+  onSyncOpportunity
 }: UseGamesBatchAnalysisOptions): GamesBatchAnalysisController {
   const [state, setState] = useState<GamesBatchAnalysisState>(initialState);
 
@@ -335,6 +341,22 @@ export function useGamesBatchAnalysis({
   onGameUpdatedRef.current = onGameUpdated;
   const onBeforeStartOrResumeRef = useRef(onBeforeStartOrResume);
   onBeforeStartOrResumeRef.current = onBeforeStartOrResume;
+  const onSyncOpportunityRef = useRef(onSyncOpportunity);
+  onSyncOpportunityRef.current = onSyncOpportunity;
+  const gamesCompletedSinceSyncRef = useRef(0);
+  const lastSyncOpportunityAtMsRef = useRef(0);
+
+  const flushSyncOpportunity = useCallback(
+    (reason: "batch-checkpoint" | "batch-paused" | "batch-completed"): void => {
+      if (gamesCompletedSinceSyncRef.current <= 0) {
+        return;
+      }
+      gamesCompletedSinceSyncRef.current = 0;
+      lastSyncOpportunityAtMsRef.current = Date.now();
+      onSyncOpportunityRef.current?.(reason);
+    },
+    []
+  );
   const getEngineRef = useRef(getEngine);
   getEngineRef.current = getEngine;
   const acquireBatchEnginesRef = useRef(acquireBatchEngines);
@@ -631,6 +653,7 @@ export function useGamesBatchAnalysis({
 
           completedGameIdsRef.current.add(latestGame.id);
           completedGamesRef.current = completedGameIdsRef.current.size;
+          gamesCompletedSinceSyncRef.current += 1;
           generatedPuzzlesRef.current += storedPuzzles.length;
           const displayIndex = Math.min(totalGames, completedGamesRef.current + 1);
           if (mountedRef.current) {
@@ -651,6 +674,15 @@ export function useGamesBatchAnalysis({
             true
           );
           onGameUpdatedRef.current?.();
+          const nowMs = Date.now();
+          if (
+            gamesCompletedSinceSyncRef.current >= SYNC_CHECKPOINT_FORCE_GAMES ||
+            (gamesCompletedSinceSyncRef.current >= SYNC_CHECKPOINT_MIN_GAMES &&
+              (lastSyncOpportunityAtMsRef.current === 0 ||
+                nowMs - lastSyncOpportunityAtMsRef.current >= SYNC_CHECKPOINT_INTERVAL_MS))
+          ) {
+            flushSyncOpportunity("batch-checkpoint");
+          }
         } catch (error) {
           abortControllersRef.current.delete(controller);
           if (!mountedRef.current || generation !== runGenerationRef.current) {
@@ -721,6 +753,7 @@ export function useGamesBatchAnalysis({
 
     const finalPauseReason = pauseReasonRef.current as PauseReason;
     if (finalPauseReason === "cancel") {
+      flushSyncOpportunity("batch-paused");
       stopBackgroundSession();
       queueRef.current = [];
       completedGameIdsRef.current.clear();
@@ -733,6 +766,7 @@ export function useGamesBatchAnalysis({
     }
 
     if (finalPauseReason === "lock") {
+      flushSyncOpportunity("batch-paused");
       // Keep the native BGContinuedProcessingTask alive (paused, NOT marked Done/failed)
       // so unlocking the device resumes analysis immediately even while staying in background.
       pausedByLockRef.current = true;
@@ -755,6 +789,7 @@ export function useGamesBatchAnalysis({
       finalPauseReason === "background" ||
       finalPauseReason === "interactive"
     ) {
+      flushSyncOpportunity("batch-paused");
       stopBackgroundSession();
       const pausedByBackground = finalPauseReason === "background";
       const pausedByInteractiveEngine = finalPauseReason === "interactive";
@@ -776,6 +811,7 @@ export function useGamesBatchAnalysis({
     pausedByLockRef.current = false;
     pausedByBackgroundRef.current = false;
     pausedByInteractiveRef.current = false;
+    flushSyncOpportunity("batch-completed");
     finishBackgroundSession(completedGamesRef.current, generatedPuzzlesRef.current);
     setState({
       status: "completed",
@@ -793,6 +829,7 @@ export function useGamesBatchAnalysis({
   }, [
     abortAllActiveWorkers,
     finishBackgroundSession,
+    flushSyncOpportunity,
     persistPartialCheckpoint,
     practiceService,
     pushBackgroundProgress,
