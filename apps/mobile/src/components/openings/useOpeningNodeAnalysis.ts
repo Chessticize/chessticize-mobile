@@ -279,9 +279,10 @@ export function useOpeningNodeAnalysis({
   }, [depth, engine, multiPv, refreshThrottleMs, resolvePolicyModel, service]);
 
   useEffect(() => {
-    if (suspended && runningRef.current) {
+    if ((suspended || !engine) && runningRef.current) {
       abortRef.current?.abort();
     } else if (
+      engine &&
       !suspended &&
       !pausedRef.current &&
       queueRef.current.length > cursorRef.current &&
@@ -290,7 +291,7 @@ export function useOpeningNodeAnalysis({
       setState((prev) => ({ ...prev, status: "running" }));
       void runLoop();
     }
-  }, [runLoop, state.status, suspended]);
+  }, [engine, runLoop, state.status, suspended]);
 
   useEffect(() => {
     return () => {
@@ -305,12 +306,30 @@ export function useOpeningNodeAnalysis({
       if (!engine || targets.length === 0) return;
       const activePolicy = resolvePolicyModel();
       const targetBand = clampMaiaRatingBand(userRating);
-      // Deduplicate by fenKey preserving priority order and keep only targets needing SF or Maia backfill
-      const seen = new Set<string>();
-      const pending: RepertoireEvalTarget[] = [];
+      // Merge duplicate FENs across White/Black queues preserving opponent-turn Maia needs & observed replies
+      const mergedByFen = new Map<string, RepertoireEvalTarget>();
       for (const t of targets) {
-        if (seen.has(t.fenKey)) continue;
-        seen.add(t.fenKey);
+        const existing = mergedByFen.get(t.fenKey);
+        if (!existing) {
+          mergedByFen.set(t.fenKey, t);
+        } else {
+          const mergedReplies =
+            existing.observedReplyUcis || t.observedReplyUcis
+              ? Array.from(
+                  new Set([...(existing.observedReplyUcis ?? []), ...(t.observedReplyUcis ?? [])])
+                )
+              : undefined;
+          mergedByFen.set(t.fenKey, {
+            ...existing,
+            // If either color treats this FEN as opponent-turn, keep isUserTurn=false so Maia2 scores it!
+            isUserTurn: existing.isUserTurn && t.isUserTurn,
+            priority: Math.max(existing.priority, t.priority),
+            ...(mergedReplies && mergedReplies.length > 0 ? { observedReplyUcis: mergedReplies } : {})
+          });
+        }
+      }
+      const pending: RepertoireEvalTarget[] = [];
+      for (const t of mergedByFen.values()) {
         const cached = service.getOpeningNodeEval(t.fenKey);
         const needsSf = !cached || cached.depth < depth || cached.lines.length === 0;
         const needsMaia = Boolean(

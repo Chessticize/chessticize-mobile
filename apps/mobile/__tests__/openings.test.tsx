@@ -12,7 +12,17 @@ import {
 } from "../../../packages/core/src/index.ts";
 import { MemoryStore } from "../../../packages/storage/src/memory-store.ts";
 import { PracticeService } from "../../../packages/storage/src/practice-service.ts";
+import {
+  buildOpeningPuzzleFromFinding,
+  storedOpeningPuzzleToPuzzle
+} from "../../../packages/storage/src/opening-repertoire-store.ts";
+import { USER_GAME_RATING_KEY_PREFIX } from "../../../packages/storage/src/game-review-store.ts";
+import { buildPracticeAdaptiveLayout } from "../src/components/adaptivePracticeLayout.ts";
 import { GamesHubScreen } from "../src/components/games/GamesHubScreen.tsx";
+import {
+  buildServiceReviewEntry,
+  ReviewSession
+} from "../src/components/practice/review/ReviewSession.tsx";
 import {
   OpeningNodeScreen,
   type OpeningNodeBoardComponent,
@@ -389,6 +399,62 @@ describe("Openings Repertoire UI (#807)", () => {
       findByTestId(renderer.root, "opening-crumb-0").props.onPress();
     });
     expect(normalizeRepertoireFenKey(renderedFen)).toBe(snapshot.trees.white.startFenKey);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("Opening Arrow Duel saved from a real finding mounts and starts cleanly inside ReviewSession", async () => {
+    const service = buildSeededService();
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const leak = snapshot.analysis.white.activeLeaks[0]!;
+
+    const draft = buildOpeningPuzzleFromFinding({
+      finding: leak,
+      tree: snapshot.trees.white,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: NOW_ISO
+    });
+    expect(draft).not.toBeNull();
+    const saved = service.upsertOpeningPuzzle(draft!);
+    const puzzle = storedOpeningPuzzleToPuzzle(saved);
+    const entry = buildServiceReviewEntry(service, {
+      puzzle,
+      mode: "arrow_duel",
+      ratingKey: `${USER_GAME_RATING_KEY_PREFIX}my_game_puzzles:arrow_duel`,
+      source: "history"
+    });
+
+    const adaptiveLayout = buildPracticeAdaptiveLayout({
+      width: 390,
+      height: 844,
+      fontScale: 1,
+      insets: { top: 47, right: 0, bottom: 34, left: 0 }
+    });
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <ReviewSession
+          adaptiveLayout={adaptiveLayout}
+          boardBlocksExternalGesture={{ current: undefined }}
+          boardSize={340}
+          currentTimeMs={() => NOW_MS}
+          deferBackRelevantTransition={() => false}
+          entries={[entry]}
+          moveFeedbackClient={null}
+          service={service}
+          stockfish={{ createTransport: () => null, prewarm: async () => false }}
+          systemBackCommand={null}
+          onComplete={() => undefined}
+          onReturnToOwner={() => undefined}
+        />
+      );
+    });
+
+    // Must mount without throwing "Puzzle ... is not eligible for Arrow Duel"
+    expect(renderer.toJSON()).not.toBeNull();
 
     await act(async () => {
       renderer.unmount();

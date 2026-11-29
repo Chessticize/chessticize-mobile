@@ -512,6 +512,33 @@ test("retires a cured habit from Active Leaks & Reinforcement when player now pl
   assert.deepEqual(result.white.activeLeaks[0]?.refutationPvUci, ["b8c6", "e2e3", "e7e5"]);
 });
 
+test("retires a habit cured INSIDE the 180-day window (20 mistakes 90 days ago, 20 correct moves 15 days ago)", () => {
+  const games: RepertoireGameInput[] = [
+    ...makeGames("within-window-old-mistake", "w", ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 3, loss: 17 }, 90),
+    ...makeGames("within-window-cured", "w", ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "e4", "Bg6"], { win: 14, loss: 6 }, 15)
+  ];
+  const nodeEvals = [
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"], [{ move: "e2e4", whiteCp: 55, pv: ["e2e4", "f5g6"] }]),
+    makeEval(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: -65, pv: ["f5g6", "h4"] }])
+  ];
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+  assert.ok(
+    !result.white.activeLeaks.some((l) => l.playedSan === "g4"),
+    "20 consecutive recent correct moves inside the 180-day window must retire g4 from activeLeaks"
+  );
+  assert.ok(
+    !result.white.reinforcementActions.some((a) => a.habitualMoveSan === "g4"),
+    "retired within-window habit must not generate reinforcement actions"
+  );
+  const resolved = result.white.resolvedHabits.find((h) => h.playedSan === "g4");
+  assert.ok(resolved, "retired within-window habit should appear in resolvedHabits");
+  assert.equal(resolved.isResolved, true);
+});
+
 test("statistical significance suppresses coin-flip noise in Blind Spots and Core Strengths", () => {
   // 200 balanced coin-flip games across 10 openings (10W-10L each, plus one 8W-12L mild drift):
   // none should trigger a spurious Practical Blind Spot or Core Strength.

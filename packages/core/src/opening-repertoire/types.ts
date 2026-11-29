@@ -69,6 +69,12 @@ export interface OpeningTreeMoveEdge {
   count: number;
   recentCount: number;
   olderCount: number;
+  /** Number of times this edge was played in the node's 5 most recent chronological visits. */
+  last5Count: number;
+  /** Number of times this edge was played in the node's 10 most recent chronological visits. */
+  last10Count: number;
+  /** Consecutive most-recent visits to the parent node where a different move was played. */
+  consecutiveCleanVisits: number;
   weightedCount: number;
   wins: number;
   draws: number;

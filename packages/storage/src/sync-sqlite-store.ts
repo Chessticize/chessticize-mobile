@@ -78,6 +78,7 @@ import type {
 } from "../../core/src/index.ts";
 import type { AttemptHistoryRow, HistoryFilter, PuzzleSelectionFilter } from "./query-types.ts";
 import {
+  isOpeningPuzzleId,
   storedOpeningPuzzleToPuzzle,
   type OpeningPuzzleFilter,
   type StoredOpeningNodeEval,
@@ -657,7 +658,8 @@ export class SyncSQLiteStore implements PracticeStore {
       hasSurvivalSchema(this.db) &&
       hasGameReviewSchema(this.db) &&
       hasMaiaPlaySchema(this.db) &&
-      hasGamesV1Schema(this.db)
+      hasGamesV1Schema(this.db) &&
+      hasOpeningRepertoireSchema(this.db)
     ) {
       return;
     }
@@ -3551,10 +3553,14 @@ export class SyncSQLiteStore implements PracticeStore {
         plyEvals: this.listGamePlyEvaluations(game.id)
       })),
       userPuzzles: this.listUserPuzzles({ includeArchived: true }),
-      ugAttempts: allExported.attempts.filter((a) => isUserGamePuzzleId(a.puzzleId)),
-      ugReviewQueue: allExported.reviewQueue.filter((r) => isUserGamePuzzleId(r.puzzleId)),
-      ugReviewRemovals: (allExported.reviewRemovals ?? []).filter((r) =>
-        isUserGamePuzzleId(r.puzzleId)
+      ugAttempts: allExported.attempts.filter(
+        (a) => isUserGamePuzzleId(a.puzzleId) && !isOpeningPuzzleId(a.puzzleId)
+      ),
+      ugReviewQueue: allExported.reviewQueue.filter(
+        (r) => isUserGamePuzzleId(r.puzzleId) && !isOpeningPuzzleId(r.puzzleId)
+      ),
+      ugReviewRemovals: (allExported.reviewRemovals ?? []).filter(
+        (r) => isUserGamePuzzleId(r.puzzleId) && !isOpeningPuzzleId(r.puzzleId)
       ),
       ugRatings: allExported.ratings.filter((r) => isUserGameRatingKey(r.key)),
       maiaRatedGames: this.listMaiaRatedGames(),
@@ -5207,6 +5213,15 @@ function repairKnownSchemaDrift(db: SyncSqliteDatabase): void {
   migrateV33ToV34(db);
   migrateV34ToV35(db);
   migrateV35ToV36(db);
+  migrateV36ToV37(db);
+}
+
+function hasOpeningRepertoireSchema(db: SyncSqliteDatabase): boolean {
+  return (
+    hasTable(db, "opening_node_evals") &&
+    hasTable(db, "opening_puzzles") &&
+    hasIndex(db, "opening_puzzles_fen_key_idx")
+  );
 }
 
 function hasCurrentSettingsColumns(db: SyncSqliteDatabase): boolean {

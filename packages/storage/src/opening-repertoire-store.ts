@@ -1,8 +1,13 @@
+import { Chess } from "chess.js";
 import {
+  buildRepertoireBreadcrumbs,
+  normalizeRepertoireFenKey,
   USER_GAME_PUZZLE_ID_PREFIX,
+  type OpeningRepertoireTree,
   type Puzzle,
   type RepertoireColor,
   type RepertoireEngineLine,
+  type RepertoireFinding,
   type RepertoireNodeEvalInput,
   type RepertoireNodeMaiaInput
 } from "../../core/src/index.ts";
@@ -135,6 +140,169 @@ export function storedOpeningPuzzleToUserPuzzle(
 
 export function storedOpeningPuzzleToPuzzle(stored: StoredOpeningPuzzle): Puzzle {
   return storedUserPuzzleToPuzzle(storedOpeningPuzzleToUserPuzzle(stored));
+}
+
+function tryPlayUciOnChess(chess: Chess, uci: string | undefined): boolean {
+  if (!uci || uci.length < 4) return false;
+  try {
+    const mv = chess.move({
+      from: uci.slice(0, 2),
+      to: uci.slice(2, 4),
+      ...(uci[4] ? { promotion: uci[4] } : {})
+    });
+    return Boolean(mv);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Canonical production builder turning an opening `RepertoireFinding` into a playable
+ * `StoredOpeningPuzzle` that satisfies `puzzle-session.ts`'s exact trainer contracts:
+ *
+ * - **Arrow Duel (`active_leak`)**: `initialFen` is the decision position (`finding.fullFen`),
+ *   `solutionMoves[0]` is the **habitual wrong move** (`finding.playedUci`) followed by the
+ *   refutation PV, and `stockfishBestMove` is the **recommended best move** (`finding.bestUci`).
+ * - **Standard Line (`practical_blind_spot`)**: `initialFen` is the position **before** the
+ *   opponent's setup move (`prevStep.fullFen`), `solutionMoves[0]` is the opponent's auto-played
+ *   setup move, `solutionMoves[1]` is `finding.bestUci`, optionally followed by `[oppReply, userFollowUp]`
+ *   from `bestPvUci` (always even length >= 2 so the player always has at least one move to solve).
+ */
+export function buildOpeningPuzzleFromFinding(params: {
+  finding: RepertoireFinding;
+  tree: OpeningRepertoireTree;
+  estimatedRating: number;
+  nowIso: string;
+  existingCreatedAt?: string;
+}): StoredOpeningPuzzle | null {
+  const { finding, tree, estimatedRating, nowIso, existingCreatedAt } = params;
+  if (!finding.bestUci) {
+    return null;
+  }
+
+  const isDuel = Boolean(
+    finding.quadrant === "active_leak" &&
+      finding.playedUci &&
+      finding.playedUci !== finding.bestUci
+  );
+  const puzzleKind: OpeningPuzzleKind = isDuel ? "arrow_duel" : "line";
+
+  const bestEvalWhite =
+    finding.evalBeforeUserCp !== undefined
+      ? finding.color === "w"
+        ? finding.evalBeforeUserCp
+        : -finding.evalBeforeUserCp
+      : 0;
+  const blunderEvalWhite =
+    finding.evalAfterUserCp !== undefined
+      ? finding.color === "w"
+        ? finding.evalAfterUserCp
+        : -finding.evalAfterUserCp
+      : bestEvalWhite;
+
+  const id = openingPuzzleIdFor({
+    color: finding.color,
+    fenKey: finding.fenKey,
+    ...(finding.playedUci ? { playedUci: finding.playedUci } : {}),
+    bestUci: finding.bestUci,
+    puzzleKind
+  });
+
+  if (isDuel) {
+    const playedUci = finding.playedUci!;
+    const chess = new Chess(finding.fullFen);
+    if (!tryPlayUciOnChess(chess, playedUci)) {
+      return null;
+    }
+    const validRefutation: string[] = [];
+    for (const uci of finding.refutationPvUci ?? []) {
+      if (!tryPlayUciOnChess(chess, uci)) break;
+      validRefutation.push(uci);
+    }
+    const bestCheck = new Chess(finding.fullFen);
+    if (!tryPlayUciOnChess(bestCheck, finding.bestUci)) {
+      return null;
+    }
+
+    return {
+      id,
+      fenKey: finding.fenKey,
+      color: finding.color,
+      ply: finding.ply,
+      moveNumber: Math.max(1, Math.floor(finding.ply / 2) + 1),
+      puzzleKind: "arrow_duel",
+      initialFen: finding.fullFen,
+      // Arrow Duel convention (`puzzle-session.ts:86`): solutionMoves[0] is the wrong move,
+      // stockfishBestMove is the correct move!
+      solutionMoves: [playedUci, ...validRefutation],
+      stockfishEval: bestEvalWhite,
+      stockfishBestMove: finding.bestUci,
+      stockfishEvalAfterFirstMove: blunderEvalWhite,
+      ...(validRefutation.length > 0 ? { punishmentLine: validRefutation } : {}),
+      themes: ["opening"],
+      rating: Math.round(estimatedRating),
+      caliberScore: Math.round(finding.priorityScore),
+      canonicalLine: finding.canonicalLine,
+      ...(finding.sampleGameIds[0] ? { sampleGameId: finding.sampleGameIds[0] } : {}),
+      createdAt: existingCreatedAt ?? nowIso,
+      updatedAt: nowIso,
+      archived: false
+    };
+  }
+
+  // Standard line puzzle: must start from parent FEN with opponent setup move at index 0
+  // so `beginLinePuzzle` auto-plays index 0 and expects the user to play `finding.bestUci` at index 1.
+  const crumbs = buildRepertoireBreadcrumbs(tree, finding.fenKey, finding.canonicalLine);
+  if (crumbs.length < 2) {
+    return null;
+  }
+  const lastStep = crumbs[crumbs.length - 1];
+  const prevStep = crumbs[crumbs.length - 2];
+  if (!lastStep?.moveUci || !prevStep?.fullFen) {
+    return null;
+  }
+
+  const chess = new Chess(prevStep.fullFen);
+  if (!tryPlayUciOnChess(chess, lastStep.moveUci)) {
+    return null;
+  }
+  if (normalizeRepertoireFenKey(chess.fen()) !== finding.fenKey) {
+    return null;
+  }
+  if (!tryPlayUciOnChess(chess, finding.bestUci)) {
+    return null;
+  }
+
+  const solutionMoves: string[] = [lastStep.moveUci, finding.bestUci];
+  // Extend to a 2-move user drill [oppSetup, userBest, oppReply, userFollowUp] when PV is legal
+  if (finding.bestPvUci && finding.bestPvUci.length >= 3) {
+    const oppReply = finding.bestPvUci[1];
+    const userFollowUp = finding.bestPvUci[2];
+    if (tryPlayUciOnChess(chess, oppReply) && tryPlayUciOnChess(chess, userFollowUp)) {
+      solutionMoves.push(oppReply!, userFollowUp!);
+    }
+  }
+
+  return {
+    id,
+    fenKey: finding.fenKey,
+    color: finding.color,
+    ply: finding.ply,
+    moveNumber: Math.max(1, Math.floor(finding.ply / 2) + 1),
+    puzzleKind: "line",
+    initialFen: prevStep.fullFen,
+    solutionMoves,
+    stockfishEval: bestEvalWhite,
+    stockfishBestMove: finding.bestUci,
+    themes: ["opening"],
+    rating: Math.round(estimatedRating),
+    caliberScore: Math.round(finding.priorityScore),
+    canonicalLine: finding.canonicalLine,
+    ...(finding.sampleGameIds[0] ? { sampleGameId: finding.sampleGameIds[0] } : {}),
+    createdAt: existingCreatedAt ?? nowIso,
+    updatedAt: nowIso,
+    archived: false
+  };
 }
 
 export interface OpeningRepertoireStore {

@@ -741,7 +741,14 @@ export class PracticeService {
   }
 
   private getCachedRepertoireGame(game: StoredImportedGame): RepertoireGameInput | undefined {
-    const signature = `${game.playedAt}|${game.userColor}|${game.winner}|${game.timeClass ?? ""}|${game.eco ?? ""}|${game.opening ?? ""}|${game.pgn.length}|${game.pgn.slice(0, 48)}|${game.pgn.slice(-24)}`;
+    const userRating = game.userColor === "w" ? game.white.rating : game.black.rating;
+    // Fast 32-bit FNV-1a hash over the full PGN so same-length middle edits never hit stale cache
+    let pgnHash = 0x811c9dc5;
+    for (let i = 0; i < game.pgn.length; i++) {
+      pgnHash ^= game.pgn.charCodeAt(i);
+      pgnHash = Math.imul(pgnHash, 0x01000193);
+    }
+    const signature = `${game.playedAt}|${game.userColor}|${game.winner}|${game.timeClass ?? ""}|${userRating ?? ""}|${game.eco ?? ""}|${game.opening ?? ""}|${game.pgn.length}|${pgnHash >>> 0}`;
     const cached = this.parsedRepertoireGameCache.get(game.id);
     if (cached && cached.signature === signature) {
       return cached.parsed;
@@ -753,7 +760,6 @@ export class PracticeService {
     }
     const outcome: RepertoireGameOutcome =
       game.winner === "none" ? "draw" : game.winner === game.userColor ? "win" : "loss";
-    const userRating = game.userColor === "w" ? game.white.rating : game.black.rating;
     const parsed = repertoireGameFromPgn({
       id: game.id,
       pgn: game.pgn,
@@ -785,19 +791,19 @@ export class PracticeService {
           : null;
     const wantedUsername = filter?.username?.trim().toLowerCase();
 
-    // Fetch with generous upper bound before applying cohort filters so username/timeClass
-    // filtering never suffers from premature store-level truncation.
+    // Do not apply an arbitrary store-level cap before username/timeClass filtering so an
+    // older account on a shared platform is never silently truncated behind another account.
     const rawGames = this.store.listImportedGames({
       ...(filter?.platform !== undefined ? { platform: filter.platform } : {}),
       ...(wantedTimeClasses && wantedTimeClasses.size === 1
         ? { timeClass: [...wantedTimeClasses][0]! }
         : {}),
-      limit: Math.max(limit * 2, 10000)
+      limit: wantedUsername || (wantedTimeClasses && wantedTimeClasses.size > 1) ? 100000 : Math.max(limit * 2, 10000)
     });
 
     const matching: StoredImportedGame[] = [];
     for (const game of rawGames) {
-      if (excludeBotGames && game.platform === "maia") {
+      if (excludeBotGames && (game.platform === "maia" || game.white.isAi || game.black.isAi)) {
         continue;
       }
       if (wantedUsername && game.username.trim().toLowerCase() !== wantedUsername) {
@@ -846,6 +852,10 @@ export class PracticeService {
     minEvalDepth = 13
   ): OpeningRepertoireSnapshot {
     const loaded = this.loadRepertoireGames(filter);
+    const targetBand = Math.max(
+      800,
+      Math.min(2000, Math.round(loaded.estimatedUserRating / 100) * 100)
+    );
     const cachedRecords = this.store.listOpeningNodeEvals();
     const cachedByFen = new Map<string, StoredOpeningNodeEval>();
     const nodeEvals: RepertoireNodeEvalInput[] = [];
@@ -853,8 +863,15 @@ export class PracticeService {
     for (const record of cachedRecords) {
       cachedByFen.set(record.fenKey, record);
       nodeEvals.push(toRepertoireNodeEvalInput(record));
+      // Only feed Maia policies matching this cohort's rating band (within +/-100 Elo)
+      // so a different time-control cohort's cached band never contaminates diagnosis.
       const maia = toRepertoireNodeMaiaInput(record);
-      if (maia) nodeMaiaPolicies.push(maia);
+      if (
+        maia &&
+        (record.maiaRatingBand === undefined || Math.abs(record.maiaRatingBand - targetBand) <= 100)
+      ) {
+        nodeMaiaPolicies.push(maia);
+      }
     }
 
     const analysis = analyzeOpeningRepertoire({
@@ -864,7 +881,6 @@ export class PracticeService {
       ...(options ? { options } : {})
     });
 
-    const targetBand = Math.max(800, Math.min(2000, Math.round(loaded.estimatedUserRating / 100) * 100));
     const computeCoverage = (
       targets: readonly RepertoireEvalTarget[],
       totalCandidates: number

@@ -1130,7 +1130,7 @@ export function GamesHubScreen({
     ) {
       return;
     }
-    if (openingNodeAnalysis.state.status !== "idle") {
+    if (openingNodeAnalysis.state.status !== "idle" && openingNodeAnalysis.state.status !== "done") {
       return;
     }
     const activeCol = openingColor ?? initialOpeningColor;

@@ -58,6 +58,7 @@ import type {
   SurvivalPreferences
 } from "../../core/src/index.ts";
 import {
+  isOpeningPuzzleId,
   storedOpeningPuzzleToPuzzle,
   type OpeningPuzzleFilter,
   type StoredOpeningNodeEval,
@@ -1740,10 +1741,14 @@ export class MemoryStore implements PracticeStore {
         plyEvals: this.listGamePlyEvaluations(game.id)
       })),
       userPuzzles: this.listUserPuzzles({ includeArchived: true }),
-      ugAttempts: allExported.attempts.filter((a) => isUserGamePuzzleId(a.puzzleId)),
-      ugReviewQueue: allExported.reviewQueue.filter((r) => isUserGamePuzzleId(r.puzzleId)),
-      ugReviewRemovals: (allExported.reviewRemovals ?? []).filter((r) =>
-        isUserGamePuzzleId(r.puzzleId)
+      ugAttempts: allExported.attempts.filter(
+        (a) => isUserGamePuzzleId(a.puzzleId) && !isOpeningPuzzleId(a.puzzleId)
+      ),
+      ugReviewQueue: allExported.reviewQueue.filter(
+        (r) => isUserGamePuzzleId(r.puzzleId) && !isOpeningPuzzleId(r.puzzleId)
+      ),
+      ugReviewRemovals: (allExported.reviewRemovals ?? []).filter(
+        (r) => isUserGamePuzzleId(r.puzzleId) && !isOpeningPuzzleId(r.puzzleId)
       ),
       ugRatings: allExported.ratings.filter((r) => isUserGameRatingKey(r.key)),
       maiaRatedGames: this.listMaiaRatedGames(),

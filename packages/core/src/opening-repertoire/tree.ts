@@ -347,6 +347,8 @@ interface MutableTreeNode {
   openings: Map<string, number>;
   moves: Map<string, MutableMoveEdge>;
   gameIds: string[];
+  /** Chronological move UCIs played from this node (newest game first). */
+  chronologicalMoveUcis: string[];
 }
 
 function outcomeNumericScore(outcome: RepertoireGameOutcome): number {
@@ -435,7 +437,8 @@ export function buildOpeningRepertoireTree(
         lastOppMoves: new Map(),
         openings: new Map(),
         moves: new Map(),
-        gameIds: []
+        gameIds: [],
+        chronologicalMoveUcis: []
       };
       mutableNodes.set(fenKey, existing);
     }
@@ -522,6 +525,7 @@ export function buildOpeningRepertoireTree(
       const edgeKey = `${currentKey}|${mv.uci}`;
       if (!seenEdgesInGame.has(edgeKey)) {
         seenEdgesInGame.add(edgeKey);
+        node.chronologicalMoveUcis.push(mv.uci);
         let edge = node.moves.get(mv.uci);
         if (!edge) {
           edge = {
@@ -573,37 +577,60 @@ export function buildOpeningRepertoireTree(
 
   const nodes: Record<string, OpeningTreeNode> = {};
   for (const [fenKey, node] of mutableNodes.entries()) {
+    const seq = node.chronologicalMoveUcis;
     const sortedEdges: OpeningTreeMoveEdge[] = [...node.moves.values()]
       .sort((a, b) => b.count - a.count || b.weightedCount - a.weightedCount || a.uci.localeCompare(b.uci))
-      .map((edge) => ({
-        san: edge.san,
-        uci: edge.uci,
-        toFenKey: edge.toFenKey,
-        toFullFen: edge.toFullFen,
-        count: edge.count,
-        recentCount: edge.recentCount,
-        olderCount: edge.olderCount,
-        weightedCount: round3(edge.weightedCount),
-        wins: edge.wins,
-        draws: edge.draws,
-        losses: edge.losses,
-        recentWins: edge.recentWins,
-        recentDraws: edge.recentDraws,
-        recentLosses: edge.recentLosses,
-        weightedScoreSum: round3(edge.weightedScoreSum),
-        scorePct: edge.count > 0 ? round1((100 * (edge.wins + 0.5 * edge.draws)) / edge.count) : 50,
-        ...(edge.recentCount > 0
-          ? {
-              recentScorePct: round1(
-                (100 * (edge.recentWins + 0.5 * edge.recentDraws)) / edge.recentCount
-              )
+      .map((edge) => {
+        let last5Count = 0;
+        let last10Count = 0;
+        let consecutiveCleanVisits = 0;
+        let hitEdge = false;
+        for (let i = 0; i < seq.length; i++) {
+          const playedUci = seq[i];
+          const isMatch = playedUci === edge.uci;
+          if (i < 5 && isMatch) last5Count++;
+          if (i < 10 && isMatch) last10Count++;
+          if (!hitEdge) {
+            if (isMatch) {
+              hitEdge = true;
+            } else {
+              consecutiveCleanVisits++;
             }
-          : {}),
-        weightedScorePct:
-          edge.weightedCount > 0 ? round1((100 * edge.weightedScoreSum) / edge.weightedCount) : 50,
-        sampleGameIds: edge.sampleGameIds,
-        gameIds: edge.gameIds
-      }));
+          }
+        }
+        return {
+          san: edge.san,
+          uci: edge.uci,
+          toFenKey: edge.toFenKey,
+          toFullFen: edge.toFullFen,
+          count: edge.count,
+          recentCount: edge.recentCount,
+          olderCount: edge.olderCount,
+          last5Count,
+          last10Count,
+          consecutiveCleanVisits,
+          weightedCount: round3(edge.weightedCount),
+          wins: edge.wins,
+          draws: edge.draws,
+          losses: edge.losses,
+          recentWins: edge.recentWins,
+          recentDraws: edge.recentDraws,
+          recentLosses: edge.recentLosses,
+          weightedScoreSum: round3(edge.weightedScoreSum),
+          scorePct: edge.count > 0 ? round1((100 * (edge.wins + 0.5 * edge.draws)) / edge.count) : 50,
+          ...(edge.recentCount > 0
+            ? {
+                recentScorePct: round1(
+                  (100 * (edge.recentWins + 0.5 * edge.recentDraws)) / edge.recentCount
+                )
+              }
+            : {}),
+          weightedScorePct:
+            edge.weightedCount > 0 ? round1((100 * edge.weightedScoreSum) / edge.weightedCount) : 50,
+          sampleGameIds: edge.sampleGameIds,
+          gameIds: edge.gameIds
+        };
+      });
 
     let entropy = 0;
     const totalOut = sortedEdges.reduce((sum, e) => sum + e.count, 0);

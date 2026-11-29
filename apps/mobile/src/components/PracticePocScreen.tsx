@@ -79,7 +79,10 @@ import {
   USER_GAME_RATING_KEY_PREFIX,
   userPuzzleReviewContextFor
 } from "../../../../packages/storage/src/game-review-store.ts";
-import { openingPuzzleIdFor } from "../../../../packages/storage/src/opening-repertoire-store.ts";
+import {
+  buildOpeningPuzzleFromFinding,
+  openingPuzzleIdFor
+} from "../../../../packages/storage/src/opening-repertoire-store.ts";
 import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES,
   type GameReviewAutoSyncCooldownMinutes,
@@ -867,6 +870,7 @@ export function PracticePocScreen({
   >(null);
   const maiaPlayOpen = maiaPlayLaunch !== null;
   const [activeOpeningNode, setActiveOpeningNode] = useState<OpeningNodeSelection | null>(null);
+  const [gamesHubView, setGamesHubView] = useState<GamesHubView>("games");
   const [openingColor, setOpeningColor] = useState<RepertoireColor>("w");
   const [openingCohortFilter, setOpeningCohortFilter] = useState<OpeningRepertoireCohortFilter>({
     excludeBotGames: true
@@ -1184,11 +1188,13 @@ export function PracticePocScreen({
   const openingSnapshot = useMemo(() => {
     void aggregateRevision;
     void openingRevision;
-    if (tab !== "games") {
+    // Lazy-compute only when the Openings sub-tab or Node Inspector is active so opening
+    // the ordinary Games list never pays a cold PGN-parse cost.
+    if (tab !== "games" || (gamesHubView !== "openings" && activeOpeningNode === null)) {
       return null;
     }
     return service.getOpeningRepertoireSnapshot(openingCohortFilter);
-  }, [aggregateRevision, openingCohortFilter, openingRevision, service, tab]);
+  }, [activeOpeningNode, aggregateRevision, gamesHubView, openingCohortFilter, openingRevision, service, tab]);
   const openingCachedEvals = useMemo(() => {
     void openingRevision;
     if (activeOpeningNode === null) {
@@ -1218,13 +1224,17 @@ export function PracticePocScreen({
       const opp = game.userColor === "w" ? game.black.username : game.white.username;
       const dateStr = game.playedAt.slice(0, 10);
       const result =
-        game.winner === "none" ? "Draw" : game.winner === game.userColor ? "Win" : "Loss";
+        game.winner === "none"
+          ? t("games.result.draw")
+          : game.winner === game.userColor
+            ? t("games.result.win")
+            : t("games.result.loss");
       return {
-        label: `vs ${opp || "Opponent"} · ${dateStr}`,
+        label: `vs ${opp || "?"} · ${dateStr}`,
         result
       };
     },
-    [service]
+    [service, t]
   );
   const [reviewBackCommand, setReviewBackCommand] = useState<ReviewBackCommand | null>(null);
   const [mobileBackPreview, setMobileBackPreview] = useState<MobileBackPreview | null>(null);
@@ -5394,50 +5404,20 @@ export function PracticePocScreen({
                 if (!target.bestUci) {
                   return null;
                 }
-                const { id, isDuel, puzzleKind } = openingPuzzleIdentityFor(target);
+                const { id } = openingPuzzleIdentityFor(target);
                 const existing = service.getOpeningPuzzle(id);
-                if (existing && !existing.archived) {
-                  return existing.id;
-                }
-                const bestEvalWhite =
-                  target.evalBeforeUserCp !== undefined
-                    ? target.color === "w"
-                      ? target.evalBeforeUserCp
-                      : -target.evalBeforeUserCp
-                    : 0;
-                const blunderEvalWhite =
-                  target.evalAfterUserCp !== undefined
-                    ? target.color === "w"
-                      ? target.evalAfterUserCp
-                      : -target.evalAfterUserCp
-                    : bestEvalWhite;
                 const nowIso = new Date(currentTimeMs()).toISOString();
-                const saved = service.upsertOpeningPuzzle({
-                  id,
-                  fenKey: target.fenKey,
-                  color: target.color,
-                  ply: target.ply,
-                  moveNumber: Math.max(1, Math.floor(target.ply / 2) + 1),
-                  puzzleKind,
-                  initialFen: target.fullFen,
-                  solutionMoves: isDuel
-                    ? [target.bestUci, target.playedUci!]
-                    : [target.bestUci],
-                  stockfishEval: bestEvalWhite,
-                  stockfishBestMove: target.bestUci,
-                  stockfishEvalAfterFirstMove: blunderEvalWhite,
-                  ...(target.refutationPvUci && target.refutationPvUci.length > 0
-                    ? { punishmentLine: target.refutationPvUci }
-                    : {}),
-                  themes: ["opening"],
-                  rating: openingSnapshot.estimatedUserRating,
-                  caliberScore: Math.round(target.priorityScore),
-                  canonicalLine: target.canonicalLine,
-                  ...(target.sampleGameIds[0] ? { sampleGameId: target.sampleGameIds[0] } : {}),
-                  createdAt: existing?.createdAt ?? nowIso,
-                  updatedAt: nowIso,
-                  archived: false
+                const draft = buildOpeningPuzzleFromFinding({
+                  finding: target,
+                  tree: openingTree,
+                  estimatedRating: openingSnapshot.estimatedUserRating,
+                  nowIso,
+                  ...(existing ? { existingCreatedAt: existing.createdAt } : {})
                 });
+                if (!draft) {
+                  return null;
+                }
+                const saved = service.upsertOpeningPuzzle(draft);
                 return saved.id;
               };
 
@@ -6143,6 +6123,11 @@ export function PracticePocScreen({
                   stockfish={stockfish}
                   onHubViewChange={(view) => {
                     gamesHubViewRef.current = view;
+                    setGamesHubView(view);
+                  }}
+                  onStoreMutated={() => {
+                    setOpeningRevision((r) => r + 1);
+                    refreshState();
                   }}
                   onImportModalVisibleChange={setGamesImportModalOpen}
                   onOpeningCohortFilterChange={handleOpeningCohortFilterChange}

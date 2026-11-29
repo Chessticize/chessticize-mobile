@@ -3,15 +3,22 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import {
   applyMaiaGameMove,
+  beginArrowDuelPuzzle,
+  beginLinePuzzle,
   createMaiaGameState,
   createRepertoireCpScore,
+  currentExpectedMove,
   DEFAULT_MAIA_SETUP_PREFERENCES,
   normalizeRepertoireFenKey,
+  submitArrowDuelChoice,
+  submitLineMove,
   type ImportedGameDraft
 } from "../../core/src/index.ts";
 import {
+  buildOpeningPuzzleFromFinding,
   MemoryStore,
   openingPuzzleIdFor,
   PracticeService,
@@ -199,7 +206,8 @@ test("SQLiteStore persists opening_puzzles without imported_games FK crash, supp
       moveNumber: 1,
       puzzleKind: "arrow_duel",
       initialFen: fenA,
-      solutionMoves: ["c7c5", "e7e5"],
+      // Arrow Duel convention: solutionMoves[0] is the habitual wrong move, stockfishBestMove is the best move
+      solutionMoves: ["e7e5", "g1f3", "b8c6", "f1b5"],
       stockfishEval: 25,
       stockfishBestMove: "c7c5",
       stockfishEvalAfterFirstMove: 120,
@@ -286,4 +294,159 @@ test("PracticeService opening snapshot computes independent per-color evalCovera
     afterWhiteOnly.evalCoverage.black.pendingTargets.length > 0,
     "caching White evals must NEVER hide Black's pending targets!"
   );
+});
+
+test("SQLite opening puzzles built from real findings start and grade cleanly in real Arrow Duel and Line trainers", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "chessticize-openings-trainer-"));
+  const dbPath = join(dir, "practice.sqlite");
+  try {
+    const store = new SQLiteStore(dbPath);
+    store.migrate();
+    const service = new PracticeService(store);
+
+    const games: ImportedGameDraft[] = [];
+    // Baseline healthy games so Englund 2...d6 registers as a significant blind spot
+    for (let i = 0; i < 12; i++) {
+      games.push(makeImportedGame(`base-${i}`, "w", i < 9 ? "w" : "b", "1. d4 d5 2. Nc3 Nf6 3. Bf4 e6"));
+    }
+    // Active Leak: 5.g4?! vs ...c6 (loses 7/9)
+    for (let i = 0; i < 9; i++) {
+      games.push(
+        makeImportedGame(
+          `leak-${i}`,
+          "w",
+          i < 2 ? "w" : "b",
+          "1. d4 c6 2. Nc3 d5 3. Bf4 Bf5 4. f3 e6 5. g4 Bg6 6. h4"
+        )
+      );
+    }
+    // Practical Blind Spot: 1.d4 e5 2.dxe5 d6 (loses 8/9 despite +1.5 eval)
+    for (let i = 0; i < 9; i++) {
+      games.push(
+        makeImportedGame(
+          `spot-${i}`,
+          "w",
+          i === 0 ? "w" : "b",
+          i % 2 === 0
+            ? "1. d4 e5 2. dxe5 d6 3. exd6 Bxd6"
+            : "1. d4 e5 2. dxe5 d6 3. Bf4 Nc6"
+        )
+      );
+    }
+    service.upsertImportedGames(games, "2026-11-28T10:00:00.000Z");
+
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"]),
+      depth: 14,
+      lines: [{ move: "e2e4", score: createRepertoireCpScore(55, "w"), pv: ["e2e4", "f5g6", "h2h4"] }],
+      updatedAt: "2026-11-28T10:01:00.000Z"
+    });
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6", "g4"]),
+      depth: 14,
+      lines: [{ move: "f5g6", score: createRepertoireCpScore(-60, "b"), pv: ["f5g6", "h2h4", "h7h5"] }],
+      updatedAt: "2026-11-28T10:01:00.000Z"
+    });
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "e5", "dxe5", "d6"]),
+      depth: 14,
+      lines: [{ move: "g1f3", score: createRepertoireCpScore(149, "w"), pv: ["g1f3", "b8c6", "e5d6"] }],
+      updatedAt: "2026-11-28T10:01:00.000Z"
+    });
+
+    const snapshot = service.getOpeningRepertoireSnapshot();
+    const leak = snapshot.analysis.white.activeLeaks.find((l) => l.playedSan === "g4");
+    const spot = snapshot.analysis.white.practicalBlindSpots.find((s) => s.canonicalLine === "1. d4 e5 2. dxe5 d6");
+    assert.ok(leak, "expected real active leak 5.g4");
+    assert.ok(spot, "expected real practical blind spot 2...d6");
+
+    // 1. Build, save, retrieve, and GRADE the Arrow Duel in the REAL trainer!
+    const duelDraft = buildOpeningPuzzleFromFinding({
+      finding: leak,
+      tree: snapshot.trees.white,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: "2026-11-28T10:02:00.000Z"
+    });
+    assert.ok(duelDraft, "expected playable Arrow Duel draft");
+    const savedDuel = service.upsertOpeningPuzzle(duelDraft);
+    const loadedDuel = store.getPuzzle(savedDuel.id);
+    assert.ok(loadedDuel);
+
+    const duelState = beginArrowDuelPuzzle(loadedDuel, "test-seed");
+    assert.equal(duelState.correctMove, "e2e4");
+    assert.equal(duelState.wrongMove, "g2g4");
+    const rightChoice = submitArrowDuelChoice(duelState, "e2e4");
+    assert.equal(rightChoice.feedback.result, "correct");
+    const wrongChoice = submitArrowDuelChoice(duelState, "g2g4");
+    assert.equal(wrongChoice.feedback.result, "wrong");
+    assert.deepEqual(loadedDuel.userGameMeta?.punishmentLine, ["f5g6", "h2h4", "h7h5"]);
+
+    // 2. Build, save, retrieve, and GRADE the Standard Line puzzle in the REAL trainer!
+    const lineDraft = buildOpeningPuzzleFromFinding({
+      finding: spot,
+      tree: snapshot.trees.white,
+      estimatedRating: snapshot.estimatedUserRating,
+      nowIso: "2026-11-28T10:02:00.000Z"
+    });
+    assert.ok(lineDraft, "expected playable Standard Line draft");
+    assert.equal(lineDraft.puzzleKind, "line");
+    assert.equal(lineDraft.solutionMoves[0], "d7d6");
+    assert.equal(lineDraft.solutionMoves[1], "g1f3");
+    const savedLine = service.upsertOpeningPuzzle(lineDraft);
+    const loadedLine = store.getPuzzle(savedLine.id);
+    assert.ok(loadedLine);
+
+    const lineState = beginLinePuzzle(loadedLine);
+    assert.equal(lineState.solved, false, "line puzzle must NOT be auto-solved before player moves");
+    assert.deepEqual(lineState.autoPlayedMoves, ["d7d6"]);
+    assert.equal(currentExpectedMove(lineState), "g1f3");
+
+    const step1 = submitLineMove(lineState, "g1f3");
+    assert.equal(step1.feedback.result, "correct");
+    // Multi-ply drill: opponent auto-plays b8c6, then user finishes with e5d6!
+    if (!step1.state.solved) {
+      assert.equal(currentExpectedMove(step1.state), "e5d6");
+      const step2 = submitLineMove(step1.state, "e5d6");
+      assert.equal(step2.feedback.result, "correct");
+      assert.equal(step2.state.solved, true);
+    }
+
+    // 3. Verify games_v1 sync export excludes local-only opening puzzles (`ug_op_*`)
+    const duelReviewCtx = userPuzzleReviewContextFor({ id: savedDuel.id, puzzleKind: "arrow_duel" });
+    service.enrollReview(duelReviewCtx);
+    const exported = store.gamesV1.exportGamesV1Snapshot();
+    assert.ok(
+      !exported.ugReviewQueue.some((r) => r.puzzleId === savedDuel.id),
+      "games_v1 sync must NOT export local-only ug_op_* review enrollments"
+    );
+    store.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("SQLiteStore repairs an existing Round-1 v37 database missing opening_puzzles on reopen", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "chessticize-v37-repair-"));
+  const dbPath = join(dir, "practice.sqlite");
+  try {
+    const store1 = new SQLiteStore(dbPath);
+    store1.migrate();
+    store1.close();
+
+    // Simulate a database previously opened on Round 1 (b1c14a4): user_version = 37 with
+    // opening_node_evals present, but WITHOUT opening_puzzles!
+    const rawDb = new DatabaseSync(dbPath);
+    rawDb.exec("DROP TABLE opening_puzzles;");
+    const version = (rawDb.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+    assert.equal(version, 37);
+    rawDb.close();
+
+    // Reopening via SQLiteStore.migrate() must detect missing opening_puzzles and repair cleanly!
+    const store2 = new SQLiteStore(dbPath);
+    store2.migrate();
+    assert.deepEqual(store2.listOpeningPuzzles(), []);
+    store2.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

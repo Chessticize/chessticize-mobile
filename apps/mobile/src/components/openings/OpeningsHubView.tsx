@@ -164,7 +164,7 @@ export function OpeningsHubView({
   }, [activeCoverage, analysis.evalTargets, otherCoverage]);
 
   const activeColorPendingCount = activeCoverage
-    ? activeCoverage.pendingTargets.length
+    ? activeCoverage.pendingTargets.length + activeCoverage.missingMaiaTargets.length
     : Math.max(0, analysis.evalTargets.length - cachedEvalCount);
 
   const colorLabel =

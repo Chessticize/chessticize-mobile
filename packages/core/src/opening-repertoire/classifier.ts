@@ -243,20 +243,35 @@ function computeAbandonedNodeKeys(tree: OpeningRepertoireTree): Set<string> {
 
 /**
  * Determine whether a player has cured a historical mistake at a position they still reach.
+ * Evaluates BOTH the chronological order of recent decisions at this FEN (works even when
+ * old mistakes and recent corrections fall inside the same 180-day window!) and cross-window
+ * disappearance.
  */
 function isHabitResolved(node: OpeningTreeNode, edge: OpeningTreeMoveEdge): boolean {
-  if (node.recentVisits < 3) {
-    return false;
-  }
-  // Zero occurrences across >= 3 recent visits to the exact same position -> clearly fixed.
-  if (edge.recentCount === 0) {
+  // 1. Chronological recovery streak at this exact FEN:
+  //    >= 5 consecutive most-recent visits without repeating this mistake -> cured!
+  if (edge.consecutiveCleanVisits >= 5) {
     return true;
   }
-  // Sharp drop to <= 15% (at most 1 slip in >= 7 recent visits) from a historical habit >= 35%.
-  const recentShare = edge.recentCount / node.recentVisits;
-  const historicalShare =
-    node.olderVisits > 0 ? edge.olderCount / node.olderVisits : edge.count / node.visits;
-  return edge.recentCount <= 1 && recentShare <= 0.15 && historicalShare >= 0.35;
+  //    Or >= 4 consecutive clean visits AND at most 1 slip in the last 10 visits
+  //    (for habits that used to be played regularly).
+  if (node.visits >= 8 && edge.consecutiveCleanVisits >= 4 && edge.last10Count <= 1) {
+    return true;
+  }
+  // 2. Cross-window disappearance: >= 4 recent visits with 0 recent plays
+  if (node.recentVisits >= 4 && edge.recentCount === 0) {
+    return true;
+  }
+  // 3. Sharp cross-window drop: <= 1 slip in >= 7 recent visits (<= 15%) from >= 35% historically
+  if (node.recentVisits >= 7 && edge.recentCount <= 1) {
+    const recentShare = edge.recentCount / node.recentVisits;
+    const historicalShare =
+      node.olderVisits > 0 ? edge.olderCount / node.olderVisits : edge.count / node.visits;
+    if (recentShare <= 0.15 && historicalShare >= 0.35) {
+      return true;
+    }
+  }
+  return false;
 }
 
 interface PunishmentEstimate {
@@ -410,8 +425,9 @@ function findNegativeTransferSibling(
       const sibAfterCp = userCentipawns(siblingAfterEval, tree.color);
       if (sibBeforeWin !== undefined && sibAfterWin !== undefined && sibAfterCp !== undefined) {
         const sibWinLoss = sibBeforeWin - sibAfterWin;
-        // Reject sibling if Stockfish says the move is also an objective mistake there
-        if (sibWinLoss > 4.5 && sibAfterCp < -25) {
+        // Reject sibling if Stockfish says the move loses meaningful advantage (> 4.5 win%)
+        // OR leaves the player materially worse (< -40cp).
+        if (sibWinLoss > 4.5 || sibAfterCp < -40) {
           continue;
         }
         engineVerified = true;
@@ -981,11 +997,12 @@ export function analyzeColorRepertoire(
         const effectivePunish = punish.effectivePunishProb;
 
         // Reliability floor: require count >= 3 unless it is a clear recent blunder (>= 14 win% loss)
-        // that opponents reliably punish (>= 40% effective punishment probability).
+        // with POSITIVE evidence that opponents reliably punish it (missing punishment evidence must
+        // NOT clear this threshold).
         if (edge.count < 3) {
           const isSeriousRecentBlunder =
             winLoss >= 14.0 &&
-            (effectivePunish ?? 0.5) >= Math.max(0.4, activePunishThreshold) &&
+            (effectivePunish ?? 0) >= Math.max(0.4, activePunishThreshold) &&
             (tree.recentGames === 0 || edge.recentCount >= 1);
           if (!isSeriousRecentBlunder) continue;
         }
