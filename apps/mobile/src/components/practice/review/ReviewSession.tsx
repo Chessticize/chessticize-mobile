@@ -1121,13 +1121,9 @@ export function ReviewSession({
     }
 
     for (const move of parsedMoves) {
-      const board = boardRef.current;
-      if (!board) {
-        return;
-      }
       const suppressedMove = boardMoveToUci(move);
-      const preMoveFen = board.getState().fen;
-      const playedMove = await runSuppressedBoardMove(move, reviewSuppressedBoardMovesRef, () => board.move({
+      const preMoveFen = boardRef.current!.getState().fen;
+      const playedMove = await runSuppressedBoardMove(move, reviewSuppressedBoardMovesRef, () => boardRef.current!.move({
         from: move.from as Square,
         to: move.to as Square,
         ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})

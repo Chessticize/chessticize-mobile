@@ -1,6 +1,7 @@
 import {
   boardMoveToUci,
   consumeSuppressedBoardMove,
+  runCancelableSuppressedBoardMove,
   runSuppressedBoardMove
 } from "../src/components/boardMoveSuppression.ts";
 
@@ -91,24 +92,54 @@ describe("boardMoveSuppression", () => {
     expect(ref.current).toEqual([]);
   });
 
-  it("cleans up the registered entry when shouldContinue returns false after settlement", async () => {
+  it("releases suppression atomically if ownership changes between move settlement and caller resumption", async () => {
     const ref = { current: [] as string[] };
-    let active = true;
+    let owned = true;
     let resolveMove: ((value: unknown) => void) | null = null;
 
-    const work = runSuppressedBoardMove(
-      { from: "g1", to: "f3" },
-      ref,
-      () => new Promise((resolve) => {
-        resolveMove = resolve;
-      }),
-      { shouldContinue: () => active }
-    );
-    expect(ref.current).toEqual(["g1f3"]);
+    const callerWork = (async () => {
+      const { played, release } = await runCancelableSuppressedBoardMove(
+        { from: "g1", to: "f3" },
+        ref,
+        () => new Promise((resolve) => {
+          resolveMove = resolve;
+        })
+      );
+      if (!owned) {
+        release();
+        // Calling release a second time must be a no-op and never remove another identical entry.
+        release();
+        return "aborted";
+      }
+      return played;
+    })();
 
-    active = false;
+    expect(ref.current).toEqual(["g1f3"]);
+    // Simulate a second identical suppression entry already queued in the same array.
+    ref.current.push("g1f3");
+
+    // Resolve the board move and immediately queue a microtask that revokes ownership
+    // between settlement and caller resumption.
     resolveMove!({ ok: true });
-    await work;
-    expect(ref.current).toEqual([]);
+    queueMicrotask(() => {
+      owned = false;
+    });
+
+    await expect(callerWork).resolves.toBe("aborted");
+    // Only the aborted move's own entry was removed once; the second entry remains intact.
+    expect(ref.current).toEqual(["g1f3"]);
+  });
+
+  it("is idempotent when a falsy cancelable move is also released by the caller", async () => {
+    const ref = { current: ["e2e4"] };
+    const { played, release } = await runCancelableSuppressedBoardMove(
+      { from: "e2", to: "e4" },
+      ref,
+      () => Promise.resolve(null)
+    );
+    expect(played).toBeNull();
+    // Falsy move already cleaned up its own entry; caller release must not remove the pre-existing entry.
+    release();
+    expect(ref.current).toEqual(["e2e4"]);
   });
 });

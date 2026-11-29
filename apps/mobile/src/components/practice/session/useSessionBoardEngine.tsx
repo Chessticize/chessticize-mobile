@@ -42,9 +42,8 @@ import type {
   ArrowDuelReplyChallengePreviewTransition
 } from "../../arrowDuelReplyChallengePreview.ts";
 import {
-  boardMoveToUci,
   consumeSuppressedBoardMove,
-  runSuppressedBoardMove
+  runCancelableSuppressedBoardMove
 } from "../../boardMoveSuppression.ts";
 import { puzzleEntryPreviewPlan } from "../../puzzleEntryPreview.ts";
 import { usePuzzleEntryPreview } from "../../usePuzzleEntryPreview.ts";
@@ -1439,24 +1438,19 @@ export function useSessionBoardEngine({
       if (shouldContinue && !shouldContinue()) {
         return;
       }
-      const board = boardRef.current;
-      if (!board) {
-        commitBoardFen(finalFen);
-        return;
-      }
-      const suppressedMove = boardMoveToUci(move);
-      const preMoveFen = board.getState().fen;
-      const playedMove = await runSuppressedBoardMove(
-        move,
-        suppressedBoardMovesRef,
-        () => board.move({
-          from: move.from as Square,
-          to: move.to as Square,
-          ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
-        }),
-        shouldContinue ? { shouldContinue } : undefined
-      );
+      const preMoveFen = boardRef.current!.getState().fen;
+      const { played: playedMove, release, uci: suppressedMove } =
+        await runCancelableSuppressedBoardMove(
+          move,
+          suppressedBoardMovesRef,
+          () => boardRef.current!.move({
+            from: move.from as Square,
+            to: move.to as Square,
+            ...(move.promotion ? { promotion: move.promotion as PieceSymbol } : {})
+          })
+        );
       if (shouldContinue && !shouldContinue()) {
+        release();
         return;
       }
       if (!playedMove) {
