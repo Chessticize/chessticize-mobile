@@ -1108,6 +1108,9 @@ export function GamesHubScreen({
               });
         const upsert = service.upsertImportedGames(drafts, syncedAt);
         refreshHub();
+        if (upsert.inserted > 0) {
+          onSyncOpportunity?.("games-imported");
+        }
         if (options?.fromImportModal) {
           setModalStatus(
             upsert.inserted > 0
@@ -1130,6 +1133,7 @@ export function GamesHubScreen({
       loadingOlder,
       locale,
       nowMs,
+      onSyncOpportunity,
       refreshHub,
       resolveHttpClient,
       service,

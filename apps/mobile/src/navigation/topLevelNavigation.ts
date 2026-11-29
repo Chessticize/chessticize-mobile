@@ -107,6 +107,33 @@ export function reconcileNativeTabSelection(
   return { outcome: { kind: "select", tab: event.selectedScreenKey }, state: nextState };
 }
 
+export type NativeTabSelectionRejectedEvent = {
+  provenance: number;
+  rejectedBaseProvenance: number;
+  rejectedScreenKey: string;
+  rejectionReason: "stale" | "repeated";
+  selectedScreenKey: string;
+};
+
+// Reconciles JS provenance state when the native tab controller rejects a
+// navStateRequest (e.g. a stale baseProvenance after a rapid native tap).
+export function reconcileRejectedNativeTabSelection(
+  state: NativeTabSelectionState,
+  event: NativeTabSelectionRejectedEvent
+): { confirmedTabChanged: boolean; state: NativeTabSelectionState } {
+  if (!isTopLevelTab(event.selectedScreenKey) || event.provenance < state.provenance) {
+    return { confirmedTabChanged: false, state };
+  }
+  const confirmedTabChanged = event.selectedScreenKey !== state.confirmedTab;
+  return {
+    confirmedTabChanged,
+    state: {
+      confirmedTab: event.selectedScreenKey,
+      provenance: event.provenance
+    }
+  };
+}
+
 // Product intent for choosing a tab. Review opens the due queue rather than
 // whatever Review surface was last shown, matching the previous tab bar.
 export type TopLevelTabIntent =
