@@ -11412,6 +11412,51 @@ describe("PracticePocScreen", () => {
     await settleFeedbackSnapshot();
   });
 
+  it("recovers Arrow Duel reply handoff if the native opponent move rejects after same-run resume", async () => {
+    const service = createMobilePracticeService("familiar15");
+    const renderer = renderScreen({ practiceService: service });
+    const arrow = firstArrowDuelPuzzleForTest();
+
+    startArrowDuelSprint(renderer);
+
+    let rejectOpponentMove: ((error: Error) => void) | null = null;
+    const mockImperativeMove = findByTestId(renderer, "mock-chessboard").props.mockImperativeMove as jest.Mock;
+    mockImperativeMove.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectOpponentMove = reject;
+    }));
+
+    await boardMove(renderer, arrow.correctMove);
+    // Advance past choice feedback and reply preparation so animateBoardMoves invokes the deferred native move.
+    await settleArrowDuelReplyHandoff();
+    expect(rejectOpponentMove).not.toBeNull();
+    expect(requireArrowDuelState(activeSprintForTest(service)).phase).toBe("reply_handoff");
+
+    // Pause and resume while the native opponent move is still in flight.
+    press(renderer, "session-pause");
+    expect(findByTestId(renderer, "paused-session-panel")).toBeTruthy();
+    press(renderer, "paused-session-resume");
+    expect(requireArrowDuelState(activeSprintForTest(service)).phase).toBe("reply_handoff");
+    expect(findByTestId(renderer, "board-input-blocker")).toBeTruthy();
+
+    // Rejecting the in-flight opponent move after resume must resync, enter reply, and unlock the board.
+    await act(async () => {
+      rejectOpponentMove?.(new Error("native opponent move failed after resume"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const resumed = requireArrowDuelState(activeSprintForTest(service));
+    expect(resumed.phase).toBe("reply");
+    expect(findByTestId(renderer, "mock-chessboard").props.fen).toBe(resumed.currentFen);
+    expect(() => findByTestId(renderer, "board-input-blocker")).toThrow();
+    expect(() => findByTestId(renderer, "practice-error-panel")).toThrow();
+
+    const expectedReply = resumed.puzzle.solutionMoves[1]!;
+    await boardMove(renderer, expectedReply);
+    expect(findByTestId(renderer, "move-feedback-overlay")).toBeTruthy();
+    await settleFeedbackSnapshot();
+  });
+
   it("pauses Sprint and puzzle clocks during reply, then times out without redundant copy", async () => {
     let wallClockMs = Date.parse("2026-08-03T12:00:00.000Z");
     const service = createMobilePracticeService("familiar15");
