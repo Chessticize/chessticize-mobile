@@ -73,6 +73,8 @@ export interface UseOpeningNodeAnalysisParams {
   /** Minimum ms between batched `onNodeEvaluated` UI refreshes (default: 6000). */
   refreshThrottleMs?: number;
   onNodeEvaluated?: () => void;
+  /** Invoked at safe checkpoints, pauses, and completion so opening analysis syncs to iCloud promptly. */
+  onSyncOpportunity?: (reason: "opening-checkpoint" | "opening-paused" | "opening-completed") => void;
   initialState?: OpeningNodeAnalysisState;
 }
 
@@ -86,6 +88,9 @@ const MAIA_BATCH_SIZE = 4;
 const PROGRESS_UI_THROTTLE_MS = 500;
 const INTER_NODE_YIELD_SINGLE_MS = 16;
 const INTER_NODE_YIELD_MULTI_MS = 4;
+const OPENING_SYNC_MIN_NODES = 30;
+const OPENING_SYNC_FORCE_NODES = 100;
+const OPENING_SYNC_INTERVAL_MS = 45_000;
 
 function effectiveCachedMultiPv(cached: StoredOpeningNodeEval | undefined): number {
   if (!cached) return 0;
@@ -218,6 +223,7 @@ export function useOpeningNodeAnalysis({
   multiPv = DEFAULT_OPENING_NODE_MULTIPV,
   refreshThrottleMs = DEFAULT_REFRESH_THROTTLE_MS,
   onNodeEvaluated,
+  onSyncOpportunity,
   initialState
 }: UseOpeningNodeAnalysisParams): OpeningNodeAnalysisController {
   const [state, setState] = useState<OpeningNodeAnalysisState>(
@@ -256,6 +262,22 @@ export function useOpeningNodeAnalysis({
   const activeAbortControllersRef = useRef<Set<AbortController>>(new Set());
   const onNodeEvaluatedRef = useRef(onNodeEvaluated);
   onNodeEvaluatedRef.current = onNodeEvaluated;
+  const onSyncOpportunityRef = useRef(onSyncOpportunity);
+  onSyncOpportunityRef.current = onSyncOpportunity;
+  const nodesSavedSinceSyncRef = useRef(0);
+  const lastSyncOpportunityAtMsRef = useRef(0);
+
+  const flushSyncOpportunity = useCallback(
+    (reason: "opening-checkpoint" | "opening-paused" | "opening-completed"): void => {
+      if (nodesSavedSinceSyncRef.current <= 0) {
+        return;
+      }
+      nodesSavedSinceSyncRef.current = 0;
+      lastSyncOpportunityAtMsRef.current = Date.now();
+      onSyncOpportunityRef.current?.(reason);
+    },
+    []
+  );
 
   const abortAllActiveWorkers = useCallback((): void => {
     for (const controller of activeAbortControllersRef.current) {
@@ -562,6 +584,18 @@ export function useOpeningNodeAnalysis({
       const persisted = service.mergeOpeningNodeEvalPatches(batch);
       for (const record of persisted) {
         latestEvalByFen.set(record.fenKey, record);
+      }
+      if (persisted.length > 0) {
+        nodesSavedSinceSyncRef.current += persisted.length;
+        if (
+          !force &&
+          (nodesSavedSinceSyncRef.current >= OPENING_SYNC_FORCE_NODES ||
+            (nodesSavedSinceSyncRef.current >= OPENING_SYNC_MIN_NODES &&
+              (lastSyncOpportunityAtMsRef.current === 0 ||
+                now - lastSyncOpportunityAtMsRef.current >= OPENING_SYNC_INTERVAL_MS)))
+        ) {
+          flushSyncOpportunity("opening-checkpoint");
+        }
       }
     };
     flushPendingWritesRef.current = () => flushPendingWrites(true);
@@ -1022,6 +1056,7 @@ export function useOpeningNodeAnalysis({
         pausedByLockRef.current ||
         suspendedRef.current
       ) {
+        flushSyncOpportunity("opening-paused");
         if (!pausedByLockRef.current) {
           stopBackgroundSession();
         }
@@ -1036,6 +1071,7 @@ export function useOpeningNodeAnalysis({
       }
 
       if (queueRef.current.length > 0 && completedFensRef.current.size >= queueRef.current.length) {
+        flushSyncOpportunity("opening-completed");
         finishBackgroundSession(queueRef.current.length);
         if (mountedRef.current) {
           setState({
@@ -1075,6 +1111,7 @@ export function useOpeningNodeAnalysis({
     abortAllActiveWorkers,
     depth,
     finishBackgroundSession,
+    flushSyncOpportunity,
     multiPv,
     pushBackgroundProgress,
     refreshThrottleMs,

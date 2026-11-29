@@ -10,7 +10,8 @@ import {
 } from "../../../../../../packages/storage/src/progress-sync-v2.ts";
 import {
   GAMES_V1_ZONE_NAME,
-  syncGamesV1
+  syncGamesV1,
+  type GamesV1ApplyResult
 } from "../../../../../../packages/storage/src/games-sync-v1.ts";
 import {
   captureProgressForSupport,
@@ -80,6 +81,7 @@ export type SettingsControllerInput = {
   iCloudSyncSupportBundle: ICloudSyncSupportBundlePresentation | undefined;
   nowIso: () => string;
   nowMsRef: React.RefObject<number>;
+  onGamesV1RemoteApplied?: (applied: GamesV1ApplyResult) => void;
   platformCapabilities: MobilePlatformCapabilities;
   refreshState: () => void;
   setSettingsRevision: React.Dispatch<React.SetStateAction<number>>;
@@ -93,6 +95,7 @@ export function useSettingsController({
   iCloudSyncSupportBundle,
   nowIso,
   nowMsRef,
+  onGamesV1RemoteApplied,
   platformCapabilities,
   refreshState,
   setSettingsRevision
@@ -108,6 +111,10 @@ export function useSettingsController({
   const reviewReminderPromptDismissedRef = useRef(false);
   const iCloudSyncInFlightRef = useRef<Promise<string> | null>(null);
   const iCloudSyncGenerationRef = useRef(0);
+  const lastICloudSyncCompletedAtMsRef = useRef<number>(0);
+  const pendingFollowUpSyncReasonRef = useRef<string | null>(null);
+  const onGamesV1RemoteAppliedRef = useRef(onGamesV1RemoteApplied);
+  onGamesV1RemoteAppliedRef.current = onGamesV1RemoteApplied;
 
   const [reviewReminderPreference, setReviewReminderPreference] = useState<ReviewReminderPreference>(() => service.getReviewReminderPreference());
   const [notificationPermissionStatus, setNotificationPermissionStatus] = useState<ReviewReminderPermissionStatus>("unavailable");
@@ -370,6 +377,7 @@ export function useSettingsController({
   function saveICloudSyncEnabled(enabled: boolean): void {
     iCloudSyncGenerationRef.current += 1;
     iCloudSyncInFlightRef.current = null;
+    pendingFollowUpSyncReasonRef.current = null;
     setICloudSyncInProgress(false);
     service.saveSettings({
       ...service.getSettings(),
@@ -456,6 +464,28 @@ export function useSettingsController({
     refreshReviewReminder("language", true, nextLocale);
   }
 
+  function requestQuietICloudSync(
+    reason: string,
+    options?: { minIntervalMs?: number }
+  ): void {
+    if (!service.getSettings().sync.iCloudEnabled || !iCloudSyncClient) {
+      return;
+    }
+    if (iCloudSyncInFlightRef.current) {
+      pendingFollowUpSyncReasonRef.current = reason;
+      return;
+    }
+    const minIntervalMs = options?.minIntervalMs ?? 0;
+    if (
+      minIntervalMs > 0 &&
+      lastICloudSyncCompletedAtMsRef.current > 0 &&
+      currentTimeMs() - lastICloudSyncCompletedAtMsRef.current < minIntervalMs
+    ) {
+      return;
+    }
+    void runICloudProgressSync(reason);
+  }
+
   async function runICloudProgressSync(reason: string): Promise<string> {
     const activeLocale = getActiveLocale();
     if (!service.getSettings().sync.iCloudEnabled) {
@@ -467,6 +497,9 @@ export function useSettingsController({
       return translate(activeLocale, "settings.sync.statusUnavailableFull");
     }
     if (iCloudSyncInFlightRef.current) {
+      if (reason === "app-background" || reason === "manual") {
+        pendingFollowUpSyncReasonRef.current = reason;
+      }
       return iCloudSyncInFlightRef.current;
     }
 
@@ -475,8 +508,17 @@ export function useSettingsController({
       generation === iCloudSyncGenerationRef.current &&
       service.getSettings().sync.iCloudEnabled;
 
+    let syncFailed = false;
     const work = (async () => {
       setICloudSyncInProgress(true);
+      let backgroundTaskAcquired = false;
+      if (iCloudSyncClient.beginSyncBackgroundTask) {
+        try {
+          backgroundTaskAcquired = await iCloudSyncClient.beginSyncBackgroundTask();
+        } catch {
+          backgroundTaskAcquired = false;
+        }
+      }
       try {
         const accountStatus = await iCloudSyncClient.getAccountStatus();
         if (!isCurrent()) {
@@ -495,8 +537,9 @@ export function useSettingsController({
           now: nowIso,
           isCurrent
         });
+        let gamesApplied: GamesV1ApplyResult | undefined;
         if (iCloudSyncClient.createZoneTransport && isCurrent()) {
-          await syncGamesV1(
+          const gamesResult = await syncGamesV1(
             service,
             iCloudSyncClient.createZoneTransport(GAMES_V1_ZONE_NAME),
             {
@@ -504,6 +547,21 @@ export function useSettingsController({
               isCurrent
             }
           );
+          gamesApplied = gamesResult.applied;
+        }
+        lastICloudSyncCompletedAtMsRef.current = currentTimeMs();
+        if (
+          gamesApplied &&
+          (gamesApplied.importedGames > 0 ||
+            gamesApplied.userPuzzles > 0 ||
+            gamesApplied.openingPuzzles > 0 ||
+            gamesApplied.openingNodeEvals > 0 ||
+            gamesApplied.ugAttempts > 0 ||
+            gamesApplied.ugReviewQueue > 0 ||
+            gamesApplied.maiaRatedGames > 0 ||
+            gamesApplied.tombstonesApplied > 0)
+        ) {
+          onGamesV1RemoteAppliedRef.current?.(gamesApplied);
         }
         refreshState();
         const syncedSettings = service.getSettings();
@@ -536,6 +594,7 @@ export function useSettingsController({
             enabled ? "settings.sync.statusSuperseded" : "settings.sync.statusIsOff"
           );
         }
+        syncFailed = true;
         const message = translate(getActiveLocale(), "settings.sync.statusFailed");
         setLastICloudSyncFailure(captureICloudSyncFailure(caught, {
           attempt: iCloudSyncAttemptLabel(reason),
@@ -547,6 +606,10 @@ export function useSettingsController({
           reason: `icloud-sync-${reason}-failed:${errorMessage(caught)}`
         });
         return message;
+      } finally {
+        if (backgroundTaskAcquired && iCloudSyncClient.endSyncBackgroundTask) {
+          void iCloudSyncClient.endSyncBackgroundTask().catch(() => {});
+        }
       }
     })();
 
@@ -555,6 +618,20 @@ export function useSettingsController({
       if (iCloudSyncInFlightRef.current === work) {
         iCloudSyncInFlightRef.current = null;
         setICloudSyncInProgress(false);
+        const followUpReason = pendingFollowUpSyncReasonRef.current;
+        pendingFollowUpSyncReasonRef.current = null;
+        if (!syncFailed && followUpReason && isCurrent()) {
+          const hasPendingOutbox =
+            service.gamesV1.getOutboxStats().pendingCount > 0 ||
+            service.getProgressV2Diagnostics().pendingOutboxCount > 0;
+          if (
+            hasPendingOutbox ||
+            followUpReason === "app-active" ||
+            followUpReason === "manual"
+          ) {
+            void runICloudProgressSync(followUpReason);
+          }
+        }
       }
     });
     return work;
@@ -659,6 +736,7 @@ export function useSettingsController({
     pieceSet,
     premoveMode,
     refreshReviewReminder,
+    requestQuietICloudSync,
     requestReviewReminderPermission,
     reviewReminderPermissionPromptVisible,
     reviewReminderPreference,

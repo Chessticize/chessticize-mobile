@@ -33,6 +33,7 @@ interface UseGamesTabControllerInput {
   openingInspectorOpen?: boolean;
   openingSnapshotLoading?: boolean;
   onBeforeStartOrResumeBatch?: () => void;
+  onBatchSyncOpportunity?: (reason: "batch-checkpoint" | "batch-paused" | "batch-completed") => void;
   refreshState: () => void;
   reviewAnalysisOpen: boolean;
   service: PracticeService;
@@ -52,6 +53,7 @@ export function useGamesTabController({
   openingInspectorOpen = false,
   openingSnapshotLoading = false,
   onBeforeStartOrResumeBatch,
+  onBatchSyncOpportunity,
   refreshState,
   reviewAnalysisOpen,
   service,
@@ -253,6 +255,7 @@ export function useGamesTabController({
       refreshState();
     },
     ...(onBeforeStartOrResumeBatch ? { onBeforeStartOrResume: onBeforeStartOrResumeBatch } : {}),
+    ...(onBatchSyncOpportunity ? { onSyncOpportunity: onBatchSyncOpportunity } : {}),
     suspended: interactiveStockfishActive,
     resumeAfterSuspendDelayMs: 350
   });

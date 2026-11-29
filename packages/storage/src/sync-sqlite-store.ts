@@ -80,7 +80,6 @@ import type { AttemptHistoryRow, HistoryFilter, PuzzleSelectionFilter } from "./
 import {
   decodeCompactOpeningMoves,
   encodeCompactOpeningMoves,
-  isOpeningPuzzleId,
   normalizeStoredOpeningPuzzle,
   OPENING_REPERTOIRE_CACHE_VERSION,
   storedOpeningPuzzleToPuzzle,
@@ -155,18 +154,26 @@ import type {
 } from "./progress-v2-persistence.ts";
 import {
   applyGamesV1BatchToTarget,
+  extractGamesV1Preferences,
   gamesV1IdentityMapKey,
+  groupOpeningNodeEvalsByShard,
   linkedAccountEntityKey,
+  openingEvalShardKey,
+  sameGamesV1SyncedPreferences,
   type GamesV1ApplyResult,
   type GamesV1ImportedGameBundle,
   type GamesV1LocalSnapshot,
   type GamesV1LocalState,
+  type GamesV1OpeningEvalShard,
+  type GamesV1OutboxEntry,
+  type GamesV1OutboxStats,
   type GamesV1Persistence,
   type GamesV1RecordIdentity,
   type GamesV1RemoteMergeBatch,
   type GamesV1StatePatch,
   type GamesV1Tombstone
 } from "./games-sync-v1.ts";
+import { ratingEntityKey, reviewEntityKey } from "./progress-sync-v2.ts";
 import { isUserGameRatingKey } from "./game-review-store.ts";
 import type { MaiaRatedGameRecord, MaiaRatingAnchorRecord } from "../../core/src/index.ts";
 import { selectUserGamePuzzlesFromStore } from "./composite-puzzle-source.ts";
@@ -562,7 +569,7 @@ export interface SyncSQLiteStoreOptions {
   randomId: () => string;
 }
 
-export const CURRENT_SCHEMA_VERSION = 38;
+export const CURRENT_SCHEMA_VERSION = 39;
 const MAX_SQL_ID_FILTER_VALUES = 400;
 
 interface SQLiteMigration {
@@ -609,7 +616,8 @@ const SQLITE_MIGRATIONS: readonly SQLiteMigration[] = [
   { from: 34, to: 35, apply: migrateV34ToV35 },
   { from: 35, to: 36, apply: migrateV35ToV36 },
   { from: 36, to: 37, apply: migrateV36ToV37 },
-  { from: 37, to: 38, apply: migrateV37ToV38 }
+  { from: 37, to: 38, apply: migrateV37ToV38 },
+  { from: 38, to: 39, apply: migrateV38ToV39 }
 ];
 
 export class SyncSQLiteStore implements PracticeStore {
@@ -618,6 +626,7 @@ export class SyncSQLiteStore implements PracticeStore {
   readonly gamesV1: GamesV1Persistence;
   private readonly options: SyncSQLiteStoreOptions;
   private transactionDepth = 0;
+  private gamesV1OutboxSuppressed = false;
 
   constructor(db: SyncSqliteDatabase, options: SyncSQLiteStoreOptions) {
     this.db = db;
@@ -642,6 +651,13 @@ export class SyncSQLiteStore implements PracticeStore {
       writeState: (patch) => this.writeGamesV1State(patch),
       readSyncedHashes: () => this.readGamesV1SyncedHashes(),
       writeSyncedHashes: (updates, deletes) => this.writeGamesV1SyncedHashes(updates, deletes),
+      stageOutbox: (entries, enqueuedAt) => this.stageGamesV1Outbox(entries, enqueuedAt),
+      listOutbox: (limit) => this.listGamesV1Outbox(limit),
+      hasOutbox: (identity) => this.hasGamesV1Outbox(identity),
+      getOutboxStats: () => this.getGamesV1OutboxStats(),
+      acknowledgeOutbox: (entries, pushedAt) => this.acknowledgeGamesV1Outbox(entries, pushedAt),
+      resolveOutboxRecordValues: (identities) =>
+        this.resolveGamesV1OutboxRecordValues(identities),
       listTombstones: () => this.listGamesV1Tombstones(),
       recordTombstones: (tombstones) => this.recordGamesV1Tombstones(tombstones),
       clearTombstone: (identity) => this.clearGamesV1Tombstone(identity),
@@ -1220,6 +1236,11 @@ export class SyncSQLiteStore implements PracticeStore {
         normalized.ratingDeviation ?? null,
         normalized.volatility ?? null
       );
+    if (isUserGameRatingKey(normalized.key)) {
+      this.stageGamesV1LocalMutation([
+        { kind: "ug_rating", entityKey: ratingEntityKey(normalized.key, normalized.generation) }
+      ]);
+    }
   }
 
   resetRating(key: string): RatingRecord {
@@ -1331,6 +1352,10 @@ export class SyncSQLiteStore implements PracticeStore {
   }
 
   saveSettings(settings: PracticeSettings): void {
+    const previousRow = this.db
+      .prepare("SELECT * FROM app_settings WHERE id = 'default'")
+      .get() as AppSettingsRow | undefined;
+    const previousSettings = previousRow ? settingsFromRow(previousRow) : undefined;
     const cloned = clonePracticeSettings(settings);
     this.db
       .prepare(
@@ -1417,6 +1442,14 @@ export class SyncSQLiteStore implements PracticeStore {
         boolToInt(cloned.onboarding?.gamesGuideSeen ?? false),
         boolToInt(cloned.onboarding?.gameReviewGuideSeen ?? false)
       );
+    if (!this.gamesV1OutboxSuppressed && previousSettings !== undefined) {
+      const maiaSetup = this.getMaiaSetupPreferences();
+      const prevSynced = extractGamesV1Preferences(previousSettings, maiaSetup);
+      const nextSynced = extractGamesV1Preferences(cloned, maiaSetup);
+      if (!sameGamesV1SyncedPreferences(prevSynced, nextSynced)) {
+        this.stageGamesV1LocalMutation([{ kind: "games_preferences", entityKey: "default" }]);
+      }
+    }
   }
 
   getReviewReminderPreference(): ReviewReminderPreference {
@@ -1733,6 +1766,12 @@ export class SyncSQLiteStore implements PracticeStore {
     ) {
       this.bumpTacticalProfileSourceRevision();
     }
+    if (isUserGamePuzzleId(storedAttempt.puzzleId)) {
+      this.stageGamesV1LocalMutation(
+        [{ kind: "ug_attempt", entityKey: storedAttempt.id }],
+        storedAttempt.completedAt
+      );
+    }
   }
 
   setAttemptUnclear(attemptId: string, unclear: boolean, updatedAt: string): AttemptHistoryRow {
@@ -1747,6 +1786,9 @@ export class SyncSQLiteStore implements PracticeStore {
     this.db
       .prepare("UPDATE attempts SET unclear = ?, unclear_updated_at = ? WHERE id = ?")
       .run(next.unclear ? 1 : 0, next.unclearUpdatedAt ?? null, attemptId);
+    if (isUserGamePuzzleId(next.puzzleId)) {
+      this.stageGamesV1LocalMutation([{ kind: "ug_attempt", entityKey: attemptId }], updatedAt);
+    }
     return cloneAttemptHistoryRow(next);
   }
 
@@ -2307,16 +2349,24 @@ export class SyncSQLiteStore implements PracticeStore {
     }
 
     const promotedDate = nextFuture.dueDay;
-    const promotedCount = (
-      this.db
-        .prepare("SELECT COUNT(*) AS count FROM review_queue WHERE due_day = ?")
-        .get(promotedDate) as { count: number }
-    ).count;
+    const promotedRows = this.db
+      .prepare("SELECT puzzle_id, mode, rating_key FROM review_queue WHERE due_day = ?")
+      .all(promotedDate) as Array<{ puzzle_id: string; mode: SprintMode; rating_key: string }>;
+    const promotedCount = promotedRows.length;
 
     if (promotedCount > 0) {
       this.db
         .prepare("UPDATE review_queue SET due_day = ? WHERE due_day = ?")
         .run(today, promotedDate);
+      const ugEntries: GamesV1RecordIdentity[] = promotedRows
+        .filter((row) => isUserGamePuzzleId(row.puzzle_id))
+        .map((row) => ({
+          kind: "ug_review_schedule",
+          entityKey: reviewEntityKey(row.puzzle_id, row.mode, row.rating_key)
+        }));
+      if (ugEntries.length > 0) {
+        this.stageGamesV1LocalMutation(ugEntries, now);
+      }
     }
 
     return {
@@ -2452,6 +2502,9 @@ export class SyncSQLiteStore implements PracticeStore {
       kind: "linked_account",
       entityKey: linkedAccountEntityKey(account.platform, username)
     });
+    this.stageGamesV1LocalMutation([
+      { kind: "linked_account", entityKey: linkedAccountEntityKey(account.platform, username) }
+    ]);
 
     return {
       platform: account.platform,
@@ -2470,13 +2523,16 @@ export class SyncSQLiteStore implements PracticeStore {
       .prepare("DELETE FROM linked_accounts WHERE platform = ? AND username = ?")
       .run(platform, trimmed);
     if (existing) {
+      const deletedAt = new Date().toISOString();
+      const entityKey = linkedAccountEntityKey(platform, trimmed);
       this.recordGamesV1Tombstones([
         {
           kind: "linked_account",
-          entityKey: linkedAccountEntityKey(platform, trimmed),
-          deletedAt: new Date().toISOString()
+          entityKey,
+          deletedAt
         }
       ]);
+      this.stageGamesV1LocalMutation([{ kind: "linked_account", entityKey }], deletedAt);
     }
   }
 
@@ -2488,6 +2544,7 @@ export class SyncSQLiteStore implements PracticeStore {
     let skipped = 0;
     let updated = 0;
     const seenInBatch = new Set<string>();
+    const changedGameIds: string[] = [];
 
     const selectExisting = this.db.prepare("SELECT * FROM imported_games WHERE id = ?");
     const insertGame = this.db.prepare(
@@ -2558,6 +2615,7 @@ export class SyncSQLiteStore implements PracticeStore {
             nowIso
           );
           this.clearGamesV1Tombstone({ kind: "imported_game", entityKey: draft.id });
+          changedGameIds.push(draft.id);
           inserted += 1;
           continue;
         }
@@ -2590,10 +2648,17 @@ export class SyncSQLiteStore implements PracticeStore {
           draft.id
         );
         this.db.prepare("DELETE FROM opening_game_moves WHERE game_id = ?").run(draft.id);
+        changedGameIds.push(draft.id);
         updated += 1;
       }
       if (inserted > 0 || updated > 0) {
         this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+      }
+      if (changedGameIds.length > 0) {
+        this.stageGamesV1LocalMutation(
+          changedGameIds.map((entityKey) => ({ kind: "imported_game" as const, entityKey })),
+          nowIso
+        );
       }
     });
 
@@ -2694,14 +2759,16 @@ export class SyncSQLiteStore implements PracticeStore {
       const userPuzzleIds = this.deleteImportedGameRows(gameId);
       if (existed) {
         const deletedAt = new Date().toISOString();
-        this.recordGamesV1Tombstones([
+        const tombstones: GamesV1Tombstone[] = [
           { kind: "imported_game", entityKey: gameId, deletedAt },
           ...userPuzzleIds.map((puzzleId) => ({
             kind: "user_puzzle" as const,
             entityKey: puzzleId,
             deletedAt
           }))
-        ]);
+        ];
+        this.recordGamesV1Tombstones(tombstones);
+        this.stageGamesV1LocalMutation(tombstones, deletedAt);
       }
     });
   }
@@ -2828,6 +2895,7 @@ export class SyncSQLiteStore implements PracticeStore {
           updatedAt,
           gameId
         );
+      this.stageGamesV1LocalMutation([{ kind: "imported_game", entityKey: gameId }], updatedAt);
     });
   }
 
@@ -2849,6 +2917,7 @@ export class SyncSQLiteStore implements PracticeStore {
            WHERE id = ?`
         )
         .run(nowIso, gameId);
+      this.stageGamesV1LocalMutation([{ kind: "imported_game", entityKey: gameId }], nowIso);
     });
   }
 
@@ -3070,6 +3139,7 @@ export class SyncSQLiteStore implements PracticeStore {
         }
       }
 
+      const retiredPuzzleIds: string[] = [];
       for (const [decisionKey, stalePriors] of staleByDecisionKey) {
         const winner = winnerByDecisionKey.get(decisionKey);
         this.migrateUserPuzzleReviews(stalePriors, winner, nowIso);
@@ -3083,6 +3153,7 @@ export class SyncSQLiteStore implements PracticeStore {
               (prior.contentRevision ?? 1) + 1
             );
             retireStale.run(retiredRev, prior.id);
+            retiredPuzzleIds.push(prior.id);
           }
         }
       }
@@ -3097,6 +3168,15 @@ export class SyncSQLiteStore implements PracticeStore {
         )
         .run(activePuzzleCount, nowIso, gameId);
 
+      this.stageGamesV1LocalMutation(
+        [
+          { kind: "imported_game", entityKey: gameId },
+          ...nextStored.map((item) => ({ kind: "user_puzzle" as const, entityKey: item.id })),
+          ...retiredPuzzleIds.map((entityKey) => ({ kind: "user_puzzle" as const, entityKey }))
+        ],
+        nowIso
+      );
+
       return nextStored;
     });
   }
@@ -3105,7 +3185,8 @@ export class SyncSQLiteStore implements PracticeStore {
     stalePriors: readonly StoredUserPuzzle[],
     winner: StoredUserPuzzle | undefined,
     nowIso: string
-  ): void {
+  ): GamesV1RecordIdentity[] {
+    const affected: GamesV1RecordIdentity[] = [];
     const selectReviewsForPuzzle = this.db.prepare(
       "SELECT * FROM review_queue WHERE puzzle_id = ?"
     );
@@ -3131,6 +3212,10 @@ export class SyncSQLiteStore implements PracticeStore {
           },
           removalNow
         );
+        affected.push({
+          kind: "ug_review_schedule",
+          entityKey: reviewEntityKey(priorReview.puzzleId, priorReview.mode, priorReview.ratingKey)
+        });
         migratedActiveReview = true;
       }
       if (priorReviews.length === 0) {
@@ -3156,6 +3241,14 @@ export class SyncSQLiteStore implements PracticeStore {
               ? nextIsoMillisecond(winnerRemoval.removedAt)
               : nowIso;
           this.enrollReview(winnerReviewCtx, enrollAt);
+          affected.push({
+            kind: "ug_review_schedule",
+            entityKey: reviewEntityKey(
+              winnerReviewCtx.puzzleId,
+              winnerReviewCtx.mode,
+              winnerReviewCtx.ratingKey
+            )
+          });
         }
       } else if (
         !migratedActiveReview &&
@@ -3164,8 +3257,17 @@ export class SyncSQLiteStore implements PracticeStore {
         !winnerRemoval
       ) {
         this.removeReview(winnerReviewCtx, nowIso);
+        affected.push({
+          kind: "ug_review_schedule",
+          entityKey: reviewEntityKey(
+            winnerReviewCtx.puzzleId,
+            winnerReviewCtx.mode,
+            winnerReviewCtx.ratingKey
+          )
+        });
       }
     }
+    return affected;
   }
 
   listUserPuzzles(filter?: UserPuzzleFilter): StoredUserPuzzle[] {
@@ -3248,6 +3350,7 @@ export class SyncSQLiteStore implements PracticeStore {
           .prepare("UPDATE puzzles SET rating = ? WHERE id = ? AND source = 'user_game'")
           .run(rounded, puzzleId);
       }
+      this.stageGamesV1LocalMutation([{ kind: "user_puzzle", entityKey: puzzleId }]);
     }
   }
 
@@ -3262,6 +3365,7 @@ export class SyncSQLiteStore implements PracticeStore {
         "UPDATE user_puzzles SET archived = ?, archive_reason = ?, content_revision = ? WHERE id = ?"
       )
       .run(boolToInt(archived), archived ? "user" : null, nextRev, puzzleId);
+    this.stageGamesV1LocalMutation([{ kind: "user_puzzle", entityKey: puzzleId }]);
   }
 
   getMaiaRating(timeClass: MaiaTimeClass): MaiaRatingRecord | undefined {
@@ -3414,6 +3518,7 @@ export class SyncSQLiteStore implements PracticeStore {
         Math.round(record.opponentRating),
         record.initialRatingAnchor === undefined ? null : Math.round(record.initialRatingAnchor)
       );
+    this.stageGamesV1LocalMutation([{ kind: "maia_rated_game", entityKey: record.gameId }]);
   }
 
   getMaiaRatingAnchor(timeClass: MaiaTimeClass): MaiaRatingAnchorRecord | undefined {
@@ -3458,12 +3563,13 @@ export class SyncSQLiteStore implements PracticeStore {
          VALUES (?, ?, ?)`
       )
       .run(anchor.timeClass, Math.round(anchor.initialRating), anchor.setAt);
+    this.stageGamesV1LocalMutation([{ kind: "maia_rating_anchor", entityKey: anchor.timeClass }]);
   }
 
   private readGamesV1State(): GamesV1LocalState {
     const row = this.db
       .prepare(
-        `SELECT zone_initialized, server_change_token, server_change_token_fingerprint, last_pull_at, last_push_at
+        `SELECT zone_initialized, server_change_token, server_change_token_fingerprint, outbox_seeded_at, last_pull_at, last_push_at
          FROM games_v1_sync_state
          WHERE id = 'default'`
       )
@@ -3472,6 +3578,7 @@ export class SyncSQLiteStore implements PracticeStore {
           zone_initialized: number;
           server_change_token: string | null;
           server_change_token_fingerprint: string | null;
+          outbox_seeded_at: string | null;
           last_pull_at: string | null;
           last_push_at: string | null;
         }
@@ -3485,6 +3592,7 @@ export class SyncSQLiteStore implements PracticeStore {
       ...(row.server_change_token_fingerprint === null
         ? {}
         : { serverChangeTokenFingerprint: row.server_change_token_fingerprint }),
+      ...(row.outbox_seeded_at === null ? {} : { outboxSeededAt: row.outbox_seeded_at }),
       ...(row.last_pull_at === null ? {} : { lastPullAt: row.last_pull_at }),
       ...(row.last_push_at === null ? {} : { lastPushAt: row.last_push_at })
     };
@@ -3501,6 +3609,10 @@ export class SyncSQLiteStore implements PracticeStore {
       patch.serverChangeTokenFingerprint === undefined
         ? (current.serverChangeTokenFingerprint ?? null)
         : patch.serverChangeTokenFingerprint;
+    const outboxSeededAt =
+      patch.outboxSeededAt === undefined
+        ? (current.outboxSeededAt ?? null)
+        : patch.outboxSeededAt;
     const lastPullAt =
       patch.lastPullAt === undefined ? (current.lastPullAt ?? null) : patch.lastPullAt;
     const lastPushAt =
@@ -3508,12 +3620,13 @@ export class SyncSQLiteStore implements PracticeStore {
     this.db
       .prepare(
         `INSERT INTO games_v1_sync_state (
-          id, zone_initialized, server_change_token, server_change_token_fingerprint, last_pull_at, last_push_at
-        ) VALUES ('default', ?, ?, ?, ?, ?)
+          id, zone_initialized, server_change_token, server_change_token_fingerprint, outbox_seeded_at, last_pull_at, last_push_at
+        ) VALUES ('default', ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           zone_initialized = excluded.zone_initialized,
           server_change_token = excluded.server_change_token,
           server_change_token_fingerprint = excluded.server_change_token_fingerprint,
+          outbox_seeded_at = excluded.outbox_seeded_at,
           last_pull_at = excluded.last_pull_at,
           last_push_at = excluded.last_push_at`
       )
@@ -3521,9 +3634,276 @@ export class SyncSQLiteStore implements PracticeStore {
         boolToInt(zoneInitialized),
         serverChangeToken,
         serverChangeTokenFingerprint,
+        outboxSeededAt,
         lastPullAt,
         lastPushAt
       );
+  }
+
+  private stageGamesV1LocalMutation(
+    entries: readonly GamesV1RecordIdentity[],
+    enqueuedAt = new Date().toISOString()
+  ): void {
+    if (this.gamesV1OutboxSuppressed || entries.length === 0) {
+      return;
+    }
+    this.stageGamesV1Outbox(entries, enqueuedAt);
+  }
+
+  private stageGamesV1Outbox(
+    entries: readonly GamesV1RecordIdentity[],
+    enqueuedAt: string
+  ): void {
+    if (entries.length === 0) {
+      return;
+    }
+    const statement = this.db.prepare(
+      `INSERT INTO games_v1_outbox (kind, entity_key, enqueued_at, revision)
+       VALUES (?, ?, ?, 1)
+       ON CONFLICT(kind, entity_key) DO UPDATE SET
+         enqueued_at = excluded.enqueued_at,
+         revision = games_v1_outbox.revision + 1`
+    );
+    this.transaction(() => {
+      for (const entry of entries) {
+        statement.run(entry.kind, entry.entityKey, enqueuedAt);
+      }
+    });
+  }
+
+  private listGamesV1Outbox(limit = 200): GamesV1OutboxEntry[] {
+    const safeLimit = Math.max(1, Math.min(400, Math.trunc(limit)));
+    const rows = this.db
+      .prepare(
+        `SELECT kind, entity_key, enqueued_at, revision
+         FROM games_v1_outbox
+         ORDER BY
+           CASE kind
+             WHEN 'linked_account' THEN 0
+             WHEN 'games_preferences' THEN 0
+             WHEN 'maia_rating_anchor' THEN 0
+             WHEN 'imported_game' THEN 1
+             WHEN 'user_puzzle' THEN 2
+             WHEN 'opening_puzzle' THEN 2
+             WHEN 'opening_eval_shard' THEN 2
+             WHEN 'maia_rated_game' THEN 2
+             ELSE 3
+           END ASC,
+           enqueued_at ASC,
+           kind ASC,
+           entity_key ASC
+         LIMIT ?`
+      )
+      .all(safeLimit) as Array<{
+        kind: GamesV1RecordIdentity["kind"];
+        entity_key: string;
+        enqueued_at: string;
+        revision: number;
+      }>;
+    return rows.map((row) => ({
+      kind: row.kind,
+      entityKey: row.entity_key,
+      enqueuedAt: row.enqueued_at,
+      revision: row.revision
+    }));
+  }
+
+  private hasGamesV1Outbox(identity: GamesV1RecordIdentity): boolean {
+    const row = this.db
+      .prepare("SELECT 1 FROM games_v1_outbox WHERE kind = ? AND entity_key = ?")
+      .get(identity.kind, identity.entityKey);
+    return Boolean(row);
+  }
+
+  private getGamesV1OutboxStats(): GamesV1OutboxStats {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS count, MIN(enqueued_at) AS oldest
+         FROM games_v1_outbox`
+      )
+      .get() as { count: number; oldest: string | null };
+    return {
+      pendingCount: row.count,
+      ...(row.oldest === null ? {} : { oldestEnqueuedAt: row.oldest })
+    };
+  }
+
+  private acknowledgeGamesV1Outbox(
+    entries: readonly GamesV1OutboxEntry[],
+    pushedAt: string
+  ): void {
+    const del = this.db.prepare(
+      `DELETE FROM games_v1_outbox
+       WHERE kind = ? AND entity_key = ? AND revision = ?`
+    );
+    this.transaction(() => {
+      for (const entry of entries) {
+        del.run(entry.kind, entry.entityKey, entry.revision);
+      }
+      this.writeGamesV1State({ lastPushAt: pushedAt });
+    });
+  }
+
+  private resolveGamesV1OutboxRecordValues(
+    identities: readonly GamesV1RecordIdentity[]
+  ): Map<string, unknown> {
+    const values = new Map<string, unknown>();
+    if (identities.length === 0) {
+      return values;
+    }
+
+    let linkedAccountsByKey: Map<string, LinkedGameAccount> | undefined;
+    let openingShardsByKey: Map<string, StoredOpeningNodeEval[]> | undefined;
+
+    for (const identity of identities) {
+      const mapKey = gamesV1IdentityMapKey(identity);
+      switch (identity.kind) {
+        case "games_preferences": {
+          values.set(
+            mapKey,
+            extractGamesV1Preferences(this.getSettings(), this.getMaiaSetupPreferences())
+          );
+          break;
+        }
+        case "linked_account": {
+          if (!linkedAccountsByKey) {
+            linkedAccountsByKey = new Map(
+              this.listLinkedAccounts().map((acc) => [
+                linkedAccountEntityKey(acc.platform, acc.username),
+                acc
+              ])
+            );
+          }
+          const account = linkedAccountsByKey.get(identity.entityKey);
+          if (account) {
+            values.set(mapKey, account);
+          }
+          break;
+        }
+        case "imported_game": {
+          const game = this.getImportedGame(identity.entityKey);
+          if (game) {
+            values.set(mapKey, {
+              game,
+              plyEvals: this.listGamePlyEvaluations(game.id)
+            } satisfies GamesV1ImportedGameBundle);
+          }
+          break;
+        }
+        case "user_puzzle": {
+          const puzzle = this.getUserPuzzle(identity.entityKey);
+          if (puzzle) {
+            values.set(mapKey, puzzle);
+          }
+          break;
+        }
+        case "opening_puzzle": {
+          const puzzle = this.getOpeningPuzzle(identity.entityKey);
+          if (puzzle) {
+            values.set(mapKey, puzzle);
+          }
+          break;
+        }
+        case "opening_eval_shard": {
+          if (!openingShardsByKey) {
+            openingShardsByKey = groupOpeningNodeEvalsByShard(this.listOpeningNodeEvals());
+          }
+          const evals = openingShardsByKey.get(identity.entityKey);
+          if (evals && evals.length > 0) {
+            values.set(mapKey, {
+              shardKey: identity.entityKey,
+              evals
+            } satisfies GamesV1OpeningEvalShard);
+          }
+          break;
+        }
+        case "ug_attempt": {
+          const attempt = this.attemptById(identity.entityKey);
+          if (attempt && isUserGamePuzzleId(attempt.puzzleId)) {
+            values.set(mapKey, attempt);
+          }
+          break;
+        }
+        case "ug_review_schedule": {
+          const [puzzleId, mode, ratingKey] = identity.entityKey.split("\u001f");
+          if (
+            puzzleId &&
+            (mode === "standard" || mode === "custom" || mode === "arrow_duel") &&
+            ratingKey !== undefined &&
+            isUserGamePuzzleId(puzzleId)
+          ) {
+            const context: ReviewContext = { puzzleId, mode, ratingKey };
+            const scheduled = this.getReviewQueueState(context);
+            if (scheduled) {
+              values.set(mapKey, {
+                kind: "scheduled",
+                review: exportReviewQueueState(scheduled)
+              });
+            } else {
+              const removal = this.getReviewRemoval(context);
+              if (removal) {
+                values.set(mapKey, { kind: "removed", removal });
+              }
+            }
+          }
+          break;
+        }
+        case "ug_rating": {
+          const sep = identity.entityKey.lastIndexOf("\u001f");
+          if (sep > 0) {
+            const key = identity.entityKey.slice(0, sep);
+            const generation = Number(identity.entityKey.slice(sep + 1));
+            if (isUserGameRatingKey(key) && Number.isInteger(generation)) {
+              const rating = this.getRatingGeneration(key, generation);
+              if (rating) {
+                values.set(mapKey, rating);
+              }
+            }
+          }
+          break;
+        }
+        case "maia_rated_game": {
+          const row = this.db
+            .prepare(
+              `SELECT game_id, time_class, played_at, outcome, opponent_rating, initial_rating_anchor
+               FROM maia_rated_games
+               WHERE game_id = ?`
+            )
+            .get(identity.entityKey) as
+            | {
+                game_id: string;
+                time_class: MaiaTimeClass;
+                played_at: string;
+                outcome: "win" | "loss" | "draw";
+                opponent_rating: number;
+                initial_rating_anchor: number | null;
+              }
+            | undefined;
+          if (row) {
+            values.set(mapKey, {
+              gameId: row.game_id,
+              timeClass: row.time_class,
+              playedAt: row.played_at,
+              outcome: row.outcome,
+              opponentRating: row.opponent_rating,
+              ...(row.initial_rating_anchor === null
+                ? {}
+                : { initialRatingAnchor: row.initial_rating_anchor })
+            } satisfies MaiaRatedGameRecord);
+          }
+          break;
+        }
+        case "maia_rating_anchor": {
+          const anchor = this.getMaiaRatingAnchor(identity.entityKey as MaiaTimeClass);
+          if (anchor) {
+            values.set(mapKey, anchor);
+          }
+          break;
+        }
+      }
+    }
+
+    return values;
   }
 
   private readGamesV1SyncedHashes(): Map<string, string> {
@@ -3611,14 +3991,12 @@ export class SyncSQLiteStore implements PracticeStore {
         plyEvals: this.listGamePlyEvaluations(game.id)
       })),
       userPuzzles: this.listUserPuzzles({ includeArchived: true }),
-      ugAttempts: allExported.attempts.filter(
-        (a) => isUserGamePuzzleId(a.puzzleId) && !isOpeningPuzzleId(a.puzzleId)
-      ),
-      ugReviewQueue: allExported.reviewQueue.filter(
-        (r) => isUserGamePuzzleId(r.puzzleId) && !isOpeningPuzzleId(r.puzzleId)
-      ),
-      ugReviewRemovals: (allExported.reviewRemovals ?? []).filter(
-        (r) => isUserGamePuzzleId(r.puzzleId) && !isOpeningPuzzleId(r.puzzleId)
+      openingPuzzles: this.listOpeningPuzzles({ includeArchived: true }),
+      openingNodeEvals: this.listOpeningNodeEvals(),
+      ugAttempts: allExported.attempts.filter((a) => isUserGamePuzzleId(a.puzzleId)),
+      ugReviewQueue: allExported.reviewQueue.filter((r) => isUserGamePuzzleId(r.puzzleId)),
+      ugReviewRemovals: (allExported.reviewRemovals ?? []).filter((r) =>
+        isUserGamePuzzleId(r.puzzleId)
       ),
       ugRatings: allExported.ratings.filter((r) => isUserGameRatingKey(r.key)),
       maiaRatedGames: this.listMaiaRatedGames(),
@@ -3632,249 +4010,293 @@ export class SyncSQLiteStore implements PracticeStore {
     syncedHashUpdates: ReadonlyMap<string, string>
   ): GamesV1ApplyResult {
     return this.transaction(() => {
-      const applied = applyGamesV1BatchToTarget(
-        {
-          getSettings: () => this.getSettings(),
-          saveSettings: (settings) => this.saveSettings(settings),
-          getMaiaSetupPreferences: () => this.getMaiaSetupPreferences(),
-          saveMaiaSetupPreferences: (prefs) => this.saveMaiaSetupPreferences(prefs),
-          listLinkedAccounts: () => this.listLinkedAccounts(),
-          upsertSyncedLinkedAccount: (account) => {
-            this.db
-              .prepare(
-                `INSERT INTO linked_accounts (platform, username, last_synced_at, created_at)
-                 VALUES (?, ?, ?, ?)
-                 ON CONFLICT(platform, username) DO UPDATE SET
-                   username = excluded.username,
-                   last_synced_at = excluded.last_synced_at,
-                   created_at = excluded.created_at`
-              )
-              .run(
-                account.platform,
-                account.username.trim(),
-                account.lastSyncedAt ?? null,
-                account.createdAt
-              );
-          },
-          removeLinkedAccountWithoutTombstone: (platform, username) => {
-            this.db
-              .prepare("DELETE FROM linked_accounts WHERE platform = ? AND username = ?")
-              .run(platform, username.trim());
-          },
-          getImportedGame: (gameId) => this.getImportedGame(gameId),
-          listGamePlyEvaluations: (gameId) => this.listGamePlyEvaluations(gameId),
-          upsertSyncedImportedGameBundle: (bundle: GamesV1ImportedGameBundle) => {
-            const g = bundle.game;
-            const prev = this.getImportedGame(g.id);
-            const openingInputsChanged =
-              !prev ||
-              prev.pgn !== g.pgn ||
-              prev.userColor !== g.userColor ||
-              prev.winner !== g.winner ||
-              prev.playedAt !== g.playedAt ||
-              prev.opening !== g.opening ||
-              prev.eco !== g.eco ||
-              prev.timeClass !== g.timeClass ||
-              prev.white.rating !== g.white.rating ||
-              prev.black.rating !== g.black.rating;
-            this.db
-              .prepare(
-                `INSERT INTO imported_games (
-                  id, platform, username, user_color, played_at, time_control, time_class, rated,
-                  url, white_username, white_rating, white_is_ai, black_username, black_rating,
-                  black_is_ai, winner, termination, eco, opening, pgn,
-                  analysis_status, analysis_checkpoint_ply, white_accuracy, black_accuracy,
-                  puzzle_count, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                  platform = excluded.platform,
-                  username = excluded.username,
-                  user_color = excluded.user_color,
-                  played_at = excluded.played_at,
-                  time_control = excluded.time_control,
-                  time_class = excluded.time_class,
-                  rated = excluded.rated,
-                  url = excluded.url,
-                  white_username = excluded.white_username,
-                  white_rating = excluded.white_rating,
-                  white_is_ai = excluded.white_is_ai,
-                  black_username = excluded.black_username,
-                  black_rating = excluded.black_rating,
-                  black_is_ai = excluded.black_is_ai,
-                  winner = excluded.winner,
-                  termination = excluded.termination,
-                  eco = excluded.eco,
-                  opening = excluded.opening,
-                  pgn = excluded.pgn,
-                  analysis_status = excluded.analysis_status,
-                  analysis_checkpoint_ply = excluded.analysis_checkpoint_ply,
-                  white_accuracy = excluded.white_accuracy,
-                  black_accuracy = excluded.black_accuracy,
-                  puzzle_count = excluded.puzzle_count,
-                  created_at = excluded.created_at,
-                  updated_at = excluded.updated_at`
-              )
-              .run(
-                g.id,
-                g.platform,
-                g.username ?? null,
-                g.userColor,
-                g.playedAt,
-                g.timeControl ?? null,
-                g.timeClass,
-                boolToInt(g.rated),
-                g.url ?? null,
-                g.white.username,
-                g.white.rating ?? null,
-                boolToInt(g.white.isAi ?? false),
-                g.black.username,
-                g.black.rating ?? null,
-                boolToInt(g.black.isAi ?? false),
-                g.winner ?? null,
-                g.termination ?? null,
-                g.eco ?? null,
-                g.opening ?? null,
-                g.pgn,
-                g.analysisStatus,
-                g.analysisCheckpointPly,
-                g.whiteAccuracy ?? null,
-                g.blackAccuracy ?? null,
-                g.puzzleCount,
-                g.createdAt,
-                g.updatedAt
-              );
-            if (openingInputsChanged) {
-              this.db.prepare("DELETE FROM opening_game_moves WHERE game_id = ?").run(g.id);
-              this.db.prepare("DELETE FROM opening_repertoire_cache").run();
-            }
-            if (bundle.plyEvals.length > 0) {
-              this.saveGamePlyEvaluations(g.id, bundle.plyEvals, {
-                analysisStatus: g.analysisStatus,
-                analysisCheckpointPly: g.analysisCheckpointPly,
-                ...(g.whiteAccuracy === undefined ? {} : { whiteAccuracy: g.whiteAccuracy }),
-                ...(g.blackAccuracy === undefined ? {} : { blackAccuracy: g.blackAccuracy }),
-                updatedAt: g.updatedAt
+      let outcome: ReturnType<typeof applyGamesV1BatchToTarget>;
+      this.gamesV1OutboxSuppressed = true;
+      try {
+        let openingShardsByKey: Map<string, StoredOpeningNodeEval[]> | undefined;
+        outcome = applyGamesV1BatchToTarget(
+          {
+            getSettings: () => this.getSettings(),
+            saveSettings: (settings) => this.saveSettings(settings),
+            getMaiaSetupPreferences: () => this.getMaiaSetupPreferences(),
+            saveMaiaSetupPreferences: (prefs) => this.saveMaiaSetupPreferences(prefs),
+            listLinkedAccounts: () => this.listLinkedAccounts(),
+            upsertSyncedLinkedAccount: (account) => {
+              this.db
+                .prepare(
+                  `INSERT INTO linked_accounts (platform, username, last_synced_at, created_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(platform, username) DO UPDATE SET
+                     username = excluded.username,
+                     last_synced_at = excluded.last_synced_at,
+                     created_at = excluded.created_at`
+                )
+                .run(
+                  account.platform,
+                  account.username.trim(),
+                  account.lastSyncedAt ?? null,
+                  account.createdAt
+                );
+            },
+            removeLinkedAccountWithoutTombstone: (platform, username) => {
+              this.db
+                .prepare("DELETE FROM linked_accounts WHERE platform = ? AND username = ?")
+                .run(platform, username.trim());
+            },
+            getImportedGame: (gameId) => this.getImportedGame(gameId),
+            listGamePlyEvaluations: (gameId) => this.listGamePlyEvaluations(gameId),
+            upsertSyncedImportedGameBundle: (bundle: GamesV1ImportedGameBundle) => {
+              const g = bundle.game;
+              const prev = this.getImportedGame(g.id);
+              const openingInputsChanged =
+                !prev ||
+                prev.pgn !== g.pgn ||
+                prev.userColor !== g.userColor ||
+                prev.winner !== g.winner ||
+                prev.playedAt !== g.playedAt ||
+                prev.opening !== g.opening ||
+                prev.eco !== g.eco ||
+                prev.timeClass !== g.timeClass ||
+                prev.white.rating !== g.white.rating ||
+                prev.black.rating !== g.black.rating;
+              this.db
+                .prepare(
+                  `INSERT INTO imported_games (
+                    id, platform, username, user_color, played_at, time_control, time_class, rated,
+                    url, white_username, white_rating, white_is_ai, black_username, black_rating,
+                    black_is_ai, winner, termination, eco, opening, pgn,
+                    analysis_status, analysis_checkpoint_ply, white_accuracy, black_accuracy,
+                    puzzle_count, created_at, updated_at
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(id) DO UPDATE SET
+                    platform = excluded.platform,
+                    username = excluded.username,
+                    user_color = excluded.user_color,
+                    played_at = excluded.played_at,
+                    time_control = excluded.time_control,
+                    time_class = excluded.time_class,
+                    rated = excluded.rated,
+                    url = excluded.url,
+                    white_username = excluded.white_username,
+                    white_rating = excluded.white_rating,
+                    white_is_ai = excluded.white_is_ai,
+                    black_username = excluded.black_username,
+                    black_rating = excluded.black_rating,
+                    black_is_ai = excluded.black_is_ai,
+                    winner = excluded.winner,
+                    termination = excluded.termination,
+                    eco = excluded.eco,
+                    opening = excluded.opening,
+                    pgn = excluded.pgn,
+                    analysis_status = excluded.analysis_status,
+                    analysis_checkpoint_ply = excluded.analysis_checkpoint_ply,
+                    white_accuracy = excluded.white_accuracy,
+                    black_accuracy = excluded.black_accuracy,
+                    puzzle_count = excluded.puzzle_count,
+                    created_at = excluded.created_at,
+                    updated_at = excluded.updated_at`
+                )
+                .run(
+                  g.id,
+                  g.platform,
+                  g.username ?? null,
+                  g.userColor,
+                  g.playedAt,
+                  g.timeControl ?? null,
+                  g.timeClass,
+                  boolToInt(g.rated),
+                  g.url ?? null,
+                  g.white.username,
+                  g.white.rating ?? null,
+                  boolToInt(g.white.isAi ?? false),
+                  g.black.username,
+                  g.black.rating ?? null,
+                  boolToInt(g.black.isAi ?? false),
+                  g.winner ?? null,
+                  g.termination ?? null,
+                  g.eco ?? null,
+                  g.opening ?? null,
+                  g.pgn,
+                  g.analysisStatus,
+                  g.analysisCheckpointPly,
+                  g.whiteAccuracy ?? null,
+                  g.blackAccuracy ?? null,
+                  g.puzzleCount,
+                  g.createdAt,
+                  g.updatedAt
+                );
+              if (openingInputsChanged) {
+                this.db.prepare("DELETE FROM opening_game_moves WHERE game_id = ?").run(g.id);
+                this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+              }
+              if (bundle.plyEvals.length > 0) {
+                this.saveGamePlyEvaluations(g.id, bundle.plyEvals, {
+                  analysisStatus: g.analysisStatus,
+                  analysisCheckpointPly: g.analysisCheckpointPly,
+                  ...(g.whiteAccuracy === undefined ? {} : { whiteAccuracy: g.whiteAccuracy }),
+                  ...(g.blackAccuracy === undefined ? {} : { blackAccuracy: g.blackAccuracy }),
+                  updatedAt: g.updatedAt
+                });
+              }
+            },
+            deleteImportedGameWithoutTombstone: (gameId) => {
+              this.deleteImportedGameRows(gameId);
+            },
+            getUserPuzzle: (puzzleId) => this.getUserPuzzle(puzzleId),
+            listUserPuzzlesForGame: (gameId) =>
+              this.listUserPuzzles({ gameId, includeArchived: true }),
+            upsertSyncedUserPuzzle: (stored) => {
+              this.db
+                .prepare(
+                  `INSERT INTO user_puzzles (
+                    id, game_id, game_ply, game_move_number, puzzle_kind, game_moment_kind,
+                    initial_fen, solution_moves_json, stockfish_eval, stockfish_best_move,
+                    stockfish_eval_after_first_move, punishment_line_json, themes_json,
+                    rating, rating_source, opponent_name, played_at, time_class, clock_remaining_sec,
+                    time_spent_sec, caliber_score, created_at, archived, archive_reason, content_revision
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(id) DO UPDATE SET
+                    game_id = excluded.game_id,
+                    game_ply = excluded.game_ply,
+                    game_move_number = excluded.game_move_number,
+                    puzzle_kind = excluded.puzzle_kind,
+                    game_moment_kind = excluded.game_moment_kind,
+                    initial_fen = excluded.initial_fen,
+                    solution_moves_json = excluded.solution_moves_json,
+                    stockfish_eval = excluded.stockfish_eval,
+                    stockfish_best_move = excluded.stockfish_best_move,
+                    stockfish_eval_after_first_move = excluded.stockfish_eval_after_first_move,
+                    punishment_line_json = excluded.punishment_line_json,
+                    themes_json = excluded.themes_json,
+                    rating = excluded.rating,
+                    rating_source = excluded.rating_source,
+                    opponent_name = excluded.opponent_name,
+                    played_at = excluded.played_at,
+                    time_class = excluded.time_class,
+                    clock_remaining_sec = excluded.clock_remaining_sec,
+                    time_spent_sec = excluded.time_spent_sec,
+                    caliber_score = excluded.caliber_score,
+                    created_at = excluded.created_at,
+                    archived = excluded.archived,
+                    archive_reason = excluded.archive_reason,
+                    content_revision = excluded.content_revision`
+                )
+                .run(
+                  stored.id,
+                  stored.gameId,
+                  stored.gamePly,
+                  stored.gameMoveNumber,
+                  stored.puzzleKind,
+                  stored.momentKind,
+                  stored.initialFen,
+                  JSON.stringify(stored.solutionMoves),
+                  stored.stockfishEval ?? null,
+                  stored.stockfishBestMove ?? null,
+                  stored.stockfishEvalAfterFirstMove ?? null,
+                  stored.punishmentLine === undefined ? null : JSON.stringify(stored.punishmentLine),
+                  JSON.stringify(stored.themes),
+                  stored.rating,
+                  stored.ratingSource ?? null,
+                  stored.opponentName ?? null,
+                  stored.playedAt ?? null,
+                  stored.timeClass ?? null,
+                  stored.clockRemainingSec ?? null,
+                  stored.timeSpentSec ?? null,
+                  stored.caliberScore ?? null,
+                  stored.createdAt,
+                  boolToInt(stored.archived),
+                  stored.archived ? (stored.archiveReason ?? "user") : null,
+                  stored.contentRevision ?? 1
+                );
+              this.seedPuzzles([storedUserPuzzleToPuzzle(stored)]);
+            },
+            deleteSyncedUserPuzzle: (puzzleId) => {
+              this.db.prepare("DELETE FROM review_queue WHERE puzzle_id = ?").run(puzzleId);
+              this.db.prepare("DELETE FROM user_puzzles WHERE id = ?").run(puzzleId);
+              this.deleteUnreferencedUserPuzzleCacheRow(puzzleId);
+            },
+            getOpeningPuzzle: (puzzleId) => this.getOpeningPuzzle(puzzleId),
+            upsertSyncedOpeningPuzzle: (stored) => {
+              this.upsertOpeningPuzzle(stored);
+            },
+            deleteSyncedOpeningPuzzle: (puzzleId) => {
+              this.db.prepare("DELETE FROM review_queue WHERE puzzle_id = ?").run(puzzleId);
+              this.db.prepare("DELETE FROM opening_puzzles WHERE id = ?").run(puzzleId);
+              this.deleteUnreferencedUserPuzzleCacheRow(puzzleId);
+            },
+            listOpeningNodeEvalsForShard: (shardKey) => {
+              if (!openingShardsByKey) {
+                openingShardsByKey = groupOpeningNodeEvalsByShard(this.listOpeningNodeEvals());
+              }
+              return openingShardsByKey.get(shardKey) ?? [];
+            },
+            upsertSyncedOpeningNodeEval: (record) => {
+              this.upsertOpeningNodeEval(record);
+              if (openingShardsByKey) {
+                const shardKey = openingEvalShardKey(record.fenKey);
+                const existingBucket = openingShardsByKey.get(shardKey) ?? [];
+                const nextBucket = [
+                  ...existingBucket.filter((item) => item.fenKey !== record.fenKey),
+                  record
+                ].sort((a, b) => a.fenKey.localeCompare(b.fenKey));
+                openingShardsByKey.set(shardKey, nextBucket);
+              }
+            },
+            migrateSyncedDuplicateReview: (loser, winner, nowIso) =>
+              this.migrateUserPuzzleReviews([loser], winner, nowIso),
+            reconcileImportedGamePuzzleCount: (gameId) => {
+              const existingGame = this.getImportedGame(gameId);
+              if (!existingGame) {
+                return false;
+              }
+              const countRow = this.db
+                .prepare("SELECT COUNT(*) AS count FROM user_puzzles WHERE game_id = ? AND archived = 0")
+                .get(gameId) as { count: number };
+              if (countRow.count === existingGame.puzzleCount) {
+                return false;
+              }
+              this.db
+                .prepare("UPDATE imported_games SET puzzle_count = ? WHERE id = ?")
+                .run(countRow.count, gameId);
+              return true;
+            },
+            importSyncedUserGameProgress: ({ attempts, reviewQueue, reviewRemovals, ratings }) => {
+              const res = this.importLocalData({
+                schemaVersion: 1,
+                settings: this.getSettings(),
+                ratings,
+                attempts,
+                reviewQueue,
+                reviewRemovals,
+                sprintSessions: [],
+                practiceRuns: []
               });
-            }
+              return { attempts: res.attempts, reviewQueue: res.reviewQueue };
+            },
+            listMaiaRatedGames: (tc) => this.listMaiaRatedGames(tc),
+            upsertMaiaRatedGame: (record) => this.upsertMaiaRatedGame(record),
+            getMaiaRatingAnchor: (tc) => this.getMaiaRatingAnchor(tc),
+            saveMaiaRatingAnchor: (anchor) => this.saveMaiaRatingAnchor(anchor),
+            getMaiaRating: (tc) => this.getMaiaRating(tc),
+            saveMaiaRating: (record) => this.saveMaiaRating(record),
+            recordTombstones: (tombstones) => this.recordGamesV1Tombstones(tombstones),
+            clearTombstone: (identity) => this.clearGamesV1Tombstone(identity),
+            listTombstones: () => this.listGamesV1Tombstones()
           },
-          deleteImportedGameWithoutTombstone: (gameId) => {
-            this.deleteImportedGameRows(gameId);
-          },
-          getUserPuzzle: (puzzleId) => this.getUserPuzzle(puzzleId),
-          listUserPuzzlesForGame: (gameId) =>
-            this.listUserPuzzles({ gameId, includeArchived: true }),
-          upsertSyncedUserPuzzle: (stored) => {
-            this.db
-              .prepare(
-                `INSERT INTO user_puzzles (
-                  id, game_id, game_ply, game_move_number, puzzle_kind, game_moment_kind,
-                  initial_fen, solution_moves_json, stockfish_eval, stockfish_best_move,
-                  stockfish_eval_after_first_move, punishment_line_json, themes_json,
-                  rating, rating_source, opponent_name, played_at, time_class, clock_remaining_sec,
-                  time_spent_sec, caliber_score, created_at, archived, archive_reason, content_revision
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                  game_id = excluded.game_id,
-                  game_ply = excluded.game_ply,
-                  game_move_number = excluded.game_move_number,
-                  puzzle_kind = excluded.puzzle_kind,
-                  game_moment_kind = excluded.game_moment_kind,
-                  initial_fen = excluded.initial_fen,
-                  solution_moves_json = excluded.solution_moves_json,
-                  stockfish_eval = excluded.stockfish_eval,
-                  stockfish_best_move = excluded.stockfish_best_move,
-                  stockfish_eval_after_first_move = excluded.stockfish_eval_after_first_move,
-                  punishment_line_json = excluded.punishment_line_json,
-                  themes_json = excluded.themes_json,
-                  rating = excluded.rating,
-                  rating_source = excluded.rating_source,
-                  opponent_name = excluded.opponent_name,
-                  played_at = excluded.played_at,
-                  time_class = excluded.time_class,
-                  clock_remaining_sec = excluded.clock_remaining_sec,
-                  time_spent_sec = excluded.time_spent_sec,
-                  caliber_score = excluded.caliber_score,
-                  created_at = excluded.created_at,
-                  archived = excluded.archived,
-                  archive_reason = excluded.archive_reason,
-                  content_revision = excluded.content_revision`
-              )
-              .run(
-                stored.id,
-                stored.gameId,
-                stored.gamePly,
-                stored.gameMoveNumber,
-                stored.puzzleKind,
-                stored.momentKind,
-                stored.initialFen,
-                JSON.stringify(stored.solutionMoves),
-                stored.stockfishEval ?? null,
-                stored.stockfishBestMove ?? null,
-                stored.stockfishEvalAfterFirstMove ?? null,
-                stored.punishmentLine === undefined ? null : JSON.stringify(stored.punishmentLine),
-                JSON.stringify(stored.themes),
-                stored.rating,
-                stored.ratingSource ?? null,
-                stored.opponentName ?? null,
-                stored.playedAt ?? null,
-                stored.timeClass ?? null,
-                stored.clockRemainingSec ?? null,
-                stored.timeSpentSec ?? null,
-                stored.caliberScore ?? null,
-                stored.createdAt,
-                boolToInt(stored.archived),
-                stored.archived ? (stored.archiveReason ?? "user") : null,
-                stored.contentRevision ?? 1
-              );
-            this.seedPuzzles([storedUserPuzzleToPuzzle(stored)]);
-          },
-          deleteSyncedUserPuzzle: (puzzleId) => {
-            this.db.prepare("DELETE FROM review_queue WHERE puzzle_id = ?").run(puzzleId);
-            this.db.prepare("DELETE FROM user_puzzles WHERE id = ?").run(puzzleId);
-            this.deleteUnreferencedUserPuzzleCacheRow(puzzleId);
-          },
-          migrateSyncedDuplicateReview: (loser, winner, nowIso) => {
-            this.migrateUserPuzzleReviews([loser], winner, nowIso);
-          },
-          reconcileImportedGamePuzzleCount: (gameId) => {
-            const countRow = this.db
-              .prepare("SELECT COUNT(*) AS count FROM user_puzzles WHERE game_id = ? AND archived = 0")
-              .get(gameId) as { count: number };
-            this.db
-              .prepare("UPDATE imported_games SET puzzle_count = ? WHERE id = ?")
-              .run(countRow.count, gameId);
-          },
-          importSyncedUserGameProgress: ({ attempts, reviewQueue, reviewRemovals, ratings }) => {
-            const res = this.importLocalData({
-              schemaVersion: 1,
-              settings: this.getSettings(),
-              ratings,
-              attempts,
-              reviewQueue,
-              reviewRemovals,
-              sprintSessions: [],
-              practiceRuns: []
-            });
-            return { attempts: res.attempts, reviewQueue: res.reviewQueue };
-          },
-          listMaiaRatedGames: (tc) => this.listMaiaRatedGames(tc),
-          upsertMaiaRatedGame: (record) => this.upsertMaiaRatedGame(record),
-          getMaiaRatingAnchor: (tc) => this.getMaiaRatingAnchor(tc),
-          saveMaiaRatingAnchor: (anchor) => this.saveMaiaRatingAnchor(anchor),
-          getMaiaRating: (tc) => this.getMaiaRating(tc),
-          saveMaiaRating: (record) => this.saveMaiaRating(record),
-          recordTombstones: (tombstones) => this.recordGamesV1Tombstones(tombstones),
-          clearTombstone: (identity) => this.clearGamesV1Tombstone(identity),
-          listTombstones: () => this.listGamesV1Tombstones()
-        },
-        batch,
-        statePatch.lastPullAt ?? new Date().toISOString()
-      );
+          batch,
+          statePatch.lastPullAt ?? new Date().toISOString()
+        );
+      } finally {
+        this.gamesV1OutboxSuppressed = false;
+      }
+      if (outcome.restage.length > 0) {
+        this.stageGamesV1Outbox(outcome.restage, statePatch.lastPullAt ?? new Date().toISOString());
+      }
       if (syncedHashUpdates.size > 0) {
         this.writeGamesV1SyncedHashes(syncedHashUpdates);
       }
       this.writeGamesV1State(statePatch);
-      return applied;
+      return outcome.applied;
     });
   }
 
@@ -3933,6 +4355,7 @@ export class SyncSQLiteStore implements PracticeStore {
         normalized.thinkingPace,
         new Date().toISOString()
       );
+    this.stageGamesV1LocalMutation([{ kind: "games_preferences", entityKey: "default" }]);
   }
 
   getActiveMaiaGame(): MaiaGameState | undefined {
@@ -4027,6 +4450,8 @@ export class SyncSQLiteStore implements PracticeStore {
            fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, updated_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       );
+      const shardKeys = new Set<string>();
+      let latestUpdatedAt = records[0]!.updatedAt;
       for (const record of records) {
         stmt.run(
           record.fenKey,
@@ -4038,8 +4463,16 @@ export class SyncSQLiteStore implements PracticeStore {
           record.maiaFullLegal ? 1 : 0,
           record.updatedAt
         );
+        shardKeys.add(openingEvalShardKey(record.fenKey));
+        if (record.updatedAt > latestUpdatedAt) {
+          latestUpdatedAt = record.updatedAt;
+        }
       }
       this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+      this.stageGamesV1LocalMutation(
+        [...shardKeys].map((entityKey) => ({ kind: "opening_eval_shard" as const, entityKey })),
+        latestUpdatedAt
+      );
     });
   }
 
@@ -4112,6 +4545,11 @@ export class SyncSQLiteStore implements PracticeStore {
           boolToInt(stored.archived)
         );
       this.seedPuzzles([storedOpeningPuzzleToPuzzle(stored)]);
+      this.clearGamesV1Tombstone({ kind: "opening_puzzle", entityKey: stored.id });
+      this.stageGamesV1LocalMutation(
+        [{ kind: "opening_puzzle", entityKey: stored.id }],
+        stored.updatedAt
+      );
       return stored;
     });
   }
@@ -4154,9 +4592,11 @@ export class SyncSQLiteStore implements PracticeStore {
   }
 
   archiveOpeningPuzzle(puzzleId: string, archived = true): void {
+    const updatedAt = new Date().toISOString();
     this.db
       .prepare("UPDATE opening_puzzles SET archived = ?, updated_at = ? WHERE id = ?")
-      .run(boolToInt(archived), new Date().toISOString(), puzzleId);
+      .run(boolToInt(archived), updatedAt, puzzleId);
+    this.stageGamesV1LocalMutation([{ kind: "opening_puzzle", entityKey: puzzleId }], updatedAt);
   }
 
   listOpeningGameMoves(gameIds?: readonly string[]): StoredOpeningGameMoves[] {
@@ -4350,6 +4790,17 @@ export class SyncSQLiteStore implements PracticeStore {
         state.lastReviewedAt,
         state.enrolledAt ?? null
       );
+    if (isUserGamePuzzleId(state.puzzleId)) {
+      this.stageGamesV1LocalMutation(
+        [
+          {
+            kind: "ug_review_schedule",
+            entityKey: reviewEntityKey(state.puzzleId, state.mode, state.ratingKey)
+          }
+        ],
+        state.lastReviewedAt ?? state.enrolledAt ?? new Date().toISOString()
+      );
+    }
   }
 
   listReviewRemovals(): ReviewScheduleRemoval[] {
@@ -4373,6 +4824,17 @@ export class SyncSQLiteStore implements PracticeStore {
          VALUES (?, ?, ?, ?)`
       )
       .run(removal.puzzleId, removal.mode, removal.ratingKey, removal.removedAt);
+    if (isUserGamePuzzleId(removal.puzzleId)) {
+      this.stageGamesV1LocalMutation(
+        [
+          {
+            kind: "ug_review_schedule",
+            entityKey: reviewEntityKey(removal.puzzleId, removal.mode, removal.ratingKey)
+          }
+        ],
+        removal.removedAt
+      );
+    }
   }
 
   private commitScheduledReview(review: ReviewQueueState): void {
@@ -4896,6 +5358,9 @@ export class SyncSQLiteStore implements PracticeStore {
           next.id
         );
       observer?.onAttemptChanged(existing, next);
+      if (isUserGamePuzzleId(next.puzzleId)) {
+        this.stageGamesV1LocalMutation([{ kind: "ug_attempt", entityKey: next.id }], next.completedAt);
+      }
       return true;
     }
     if (!this.getPuzzle(attempt.puzzleId)) {
@@ -5446,6 +5911,7 @@ function repairKnownSchemaDrift(db: SyncSqliteDatabase): void {
   migrateV35ToV36(db);
   migrateV36ToV37(db);
   migrateV37ToV38(db);
+  migrateV38ToV39(db);
   repairLegacyOpeningPuzzles(db);
 }
 
@@ -6876,8 +7342,11 @@ function hasGamesV1Schema(db: SyncSqliteDatabase): boolean {
   return hasTable(db, "maia_rated_games") &&
     hasTable(db, "maia_rating_anchors") &&
     hasTable(db, "games_v1_sync_state") &&
+    hasColumn(db, "games_v1_sync_state", "outbox_seeded_at") &&
     hasTable(db, "games_v1_synced_hashes") &&
-    hasTable(db, "games_v1_tombstones");
+    hasTable(db, "games_v1_tombstones") &&
+    hasTable(db, "games_v1_outbox") &&
+    hasIndex(db, "games_v1_outbox_enqueued_at_idx");
 }
 
 function migrateV31ToV32(db: SyncSqliteDatabase): void {
@@ -7072,6 +7541,27 @@ function migrateV37ToV38(db: SyncSqliteDatabase): void {
     "maia_full_legal",
     "ALTER TABLE opening_node_evals ADD COLUMN maia_full_legal INTEGER NOT NULL DEFAULT 0 CHECK (maia_full_legal IN (0, 1))"
   );
+}
+
+function migrateV38ToV39(db: SyncSqliteDatabase): void {
+  ensureColumn(
+    db,
+    "games_v1_sync_state",
+    "outbox_seeded_at",
+    "ALTER TABLE games_v1_sync_state ADD COLUMN outbox_seeded_at TEXT"
+  );
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS games_v1_outbox (
+      kind TEXT NOT NULL,
+      entity_key TEXT NOT NULL,
+      enqueued_at TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+      PRIMARY KEY (kind, entity_key)
+    );
+
+    CREATE INDEX IF NOT EXISTS games_v1_outbox_enqueued_at_idx
+      ON games_v1_outbox(enqueued_at, kind, entity_key);
+  `);
 }
 
 function decodeOpeningGameMovesRow(

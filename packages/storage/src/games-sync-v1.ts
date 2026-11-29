@@ -29,6 +29,11 @@ import {
   type StoredUserPuzzle
 } from "./game-review-store.ts";
 import {
+  normalizeStoredOpeningPuzzle,
+  type StoredOpeningNodeEval,
+  type StoredOpeningPuzzle
+} from "./opening-repertoire-store.ts";
+import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES,
   type ExportedReviewQueueState,
   type GameReviewAutoSyncCooldownMinutes,
@@ -57,11 +62,23 @@ export const GAMES_V1_RECORD_TYPE = "ProgressV2Record";
 /** Reuses CloudKit ProgressV2Record schemaVersion=2 so zero CloudKit Dashboard schema deployment is needed. */
 export const GAMES_V1_CLOUDKIT_SCHEMA_VERSION = 2 as const;
 export const GAMES_V1_FORMAT_VERSION = 1 as const;
+export const OPENING_EVAL_SHARD_COUNT = 64;
+export const GAMES_V1_MAX_BATCH_RECORDS = 50;
+export const GAMES_V1_MAX_BATCH_BYTES = 512 * 1024;
+
+export class GamesV1LimitExceededError extends Error {
+  constructor(message = "CloudKit GamesV1 modify batch exceeded the request size limit") {
+    super(message);
+    this.name = "GamesV1LimitExceededError";
+  }
+}
 
 export type GamesV1RecordKind =
   | "linked_account"
   | "imported_game"
   | "user_puzzle"
+  | "opening_puzzle"
+  | "opening_eval_shard"
   | "ug_attempt"
   | "ug_review_schedule"
   | "ug_rating"
@@ -72,6 +89,16 @@ export type GamesV1RecordKind =
 export interface GamesV1RecordIdentity {
   kind: GamesV1RecordKind;
   entityKey: string;
+}
+
+export interface GamesV1OutboxEntry extends GamesV1RecordIdentity {
+  enqueuedAt: string;
+  revision: number;
+}
+
+export interface GamesV1OutboxStats {
+  pendingCount: number;
+  oldestEnqueuedAt?: string;
 }
 
 export interface GamesV1Record {
@@ -106,10 +133,16 @@ export interface GamesV1ImportedGameBundle {
   plyEvals: StoredGamePlyEval[];
 }
 
+export interface GamesV1OpeningEvalShard {
+  shardKey: string;
+  evals: StoredOpeningNodeEval[];
+}
+
 export interface GamesV1LocalState {
   zoneInitialized: boolean;
   serverChangeToken?: string;
   serverChangeTokenFingerprint?: string;
+  outboxSeededAt?: string;
   lastPullAt?: string;
   lastPushAt?: string;
 }
@@ -118,6 +151,7 @@ export type GamesV1StatePatch = {
   zoneInitialized?: boolean;
   serverChangeToken?: string | null;
   serverChangeTokenFingerprint?: string | null;
+  outboxSeededAt?: string | null;
   lastPullAt?: string | null;
   lastPushAt?: string | null;
 };
@@ -128,6 +162,8 @@ export interface GamesV1LocalSnapshot {
   linkedAccounts: LinkedGameAccount[];
   importedGames: GamesV1ImportedGameBundle[];
   userPuzzles: StoredUserPuzzle[];
+  openingPuzzles: StoredOpeningPuzzle[];
+  openingNodeEvals: StoredOpeningNodeEval[];
   ugAttempts: AttemptHistoryRow[];
   ugReviewQueue: ExportedReviewQueueState[];
   ugReviewRemovals: ReviewScheduleRemoval[];
@@ -140,6 +176,8 @@ export interface GamesV1RemoteMergeBatch {
   linkedAccounts: LinkedGameAccount[];
   importedGames: GamesV1ImportedGameBundle[];
   userPuzzles: StoredUserPuzzle[];
+  openingPuzzles: StoredOpeningPuzzle[];
+  openingEvalShards: GamesV1OpeningEvalShard[];
   ugAttempts: AttemptHistoryRow[];
   ugReviewQueue: ExportedReviewQueueState[];
   ugReviewRemovals: ReviewScheduleRemoval[];
@@ -155,6 +193,12 @@ export interface GamesV1Persistence {
   writeState(patch: GamesV1StatePatch): void;
   readSyncedHashes(): Map<string, string>;
   writeSyncedHashes(updates: ReadonlyMap<string, string>, deletes?: readonly string[]): void;
+  stageOutbox(entries: readonly GamesV1RecordIdentity[], enqueuedAt: string): void;
+  listOutbox(limit?: number): GamesV1OutboxEntry[];
+  hasOutbox(identity: GamesV1RecordIdentity): boolean;
+  getOutboxStats(): GamesV1OutboxStats;
+  acknowledgeOutbox(entries: readonly GamesV1OutboxEntry[], pushedAt: string): void;
+  resolveOutboxRecordValues(identities: readonly GamesV1RecordIdentity[]): Map<string, unknown>;
   listTombstones(): GamesV1Tombstone[];
   recordTombstones(tombstones: readonly GamesV1Tombstone[]): void;
   clearTombstone(identity: GamesV1RecordIdentity): void;
@@ -170,6 +214,8 @@ export interface GamesV1ApplyResult {
   linkedAccounts: number;
   importedGames: number;
   userPuzzles: number;
+  openingPuzzles: number;
+  openingNodeEvals: number;
   ugAttempts: number;
   ugReviewQueue: number;
   maiaRatedGames: number;
@@ -197,6 +243,8 @@ export interface GamesV1ZoneTransport {
 export interface GamesV1SyncOptions {
   now?: () => string;
   isCurrent?: () => boolean;
+  maxBatchRecords?: number;
+  maxBatchBytes?: number;
 }
 
 export interface GamesV1SyncResult {
@@ -228,6 +276,8 @@ const EMPTY_APPLY_RESULT: GamesV1ApplyResult = {
   linkedAccounts: 0,
   importedGames: 0,
   userPuzzles: 0,
+  openingPuzzles: 0,
+  openingNodeEvals: 0,
   ugAttempts: 0,
   ugReviewQueue: 0,
   maiaRatedGames: 0,
@@ -249,7 +299,32 @@ const RATING_SOURCE_RANK: Readonly<Record<UserGamePuzzleRatingSource, number>> =
   maia2_sf_v2: 5
 };
 
-const MODIFY_BATCH_SIZE = 150;
+const RECORD_FRAMING_OVERHEAD_BYTES = 256;
+const OUTBOX_FETCH_PAGE_SIZE = 200;
+
+export const GAMES_V1_OUTBOX_KIND_PRIORITY: Readonly<Record<GamesV1RecordKind, number>> = {
+  linked_account: 0,
+  games_preferences: 0,
+  maia_rating_anchor: 0,
+  imported_game: 1,
+  user_puzzle: 2,
+  opening_puzzle: 2,
+  opening_eval_shard: 2,
+  maia_rated_game: 2,
+  ug_attempt: 3,
+  ug_review_schedule: 3,
+  ug_rating: 3
+};
+
+export function openingEvalShardKey(fenKey: string): string {
+  let hash = 0xcbf29ce484222325n;
+  for (let i = 0; i < fenKey.length; i += 1) {
+    hash ^= BigInt(fenKey.charCodeAt(i));
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  const bucket = Number(hash % BigInt(OPENING_EVAL_SHARD_COUNT));
+  return `s${String(bucket).padStart(2, "0")}`;
+}
 
 export function linkedAccountEntityKey(
   platform: LinkedGameAccountPlatform,
@@ -283,6 +358,8 @@ export function isGamesV1RecordKind(value: unknown): value is GamesV1RecordKind 
     value === "linked_account" ||
     value === "imported_game" ||
     value === "user_puzzle" ||
+    value === "opening_puzzle" ||
+    value === "opening_eval_shard" ||
     value === "ug_attempt" ||
     value === "ug_review_schedule" ||
     value === "ug_rating" ||
@@ -470,6 +547,154 @@ export function mergeStoredUserPuzzles(
   };
 }
 
+/**
+ * Deterministic, monotonic merge for two `StoredOpeningNodeEval` entries for the same `fenKey`.
+ * Prefers deeper Stockfish searches, preserves non-empty PV lines, and carries over Maia-2
+ * move probabilities so two devices analyzing overlapping opening trees never regress each other.
+ */
+export function mergeStoredOpeningNodeEvals(
+  local: StoredOpeningNodeEval,
+  incoming: StoredOpeningNodeEval
+): StoredOpeningNodeEval {
+  const localHasLines = local.lines.length > 0;
+  const incomingHasLines = incoming.lines.length > 0;
+  const localEffectiveWidth = localHasLines ? (local.requestedMultiPv ?? 3) : 0;
+  const incomingEffectiveWidth = incomingHasLines ? (incoming.requestedMultiPv ?? 3) : 0;
+  let linesWinner: StoredOpeningNodeEval;
+  let linesOther: StoredOpeningNodeEval;
+  if (incoming.depth !== local.depth) {
+    linesWinner = incoming.depth > local.depth ? incoming : local;
+    linesOther = incoming.depth > local.depth ? local : incoming;
+  } else if (incomingHasLines !== localHasLines) {
+    linesWinner = incomingHasLines ? incoming : local;
+    linesOther = incomingHasLines ? local : incoming;
+  } else if (incomingEffectiveWidth !== localEffectiveWidth) {
+    linesWinner = incomingEffectiveWidth > localEffectiveWidth ? incoming : local;
+    linesOther = incomingEffectiveWidth > localEffectiveWidth ? local : incoming;
+  } else if (incoming.updatedAt !== local.updatedAt) {
+    linesWinner = incoming.updatedAt > local.updatedAt ? incoming : local;
+    linesOther = linesWinner === incoming ? local : incoming;
+  } else {
+    linesWinner = incoming.lines.length >= local.lines.length ? incoming : local;
+    linesOther = linesWinner === incoming ? local : incoming;
+  }
+
+  const winnerHasMaia = Boolean(
+    linesWinner.maiaMoveProbabilities && Object.keys(linesWinner.maiaMoveProbabilities).length > 0
+  );
+  const otherHasMaia = Boolean(
+    linesOther.maiaMoveProbabilities && Object.keys(linesOther.maiaMoveProbabilities).length > 0
+  );
+  let maiaSource: StoredOpeningNodeEval | undefined;
+  if (winnerHasMaia && otherHasMaia) {
+    const localFullLegal = Boolean(local.maiaFullLegal);
+    const incomingFullLegal = Boolean(incoming.maiaFullLegal);
+    if (incomingFullLegal !== localFullLegal) {
+      maiaSource = incomingFullLegal ? incoming : local;
+    } else {
+      maiaSource = incoming.updatedAt >= local.updatedAt ? incoming : local;
+    }
+  } else if (winnerHasMaia) {
+    maiaSource = linesWinner;
+  } else if (otherHasMaia) {
+    maiaSource = linesOther;
+  }
+
+  return {
+    fenKey: local.fenKey,
+    depth: linesWinner.depth,
+    ...(linesWinner.requestedMultiPv !== undefined
+      ? { requestedMultiPv: linesWinner.requestedMultiPv }
+      : {}),
+    lines: linesWinner.lines.map((line) => ({
+      move: line.move,
+      score: { ...line.score },
+      ...(line.pv ? { pv: [...line.pv] } : {})
+    })),
+    ...(maiaSource?.maiaRatingBand !== undefined ? { maiaRatingBand: maiaSource.maiaRatingBand } : {}),
+    ...(maiaSource?.maiaMoveProbabilities !== undefined
+      ? { maiaMoveProbabilities: { ...maiaSource.maiaMoveProbabilities } }
+      : {}),
+    ...(maiaSource?.maiaFullLegal ? { maiaFullLegal: true } : {}),
+    updatedAt: local.updatedAt >= incoming.updatedAt ? local.updatedAt : incoming.updatedAt
+  };
+}
+
+export function mergeOpeningEvalShards(
+  localEvals: readonly StoredOpeningNodeEval[],
+  incomingEvals: readonly StoredOpeningNodeEval[]
+): {
+  merged: StoredOpeningNodeEval[];
+  changedLocal: StoredOpeningNodeEval[];
+  differsFromIncoming: boolean;
+} {
+  const localByFen = new Map(localEvals.map((item) => [item.fenKey, item]));
+  const incomingByFen = new Map(incomingEvals.map((item) => [item.fenKey, item]));
+  const allFens = new Set<string>([...localByFen.keys(), ...incomingByFen.keys()]);
+  const merged: StoredOpeningNodeEval[] = [];
+  const changedLocal: StoredOpeningNodeEval[] = [];
+  let differsFromIncoming = false;
+
+  for (const fenKey of [...allFens].sort((left, right) => left.localeCompare(right))) {
+    const local = localByFen.get(fenKey);
+    const incoming = incomingByFen.get(fenKey);
+    if (local && incoming) {
+      const combined = mergeStoredOpeningNodeEvals(local, incoming);
+      merged.push(combined);
+      if (hashCanonicalValue(combined) !== hashCanonicalValue(local)) {
+        changedLocal.push(combined);
+      }
+      if (hashCanonicalValue(combined) !== hashCanonicalValue(incoming)) {
+        differsFromIncoming = true;
+      }
+    } else if (incoming) {
+      merged.push(incoming);
+      changedLocal.push(incoming);
+    } else if (local) {
+      merged.push(local);
+      differsFromIncoming = true;
+    }
+  }
+
+  return { merged, changedLocal, differsFromIncoming };
+}
+
+/**
+ * Deterministic, commutative merge for two `StoredOpeningPuzzle` records with the same `id`.
+ * Normalizes both copies, prefers newer `updatedAt` (breaking ties deterministically), and
+ * preserves earliest `createdAt`.
+ */
+export function mergeStoredOpeningPuzzles(
+  localRaw: StoredOpeningPuzzle,
+  incomingRaw: StoredOpeningPuzzle
+): StoredOpeningPuzzle {
+  const local = normalizeStoredOpeningPuzzle(localRaw);
+  const incoming = normalizeStoredOpeningPuzzle(incomingRaw);
+  let winner: StoredOpeningPuzzle;
+  if (incoming.updatedAt !== local.updatedAt) {
+    winner = incoming.updatedAt > local.updatedAt ? incoming : local;
+  } else if (incoming.archived !== local.archived) {
+    winner = incoming.archived ? local : incoming;
+  } else if ((incoming.punishmentLine?.length ?? 0) !== (local.punishmentLine?.length ?? 0)) {
+    winner = (incoming.punishmentLine?.length ?? 0) > (local.punishmentLine?.length ?? 0)
+      ? incoming
+      : local;
+  } else {
+    winner = hashCanonicalValue(incoming) >= hashCanonicalValue(local) ? incoming : local;
+  }
+  const themes = winner.themes.includes("opening")
+    ? [...winner.themes]
+    : ["opening", ...winner.themes];
+  return {
+    ...winner,
+    themes,
+    solutionMoves: [...winner.solutionMoves],
+    ...(winner.punishmentLine !== undefined ? { punishmentLine: [...winner.punishmentLine] } : {}),
+    createdAt: local.createdAt <= incoming.createdAt ? local.createdAt : incoming.createdAt,
+    updatedAt: local.updatedAt >= incoming.updatedAt ? local.updatedAt : incoming.updatedAt
+  };
+}
+
 export function extractGamesV1Preferences(
   settings: PracticeSettings,
   maiaSetup: MaiaSetupPreferences
@@ -500,6 +725,58 @@ export function extractGamesV1Preferences(
   };
 }
 
+export function sameGamesV1SyncedPreferences(
+  left: GamesV1SyncedPreferences,
+  right: GamesV1SyncedPreferences
+): boolean {
+  return hashCanonicalValue(left) === hashCanonicalValue(right);
+}
+
+export function groupOpeningNodeEvalsByShard(
+  evals: readonly StoredOpeningNodeEval[]
+): Map<string, StoredOpeningNodeEval[]> {
+  const byShard = new Map<string, StoredOpeningNodeEval[]>();
+  for (const item of evals) {
+    const shardKey = openingEvalShardKey(item.fenKey);
+    const bucket = byShard.get(shardKey);
+    if (bucket) {
+      bucket.push(item);
+    } else {
+      byShard.set(shardKey, [item]);
+    }
+  }
+  for (const bucket of byShard.values()) {
+    bucket.sort((left, right) => left.fenKey.localeCompare(right.fenKey));
+  }
+  return byShard;
+}
+
+function seedGamesV1OutboxIfNeeded(
+  persistence: GamesV1Persistence,
+  now: () => string
+): void {
+  const state = persistence.readState();
+  if (state.outboxSeededAt !== undefined) {
+    return;
+  }
+  const snapshot = persistence.exportGamesV1Snapshot();
+  const tombstones = persistence.listTombstones();
+  const syncedHashes = persistence.readSyncedHashes();
+  const desired = buildLocalGamesV1RecordMap(snapshot, tombstones);
+  const dirty: GamesV1RecordIdentity[] = [];
+  for (const [mapKey, entry] of desired.entries()) {
+    if (syncedHashes.get(mapKey) === entry.hash) {
+      continue;
+    }
+    dirty.push(entry.identity);
+  }
+  const seededAt = now();
+  if (dirty.length > 0) {
+    persistence.stageOutbox(dirty, seededAt);
+  }
+  persistence.writeState({ outboxSeededAt: seededAt });
+}
+
 export async function syncGamesV1(
   store: GamesV1SyncStore,
   transport: GamesV1ZoneTransport,
@@ -520,6 +797,14 @@ export async function syncGamesV1(
 
   const now = options.now ?? (() => new Date().toISOString());
   let state = store.gamesV1.readState();
+  // Existing synced devices upgrading to outbox seed BEFORE pulling so localPrefsDirty
+  // reflects pre-upgrade local preference edits; fresh devices pull first so remote state
+  // populates syncedHashes before any one-time seed runs.
+  if (state.serverChangeToken !== undefined && state.outboxSeededAt === undefined) {
+    seedGamesV1OutboxIfNeeded(store.gamesV1, now);
+    state = store.gamesV1.readState();
+  }
+
   let pulledRecordCount = 0;
   const applied: GamesV1ApplyResult = { ...EMPTY_APPLY_RESULT };
 
@@ -563,14 +848,10 @@ export async function syncGamesV1(
 
   if (pulledAnyPage && token !== undefined) {
     pulledRecordCount = pulledRecords.length + pulledDeletedRecords.length;
-    const localSnapshot = store.gamesV1.exportGamesV1Snapshot();
-    const syncedHashes = store.gamesV1.readSyncedHashes();
     const localTombstones = store.gamesV1.listTombstones();
-    const localPrefs = extractGamesV1Preferences(localSnapshot.settings, localSnapshot.maiaSetup);
-    const prefHashKey = gamesV1IdentityMapKey({ kind: "games_preferences", entityKey: "default" });
     const localPrefsDirty =
       state.serverChangeToken !== undefined &&
-      syncedHashes.get(prefHashKey) !== hashCanonicalValue(localPrefs);
+      store.gamesV1.hasOutbox({ kind: "games_preferences", entityKey: "default" });
 
     const { batch, hashUpdates } = decodeGamesV1Page({
       records: pulledRecords,
@@ -594,7 +875,12 @@ export async function syncGamesV1(
     state = store.gamesV1.readState();
   }
 
-  // --- Phase 2: Push only locally-dirty records & tombstones ---
+  if (state.outboxSeededAt === undefined) {
+    seedGamesV1OutboxIfNeeded(store.gamesV1, now);
+    state = store.gamesV1.readState();
+  }
+
+  // --- Phase 2: Push only locally-dirty outbox records & tombstones in byte-capped batches ---
   assertCurrent(options);
   const pushedRecordCount = await pushGamesV1Changes(store.gamesV1, transport, options, now);
 
@@ -625,6 +911,8 @@ function decodeGamesV1Page(params: {
     linkedAccounts: [],
     importedGames: [],
     userPuzzles: [],
+    openingPuzzles: [],
+    openingEvalShards: [],
     ugAttempts: [],
     ugReviewQueue: [],
     ugReviewRemovals: [],
@@ -637,7 +925,7 @@ function decodeGamesV1Page(params: {
 
   for (const deleted of deletedRecords) {
     const identity = parseGamesV1RecordName(deleted.recordName);
-    if (!identity || identity.kind === "games_preferences") {
+    if (!identity || identity.kind === "games_preferences" || identity.kind === "opening_eval_shard") {
       continue;
     }
     batch.tombstones.push({ ...identity, deletedAt: deletedAtFallback });
@@ -698,6 +986,24 @@ function decodeGamesV1Page(params: {
         batch.userPuzzles.push(puzzle);
         break;
       }
+      case "opening_puzzle": {
+        const puzzle = payload.value as StoredOpeningPuzzle;
+        if (existingTombstone && existingTombstone.deletedAt >= puzzle.updatedAt) {
+          continue;
+        }
+        batch.openingPuzzles.push(puzzle);
+        break;
+      }
+      case "opening_eval_shard": {
+        const shard = payload.value as Partial<GamesV1OpeningEvalShard> | null | undefined;
+        if (shard && typeof shard.shardKey === "string" && Array.isArray(shard.evals)) {
+          batch.openingEvalShards.push({
+            shardKey: shard.shardKey,
+            evals: shard.evals
+          });
+        }
+        break;
+      }
       case "ug_attempt": {
         const attempt = payload.value as AttemptHistoryRow;
         if (!isUserGamePuzzleId(attempt.puzzleId)) {
@@ -747,64 +1053,277 @@ function decodeGamesV1Page(params: {
   return { batch, hashUpdates };
 }
 
-async function pushGamesV1Changes(
+interface PreparedGamesV1PushItem {
+  entry: GamesV1OutboxEntry;
+  mapKey: string;
+  record: GamesV1Record;
+  hash: string;
+  estimatedBytes: number;
+}
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      bytes += 4;
+      i += 1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+function encodePresentRecord(
+  identity: GamesV1RecordIdentity,
+  value: unknown
+): { record: GamesV1Record; hash: string } {
+  const payload: GamesV1PresentPayload = {
+    formatVersion: GAMES_V1_FORMAT_VERSION,
+    kind: identity.kind,
+    entityKey: identity.entityKey,
+    state: "present",
+    value
+  };
+  return {
+    record: {
+      recordName: gamesV1RecordName(identity),
+      kind: identity.kind,
+      schemaVersion: GAMES_V1_CLOUDKIT_SCHEMA_VERSION,
+      payload: JSON.stringify(payload)
+    },
+    hash: hashCanonicalValue(value)
+  };
+}
+
+function encodeDeletedRecord(
+  tombstone: GamesV1Tombstone
+): { record: GamesV1Record; hash: string } {
+  const identity: GamesV1RecordIdentity = {
+    kind: tombstone.kind,
+    entityKey: tombstone.entityKey
+  };
+  const payload: GamesV1DeletedPayload = {
+    formatVersion: GAMES_V1_FORMAT_VERSION,
+    kind: tombstone.kind,
+    entityKey: tombstone.entityKey,
+    state: "deleted",
+    deletedAt: tombstone.deletedAt
+  };
+  return {
+    record: {
+      recordName: gamesV1RecordName(identity),
+      kind: tombstone.kind,
+      schemaVersion: GAMES_V1_CLOUDKIT_SCHEMA_VERSION,
+      payload: JSON.stringify(payload)
+    },
+    hash: hashCanonicalValue({ state: "deleted", deletedAt: tombstone.deletedAt })
+  };
+}
+
+export function packGamesV1ModifyBatches<T extends { estimatedBytes: number }>(
+  items: readonly T[],
+  maxRecords: number = GAMES_V1_MAX_BATCH_RECORDS,
+  maxBytes: number = GAMES_V1_MAX_BATCH_BYTES
+): T[][] {
+  const safeMaxRecords = Math.max(1, Math.trunc(maxRecords));
+  const safeMaxBytes = Math.max(1, Math.trunc(maxBytes));
+  const batches: T[][] = [];
+  let current: T[] = [];
+  let currentBytes = 0;
+
+  for (const item of items) {
+    if (
+      current.length > 0 &&
+      (current.length >= safeMaxRecords || currentBytes + item.estimatedBytes > safeMaxBytes)
+    ) {
+      batches.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(item);
+    currentBytes += item.estimatedBytes;
+  }
+  if (current.length > 0) {
+    batches.push(current);
+  }
+  return batches;
+}
+
+async function sendGamesV1BatchWithLimitRetry(
+  slice: readonly PreparedGamesV1PushItem[],
   persistence: GamesV1Persistence,
   transport: GamesV1ZoneTransport,
   options: GamesV1SyncOptions,
   now: () => string
 ): Promise<number> {
-  const snapshot = persistence.exportGamesV1Snapshot();
-  const tombstones = persistence.listTombstones();
-  const syncedHashes = persistence.readSyncedHashes();
-
-  const desired = buildLocalGamesV1RecordMap(snapshot, tombstones);
-  const toPush: Array<{
-    mapKey: string;
-    record: GamesV1Record;
-    hash: string;
-  }> = [];
-
-  for (const [mapKey, entry] of desired.entries()) {
-    if (syncedHashes.get(mapKey) === entry.hash) {
-      continue;
-    }
-    toPush.push({ mapKey, record: entry.record, hash: entry.hash });
-  }
-
-  if (toPush.length === 0) {
+  if (slice.length === 0) {
     return 0;
   }
+  assertCurrent(options);
 
-  let pushed = 0;
-  for (let offset = 0; offset < toPush.length; offset += MODIFY_BATCH_SIZE) {
-    assertCurrent(options);
-    const slice = toPush.slice(offset, offset + MODIFY_BATCH_SIZE);
-    const result = await transport.modifyRecords({
+  let result: ProgressV2ModifyResult;
+  try {
+    result = await transport.modifyRecords({
       saving: slice.map((item) => item.record),
       deleting: []
     });
-    assertCurrent(options);
-
-    const confirmedNames = new Set(result.savedRecordNames);
-    const hashUpdates = new Map<string, string>();
-    for (const item of slice) {
-      if (confirmedNames.has(item.record.recordName)) {
-        hashUpdates.set(item.mapKey, item.hash);
-        pushed += 1;
-      }
+  } catch (error) {
+    if (error instanceof GamesV1LimitExceededError && slice.length > 1) {
+      const mid = Math.ceil(slice.length / 2);
+      const leftPushed = await sendGamesV1BatchWithLimitRetry(
+        slice.slice(0, mid),
+        persistence,
+        transport,
+        options,
+        now
+      );
+      const rightPushed = await sendGamesV1BatchWithLimitRetry(
+        slice.slice(mid),
+        persistence,
+        transport,
+        options,
+        now
+      );
+      return leftPushed + rightPushed;
     }
+    throw error;
+  }
+  assertCurrent(options);
+
+  const confirmedNames = new Set(result.savedRecordNames);
+  const hashUpdates = new Map<string, string>();
+  const acknowledged: GamesV1OutboxEntry[] = [];
+  const remaining: PreparedGamesV1PushItem[] = [];
+
+  for (const item of slice) {
+    if (confirmedNames.has(item.record.recordName)) {
+      hashUpdates.set(item.mapKey, item.hash);
+      acknowledged.push(item.entry);
+    } else {
+      remaining.push(item);
+    }
+  }
+
+  if (acknowledged.length > 0) {
     if (hashUpdates.size > 0) {
       persistence.writeSyncedHashes(hashUpdates);
-      persistence.writeState({ lastPushAt: now() });
     }
-    if (result.errors.length > 0 && hashUpdates.size === 0) {
+    persistence.acknowledgeOutbox(acknowledged, now());
+  }
+
+  if (remaining.length > 0) {
+    const hasLimitExceededError = result.errors.some((err) => err.code === "27" || err.code === "icloud_limit_exceeded");
+    if (hasLimitExceededError && remaining.length > 1) {
+      const mid = Math.ceil(remaining.length / 2);
+      const leftPushed = await sendGamesV1BatchWithLimitRetry(
+        remaining.slice(0, mid),
+        persistence,
+        transport,
+        options,
+        now
+      );
+      const rightPushed = await sendGamesV1BatchWithLimitRetry(
+        remaining.slice(mid),
+        persistence,
+        transport,
+        options,
+        now
+      );
+      return acknowledged.length + leftPushed + rightPushed;
+    }
+    if (result.errors.length > 0 && acknowledged.length === 0) {
       throw new Error(
         `GamesV1 CloudKit write failed: ${result.errors[0]?.code ?? "unknown"} ${result.errors[0]?.message ?? ""}`.trim()
       );
     }
   }
 
-  return pushed;
+  return acknowledged.length;
+}
+
+async function pushGamesV1Changes(
+  persistence: GamesV1Persistence,
+  transport: GamesV1ZoneTransport,
+  options: GamesV1SyncOptions,
+  now: () => string
+): Promise<number> {
+  const maxRecords = options.maxBatchRecords ?? GAMES_V1_MAX_BATCH_RECORDS;
+  const maxBytes = options.maxBatchBytes ?? GAMES_V1_MAX_BATCH_BYTES;
+  let pushed = 0;
+
+  while (true) {
+    assertCurrent(options);
+    const outbox = persistence.listOutbox(OUTBOX_FETCH_PAGE_SIZE);
+    if (outbox.length === 0) {
+      return pushed;
+    }
+
+    const resolvedValues = persistence.resolveOutboxRecordValues(outbox);
+    const tombstones = persistence.listTombstones();
+    const tombstoneByKey = new Map(tombstones.map((t) => [gamesV1IdentityMapKey(t), t]));
+    const toPush: PreparedGamesV1PushItem[] = [];
+    const obsoleteEntries: GamesV1OutboxEntry[] = [];
+
+    for (const entry of outbox) {
+      const mapKey = gamesV1IdentityMapKey(entry);
+      if (resolvedValues.has(mapKey)) {
+        const value = resolvedValues.get(mapKey);
+        const encoded = encodePresentRecord(entry, value);
+        toPush.push({
+          entry,
+          mapKey,
+          record: encoded.record,
+          hash: encoded.hash,
+          estimatedBytes: utf8ByteLength(encoded.record.payload) + RECORD_FRAMING_OVERHEAD_BYTES
+        });
+        continue;
+      }
+      const tombstone = tombstoneByKey.get(mapKey);
+      if (tombstone) {
+        const encoded = encodeDeletedRecord(tombstone);
+        toPush.push({
+          entry,
+          mapKey,
+          record: encoded.record,
+          hash: encoded.hash,
+          estimatedBytes: utf8ByteLength(encoded.record.payload) + RECORD_FRAMING_OVERHEAD_BYTES
+        });
+        continue;
+      }
+      obsoleteEntries.push(entry);
+    }
+
+    if (obsoleteEntries.length > 0) {
+      persistence.acknowledgeOutbox(obsoleteEntries, now());
+    }
+
+    if (toPush.length === 0) {
+      continue;
+    }
+
+    const batches = packGamesV1ModifyBatches(toPush, maxRecords, maxBytes);
+    let pagePushed = 0;
+    for (const slice of batches) {
+      pagePushed += await sendGamesV1BatchWithLimitRetry(
+        slice,
+        persistence,
+        transport,
+        options,
+        now
+      );
+    }
+    pushed += pagePushed;
+
+    if (pagePushed === 0 && obsoleteEntries.length === 0) {
+      throw new Error("GamesV1 CloudKit write made no progress on pending outbox entries");
+    }
+  }
 }
 
 export function buildLocalGamesV1RecordMap(
@@ -818,22 +1337,11 @@ export function buildLocalGamesV1RecordMap(
 
   const putPresent = (identity: GamesV1RecordIdentity, value: unknown): void => {
     const mapKey = gamesV1IdentityMapKey(identity);
-    const payload: GamesV1PresentPayload = {
-      formatVersion: GAMES_V1_FORMAT_VERSION,
-      kind: identity.kind,
-      entityKey: identity.entityKey,
-      state: "present",
-      value
-    };
+    const encoded = encodePresentRecord(identity, value);
     map.set(mapKey, {
       identity,
-      record: {
-        recordName: gamesV1RecordName(identity),
-        kind: identity.kind,
-        schemaVersion: GAMES_V1_CLOUDKIT_SCHEMA_VERSION,
-        payload: JSON.stringify(payload)
-      },
-      hash: hashCanonicalValue(value)
+      record: encoded.record,
+      hash: encoded.hash
     });
   };
 
@@ -846,22 +1354,11 @@ export function buildLocalGamesV1RecordMap(
     if (map.has(mapKey)) {
       return;
     }
-    const payload: GamesV1DeletedPayload = {
-      formatVersion: GAMES_V1_FORMAT_VERSION,
-      kind: tombstone.kind,
-      entityKey: tombstone.entityKey,
-      state: "deleted",
-      deletedAt: tombstone.deletedAt
-    };
+    const encoded = encodeDeletedRecord(tombstone);
     map.set(mapKey, {
       identity,
-      record: {
-        recordName: gamesV1RecordName(identity),
-        kind: tombstone.kind,
-        schemaVersion: GAMES_V1_CLOUDKIT_SCHEMA_VERSION,
-        payload: JSON.stringify(payload)
-      },
-      hash: hashCanonicalValue({ state: "deleted", deletedAt: tombstone.deletedAt })
+      record: encoded.record,
+      hash: encoded.hash
     });
   };
 
@@ -886,6 +1383,16 @@ export function buildLocalGamesV1RecordMap(
 
   for (const puzzle of snapshot.userPuzzles) {
     putPresent({ kind: "user_puzzle", entityKey: puzzle.id }, puzzle);
+  }
+
+  for (const puzzle of snapshot.openingPuzzles) {
+    putPresent({ kind: "opening_puzzle", entityKey: puzzle.id }, puzzle);
+  }
+
+  const openingShards = groupOpeningNodeEvalsByShard(snapshot.openingNodeEvals);
+  for (const [shardKey, evals] of openingShards.entries()) {
+    const shard: GamesV1OpeningEvalShard = { shardKey, evals };
+    putPresent({ kind: "opening_eval_shard", entityKey: shardKey }, shard);
   }
 
   for (const attempt of snapshot.ugAttempts) {
@@ -1032,6 +1539,8 @@ function addApplyResult(target: GamesV1ApplyResult, delta: GamesV1ApplyResult): 
   target.linkedAccounts += delta.linkedAccounts;
   target.importedGames += delta.importedGames;
   target.userPuzzles += delta.userPuzzles;
+  target.openingPuzzles += delta.openingPuzzles;
+  target.openingNodeEvals += delta.openingNodeEvals;
   target.ugAttempts += delta.ugAttempts;
   target.ugReviewQueue += delta.ugReviewQueue;
   target.maiaRatedGames += delta.maiaRatedGames;
@@ -1054,12 +1563,17 @@ export interface GamesV1BatchApplyTarget {
   listUserPuzzlesForGame(gameId: string): StoredUserPuzzle[];
   upsertSyncedUserPuzzle(puzzle: StoredUserPuzzle): void;
   deleteSyncedUserPuzzle(puzzleId: string): void;
+  getOpeningPuzzle(puzzleId: string): StoredOpeningPuzzle | undefined;
+  upsertSyncedOpeningPuzzle(puzzle: StoredOpeningPuzzle): void;
+  deleteSyncedOpeningPuzzle(puzzleId: string): void;
+  listOpeningNodeEvalsForShard(shardKey: string): StoredOpeningNodeEval[];
+  upsertSyncedOpeningNodeEval(record: StoredOpeningNodeEval): void;
   migrateSyncedDuplicateReview(
     loser: StoredUserPuzzle,
     winner: StoredUserPuzzle,
     nowIso: string
-  ): void;
-  reconcileImportedGamePuzzleCount(gameId: string): void;
+  ): GamesV1RecordIdentity[];
+  reconcileImportedGamePuzzleCount(gameId: string): boolean;
   importSyncedUserGameProgress(input: {
     attempts: AttemptHistoryRow[];
     reviewQueue: ExportedReviewQueueState[];
@@ -1077,6 +1591,11 @@ export interface GamesV1BatchApplyTarget {
   listTombstones(): GamesV1Tombstone[];
 }
 
+export interface GamesV1BatchApplyOutcome {
+  applied: GamesV1ApplyResult;
+  restage: GamesV1RecordIdentity[];
+}
+
 /**
  * Shared conflict-free applier used by both `MemoryStore` and `SyncSQLiteStore` inside a single
  * transaction so remote merges behave identically across store implementations.
@@ -1085,9 +1604,13 @@ export function applyGamesV1BatchToTarget(
   target: GamesV1BatchApplyTarget,
   batch: GamesV1RemoteMergeBatch,
   nowIso = new Date().toISOString()
-): GamesV1ApplyResult {
+): GamesV1BatchApplyOutcome {
   const result: GamesV1ApplyResult = { ...EMPTY_APPLY_RESULT };
   const touchedGameIds = new Set<string>();
+  const restageByKey = new Map<string, GamesV1RecordIdentity>();
+  const addRestage = (identity: GamesV1RecordIdentity): void => {
+    restageByKey.set(gamesV1IdentityMapKey(identity), identity);
+  };
 
   // 1) Record & apply incoming tombstones first.
   const incomingTombstonesByKey = new Map<string, GamesV1Tombstone>();
@@ -1122,6 +1645,8 @@ export function applyGamesV1BatchToTarget(
           if (local && tombstone.deletedAt >= local.createdAt) {
             target.removeLinkedAccountWithoutTombstone(local.platform, local.username);
             result.tombstonesApplied += 1;
+          } else if (local) {
+            addRestage({ kind: "linked_account", entityKey: tombstone.entityKey });
           }
         }
         break;
@@ -1131,6 +1656,8 @@ export function applyGamesV1BatchToTarget(
         if (localGame && tombstone.deletedAt >= localGame.updatedAt) {
           target.deleteImportedGameWithoutTombstone(tombstone.entityKey);
           result.tombstonesApplied += 1;
+        } else if (localGame) {
+          addRestage({ kind: "imported_game", entityKey: tombstone.entityKey });
         }
         break;
       }
@@ -1140,6 +1667,18 @@ export function applyGamesV1BatchToTarget(
           touchedGameIds.add(localPuzzle.gameId);
           target.deleteSyncedUserPuzzle(tombstone.entityKey);
           result.tombstonesApplied += 1;
+        } else if (localPuzzle) {
+          addRestage({ kind: "user_puzzle", entityKey: tombstone.entityKey });
+        }
+        break;
+      }
+      case "opening_puzzle": {
+        const localPuzzle = target.getOpeningPuzzle(tombstone.entityKey);
+        if (localPuzzle && tombstone.deletedAt >= localPuzzle.updatedAt) {
+          target.deleteSyncedOpeningPuzzle(tombstone.entityKey);
+          result.tombstonesApplied += 1;
+        } else if (localPuzzle) {
+          addRestage({ kind: "opening_puzzle", entityKey: tombstone.entityKey });
         }
         break;
       }
@@ -1160,6 +1699,7 @@ export function applyGamesV1BatchToTarget(
       gamesV1IdentityMapKey({ kind: "linked_account", entityKey: key })
     );
     if (tomb && tomb.deletedAt >= incoming.createdAt) {
+      addRestage({ kind: "linked_account", entityKey: key });
       continue;
     }
     const existing = localAccountsByKey.get(key);
@@ -1167,6 +1707,9 @@ export function applyGamesV1BatchToTarget(
     target.upsertSyncedLinkedAccount(merged);
     if (tomb && incoming.createdAt > tomb.deletedAt) {
       target.clearTombstone({ kind: "linked_account", entityKey: key });
+    }
+    if (existing && hashCanonicalValue(merged) !== hashCanonicalValue(incoming)) {
+      addRestage({ kind: "linked_account", entityKey: key });
     }
     localAccountsByKey.set(key, merged);
     result.linkedAccounts += 1;
@@ -1178,6 +1721,7 @@ export function applyGamesV1BatchToTarget(
       gamesV1IdentityMapKey({ kind: "imported_game", entityKey: incoming.game.id })
     );
     if (tomb && tomb.deletedAt >= incoming.game.updatedAt) {
+      addRestage({ kind: "imported_game", entityKey: incoming.game.id });
       continue;
     }
     const localGame = target.getImportedGame(incoming.game.id);
@@ -1191,6 +1735,9 @@ export function applyGamesV1BatchToTarget(
     touchedGameIds.add(incoming.game.id);
     if (tomb && incoming.game.updatedAt > tomb.deletedAt) {
       target.clearTombstone({ kind: "imported_game", entityKey: incoming.game.id });
+    }
+    if (localGame && hashCanonicalValue(merged) !== hashCanonicalValue(incoming)) {
+      addRestage({ kind: "imported_game", entityKey: incoming.game.id });
     }
     result.importedGames += 1;
   }
@@ -1208,6 +1755,7 @@ export function applyGamesV1BatchToTarget(
       gamesV1IdentityMapKey({ kind: "user_puzzle", entityKey: incoming.id })
     );
     if (puzzleTomb && puzzleTomb.deletedAt >= incoming.createdAt) {
+      addRestage({ kind: "user_puzzle", entityKey: incoming.id });
       continue;
     }
     if (!target.getImportedGame(incoming.gameId)) {
@@ -1217,6 +1765,9 @@ export function applyGamesV1BatchToTarget(
     const merged = localPuzzle ? mergeStoredUserPuzzles(localPuzzle, incoming) : incoming;
     target.upsertSyncedUserPuzzle(merged);
     touchedGameIds.add(merged.gameId);
+    if (localPuzzle && hashCanonicalValue(merged) !== hashCanonicalValue(incoming)) {
+      addRestage({ kind: "user_puzzle", entityKey: merged.id });
+    }
     result.userPuzzles += 1;
 
     if (!merged.archived) {
@@ -1234,28 +1785,67 @@ export function applyGamesV1BatchToTarget(
           compareCanonicalUserPuzzleDecisionWinner(sibling, currentWinner) > 0;
         const winner = siblingWins ? sibling : currentWinner;
         const loser = siblingWins ? currentWinner : sibling;
-        target.upsertSyncedUserPuzzle({
+        const archivedLoser: StoredUserPuzzle = {
           ...loser,
           archived: true,
           archiveReason: isExplicitlyUserArchivedPuzzle(loser) ? "user" : "retired",
           contentRevision: Math.max(USER_PUZZLE_CONTENT_REVISION, (loser.contentRevision ?? 1) + 1)
-        });
-        target.migrateSyncedDuplicateReview(loser, winner, nowIso);
+        };
+        target.upsertSyncedUserPuzzle(archivedLoser);
+        addRestage({ kind: "user_puzzle", entityKey: archivedLoser.id });
+        for (const migratedIdentity of target.migrateSyncedDuplicateReview(loser, winner, nowIso)) {
+          addRestage(migratedIdentity);
+        }
         currentWinner = winner;
       }
     }
   }
 
-  // 5) Import ug_* attempts, review queue, removals, and ratings (for any synced puzzle definition,
-  // including archived historical puzzles so fresh restores keep historical Replay attempts intact).
-  const validAttempts = batch.ugAttempts.filter((attempt) =>
-    Boolean(target.getUserPuzzle(attempt.puzzleId))
-  );
-  const validReviewQueue = batch.ugReviewQueue.filter((item) =>
-    Boolean(target.getUserPuzzle(item.puzzleId))
-  );
+  // 4b) Merge opening puzzles (`ug_op_*`) and sharded opening node evaluations (`opening_eval_shard`).
+  for (const incomingRaw of batch.openingPuzzles) {
+    const incoming = normalizeStoredOpeningPuzzle(incomingRaw);
+    const puzzleTomb = allTombstonesByKey.get(
+      gamesV1IdentityMapKey({ kind: "opening_puzzle", entityKey: incoming.id })
+    );
+    if (puzzleTomb && puzzleTomb.deletedAt >= incoming.updatedAt) {
+      addRestage({ kind: "opening_puzzle", entityKey: incoming.id });
+      continue;
+    }
+    const localPuzzle = target.getOpeningPuzzle(incoming.id);
+    const merged = localPuzzle ? mergeStoredOpeningPuzzles(localPuzzle, incoming) : incoming;
+    target.upsertSyncedOpeningPuzzle(merged);
+    if (puzzleTomb && incoming.updatedAt > puzzleTomb.deletedAt) {
+      target.clearTombstone({ kind: "opening_puzzle", entityKey: incoming.id });
+    }
+    if (localPuzzle && hashCanonicalValue(merged) !== hashCanonicalValue(incoming)) {
+      addRestage({ kind: "opening_puzzle", entityKey: merged.id });
+    }
+    result.openingPuzzles += 1;
+  }
+
+  for (const shard of batch.openingEvalShards) {
+    const validIncoming = shard.evals.filter(
+      (item) => item && typeof item.fenKey === "string" && openingEvalShardKey(item.fenKey) === shard.shardKey
+    );
+    const localEvals = target.listOpeningNodeEvalsForShard(shard.shardKey);
+    const { changedLocal, differsFromIncoming } = mergeOpeningEvalShards(localEvals, validIncoming);
+    for (const item of changedLocal) {
+      target.upsertSyncedOpeningNodeEval(item);
+      result.openingNodeEvals += 1;
+    }
+    if (differsFromIncoming) {
+      addRestage({ kind: "opening_eval_shard", entityKey: shard.shardKey });
+    }
+  }
+
+  // 5) Import ug_* attempts, review queue, removals, and ratings (for any synced user-game OR opening
+  // puzzle definition, including archived historical puzzles so fresh restores keep historical Replay attempts intact).
+  const hasKnownPuzzle = (puzzleId: string): boolean =>
+    Boolean(target.getUserPuzzle(puzzleId) || target.getOpeningPuzzle(puzzleId));
+  const validAttempts = batch.ugAttempts.filter((attempt) => hasKnownPuzzle(attempt.puzzleId));
+  const validReviewQueue = batch.ugReviewQueue.filter((item) => hasKnownPuzzle(item.puzzleId));
   const validReviewRemovals = batch.ugReviewRemovals.filter((removal) =>
-    Boolean(target.getUserPuzzle(removal.puzzleId))
+    hasKnownPuzzle(removal.puzzleId)
   );
   if (
     validAttempts.length > 0 ||
@@ -1284,14 +1874,22 @@ export function applyGamesV1BatchToTarget(
         .listUserPuzzlesForGame(puzzle.gameId)
         .find((candidate) => !candidate.archived && userPuzzleDecisionKey(candidate) === decisionKey);
       if (activeWinner) {
-        target.migrateSyncedDuplicateReview(puzzle, activeWinner, nowIso);
+        for (const migratedIdentity of target.migrateSyncedDuplicateReview(
+          puzzle,
+          activeWinner,
+          nowIso
+        )) {
+          addRestage(migratedIdentity);
+        }
       }
     }
   }
 
   // Reconcile stored active puzzleCount on every game touched by this batch.
   for (const gameId of touchedGameIds) {
-    target.reconcileImportedGamePuzzleCount(gameId);
+    if (target.reconcileImportedGamePuzzleCount(gameId)) {
+      addRestage({ kind: "imported_game", entityKey: gameId });
+    }
   }
 
   // 6) Merge Maia rating anchors & rated games ledger, then deterministically recompute Maia ratings.
@@ -1302,6 +1900,9 @@ export function applyGamesV1BatchToTarget(
       ? preferredMaiaRatingAnchor(existing, incomingAnchor)
       : incomingAnchor;
     target.saveMaiaRatingAnchor(merged);
+    if (existing && hashCanonicalValue(merged) !== hashCanonicalValue(incomingAnchor)) {
+      addRestage({ kind: "maia_rating_anchor", entityKey: merged.timeClass });
+    }
     touchedMaiaTimeClasses.add(incomingAnchor.timeClass);
   }
   for (const incomingGame of batch.maiaRatedGames) {
@@ -1360,7 +1961,10 @@ export function applyGamesV1BatchToTarget(
     target.saveMaiaSetupPreferences(batch.preferences.maiaSetup);
   }
 
-  return result;
+  return {
+    applied: result,
+    restage: [...restageByKey.values()]
+  };
 }
 
 /**
@@ -1382,6 +1986,7 @@ export function applyGamesV1MergeHelpers() {
  */
 export class FakeGamesV1ZoneTransport implements GamesV1ZoneTransport {
   readonly zoneName: string;
+  readonly maxModifyBytes?: number;
   private zoneCreated = false;
   private readonly recordsByName = new Map<string, GamesV1Record>();
   private readonly changeLog: Array<
@@ -1390,8 +1995,11 @@ export class FakeGamesV1ZoneTransport implements GamesV1ZoneTransport {
   > = [];
   readonly modifyBatches: Array<{ saving: GamesV1Record[]; deleting: string[] }> = [];
 
-  constructor(zoneName: string = GAMES_V1_ZONE_NAME) {
+  constructor(zoneName: string = GAMES_V1_ZONE_NAME, options?: { maxModifyBytes?: number }) {
     this.zoneName = zoneName;
+    if (options?.maxModifyBytes !== undefined) {
+      this.maxModifyBytes = options.maxModifyBytes;
+    }
   }
 
   get records(): GamesV1Record[] {
@@ -1439,6 +2047,17 @@ export class FakeGamesV1ZoneTransport implements GamesV1ZoneTransport {
       saving: input.saving.map((r) => ({ ...r })),
       deleting: [...input.deleting]
     });
+    if (this.maxModifyBytes !== undefined) {
+      let totalBytes = 0;
+      for (const record of input.saving) {
+        totalBytes += utf8ByteLength(record.payload);
+      }
+      if (totalBytes > this.maxModifyBytes) {
+        throw new GamesV1LimitExceededError(
+          `Simulated CloudKit limit exceeded (${totalBytes} > ${this.maxModifyBytes})`
+        );
+      }
+    }
     const savedRecordNames: string[] = [];
     const deletedRecordNames: string[] = [];
     for (const record of input.saving) {

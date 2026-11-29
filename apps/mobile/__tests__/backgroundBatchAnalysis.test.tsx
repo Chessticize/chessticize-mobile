@@ -616,6 +616,7 @@ describe("useGamesBatchAnalysis out-of-app background execution", () => {
     const worker1 = makeFastEngine();
     const worker2 = makeFastEngine();
     const releaseBatchEngines = jest.fn();
+    const syncReasons: string[] = [];
 
     let controller!: ReturnType<typeof useGamesBatchAnalysis>;
     function Harness() {
@@ -625,7 +626,10 @@ describe("useGamesBatchAnalysis out-of-app background execution", () => {
         getEngine: () => worker1,
         acquireBatchEngines: async () => [worker1, worker2],
         releaseBatchEngines,
-        humanPolicy: null
+        humanPolicy: null,
+        onSyncOpportunity: (reason) => {
+          syncReasons.push(reason);
+        }
       });
       return null;
     }
@@ -645,6 +649,63 @@ describe("useGamesBatchAnalysis out-of-app background execution", () => {
     expect(worker1.analyze.mock.calls.length).toBeGreaterThan(0);
     expect(worker2.analyze.mock.calls.length).toBeGreaterThan(0);
     expect(releaseBatchEngines).toHaveBeenCalledTimes(1);
+    expect(syncReasons).toEqual(["batch-completed"]);
+
+    act(() => {
+      renderer.unmount();
+    });
+  });
+
+  it("emits periodic batch-checkpoint sync opportunities every 5 games during a large batch", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const drafts = Array.from({ length: 6 }, (_, idx) => ({
+      ...makeSampleGame(`lichess:ckpt-${idx}`),
+      pgn: "1. e4 e5"
+    }));
+    store.upsertImportedGames(drafts);
+    const games = store.listImportedGames();
+
+    const engine = {
+      analyze: jest.fn(async () => [
+        {
+          multipv: 1,
+          depth: 10,
+          move: "e2e4",
+          score: { kind: "cp" as const, sideToMoveCentipawns: 20, whiteCentipawns: 20 },
+          pv: ["e2e4"]
+        }
+      ])
+    };
+    const syncReasons: string[] = [];
+
+    let controller!: ReturnType<typeof useGamesBatchAnalysis>;
+    function Harness() {
+      controller = useGamesBatchAnalysis({
+        store,
+        practiceService: service,
+        getEngine: () => engine,
+        humanPolicy: null,
+        onSyncOpportunity: (reason) => {
+          syncReasons.push(reason);
+        }
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+
+    await act(async () => {
+      controller.startBatch(games);
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(controller.state.status).toBe("completed");
+    expect(controller.state.completedGames).toBe(6);
+    expect(syncReasons).toEqual(["batch-checkpoint", "batch-completed"]);
 
     act(() => {
       renderer.unmount();
