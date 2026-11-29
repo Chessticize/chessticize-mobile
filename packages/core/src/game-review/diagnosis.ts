@@ -1,23 +1,57 @@
 /**
  * Pure-TypeScript in-game weakness diagnosis aggregating analyzed games,
  * extracted personal puzzles, and optional ply evaluations into compact,
- * actionable insights without cluttering small samples.
+ * statistically calibrated insights without cluttering small samples.
  *
- * Clock timing buckets and weakness concepts aligned with
+ * Blindspot significance uses a noise-filtered, recency-weighted Empirical
+ * Bayes Beta-Binomial excess test against rating-band motif baselines (#775).
+ * Clock timing buckets and weakness concepts align with
  * Chessticize/chessticize-server#629.
  */
 
+import { DEFAULT_MAX_REVIEW_ABOVE_USER_RATING } from "../game-puzzles/difficulty.ts";
 import type { GamePuzzleMomentKind, OwnMomentKind } from "../game-puzzles/types.ts";
 import { SERVER_CURATED_THEMES, curatedPuzzleThemes } from "../theme-catalog.ts";
+import type { UserGamePuzzleRatingSource } from "../types.ts";
+import { betaUpperTailProbability } from "./beta-math.ts";
 import type { MoveClassification } from "./evaluator.ts";
 import {
   classifyClockBucket,
   type ClockBucket,
   type GameTimeClass
 } from "./pgn-parser.ts";
+import {
+  EXTRACTOR_THEME_BASELINES,
+  baselineThemePrevalence,
+  ratingBandForUserRating,
+  type BlindspotBaselineBand,
+  type CuratedThemeBaselineTable
+} from "./theme-baselines.ts";
 
 export const MIN_GAMES_FOR_DIAGNOSIS = 3;
 export const MAX_DIAGNOSIS_BLINDSPOTS = 5;
+
+/** Prior strength (kappa) for Beta(kappa * p0, kappa * (1 - p0)) excess test. */
+export const BLINDSPOT_PRIOR_STRENGTH = 15;
+/** Exponential recency half-life in analyzed games (lambda = 0.5^(1/20) ~= 0.9659). */
+export const BLINDSPOT_RECENCY_HALF_LIFE_GAMES = 20;
+/** Practical lift threshold: theta_thresh = min(0.95, max(1.40 * p0, p0 + 0.02)). */
+export const BLINDSPOT_LIFT_MULTIPLIER = 1.4;
+export const BLINDSPOT_LIFT_MIN_ABSOLUTE = 0.02;
+export const BLINDSPOT_LIFT_MAX_THRESHOLD = 0.95;
+
+/** BB-Med promotion gates (established / eligible for Training Focus). */
+export const BLINDSPOT_PROMOTE_MIN_EFFECTIVE_COUNT = 4;
+export const BLINDSPOT_PROMOTE_MIN_EFFECTIVE_GAMES = 3;
+export const BLINDSPOT_PROMOTE_MIN_CONFIDENCE = 0.9;
+export const BLINDSPOT_PROMOTE_MIN_EXCESS_PER_100 = 2.0;
+
+/** Hysteresis exit thresholds (auto-clear once player improves). */
+export const BLINDSPOT_HYSTERESIS_EXIT_CONFIDENCE = 0.65;
+export const BLINDSPOT_HYSTERESIS_EXIT_EXCESS_PER_100 = 1.0;
+
+/** Maximum puzzle rating above player rating included in motif blindspot evidence. */
+export const BLINDSPOT_MAX_STRETCH_ABOVE_USER_RATING = DEFAULT_MAX_REVIEW_ABOVE_USER_RATING;
 
 export const DIAGNOSIS_TIME_CLASSES = [
   "bullet",
@@ -38,6 +72,8 @@ export interface DiagnosisAnalyzedGameInput {
   whiteAccuracy?: number;
   blackAccuracy?: number;
   analysisStatus: DiagnosisGameAnalysisStatus;
+  /** Optional game timestamp (ISO string or epoch ms) for newest-first recency decay. */
+  playedAt?: string | number;
 }
 
 export interface DiagnosisUserPuzzleInput {
@@ -50,6 +86,10 @@ export interface DiagnosisUserPuzzleInput {
   clockRemainingSec?: number;
   timeSpentSec?: number;
   caliberScore?: number;
+  /** Optional puzzle difficulty rating for filtering stretch (> userRating + 300) noise. */
+  rating?: number;
+  estimatedRating?: number;
+  ratingSource?: UserGamePuzzleRatingSource;
   archived?: boolean;
 }
 
@@ -68,6 +108,16 @@ export interface InGameWeaknessDiagnosisInput {
   puzzles: readonly DiagnosisUserPuzzleInput[];
   plyEvaluations?: readonly DiagnosisPlyEvalInput[];
   minGames?: number;
+  /** Effective Lichess-aligned player rating for baseline band lookup & stretch pre-filtering. */
+  userRating?: number;
+  /** Override stretch ceiling above `userRating` (defaults to 300 Elo). */
+  maxStretchAboveUserRating?: number;
+  /** Override recency half-life in analyzed games (defaults to 20). */
+  recencyHalfLifeGames?: number;
+  /** Previously promoted blindspot themes, enabling hysteresis auto-clear on improvement. */
+  previousSignificantThemes?: readonly string[];
+  /** Optional custom baseline prevalence table (defaults to calibrated extractor baselines). */
+  baselineTable?: CuratedThemeBaselineTable;
 }
 
 export interface TimeClassDiagnosisSummary {
@@ -105,8 +155,21 @@ export interface InGameBlindspot {
   ownMistakeCount: number;
   missedOpportunityCount: number;
   gameCount: number;
+  /** Recency-weighted effective motif occurrence count (k_eff). */
+  effectiveCount: number;
+  /** Recency-weighted unique game count containing this motif (g_eff). */
+  effectiveGameCount: number;
   rawRate: number;
+  /** Posterior Beta mean alpha / (alpha + beta). */
   smoothedRate: number;
+  /** Rating-band baseline prevalence p0(theme | band). */
+  baselineRate: number;
+  /** Posterior excess confidence P(theta > theta_thresh | data). */
+  posteriorExcessConfidence: number;
+  /** Practical impact: (smoothedRate - p0) * 100 extra mistakes per 100 puzzles. */
+  expectedExcessPer100: number;
+  /** True when the motif passes the calibrated Beta-Binomial excess gate (or hysteresis hold). */
+  statisticallySignificant: boolean;
   priorityScore: number;
   confidence: BlindspotConfidence;
   averageCaliberScore?: number;
@@ -158,10 +221,18 @@ export interface InGameWeaknessDiagnosis {
   minGamesRequired: number;
   analyzedGameCount: number;
   totalPuzzlesAnalyzed: number;
+  /** Number of noise-filtered puzzles eligible for motif blindspot testing. */
+  diagnosticPuzzleCount: number;
+  /** Recency-weighted effective sample size N_eff for motif blindspot testing. */
+  effectiveDiagnosticPuzzles: number;
+  /** Rating band used for baseline motif prevalence lookup. */
+  ratingBand: BlindspotBaselineBand;
   overallAccuracy?: number;
   timeClassSummaries: TimeClassDiagnosisSummary[];
   clockTimingBreakdown: ClockTimingBreakdown;
   topBlindspots: InGameBlindspot[];
+  /** Subset of `topBlindspots` that pass the calibrated significance gate. */
+  significantBlindspots: InGameBlindspot[];
   ownMistakeSplit: OwnMistakeSplit;
   headlineKind: DiagnosisHeadlineKind;
   headlineStats: DiagnosisHeadlineStats;
@@ -196,13 +267,8 @@ const CURATED_THEME_ORDER = new Map<string, number>(
   SERVER_CURATED_THEMES.map((theme, index) => [theme, index])
 );
 
-const BAYESIAN_PRIOR_STRENGTH = 4;
-const BAYESIAN_PRIOR_RATE = 1 / Math.max(1, SERVER_CURATED_THEMES.length);
 const CALIBER_PRIOR_WEIGHT = 3;
 const CALIBER_PRIOR_MEAN = 75;
-const SINGLE_SAMPLE_DAMPENER = 0.65;
-const ESTABLISHED_MIN_COUNT = 3;
-const ESTABLISHED_MIN_GAMES = 2;
 
 const CLOCK_HEADLINE_MIN_KNOWN = 3;
 const CLOCK_HEADLINE_MIN_SHARE = 0.4;
@@ -250,6 +316,34 @@ export function diagnoseInGameWeaknesses(
     );
   });
 
+  const maxStretchAbove =
+    input.maxStretchAboveUserRating !== undefined &&
+    Number.isFinite(input.maxStretchAboveUserRating) &&
+    input.maxStretchAboveUserRating >= 0
+      ? input.maxStretchAboveUserRating
+      : BLINDSPOT_MAX_STRETCH_ABOVE_USER_RATING;
+
+  const recencyHalfLifeGames =
+    input.recencyHalfLifeGames !== undefined &&
+    Number.isFinite(input.recencyHalfLifeGames) &&
+    input.recencyHalfLifeGames > 0
+      ? input.recencyHalfLifeGames
+      : BLINDSPOT_RECENCY_HALF_LIFE_GAMES;
+
+  const diagnosticPuzzles = filterDiagnosticBlindspotPuzzles({
+    puzzles: eligiblePuzzles,
+    analyzedGameById,
+    ...(input.userRating !== undefined ? { userRating: input.userRating } : {}),
+    maxStretchAboveUserRating: maxStretchAbove
+  });
+
+  const gameWeights = computeRecencyGameWeights(analyzedGames, recencyHalfLifeGames);
+  const effectiveDiagnosticPuzzles = roundTo(
+    diagnosticPuzzles.reduce((sum, puzzle) => sum + (gameWeights.get(puzzle.gameId) ?? 1), 0),
+    3
+  );
+  const ratingBand = ratingBandForUserRating(input.userRating);
+
   const overallAccuracy = computeOverallAccuracy(analyzedGames);
   const timeClassSummaries = computeTimeClassSummaries(
     analyzedGames,
@@ -263,8 +357,17 @@ export function diagnoseInGameWeaknesses(
   );
   const ownMistakeSplit = computeOwnMistakeSplit(eligiblePuzzles);
   const topBlindspots = sufficientData
-    ? computeTopBlindspots(eligiblePuzzles)
+    ? computeTopBlindspots({
+        puzzles: diagnosticPuzzles,
+        gameWeights,
+        ...(input.userRating !== undefined ? { userRating: input.userRating } : {}),
+        ...(input.previousSignificantThemes !== undefined
+          ? { previousSignificantThemes: input.previousSignificantThemes }
+          : {}),
+        ...(input.baselineTable !== undefined ? { baselineTable: input.baselineTable } : {})
+      })
     : [];
+  const significantBlindspots = topBlindspots.filter((spot) => spot.statisticallySignificant);
 
   const { headlineKind, headlineStats } = selectHeadline({
     sufficientData,
@@ -281,14 +384,117 @@ export function diagnoseInGameWeaknesses(
     minGamesRequired,
     analyzedGameCount,
     totalPuzzlesAnalyzed: eligiblePuzzles.length,
+    diagnosticPuzzleCount: diagnosticPuzzles.length,
+    effectiveDiagnosticPuzzles,
+    ratingBand,
     ...(overallAccuracy !== undefined ? { overallAccuracy } : {}),
     timeClassSummaries,
     clockTimingBreakdown,
     topBlindspots,
+    significantBlindspots,
     ownMistakeSplit,
     headlineKind,
     headlineStats
   };
+}
+
+function parseTimestampMs(value: string | number | undefined): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/**
+ * Assigns exponential recency weights w_r = 0.5^(r / halfLife) over analyzed games
+ * ordered newest-first. When `playedAt` timestamps are present on analyzed games,
+ * they determine the newest-first ordering; otherwise the caller's newest-first
+ * array order is preserved.
+ */
+function computeRecencyGameWeights(
+  analyzedGames: readonly DiagnosisAnalyzedGameInput[],
+  halfLifeGames: number
+): Map<string, number> {
+  const indexed = analyzedGames.map((game, index) => ({
+    id: game.id,
+    index,
+    timestampMs: parseTimestampMs(game.playedAt)
+  }));
+
+  const hasAnyTimestamp = indexed.some((entry) => entry.timestampMs !== undefined);
+  if (hasAnyTimestamp) {
+    indexed.sort((left, right) => {
+      if (left.timestampMs !== undefined && right.timestampMs !== undefined) {
+        if (right.timestampMs !== left.timestampMs) {
+          return right.timestampMs - left.timestampMs;
+        }
+        return left.index - right.index;
+      }
+      if (left.timestampMs !== undefined) {
+        return -1;
+      }
+      if (right.timestampMs !== undefined) {
+        return 1;
+      }
+      return left.index - right.index;
+    });
+  }
+
+  const weights = new Map<string, number>();
+  for (let rank = 0; rank < indexed.length; rank += 1) {
+    const entry = indexed[rank]!;
+    weights.set(entry.id, 0.5 ** (rank / halfLifeGames));
+  }
+  return weights;
+}
+
+/**
+ * Noise pre-filter for motif blindspot analysis:
+ * excludes time-trouble, impulsive, and stretch (> userRating + 300) mistakes
+ * while keeping raw counts intact for clock and summary breakdowns.
+ */
+function filterDiagnosticBlindspotPuzzles(params: {
+  puzzles: readonly DiagnosisUserPuzzleInput[];
+  analyzedGameById: ReadonlyMap<string, DiagnosisAnalyzedGameInput>;
+  userRating?: number;
+  maxStretchAboveUserRating: number;
+}): DiagnosisUserPuzzleInput[] {
+  const { puzzles, analyzedGameById, userRating, maxStretchAboveUserRating } = params;
+  const hasUserRating = userRating !== undefined && Number.isFinite(userRating) && userRating > 0;
+  const stretchCeiling = hasUserRating ? userRating + maxStretchAboveUserRating : undefined;
+
+  return puzzles.filter((puzzle) => {
+    const game = analyzedGameById.get(puzzle.gameId);
+    const timeClass =
+      normalizeDiagnosisTimeClass(puzzle.timeClass ?? game?.timeClass) ?? "unknown";
+    const clockBucket = classifyClockBucket({
+      ...(puzzle.clockRemainingSec !== undefined
+        ? { clockRemainingSec: puzzle.clockRemainingSec }
+        : {}),
+      ...(puzzle.timeSpentSec !== undefined ? { timeSpentSec: puzzle.timeSpentSec } : {}),
+      timeClass
+    });
+    if (clockBucket === "time_trouble" || clockBucket === "impulsive") {
+      return false;
+    }
+
+    if (stretchCeiling !== undefined && puzzle.ratingSource !== "game_anchor") {
+      const effectiveRating = puzzle.estimatedRating ?? puzzle.rating;
+      if (
+        effectiveRating !== undefined &&
+        Number.isFinite(effectiveRating) &&
+        effectiveRating > stretchCeiling
+      ) {
+        return false;
+      }
+    }
+
+    return true;
+  });
 }
 
 function normalizeDiagnosisTimeClass(value?: string): DiagnosisTimeClass | undefined {
@@ -545,19 +751,29 @@ function computeOwnMistakeSplit(
   };
 }
 
-function computeTopBlindspots(
-  puzzles: readonly DiagnosisUserPuzzleInput[]
-): InGameBlindspot[] {
-  const totalActionablePuzzles = puzzles.length;
-  if (totalActionablePuzzles === 0) {
+function computeTopBlindspots(params: {
+  puzzles: readonly DiagnosisUserPuzzleInput[];
+  gameWeights: ReadonlyMap<string, number>;
+  userRating?: number;
+  previousSignificantThemes?: readonly string[];
+  baselineTable?: CuratedThemeBaselineTable;
+}): InGameBlindspot[] {
+  const { puzzles, gameWeights, userRating, previousSignificantThemes, baselineTable } = params;
+  const totalDiagnosticPuzzles = puzzles.length;
+  if (totalDiagnosticPuzzles === 0) {
     return [];
   }
 
+  const previousSignificantSet = new Set(previousSignificantThemes ?? []);
+  const table = baselineTable ?? EXTRACTOR_THEME_BASELINES;
+
+  let effectiveTotalPuzzles = 0;
   const statsByTheme = new Map<
     string,
     {
       ownMistakeCount: number;
       missedOpportunityCount: number;
+      effectiveCount: number;
       gameIds: Set<string>;
       caliberSum: number;
       caliberCount: number;
@@ -571,6 +787,9 @@ function computeTopBlindspots(
       continue;
     }
 
+    const weight = gameWeights.get(puzzle.gameId) ?? 1;
+    effectiveTotalPuzzles += weight;
+
     const curated = curatedPuzzleThemes(puzzle.themes);
     for (const theme of curated) {
       let entry = statsByTheme.get(theme);
@@ -578,6 +797,7 @@ function computeTopBlindspots(
         entry = {
           ownMistakeCount: 0,
           missedOpportunityCount: 0,
+          effectiveCount: 0,
           gameIds: new Set<string>(),
           caliberSum: 0,
           caliberCount: 0
@@ -589,6 +809,7 @@ function computeTopBlindspots(
       } else {
         entry.missedOpportunityCount += 1;
       }
+      entry.effectiveCount += weight;
       entry.gameIds.add(puzzle.gameId);
       if (puzzle.caliberScore !== undefined && Number.isFinite(puzzle.caliberScore)) {
         entry.caliberSum += puzzle.caliberScore;
@@ -597,38 +818,65 @@ function computeTopBlindspots(
     }
   }
 
+  if (effectiveTotalPuzzles <= 0) {
+    return [];
+  }
+
   const blindspots: InGameBlindspot[] = [];
   for (const [theme, entry] of statsByTheme.entries()) {
     const totalCount = entry.ownMistakeCount + entry.missedOpportunityCount;
     if (totalCount <= 0) {
       continue;
     }
+
     const gameCount = entry.gameIds.size;
-    const rawRate = ratio(totalCount, totalActionablePuzzles);
-    // Empirical Bayes shrinkage toward a uniform curated-theme prior prevents 1-sample flukes
-    // from dominating the top blindspot slots.
-    const smoothedRate = roundTo(
-      (totalCount + BAYESIAN_PRIOR_STRENGTH * BAYESIAN_PRIOR_RATE) /
-        (totalActionablePuzzles + BAYESIAN_PRIOR_STRENGTH),
-      4
+    let effectiveGameCount = 0;
+    for (const gameId of entry.gameIds) {
+      effectiveGameCount += gameWeights.get(gameId) ?? 1;
+    }
+
+    const p0 = baselineThemePrevalence(theme, userRating, table);
+    const kEff = entry.effectiveCount;
+    const nEff = effectiveTotalPuzzles;
+    const alpha = BLINDSPOT_PRIOR_STRENGTH * p0 + kEff;
+    const beta = BLINDSPOT_PRIOR_STRENGTH * (1 - p0) + Math.max(0, nEff - kEff);
+    const thetaThresh = Math.min(
+      BLINDSPOT_LIFT_MAX_THRESHOLD,
+      Math.max(BLINDSPOT_LIFT_MULTIPLIER * p0, p0 + BLINDSPOT_LIFT_MIN_ABSOLUTE)
     );
+
+    const posteriorMean = alpha / (alpha + beta);
+    const posteriorExcessConfidence = betaUpperTailProbability(thetaThresh, alpha, beta);
+    const expectedExcessPer100 = (posteriorMean - p0) * 100;
+
+    const passesFreshPromotion =
+      kEff >= BLINDSPOT_PROMOTE_MIN_EFFECTIVE_COUNT &&
+      effectiveGameCount >= BLINDSPOT_PROMOTE_MIN_EFFECTIVE_GAMES &&
+      posteriorExcessConfidence >= BLINDSPOT_PROMOTE_MIN_CONFIDENCE &&
+      expectedExcessPer100 >= BLINDSPOT_PROMOTE_MIN_EXCESS_PER_100;
+
+    const passesHysteresisHold =
+      previousSignificantSet.has(theme) &&
+      posteriorExcessConfidence >= BLINDSPOT_HYSTERESIS_EXIT_CONFIDENCE &&
+      expectedExcessPer100 >= BLINDSPOT_HYSTERESIS_EXIT_EXCESS_PER_100;
+
+    const statisticallySignificant = passesFreshPromotion || passesHysteresisHold;
+    const confidence: BlindspotConfidence = statisticallySignificant ? "established" : "emerging";
+
+    const rawRate = ratio(totalCount, totalDiagnosticPuzzles);
+    const smoothedRate = roundTo(posteriorMean, 4);
     const averageCaliberScore =
       entry.caliberCount > 0 ? roundTo(entry.caliberSum / entry.caliberCount, 1) : undefined;
     const smoothedCaliber =
       (entry.caliberSum + CALIBER_PRIOR_WEIGHT * CALIBER_PRIOR_MEAN) /
       (entry.caliberCount + CALIBER_PRIOR_WEIGHT);
-    const recurrenceMultiplier = 0.6 + 0.4 * (gameCount / totalCount);
     const severityMultiplier =
       0.7 + 0.3 * Math.max(0.5, Math.min(1.5, smoothedCaliber / 100));
-    const sampleDampener = totalCount >= 2 ? 1 : SINGLE_SAMPLE_DAMPENER;
+    const positiveExcess = Math.max(0, expectedExcessPer100);
     const priorityScore = roundTo(
-      smoothedRate * 100 * recurrenceMultiplier * severityMultiplier * sampleDampener,
+      positiveExcess * posteriorExcessConfidence * severityMultiplier,
       2
     );
-    const confidence: BlindspotConfidence =
-      totalCount >= ESTABLISHED_MIN_COUNT && gameCount >= ESTABLISHED_MIN_GAMES
-        ? "established"
-        : "emerging";
 
     blindspots.push({
       theme,
@@ -636,8 +884,14 @@ function computeTopBlindspots(
       ownMistakeCount: entry.ownMistakeCount,
       missedOpportunityCount: entry.missedOpportunityCount,
       gameCount,
+      effectiveCount: roundTo(kEff, 3),
+      effectiveGameCount: roundTo(effectiveGameCount, 3),
       rawRate,
       smoothedRate,
+      baselineRate: roundTo(p0, 5),
+      posteriorExcessConfidence: roundTo(posteriorExcessConfidence, 4),
+      expectedExcessPer100: roundTo(expectedExcessPer100, 2),
+      statisticallySignificant,
       priorityScore,
       confidence,
       ...(averageCaliberScore !== undefined ? { averageCaliberScore } : {})
@@ -645,11 +899,21 @@ function computeTopBlindspots(
   }
 
   blindspots.sort((left, right) => {
+    const sigDiff = Number(right.statisticallySignificant) - Number(left.statisticallySignificant);
+    if (sigDiff !== 0) {
+      return sigDiff;
+    }
     if (right.priorityScore !== left.priorityScore) {
       return right.priorityScore - left.priorityScore;
     }
-    if (right.totalCount !== left.totalCount) {
-      return right.totalCount - left.totalCount;
+    if (right.posteriorExcessConfidence !== left.posteriorExcessConfidence) {
+      return right.posteriorExcessConfidence - left.posteriorExcessConfidence;
+    }
+    if (right.expectedExcessPer100 !== left.expectedExcessPer100) {
+      return right.expectedExcessPer100 - left.expectedExcessPer100;
+    }
+    if (right.effectiveCount !== left.effectiveCount) {
+      return right.effectiveCount - left.effectiveCount;
     }
     if (right.gameCount !== left.gameCount) {
       return right.gameCount - left.gameCount;
@@ -722,7 +986,7 @@ function selectHeadline(params: {
   }
 
   const primaryBlindspot = topBlindspots[0];
-  if (primaryBlindspot && primaryBlindspot.confidence === "established") {
+  if (primaryBlindspot && primaryBlindspot.statisticallySignificant) {
     return {
       headlineKind: "tactical_blindspot",
       headlineStats: {

@@ -1403,6 +1403,10 @@ export const ptBRMessages = {
   "tacticalProfile.summary.speed": "Você resolve corretamente, mas mais devagar que problemas comparáveis.",
   "tacticalProfile.summary.both": "Você acerta com menos constância e mais devagar que problemas comparáveis.",
   "tacticalProfile.summary.solveRate": "Você acerta com menos constância que problemas comparáveis.",
+  "tacticalProfile.summary.fromGames": "Você deixa escapar esse padrão nas suas partidas mais do que o esperado.",
+  "tacticalProfile.provenance.fromGames": "Das suas partidas",
+  "tacticalProfile.provenance.packAndGames": "Pacote + Partidas",
+  "tacticalProfile.inGameEvidenceCount": "{{count}} em {{games}} partidas",
   "tacticalProfile.heading.unavailable": "Análise de {{family}} indisponível",
   "tacticalProfile.heading.opportunities": "Suas melhores oportunidades",
   "tacticalProfile.heading.fallback": "Seu perfil tático",
@@ -1584,6 +1588,7 @@ export const ptBRMessages = {
   "games.puzzles.recommendedInfoA11y": "Critérios dos recomendados",
   "games.puzzles.recommendedCriteriaTitle": "Como os recomendados são escolhidos",
   "games.puzzles.recommendedCriteriaBody": "Exclui erros em apuro de tempo (≤15 s; Bullet ≤10 s) e impulsivos (≤2 s), calibra para a escala Lichess usando seu maior nível atual (+300), ignora os já removidos da Revisão e escolhe até os 2 melhores por partida.",
+  "games.puzzles.recommendedCriteriaCurrentCap": "Nível de referência: {{level}} · Máximo recomendado: {{maxRating}} (+300)",
   "games.action.select": "Selecionar",
   "games.selection.selectAllFiltered": "Selecionar tudo ({{count}})",
   "games.selection.deselectAll": "Limpar seleção",
@@ -1619,6 +1624,7 @@ export const ptBRMessages = {
   "games.insights.headline.insufficient": "Analise mais partidas",
   "games.insights.clockSummary": "Apuro {{timeTrouble}}% · Impulsivos {{impulsive}}% · Pensados {{deliberate}}%",
   "games.insights.tacticsFallback": "Tática",
+  "games.insights.practiceBlindspot": "Praticar ponto cego",
 
   // Game Review
   "gameReview.header.back": "Voltar",

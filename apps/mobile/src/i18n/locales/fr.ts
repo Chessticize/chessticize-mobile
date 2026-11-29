@@ -1403,6 +1403,10 @@ export const frMessages = {
   "tacticalProfile.summary.speed": "Vous les résolvez juste, mais plus lentement que des problèmes comparables.",
   "tacticalProfile.summary.both": "Vous les réussissez moins souvent et plus lentement que des problèmes comparables.",
   "tacticalProfile.summary.solveRate": "Vous les réussissez moins souvent que des problèmes comparables.",
+  "tacticalProfile.summary.fromGames": "Vous manquez ce motif dans vos parties plus souvent que prévu.",
+  "tacticalProfile.provenance.fromGames": "De vos parties",
+  "tacticalProfile.provenance.packAndGames": "Pack + Parties",
+  "tacticalProfile.inGameEvidenceCount": "{{count}} en {{games}} parties",
   "tacticalProfile.heading.unavailable": "Analyse {{family}} indisponible",
   "tacticalProfile.heading.opportunities": "Vos meilleurs axes de progrès",
   "tacticalProfile.heading.fallback": "Votre profil tactique",
@@ -1584,6 +1588,7 @@ export const frMessages = {
   "games.puzzles.recommendedInfoA11y": "Critères des problèmes recommandés",
   "games.puzzles.recommendedCriteriaTitle": "Sélection des problèmes recommandés",
   "games.puzzles.recommendedCriteriaBody": "Exclut le manque de temps (≤15 s, Bullet ≤10 s) et les coups impulsifs (≤2 s), calibre sur l’échelle Lichess selon votre meilleur niveau actuel (+300), ignore les problèmes déjà retirés de Révision et garde les 2 meilleurs par partie.",
+  "games.puzzles.recommendedCriteriaCurrentCap": "Niveau de référence : {{level}} · Maximum recommandé : {{maxRating}} (+300)",
   "games.action.select": "Sélectionner",
   "games.selection.selectAllFiltered": "Tout sélectionner ({{count}})",
   "games.selection.deselectAll": "Tout désélectionner",
@@ -1619,6 +1624,7 @@ export const frMessages = {
   "games.insights.headline.insufficient": "Analysez plus de parties",
   "games.insights.clockSummary": "Zeitnot {{timeTrouble}}% · Impulsif {{impulsive}}% · Réfléchi {{deliberate}}%",
   "games.insights.tacticsFallback": "Tactique",
+  "games.insights.practiceBlindspot": "Travailler ce point faible",
 
   // Game Review
   "gameReview.header.back": "Retour",

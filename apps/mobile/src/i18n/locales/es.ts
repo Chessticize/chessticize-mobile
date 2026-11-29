@@ -1403,6 +1403,10 @@ export const esMessages = {
   "tacticalProfile.summary.speed": "Los resuelves bien, pero más despacio que ejercicios comparables.",
   "tacticalProfile.summary.both": "Los completas con menos fiabilidad y más despacio que ejercicios comparables.",
   "tacticalProfile.summary.solveRate": "Los completas con menos fiabilidad que ejercicios comparables.",
+  "tacticalProfile.summary.fromGames": "Se te escapa este patrón en tus partidas más de lo esperado.",
+  "tacticalProfile.provenance.fromGames": "De tus partidas",
+  "tacticalProfile.provenance.packAndGames": "Pack + Partidas",
+  "tacticalProfile.inGameEvidenceCount": "{{count}} en {{games}} partidas",
   "tacticalProfile.heading.unavailable": "Los análisis de {{family}} no están listos",
   "tacticalProfile.heading.opportunities": "Tus oportunidades más claras",
   "tacticalProfile.heading.fallback": "Tu perfil táctico",
@@ -1584,6 +1588,7 @@ export const esMessages = {
   "games.puzzles.recommendedInfoA11y": "Criterios de ejercicios recomendados",
   "games.puzzles.recommendedCriteriaTitle": "Cómo se eligen los recomendados",
   "games.puzzles.recommendedCriteriaBody": "Excluye errores por apuro de tiempo (≤15 s; Bullet ≤10 s) o impulsivos (≤2 s), calibra el Elo a la escala de Lichess usando tu nivel máximo actual (+300), omite los ya retirados de Repaso y elige hasta los 2 mejores por partida.",
+  "games.puzzles.recommendedCriteriaCurrentCap": "Nivel de referencia: {{level}} · Máximo recomendado: {{maxRating}} (+300)",
   "games.action.select": "Seleccionar",
   "games.selection.selectAllFiltered": "Seleccionar todo ({{count}})",
   "games.selection.deselectAll": "Deseleccionar",
@@ -1619,6 +1624,7 @@ export const esMessages = {
   "games.insights.headline.insufficient": "Analiza más partidas",
   "games.insights.clockSummary": "Apuro {{timeTrouble}}% · Impulsivas {{impulsive}}% · Pensadas {{deliberate}}%",
   "games.insights.tacticsFallback": "Táctica",
+  "games.insights.practiceBlindspot": "Practicar punto ciego",
 
   // Game Review
   "gameReview.header.back": "Atrás",

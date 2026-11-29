@@ -1378,6 +1378,10 @@ export const jaMessages = {
   "tacticalProfile.summary.speed": "正解はできていますが、同種の問題より時間がかかっています。",
   "tacticalProfile.summary.both": "安定度が低めで、正解時も同種の問題より時間がかかっています。",
   "tacticalProfile.summary.solveRate": "同種の問題と比べて正解の安定度が低めです。",
+  "tacticalProfile.summary.fromGames": "対局でこの手筋を見落とす頻度が想定より高めです。",
+  "tacticalProfile.provenance.fromGames": "実戦から",
+  "tacticalProfile.provenance.packAndGames": "問題集 + 実戦",
+  "tacticalProfile.inGameEvidenceCount": "{{games}}局中 {{count}}回",
   "tacticalProfile.heading.unavailable": "{{family}}の分析は準備中",
   "tacticalProfile.heading.opportunities": "最も明確な伸びしろ",
   "tacticalProfile.heading.fallback": "あなたの戦術プロフィール",
@@ -1555,6 +1559,7 @@ export const jaMessages = {
   "games.puzzles.recommendedInfoA11y": "おすすめ問題の基準",
   "games.puzzles.recommendedCriteriaTitle": "おすすめ復習問題の基準",
   "games.puzzles.recommendedCriteriaBody": "時間切迫（残り15秒以下、Bulletは10秒以下）と2秒以内の早指しミスを除外し、Lichess基準に換算した現在の最高レート+300以内で、復習から外した問題を除き1局あたり上位2問までを選びます。",
+  "games.puzzles.recommendedCriteriaCurrentCap": "現在の基準レート：{{level}} · おすすめ上限：{{maxRating}}（+300）",
   "games.action.select": "選択",
   "games.selection.selectAllFiltered": "表示中をすべて選択 ({{count}})",
   "games.selection.deselectAll": "選択を解除",
@@ -1590,6 +1595,7 @@ export const jaMessages = {
   "games.insights.headline.insufficient": "さらに多くの対局を解析",
   "games.insights.clockSummary": "時間切迫 {{timeTrouble}}% · 早指し {{impulsive}}% · 熟考ミス {{deliberate}}%",
   "games.insights.tacticsFallback": "タクティクス",
+  "games.insights.practiceBlindspot": "弱点を練習",
 
   // Game Review
   "gameReview.header.back": "戻る",

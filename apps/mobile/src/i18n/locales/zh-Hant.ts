@@ -1377,6 +1377,10 @@ export const zhHantMessages = {
   "tacticalProfile.summary.speed": "此類題目你能答對，但用時比同類題目更慢。",
   "tacticalProfile.summary.both": "此類題目穩定度較低，且答對時耗時也長於同類題目。",
   "tacticalProfile.summary.solveRate": "此類題目的完成穩定度低於同類題目。",
+  "tacticalProfile.summary.fromGames": "你在實戰中漏掉此戰術模式的頻率高於同分段水準。",
+  "tacticalProfile.provenance.fromGames": "來自實戰",
+  "tacticalProfile.provenance.packAndGames": "題庫 + 實戰",
+  "tacticalProfile.inGameEvidenceCount": "{{games}} 盤對局出現 {{count}} 次",
   "tacticalProfile.heading.unavailable": "{{family}}洞察尚未就緒",
   "tacticalProfile.heading.opportunities": "你最明確的提升方向",
   "tacticalProfile.heading.fallback": "你的戰術畫像",
@@ -1554,6 +1558,7 @@ export const zhHantMessages = {
   "games.puzzles.recommendedInfoA11y": "推薦題篩選標準",
   "games.puzzles.recommendedCriteriaTitle": "推薦複習題的篩選標準",
   "games.puzzles.recommendedCriteriaBody": "排除讀秒（剩餘 ≤15 秒，Bullet ≤10 秒）與隨手快走（≤2 秒）失誤；題目難度採用 Lichess 尺度，依跨平台校準後的目前最高水準 +300 篩選；已移出複習的題目不再重推；每盤精選最多 2 題。",
+  "games.puzzles.recommendedCriteriaCurrentCap": "目前基準分：{{level}} · 推薦題目上限：{{maxRating}}（+300）",
   "games.action.select": "選取",
   "games.selection.selectAllFiltered": "全選目前篩選 ({{count}})",
   "games.selection.deselectAll": "取消全選",
@@ -1589,6 +1594,7 @@ export const zhHantMessages = {
   "games.insights.headline.insufficient": "分析更多對局",
   "games.insights.clockSummary": "時間吃緊 {{timeTrouble}}% · 衝動落子 {{impulsive}}% · 思考失誤 {{deliberate}}%",
   "games.insights.tacticsFallback": "戰術",
+  "games.insights.practiceBlindspot": "練習盲點",
 
   // Game Review
   "gameReview.header.back": "返回",

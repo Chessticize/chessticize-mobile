@@ -470,7 +470,12 @@ assert.match(prTemplate, /Full review/);
 assert.match(prTemplate, /Review-Baseline: <40-character commit SHA>/);
 assert.match(prTemplate, /Reviewed-Through: <40-character commit SHA>/);
 assert.match(prTemplate, /Review-Result: pending\|findings\|pass/);
+assert.match(prTemplate, /UI-Design-Review: pass\|skipped-no-ui-delta\|blocked/);
+assert.match(prTemplate, /UI-Review-Coverage:/);
 assert.match(prTemplate, /PR merge base/);
+assert.equal(rootPackage.scripts["mobile:ui:review"], "pnpm --filter ChessticizeMobileLab ui-review");
+assert.equal(existsSync(path.join(repoRoot, ".agents/hooks.json")), true);
+assert.equal(existsSync(path.join(repoRoot, ".claude/settings.json")), true);
 
 assert.match(androidReleaseSkill, /Google Play processes Android binaries/);
 assert.match(androidReleaseSkill, /GitHub publishes corresponding\s+source/);
@@ -701,7 +706,8 @@ const simulatorOrientationSyntaxCheck = spawnSync("bash", ["-n", simulatorOrient
   encoding: "utf8"
 });
 assert.equal(simulatorOrientationSyntaxCheck.status, 0, simulatorOrientationSyntaxCheck.stderr);
-for (const scriptPath of [simulatorTargetResolver, pngOrientationValidator]) {
+const uiReviewHookScript = path.join(repoRoot, "scripts/hooks/check-ui-design-review.mjs");
+for (const scriptPath of [simulatorTargetResolver, pngOrientationValidator, uiReviewHookScript]) {
   const nodeSyntaxCheck = spawnSync(process.execPath, ["--check", scriptPath], { encoding: "utf8" });
   assert.equal(nodeSyntaxCheck.status, 0, nodeSyntaxCheck.stderr);
 }

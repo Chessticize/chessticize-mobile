@@ -1,0 +1,4 @@
+interface:
+  display_name: "Chessticize UI Design Review"
+  short_description: "Automated pre-handoff pixel design review and repair loop"
+  default_prompt: "Use $chessticize-ui-design-review to capture affected screens across viewports, themes, text scales, locales, and required native Simulator boundaries, run an independent pixel-first critique against Chessticize's design rules and historical pitfalls, fix real defects, and recapture until passing before handing off to the user."

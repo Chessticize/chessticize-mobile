@@ -119,6 +119,13 @@ export interface ExportedTreeEnsemble {
   /** Schema v2 nested point model + piecewise isotonic calibration knots `[raw, calibrated]`. */
   pointModel?: ExportedTreePointModel;
   isotonicCalibration?: readonly (readonly [number, number])[];
+  /**
+   * Conservative piecewise-linear filter calibration knots `[displayedPred, filterRating]`
+   * calibrated on natural-distribution holdouts so `Math.round(filterRating) > ceiling`
+   * keeps false-drop of truly learnable puzzles (`trueRating <= ceiling`) <= 4%.
+   * Displayed rating always remains the unbiased `pred`.
+   */
+  filterCalibration?: readonly (readonly [number, number])[];
   metrics?: Readonly<Record<string, number>>;
 }
 
@@ -279,15 +286,54 @@ export function solvePromptedArrowDuelRating(
 }
 
 /**
+ * Maps a puzzle's unbiased displayed rating (`pred`) to its conservative
+ * integer `filterRating` for queue/review ceiling decisions (`<= benchmark + 300`).
+ *
+ * Uses bare piecewise-linear knot interpolation (no `Math.max` clamp) so
+ * truly learnable puzzles near the player's ceiling are not falsely dropped by
+ * regression variance. Display ratings remain unbiased `pred`.
+ */
+export function computeFilterRatingForDifficulty(
+  displayedRating: number,
+  ratingSource?: UserGamePuzzleRatingSource,
+  models?: {
+    sfHeuristicModel?: ExportedTreeEnsemble;
+    maia2SfModel?: ExportedTreeEnsemble;
+  }
+): number {
+  if (!Number.isFinite(displayedRating)) {
+    return displayedRating;
+  }
+  const model =
+    ratingSource === "maia2_sf_v2"
+      ? (models?.maia2SfModel ?? defaultMaia2SfModel)
+      : ratingSource === "sf_heuristic_v2"
+        ? (models?.sfHeuristicModel ?? defaultSfHeuristicModel)
+        : undefined;
+  const knots = model?.filterCalibration;
+  if (!knots || knots.length === 0) {
+    return Math.round(displayedRating);
+  }
+  const minR = model?.minRating ?? DIFFICULTY_MIN_RATING;
+  const maxR = model?.maxRating ?? DIFFICULTY_MAX_RATING;
+  const mapped = interpolatePiecewise(displayedRating, knots);
+  return Math.round(clampRating(mapped, minR, maxR));
+}
+
+/**
  * Returns the review band upper margin above a player's benchmark rating for a given
- * rating source. Fallback `sf_heuristic_v2` uses a slightly wider provisional +400 margin
- * (due to higher variance and mild low-band bias prior to Maia-2 backfill), while
- * `maia2_sf_v2` and legacy sources use the standard +300 margin.
+ * rating source. When v2 `filterCalibration` knots are present (default), both
+ * `maia2_sf_v2` and `sf_heuristic_v2` use the uniform +300 margin against their
+ * respective calibrated `filterRating`. An uncalibrated custom `sf_heuristic_v2`
+ * model without `filterCalibration` falls back to the wider provisional +400 margin.
  */
 export function maxReviewDifficultyMarginForSource(
   ratingSource?: UserGamePuzzleRatingSource
 ): number {
-  if (ratingSource === "sf_heuristic_v2") {
+  if (
+    ratingSource === "sf_heuristic_v2" &&
+    !(defaultSfHeuristicModel?.filterCalibration && defaultSfHeuristicModel.filterCalibration.length > 0)
+  ) {
     return SF_HEURISTIC_V2_MAX_REVIEW_ABOVE_USER_RATING;
   }
   return DEFAULT_MAX_REVIEW_ABOVE_USER_RATING;
@@ -295,8 +341,12 @@ export function maxReviewDifficultyMarginForSource(
 
 /**
  * Checks whether a puzzle's estimated difficulty falls within a player's review target
- * ceiling (default: `userRating + 300`, or `userRating + 400` for provisional `sf_heuristic_v2`).
- * Equality (`puzzleRating === ceiling`) keeps the puzzle.
+ * ceiling (default: `userRating + 300`).
+ *
+ * For v2 rated puzzles (`maia2_sf_v2`, `sf_heuristic_v2`), compares the calibrated
+ * conservative `filterRating` against `userRating + margin` so learnable puzzles are
+ * kept while keeping displayed ratings unbiased. Equality (`filterRating === ceiling`)
+ * keeps the puzzle.
  */
 export function isWithinReviewDifficultyBand(
   puzzleRating: number,
@@ -311,7 +361,8 @@ export function isWithinReviewDifficultyBand(
     return true;
   }
   const margin = maxAboveUserRating ?? maxReviewDifficultyMarginForSource(ratingSource);
-  return puzzleRating <= userRating + margin;
+  const effectiveForFilter = computeFilterRatingForDifficulty(puzzleRating, ratingSource);
+  return effectiveForFilter <= userRating + margin;
 }
 
 const CHESS_COM_BLITZ_TO_LICHESS_ANCHORS: readonly (readonly [number, number])[] = [

@@ -231,84 +231,382 @@ test("uses optional plyEvaluations for clock buckets when supplied and ignores o
   assert.equal(result.headlineStats.dominantClockShare, 0.75);
 });
 
-test("ranks top blindspots with Bayesian smoothing, curated-theme filtering, and confidence levels", () => {
-  const games = [
-    analyzedGame("g1"),
-    analyzedGame("g2"),
-    analyzedGame("g3"),
-    analyzedGame("g4")
-  ];
+test("ranks top blindspots with calibrated Beta-Binomial excess test, curated-theme filtering, and confidence levels", () => {
+  const games = Array.from({ length: 12 }, (_, idx) =>
+    analyzedGame(`g${idx + 1}`, {
+      playedAt: new Date(Date.UTC(2026, 10, 20 - idx)).toISOString()
+    })
+  );
 
-  const puzzles: DiagnosisUserPuzzleInput[] = [
-    // Recurring fork across 3 games (2 own mistakes + 1 missed opportunity -> established)
-    userPuzzle("g1", {
-      momentKind: "own_blunder_punished",
-      themes: ["fork", "fork", "middlegame", "crushing"],
-      caliberScore: 70
-    }),
-    userPuzzle("g2", {
-      momentKind: "own_mistake_escaped",
-      themes: ["fork", "short"],
-      caliberScore: 72
-    }),
-    userPuzzle("g3", {
-      momentKind: "opponent_mistake_missed",
-      puzzleKind: "line",
-      themes: ["fork", "advantage"],
-      caliberScore: 68
-    }),
-    // 1-sample fluke smotheredMate with huge caliberScore must NOT outrank recurring themes
+  // Build 30 deliberate puzzles across 12 games at 1500 Elo:
+  // - 11 pins across 9 games (~36.7% vs ~7.9% baseline -> strongly significant!)
+  // - 3 forks across 3 games (~10% vs ~14.4% baseline -> NOT a false-positive blindspot!)
+  // - 1 high-caliber smotheredMate fluke -> emerging only, must rank below genuine blindspot
+  // - Remaining puzzles spread across varied motifs
+  const puzzles: DiagnosisUserPuzzleInput[] = [];
+  for (let i = 0; i < 9; i += 1) {
+    puzzles.push(
+      userPuzzle(`g${i + 1}`, {
+        momentKind: i % 2 === 0 ? "own_blunder_punished" : "opponent_mistake_missed",
+        puzzleKind: i % 2 === 0 ? "arrow_duel" : "line",
+        themes: ["pin", "pin", "middlegame", "crushing"],
+        clockRemainingSec: 180,
+        timeSpentSec: 12,
+        caliberScore: 80
+      })
+    );
+  }
+  puzzles.push(
+    userPuzzle("g1", { momentKind: "own_mistake_escaped", themes: ["pin"], clockRemainingSec: 160, timeSpentSec: 14, caliberScore: 76 }),
+    userPuzzle("g2", { momentKind: "own_blunder_punished", themes: ["pin"], clockRemainingSec: 150, timeSpentSec: 11, caliberScore: 78 })
+  );
+  // 3 forks across 3 games: previously falsely marked "established" under uniform prior;
+  // under calibrated Beta-Binomial excess test, 3/30 = 10% is BELOW baseline and must stay emerging.
+  for (let i = 0; i < 3; i += 1) {
+    puzzles.push(
+      userPuzzle(`g${i + 1}`, {
+        momentKind: "own_mistake_punished",
+        themes: ["fork", "short"],
+        clockRemainingSec: 200,
+        timeSpentSec: 15,
+        caliberScore: 72
+      })
+    );
+  }
+  // 1-sample high-caliber smotheredMate fluke
+  puzzles.push(
     userPuzzle("g4", {
       momentKind: "opponent_mistake_missed",
       puzzleKind: "line",
       themes: ["smotheredMate"],
+      clockRemainingSec: 180,
+      timeSpentSec: 18,
       caliberScore: 165
-    }),
-    // 2 pins across 2 games vs 2 skewers in 1 game -> cross-game pin should outrank single-game skewer
-    userPuzzle("g1", { momentKind: "own_mistake_punished", themes: ["pin"], caliberScore: 75 }),
-    userPuzzle("g2", { momentKind: "opponent_blunder_missed", themes: ["pin"], caliberScore: 75 }),
-    userPuzzle("g3", { momentKind: "own_mistake_punished", themes: ["skewer"], caliberScore: 75 }),
-    userPuzzle("g3", { momentKind: "own_blunder_punished", themes: ["skewer"], caliberScore: 75 }),
-    // Additional themes to verify top-5 cap
-    userPuzzle("g4", { momentKind: "own_mistake_punished", themes: ["backRankMate"], caliberScore: 80 }),
-    userPuzzle("g4", { momentKind: "own_mistake_punished", themes: ["hangingPiece"], caliberScore: 78 }),
-    userPuzzle("g4", { momentKind: "own_mistake_punished", themes: ["deflection"], caliberScore: 60 })
+    })
+  );
+  // Fill remaining 15 puzzles with varied non-pin themes
+  const fillerThemes = [
+    "sacrifice",
+    "advancedPawn",
+    "discoveredAttack",
+    "deflection",
+    "attraction",
+    "hangingPiece",
+    "skewer",
+    "promotion",
+    "backRankMate",
+    "trappedPiece",
+    "intermezzo",
+    "mateIn2",
+    "mateIn3",
+    "pawnEndgame",
+    "capturingDefender"
   ];
+  for (let i = 0; i < fillerThemes.length; i += 1) {
+    puzzles.push(
+      userPuzzle(`g${(i % 12) + 1}`, {
+        momentKind: "own_mistake_punished",
+        themes: [fillerThemes[i]!],
+        clockRemainingSec: 190,
+        timeSpentSec: 14,
+        caliberScore: 74
+      })
+    );
+  }
 
-  const result = diagnoseInGameWeaknesses({ games, puzzles });
+  const result = diagnoseInGameWeaknesses({
+    games,
+    puzzles,
+    userRating: 1500
+  });
 
   assert.equal(result.sufficientData, true);
+  assert.equal(result.ratingBand, "1400_1799");
   assert.equal(result.topBlindspots.length, MAX_DIAGNOSIS_BLINDSPOTS);
   for (const spot of result.topBlindspots) {
     assert.ok(SERVER_CURATED_THEMES.includes(spot.theme), `non-curated theme leaked: ${spot.theme}`);
   }
 
-  // #1 must be fork (3 hits across 3 games, established)
+  // #1 must be pin (11 hits across 9 games, statistically significant)
   const top = result.topBlindspots[0]!;
-  assert.equal(top.theme, "fork");
-  assert.equal(top.totalCount, 3);
-  assert.equal(top.ownMistakeCount, 2);
-  assert.equal(top.missedOpportunityCount, 1);
-  assert.equal(top.gameCount, 3);
+  assert.equal(top.theme, "pin");
+  assert.equal(top.totalCount, 11);
+  assert.equal(top.gameCount, 9);
   assert.equal(top.confidence, "established");
-  assert.ok(top.smoothedRate < top.rawRate, "Bayesian smoothing should shrink raw rate toward prior");
+  assert.equal(top.statisticallySignificant, true);
+  assert.ok(top.posteriorExcessConfidence >= 0.9);
+  assert.ok(top.expectedExcessPer100 >= 2.0);
+  assert.ok(top.smoothedRate < top.rawRate, "Beta posterior should shrink raw rate toward baseline");
 
-  // #2 must be pin (2 hits across 2 games) ahead of #3 skewer (2 hits in 1 game)
-  assert.equal(result.topBlindspots[1]?.theme, "pin");
-  assert.equal(result.topBlindspots[1]?.confidence, "emerging");
-  assert.equal(result.topBlindspots[2]?.theme, "skewer");
-  assert.equal(result.topBlindspots[2]?.confidence, "emerging");
-  assert.ok(
-    (result.topBlindspots[1]?.priorityScore ?? 0) > (result.topBlindspots[2]?.priorityScore ?? 0)
+  // Common fork at 3/30 must NOT be falsely flagged as significant
+  assert.equal(
+    result.significantBlindspots.some((spot) => spot.theme === "fork"),
+    false
+  );
+  // 1-sample smotheredMate must NOT be significant and must rank below pin
+  assert.equal(
+    result.significantBlindspots.some((spot) => spot.theme === "smotheredMate"),
+    false
   );
 
-  // 1-sample high-caliber smotheredMate must rank strictly below recurring 2-sample themes
-  const smotheredRank = result.topBlindspots.findIndex((spot) => spot.theme === "smotheredMate");
-  assert.ok(smotheredRank >= 3, `expected 1-sample fluke below recurring themes, got index ${smotheredRank}`);
-
   assert.equal(result.headlineKind, "tactical_blindspot");
-  assert.equal(result.headlineStats.primaryBlindspotTheme, "fork");
+  assert.equal(result.headlineStats.primaryBlindspotTheme, "pin");
   assert.equal(result.headlineStats.primaryBlindspotConfidence, "established");
+});
+
+test("excludes time_trouble, impulsive, and stretch (>userRating+300) noise from blindspots while preserving clock breakdown", () => {
+  const games = Array.from({ length: 8 }, (_, idx) =>
+    analyzedGame(`g${idx + 1}`, { timeClass: "rapid" })
+  );
+
+  // 8 pin mistakes that are all time_trouble, impulsive, or stretch (> 1800 for a 1500 player)
+  const puzzles: DiagnosisUserPuzzleInput[] = [
+    userPuzzle("g1", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 10, timeSpentSec: 5 }),
+    userPuzzle("g2", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 8, timeSpentSec: 4 }),
+    userPuzzle("g3", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 300, timeSpentSec: 1.5 }),
+    userPuzzle("g4", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 280, timeSpentSec: 1.0 }),
+    userPuzzle("g5", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 250, timeSpentSec: 15, estimatedRating: 1950, ratingSource: "maia2_sf_v2" }),
+    userPuzzle("g6", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 240, timeSpentSec: 18, rating: 2050, ratingSource: "sf_heuristic_v2" }),
+    // Only 2 clean deliberate at-level puzzles
+    userPuzzle("g7", { themes: ["fork"], timeClass: "rapid", clockRemainingSec: 200, timeSpentSec: 14, rating: 1520, ratingSource: "maia2_sf_v2" }),
+    userPuzzle("g8", { themes: ["skewer"], timeClass: "rapid", clockRemainingSec: 190, timeSpentSec: 16, rating: 1480, ratingSource: "maia2_sf_v2" })
+  ];
+
+  const result = diagnoseInGameWeaknesses({
+    games,
+    puzzles,
+    userRating: 1500
+  });
+
+  // Raw summary & clock breakdown retain ALL 8 puzzles
+  assert.equal(result.totalPuzzlesAnalyzed, 8);
+  assert.equal(result.clockTimingBreakdown.counts.time_trouble, 2);
+  assert.equal(result.clockTimingBreakdown.counts.impulsive, 2);
+  assert.equal(result.clockTimingBreakdown.counts.deliberate, 4);
+
+  // Blindspot motif filter keeps ONLY the 2 clean deliberate at-level puzzles
+  assert.equal(result.diagnosticPuzzleCount, 2);
+  assert.equal(result.topBlindspots.some((spot) => spot.theme === "pin"), false);
+  assert.deepEqual(result.significantBlindspots, []);
+});
+
+test("auto-clears resolved blindspots via recency decay and honors hysteresis hold", () => {
+  // 50 games ordered newest-first (g0 is newest, g49 is oldest):
+  // Old games g30..g49 had a strong pin blindspot; recent 30 games g0..g29 have zero pins.
+  const games = Array.from({ length: 50 }, (_, idx) =>
+    analyzedGame(`g${idx}`, {
+      playedAt: new Date(Date.UTC(2026, 10, 28) - idx * 86_400_000).toISOString()
+    })
+  );
+
+  const oldBlindspotPuzzles: DiagnosisUserPuzzleInput[] = [];
+  for (let g = 30; g < 50; g += 1) {
+    oldBlindspotPuzzles.push(
+      userPuzzle(`g${g}`, { themes: ["pin"], clockRemainingSec: 180, timeSpentSec: 12 }),
+      userPuzzle(`g${g}`, { themes: ["fork"], clockRemainingSec: 180, timeSpentSec: 12 })
+    );
+  }
+
+  // First verify that when those 20 games ARE the player's only (recent) games, pin is significant
+  const activeResult = diagnoseInGameWeaknesses({
+    games: games.slice(30),
+    puzzles: oldBlindspotPuzzles,
+    userRating: 1500
+  });
+  assert.equal(activeResult.significantBlindspots[0]?.theme, "pin");
+
+  // Now add 30 clean recent games with zero pins (2 non-pin puzzles each)
+  const cleanRecentPuzzles: DiagnosisUserPuzzleInput[] = [];
+  for (let g = 0; g < 30; g += 1) {
+    cleanRecentPuzzles.push(
+      userPuzzle(`g${g}`, { themes: ["fork"], clockRemainingSec: 180, timeSpentSec: 12 }),
+      userPuzzle(`g${g}`, { themes: ["discoveredAttack"], clockRemainingSec: 180, timeSpentSec: 12 })
+    );
+  }
+
+  const recoveredResult = diagnoseInGameWeaknesses({
+    games,
+    puzzles: [...cleanRecentPuzzles, ...oldBlindspotPuzzles],
+    userRating: 1500,
+    previousSignificantThemes: ["pin"]
+  });
+  assert.equal(
+    recoveredResult.significantBlindspots.some((spot) => spot.theme === "pin"),
+    false,
+    "Pin blindspot must auto-clear after 30 clean recent games via recency decay + hysteresis"
+  );
+
+  // Verify hysteresis hold: when a previously significant blindspot sits between
+  // exit (P >= 0.65, excess >= 1.0) and fresh promotion (P >= 0.90), it holds ONLY
+  // when passed in previousSignificantThemes.
+  const holdGames = Array.from({ length: 15 }, (_, idx) => analyzedGame(`h${idx}`));
+  const holdPuzzles: DiagnosisUserPuzzleInput[] = [];
+  for (let i = 0; i < 36; i += 1) {
+    holdPuzzles.push(
+      userPuzzle(`h${i % 15}`, {
+        themes: [i < 6 ? "pin" : "fork"],
+        clockRemainingSec: 180,
+        timeSpentSec: 12
+      })
+    );
+  }
+  const withoutPrev = diagnoseInGameWeaknesses({
+    games: holdGames,
+    puzzles: holdPuzzles,
+    userRating: 1500
+  });
+  const withPrev = diagnoseInGameWeaknesses({
+    games: holdGames,
+    puzzles: holdPuzzles,
+    userRating: 1500,
+    previousSignificantThemes: ["pin"]
+  });
+  const spotWithout = withoutPrev.topBlindspots.find((s) => s.theme === "pin");
+  const spotWith = withPrev.topBlindspots.find((s) => s.theme === "pin");
+  assert.ok(spotWithout && spotWith);
+  assert.ok(
+    spotWithout.posteriorExcessConfidence >= 0.65 && spotWithout.posteriorExcessConfidence < 0.9,
+    `Expected hysteresis band confidence [0.65, 0.90), got ${spotWithout.posteriorExcessConfidence}`
+  );
+  assert.equal(spotWithout.statisticallySignificant, false);
+  assert.equal(spotWith.statisticallySignificant, true);
+});
+
+test("Monte Carlo verification: null FWER <= 8% across all 4 bands and strong sensitivity on true blindspots", () => {
+  // Deterministic PRNG (Mulberry32)
+  function makeRng(seed: number): () => number {
+    let state = seed >>> 0;
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const bandSamples: ReadonlyArray<{ rating: number; label: string }> = [
+    { rating: 850, label: "lt1000" },
+    { rating: 1200, label: "1000_1399" },
+    { rating: 1550, label: "1400_1799" },
+    { rating: 1950, label: "1800_plus" }
+  ];
+
+  // Import baselines via a probe diagnosis call on each band? Even cleaner: use exact
+  // baselineRate returned by diagnosis or run directly with EXTRACTOR_THEME_BASELINES.
+  const trialsPerBand = 250;
+  for (let bIdx = 0; bIdx < bandSamples.length; bIdx += 1) {
+    const band = bandSamples[bIdx]!;
+    const rng = makeRng(77500 + bIdx * 101);
+    // Probe baseline rate for every curated theme in this band
+    const probeGames = [analyzedGame("p1"), analyzedGame("p2"), analyzedGame("p3")];
+    const ratesByTheme = new Map<string, number>();
+    for (const theme of SERVER_CURATED_THEMES) {
+      const probe = diagnoseInGameWeaknesses({
+        games: probeGames,
+        puzzles: [userPuzzle("p1", { themes: [theme] })],
+        userRating: band.rating
+      });
+      ratesByTheme.set(theme, probe.topBlindspots[0]!.baselineRate);
+    }
+
+    let falsePositiveTrials = 0;
+    for (let trial = 0; trial < trialsPerBand; trial += 1) {
+      const numGames = trial % 3 === 0 ? 15 : trial % 3 === 1 ? 30 : 50;
+      const games = Array.from({ length: numGames }, (_, g) => analyzedGame(`g${g}`));
+      const puzzles: DiagnosisUserPuzzleInput[] = [];
+      for (let g = 0; g < numGames; g += 1) {
+        // 2-3 puzzles per game (mean 2.5)
+        const count = rng() < 0.5 ? 2 : 3;
+        for (let p = 0; p < count; p += 1) {
+          const themes: string[] = [];
+          for (const theme of SERVER_CURATED_THEMES) {
+            if (rng() < (ratesByTheme.get(theme) ?? 0)) {
+              themes.push(theme);
+            }
+          }
+          puzzles.push(userPuzzle(`g${g}`, { themes }));
+        }
+      }
+      const res = diagnoseInGameWeaknesses({ games, puzzles, userRating: band.rating });
+      if (res.significantBlindspots.length > 0) {
+        falsePositiveTrials += 1;
+      }
+    }
+    const fwer = falsePositiveTrials / trialsPerBand;
+    assert.ok(
+      fwer <= 0.08,
+      `Null FWER exceeded 8% in band ${band.label}: ${(fwer * 100).toFixed(1)}% (${falsePositiveTrials}/${trialsPerBand})`
+    );
+  }
+
+  // Sensitivity check in 1400-1799 with injected 2.5x pin blindspot:
+  // verify both unweighted 40-game sensitivity (>= 70%) and sequential <= 60-game
+  // detection under H=20 recency decay (>= 80%).
+  const rngSens = makeRng(99775);
+  const probeGames = [analyzedGame("p1"), analyzedGame("p2"), analyzedGame("p3")];
+  const rates1550 = new Map<string, number>();
+  for (const theme of SERVER_CURATED_THEMES) {
+    const probe = diagnoseInGameWeaknesses({
+      games: probeGames,
+      puzzles: [userPuzzle("p1", { themes: [theme] })],
+      userRating: 1550
+    });
+    rates1550.set(theme, probe.topBlindspots[0]!.baselineRate);
+  }
+
+  const sensTrials = 120;
+  let detectedSequential = 0;
+  let detectedAt40Unweighted = 0;
+  for (let trial = 0; trial < sensTrials; trial += 1) {
+    const games: DiagnosisAnalyzedGameInput[] = [];
+    const puzzles: DiagnosisUserPuzzleInput[] = [];
+    let foundSequential = false;
+    for (let g = 0; g < 60; g += 1) {
+      games.unshift(analyzedGame(`g${g}`));
+      const count = rngSens() < 0.5 ? 2 : 3;
+      for (let p = 0; p < count; p += 1) {
+        const themes: string[] = [];
+        for (const theme of SERVER_CURATED_THEMES) {
+          const p0 = rates1550.get(theme) ?? 0;
+          const rate = theme === "pin" ? Math.min(0.95, p0 * 2.5) : p0;
+          if (rngSens() < rate) {
+            themes.push(theme);
+          }
+        }
+        puzzles.push(userPuzzle(`g${g}`, { themes }));
+      }
+      if (!foundSequential && (g + 1) >= 10 && (g + 1) % 5 === 0) {
+        const res = diagnoseInGameWeaknesses({ games, puzzles, userRating: 1550 });
+        if (res.significantBlindspots.some((s) => s.theme === "pin")) {
+          foundSequential = true;
+        }
+      }
+      if (g + 1 === 40) {
+        const res40 = diagnoseInGameWeaknesses({
+          games,
+          puzzles,
+          userRating: 1550,
+          recencyHalfLifeGames: 10_000
+        });
+        if (res40.significantBlindspots.some((s) => s.theme === "pin")) {
+          detectedAt40Unweighted += 1;
+        }
+      }
+    }
+    if (foundSequential) {
+      detectedSequential += 1;
+    }
+  }
+  const tprSequential = detectedSequential / sensTrials;
+  const tpr40 = detectedAt40Unweighted / sensTrials;
+  assert.ok(
+    tprSequential >= 0.8,
+    `Expected >= 80% sequential detection <= 60g on 2.5x pin blindspot, got ${(tprSequential * 100).toFixed(1)}%`
+  );
+  assert.ok(
+    tpr40 >= 0.7,
+    `Expected >= 70% sensitivity at 40 games (100 puzzles) on 2.5x pin blindspot, got ${(tpr40 * 100).toFixed(1)}%`
+  );
 });
 
 test("computes ownMistakeSplit and selects escaped_blunders headline when opponent repeatedly misses refutations", () => {

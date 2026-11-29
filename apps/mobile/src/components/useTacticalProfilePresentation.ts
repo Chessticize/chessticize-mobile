@@ -298,7 +298,14 @@ function signalPresentation(
         ? translate(locale, "tacticalProfile.home.recommendedStrong")
         : translate(locale, "tacticalProfile.home.recommendedStatus")
       : translate(locale, "tacticalProfile.collectingEvidence"),
-    status: signal.status
+    status: signal.status,
+    ...(signal.provenance !== undefined ? { provenance: signal.provenance } : {}),
+    ...(signal.inGameEvidence !== undefined
+      ? {
+          inGameGameCount: signal.inGameEvidence.gameCount,
+          inGamePuzzleCount: signal.inGameEvidence.totalCount
+        }
+      : {})
   };
 }
 
