@@ -1786,5 +1786,17 @@ export const frMessages = {
   "openings.study.backToLine": "Revenir à la ligne",
   "openings.study.engineTitle": "Lignes du moteur",
   "openings.study.engineToggle": "Moteur",
-  "openings.study.engineThinking": "Analyse…"
+  "openings.study.engineThinking": "Analyse…",
+  "openings.section.resolvedHabits": "Habitudes corrigées ({{count}})",
+  "openings.action.showAll": "Tout afficher ({{count}})",
+  "openings.action.retry": "Réessayer",
+  "openings.progress.needsAnalysis": "Analysez {{count}} positions clés pour trouver vos failles.",
+  "openings.progress.error": "Analyse des ouvertures en pause suite à une erreur moteur.",
+  "openings.quadrant.activeLeak": "Faille active",
+  "openings.quadrant.workingTrap": "Piège efficace",
+  "openings.quadrant.blindSpot": "Angle mort",
+  "openings.quadrant.coreStrength": "Point fort",
+  "openings.quadrant.resolved": "Corrigé",
+  "openings.metric.punished": "Puni {{pct}}%",
+  "openings.metric.refutation": "Réfutation : {{line}}"
 } as const satisfies LocaleCatalog;

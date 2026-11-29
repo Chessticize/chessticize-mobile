@@ -15,7 +15,8 @@ import {
   type OpeningRepertoireTree,
   type RepertoireBreadcrumbStep,
   type RepertoireColor,
-  type RepertoireFinding
+  type RepertoireFinding,
+  type RepertoireQuadrant
 } from "../../../../../packages/core/src/index.ts";
 import type { StoredOpeningNodeEval } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import { useTranslation } from "../../i18n/index.ts";
@@ -45,6 +46,11 @@ export type OpeningNodeBoardProps = {
 
 export type OpeningNodeBoardComponent = React.ComponentType<OpeningNodeBoardProps>;
 
+export interface OpeningSourceGameMeta {
+  label: string;
+  result?: string;
+}
+
 export interface OpeningNodeScreenProps {
   color: RepertoireColor;
   tree: OpeningRepertoireTree;
@@ -55,6 +61,12 @@ export interface OpeningNodeScreenProps {
   engine?: GameReviewEngine | null;
   initialEngineEnabled?: boolean;
   inReview?: boolean;
+  /** Dynamic review-state check for whichever node the user browses to. */
+  isFindingInReview?: (finding: RepertoireFinding) => boolean;
+  /** Resolve a gameId into human-readable opponent/date/result metadata. */
+  resolveSourceGame?: (gameId: string) => OpeningSourceGameMeta | undefined;
+  /** Called whenever the user navigates to a different repertoire FEN so parent can persist state. */
+  onNodeChange?: (fenKey: string, finding?: RepertoireFinding) => void;
   BoardComponent?: OpeningNodeBoardComponent;
   onLaunchArrowDuel?: (finding: RepertoireFinding) => void;
   onToggleReview?: (finding: RepertoireFinding) => void;
@@ -63,7 +75,7 @@ export interface OpeningNodeScreenProps {
     userColor: RepertoireColor;
     openingLabel?: string;
   }) => void;
-  onOpenGameReview?: (gameId: string) => void;
+  onOpenGameReview?: (gameId: string, ply?: number) => void;
   onBack: () => void;
 }
 
@@ -102,6 +114,39 @@ function formatEnginePvSan(fullFen: string, pv: readonly string[] | undefined, f
   }
 }
 
+function formatDiffPieceToken(token: string): string {
+  // Converts "bPc6" -> "c6", "bNf6" -> "Nf6", "wBf4" -> "Bf4"
+  if (token.length < 4) return token;
+  const piece = token[1];
+  const square = token.slice(2);
+  return piece === "P" ? square : `${piece}${square}`;
+}
+
+function quadrantBadgeInfo(
+  quadrant: RepertoireQuadrant
+): {
+  key:
+    | "openings.quadrant.activeLeak"
+    | "openings.quadrant.workingTrap"
+    | "openings.quadrant.blindSpot"
+    | "openings.quadrant.coreStrength"
+    | "openings.quadrant.resolved";
+  tone: "negative" | "warning" | "positive" | "neutral" | "accent";
+} {
+  switch (quadrant) {
+    case "active_leak":
+      return { key: "openings.quadrant.activeLeak", tone: "negative" };
+    case "working_trap":
+      return { key: "openings.quadrant.workingTrap", tone: "neutral" };
+    case "practical_blind_spot":
+      return { key: "openings.quadrant.blindSpot", tone: "warning" };
+    case "core_strength":
+      return { key: "openings.quadrant.coreStrength", tone: "positive" };
+    case "resolved_habit":
+      return { key: "openings.quadrant.resolved", tone: "accent" };
+  }
+}
+
 export function OpeningNodeScreen({
   color,
   tree,
@@ -112,6 +157,9 @@ export function OpeningNodeScreen({
   engine = null,
   initialEngineEnabled = false,
   inReview = false,
+  isFindingInReview,
+  resolveSourceGame,
+  onNodeChange,
   BoardComponent = Chessboard as unknown as OpeningNodeBoardComponent,
   onLaunchArrowDuel,
   onToggleReview,
@@ -138,6 +186,7 @@ export function OpeningNodeScreen({
   const [flipped, setFlipped] = useState<boolean>(color === "b");
   const [siblingMode, setSiblingMode] = useState<"current" | "sibling">("current");
   const [sourceGamesOpen, setSourceGamesOpen] = useState(false);
+  const [showAllContinuations, setShowAllContinuations] = useState(false);
   const [engineEnabled, setEngineEnabled] = useState<boolean>(initialEngineEnabled);
   const [liveLines, setLiveLines] = useState<EngineAnalysisLine[]>([]);
   const [liveAnalyzing, setLiveAnalyzing] = useState(false);
@@ -158,6 +207,11 @@ export function OpeningNodeScreen({
     : currentTreeFenKey === initialFenKey && finding
       ? finding
       : subtreeSummary[currentTreeFenKey]?.directFinding;
+
+  useEffect(() => {
+    setShowAllContinuations(false);
+    onNodeChange?.(currentTreeFenKey, resolvedNodeFinding);
+  }, [currentTreeFenKey, onNodeChange, resolvedNodeFinding]);
 
   const hasSibling = !isExploring && Boolean(resolvedNodeFinding?.negativeTransferSibling);
   const showingSibling = hasSibling && siblingMode === "sibling";
@@ -235,8 +289,10 @@ export function OpeningNodeScreen({
     [insets.bottom, insets.left, insets.right, insets.top, viewport.fontScale, viewport.height, viewport.width]
   );
 
+  // Reserve a stable EvalBar gutter whenever evals or live engine can appear so board size never jumps!
   const useHorizontalEvalBar = layout.isLargeText || viewport.width < 360;
-  const evalBarGutter = topScore && !useHorizontalEvalBar ? 34 : 0;
+  const hasAnyEvalSurface = Boolean(topScore || engine || (evalByFen && evalByFen.size > 0));
+  const evalBarGutter = hasAnyEvalSurface && !useHorizontalEvalBar ? 34 : 0;
   const boardSize = layout.usesSessionRail
     ? Math.max(
         240,
@@ -250,25 +306,44 @@ export function OpeningNodeScreen({
   const squareSize = boardSize / 8;
 
   // Contrastive board arrows: habitual mistake (red) vs recommended move (green),
-  // or live engine top move while studying/exploring.
+  // or engine-verified sibling shared move in Sibling Comparison mode.
   const habitualArrow =
-    !showingSibling && !isExploring && resolvedNodeFinding?.quadrant !== "core_strength"
-      ? uciEndpoints(resolvedNodeFinding?.playedUci)
+    !showingSibling &&
+    !isExploring &&
+    resolvedNodeFinding &&
+    (resolvedNodeFinding.quadrant === "active_leak" || resolvedNodeFinding.quadrant === "working_trap")
+      ? uciEndpoints(resolvedNodeFinding.playedUci)
       : null;
   const recommendedArrow = showingSibling
-    ? uciEndpoints(resolvedNodeFinding?.negativeTransferSibling?.sharedMoveUci)
+    ? resolvedNodeFinding?.negativeTransferSibling?.engineVerified
+      ? uciEndpoints(resolvedNodeFinding.negativeTransferSibling.sharedMoveUci)
+      : null
     : uciEndpoints(
         liveTopLine?.move ?? resolvedNodeFinding?.bestUci ?? cachedEval?.lines[0]?.move
       );
 
+  // Gate Arrow Duel strictly to Active Leaks (never Working Traps, Strengths, or Resolved Habits)
   const canArrowDuel = Boolean(
     resolvedNodeFinding &&
+      resolvedNodeFinding.quadrant === "active_leak" &&
       resolvedNodeFinding.playedUci &&
       resolvedNodeFinding.bestUci &&
       resolvedNodeFinding.playedUci !== resolvedNodeFinding.bestUci &&
       onLaunchArrowDuel
   );
-  const canToggleReview = Boolean(resolvedNodeFinding && onToggleReview);
+  // Gate Add to Review strictly to actionable findings with a known best move
+  const canToggleReview = Boolean(
+    resolvedNodeFinding &&
+      resolvedNodeFinding.bestUci &&
+      (resolvedNodeFinding.quadrant === "active_leak" ||
+        resolvedNodeFinding.quadrant === "practical_blind_spot") &&
+      onToggleReview
+  );
+  const currentInReview = resolvedNodeFinding
+    ? isFindingInReview
+      ? isFindingInReview(resolvedNodeFinding)
+      : inReview
+    : false;
   const canSparMaia = Boolean(onSparWithMaia);
 
   const sampleGameIds = useMemo(() => {
@@ -289,7 +364,7 @@ export function OpeningNodeScreen({
   // Play any UCI move interactively on the board (either stepping inside the repertoire tree or into What-If study)
   const playMoveOnBoard = useCallback(
     (uci: string) => {
-      if (uci.length < 4) return;
+      if (showingSibling || uci.length < 4) return;
       try {
         const chess = new Chess(displayFen);
         const mv = chess.move({
@@ -302,8 +377,7 @@ export function OpeningNodeScreen({
         const nextFenKey = normalizeRepertoireFenKey(nextFullFen);
         const normalizedUci = `${mv.from}${mv.to}${mv.promotion ?? ""}`;
 
-        // If we're on the repertoire tree (not sibling/explore) and this move is recorded in the tree, stay in tree!
-        if (!isExploring && !showingSibling && node) {
+        if (!isExploring && node) {
           const matchingEdge = node.moves.find((e) => e.uci === normalizedUci);
           if (matchingEdge) {
             const nextPly = breadcrumbs.length;
@@ -325,10 +399,6 @@ export function OpeningNodeScreen({
           }
         }
 
-        // Otherwise enter/extend What-If study branch
-        if (showingSibling) {
-          setSiblingMode("current");
-        }
         const totalPriorMoves = breadcrumbs.length - 1 + exploreSteps.length;
         const moveNum = Math.floor(totalPriorMoves / 2) + 1;
         const label = totalPriorMoves % 2 === 0 ? `${moveNum}. ${mv.san}` : mv.san;
@@ -352,27 +422,15 @@ export function OpeningNodeScreen({
 
   const handleBoardMove = useCallback(
     (result: MoveResult) => {
+      if (showingSibling) return;
       const from = result.move?.from;
       const to = result.move?.to;
       const promo = result.move?.promotion;
       if (!from || !to) return;
       playMoveOnBoard(`${from}${to}${promo ?? ""}`);
     },
-    [playMoveOnBoard]
+    [playMoveOnBoard, showingSibling]
   );
-
-  const handleBack = () => {
-    if (exploreSteps.length > 0) {
-      setExploreSteps((prev) => prev.slice(0, -1));
-      return;
-    }
-    if (breadcrumbs.length > 1) {
-      setBreadcrumbs((prev) => prev.slice(0, -1));
-      setSiblingMode("current");
-      return;
-    }
-    onBack();
-  };
 
   const totalBranchVisits = useMemo(
     () => (node ? node.moves.reduce((sum, edge) => sum + edge.count, 0) : 0),
@@ -382,6 +440,12 @@ export function OpeningNodeScreen({
   const continuationsHeader = node
     ? `${node.isUserTurn ? t("openings.continuations.yourMoves") : t("openings.continuations.opponentReplies")} · ${t("openings.metric.games", { count: node.visits })}`
     : t("openings.section.continuations");
+
+  const visibleContinuations = node
+    ? showAllContinuations
+      ? node.moves
+      : node.moves.slice(0, 8)
+    : [];
 
   const boardStage = (
     <View style={styles.boardStage}>
@@ -397,15 +461,19 @@ export function OpeningNodeScreen({
       ) : null}
 
       <View style={styles.boardRow}>
-        {topScore && !useHorizontalEvalBar ? (
-          <EvalBar
-            flipped={flipped}
-            length={boardSize}
-            orientation="vertical"
-            score={topScore}
-            testID="opening-node-eval-bar"
-            whiteWinPercent={whiteWinPct}
-          />
+        {!useHorizontalEvalBar && hasAnyEvalSurface ? (
+          topScore ? (
+            <EvalBar
+              flipped={flipped}
+              length={boardSize}
+              orientation="vertical"
+              score={topScore}
+              testID="opening-node-eval-bar"
+              whiteWinPercent={whiteWinPct}
+            />
+          ) : (
+            <View style={{ width: 26, height: boardSize }} />
+          )
         ) : null}
 
         <View
@@ -417,7 +485,7 @@ export function OpeningNodeScreen({
             colors={boardColors as Record<string, string | undefined>}
             fen={displayFen}
             flipped={flipped}
-            gestureEnabled={true}
+            gestureEnabled={!showingSibling}
             onMove={handleBoardMove}
             spriteSource={pieceSprite}
             withLetters={false}
@@ -462,6 +530,22 @@ export function OpeningNodeScreen({
       </View>
     </View>
   );
+
+  const quadrantBadge = resolvedNodeFinding
+    ? (() => {
+        const info = quadrantBadgeInfo(resolvedNodeFinding.quadrant);
+        return { label: t(info.key), tone: info.tone };
+      })()
+    : null;
+
+  const siblingDiffChips = useMemo(() => {
+    const diff = resolvedNodeFinding?.negativeTransferSibling?.boardDiff;
+    if (!showingSibling || !diff) return [];
+    return [
+      ...diff.addedPieces.slice(0, 3).map((tok) => `+ ${formatDiffPieceToken(tok)}`),
+      ...diff.removedPieces.slice(0, 3).map((tok) => `- ${formatDiffPieceToken(tok)}`)
+    ];
+  }, [resolvedNodeFinding, showingSibling]);
 
   const detailRail = (
     <View style={styles.detailColumn}>
@@ -530,33 +614,73 @@ export function OpeningNodeScreen({
       ) : null}
 
       {resolvedNodeFinding ? (
-        <View style={styles.pillRow}>
-          {resolvedNodeFinding.playedSan ? (
+        <View style={styles.diagnosticBlock} testID="opening-diagnostic-summary">
+          <ScrollView
+            contentContainerStyle={styles.pillRow}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+          >
+            {quadrantBadge ? (
+              <Badge label={quadrantBadge.label} tone={quadrantBadge.tone} />
+            ) : null}
+            {resolvedNodeFinding.playedSan ? (
+              <Badge
+                label={t("openings.metric.played", { move: resolvedNodeFinding.playedSan })}
+                tone={
+                  resolvedNodeFinding.quadrant === "active_leak"
+                    ? "negative"
+                    : resolvedNodeFinding.quadrant === "working_trap"
+                      ? "neutral"
+                      : "positive"
+                }
+              />
+            ) : null}
+            {resolvedNodeFinding.bestSan && !showingSibling ? (
+              <Badge
+                label={t("openings.metric.best", { move: resolvedNodeFinding.bestSan })}
+                tone="positive"
+              />
+            ) : null}
             <Badge
-              label={t("openings.metric.played", { move: resolvedNodeFinding.playedSan })}
-              tone={
-                resolvedNodeFinding.quadrant === "active_leak"
-                  ? "negative"
-                  : resolvedNodeFinding.quadrant === "working_trap"
-                    ? "neutral"
-                    : "positive"
-              }
+              label={`${Math.round(
+                showingSibling
+                  ? (resolvedNodeFinding.negativeTransferSibling?.siblingScorePct ?? 50)
+                  : resolvedNodeFinding.actualScorePct
+              )}% · ${t("openings.metric.games", {
+                count: showingSibling
+                  ? (resolvedNodeFinding.negativeTransferSibling?.siblingMoveCount ?? 0)
+                  : resolvedNodeFinding.moveCount
+              })}`}
+              tone="neutral"
             />
+            {!showingSibling && resolvedNodeFinding.effectivePunishProb !== undefined ? (
+              <Badge
+                label={t("openings.metric.punished", {
+                  pct: Math.round(resolvedNodeFinding.effectivePunishProb * 100)
+                })}
+                tone={resolvedNodeFinding.effectivePunishProb >= 0.35 ? "negative" : "neutral"}
+              />
+            ) : null}
+          </ScrollView>
+
+          {!showingSibling && resolvedNodeFinding.refutationPvSan ? (
+            <AppText numberOfLines={2} style={styles.refutationLine} variant="caption">
+              {t("openings.metric.refutation", { line: resolvedNodeFinding.refutationPvSan })}
+            </AppText>
           ) : null}
-          {resolvedNodeFinding.bestSan ? (
-            <Badge
-              label={t("openings.metric.best", { move: resolvedNodeFinding.bestSan })}
-              tone="positive"
-            />
+
+          {showingSibling && siblingDiffChips.length > 0 ? (
+            <ScrollView
+              contentContainerStyle={styles.pillRow}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              testID="opening-sibling-diff"
+            >
+              {siblingDiffChips.map((chip) => (
+                <Badge key={chip} label={chip} tone="accent" />
+              ))}
+            </ScrollView>
           ) : null}
-          <Badge
-            label={`${Math.round(
-              showingSibling
-                ? (resolvedNodeFinding.negativeTransferSibling?.siblingScorePct ?? 50)
-                : resolvedNodeFinding.actualScorePct
-            )}%`}
-            tone="neutral"
-          />
         </View>
       ) : null}
 
@@ -575,7 +699,10 @@ export function OpeningNodeScreen({
       ) : null}
 
       {canArrowDuel || canToggleReview || canSparMaia ? (
-        <View style={styles.actionBar} testID="opening-reinforcement-bar">
+        <View
+          style={layout.isLargeText ? styles.actionBarStacked : styles.actionBar}
+          testID="opening-reinforcement-bar"
+        >
           {canArrowDuel ? (
             <Button
               icon="arrowDuel"
@@ -590,11 +717,11 @@ export function OpeningNodeScreen({
           {canToggleReview ? (
             <Button
               icon="review"
-              label={inReview ? t("openings.action.inReview") : t("openings.action.addToReview")}
+              label={currentInReview ? t("openings.action.inReview") : t("openings.action.addToReview")}
               size="compact"
               stretch
               testID="opening-action-review"
-              variant={inReview ? "plain" : "secondary"}
+              variant={currentInReview ? "plain" : "secondary"}
               onPress={() => onToggleReview!(resolvedNodeFinding!)}
             />
           ) : null}
@@ -655,7 +782,7 @@ export function OpeningNodeScreen({
       {!showingSibling ? (
         node && node.moves.length > 0 ? (
           <Section header={continuationsHeader} rows testID="opening-continuations">
-            {node.moves.slice(0, 8).map((edge) => {
+            {visibleContinuations.map((edge) => {
               const sharePct =
                 totalBranchVisits > 0 ? Math.round((100 * edge.count) / totalBranchVisits) : 0;
               const childEval = evalByFen?.get(edge.toFenKey)?.lines[0]?.score;
@@ -709,6 +836,18 @@ export function OpeningNodeScreen({
                 </Pressable>
               );
             })}
+            {!showAllContinuations && node.moves.length > 8 ? (
+              <Pressable
+                accessibilityRole="button"
+                style={styles.expandRow}
+                testID="opening-continuations-show-all"
+                onPress={() => setShowAllContinuations(true)}
+              >
+                <AppText style={styles.expandText} variant="caption">
+                  {t("openings.action.showAll", { count: node.moves.length })}
+                </AppText>
+              </Pressable>
+            ) : null}
           </Section>
         ) : (
           <Section testID="opening-continuations-empty">
@@ -738,20 +877,27 @@ export function OpeningNodeScreen({
             />
           </Pressable>
           <CollapsibleRegion contentTestID="opening-source-games-content" expanded={sourceGamesOpen}>
-            {sampleGameIds.map((gameId, idx) => (
-              <Pressable
-                key={gameId}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.contRow, pressed ? styles.contRowPressed : null]}
-                testID={`opening-source-game-${idx}`}
-                onPress={() => onOpenGameReview(gameId)}
-              >
-                <AppText numberOfLines={1} style={styles.sourceId} variant="caption">
-                  {gameId}
-                </AppText>
-                <Icon color={theme.colors.text.tertiary} name="chevronRight" size={16} />
-              </Pressable>
-            ))}
+            {sampleGameIds.map((gameId, idx) => {
+              const meta = resolveSourceGame?.(gameId);
+              const targetPly = resolvedNodeFinding?.ply ?? node?.minPly;
+              return (
+                <Pressable
+                  key={gameId}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.contRow, pressed ? styles.contRowPressed : null]}
+                  testID={`opening-source-game-${idx}`}
+                  onPress={() => onOpenGameReview(gameId, targetPly)}
+                >
+                  <AppText numberOfLines={1} style={styles.sourceId} variant="caption">
+                    {meta?.label ?? gameId}
+                  </AppText>
+                  <View style={styles.contRight}>
+                    {meta?.result ? <Badge label={meta.result} tone="neutral" /> : null}
+                    <Icon color={theme.colors.text.tertiary} name="chevronRight" size={16} />
+                  </View>
+                </Pressable>
+              );
+            })}
           </CollapsibleRegion>
         </Section>
       ) : null}
@@ -773,7 +919,7 @@ export function OpeningNodeScreen({
           size="compact"
           testID="opening-node-back"
           variant="plain"
-          onPress={handleBack}
+          onPress={onBack}
         />
         <AppText numberOfLines={1} style={styles.headerTitle} variant="headline">
           {headerTitle}
@@ -920,14 +1066,24 @@ const useStyles = makeStyles((theme) => ({
     alignItems: "center",
     justifyContent: "space-between"
   },
+  diagnosticBlock: {
+    gap: 6
+  },
   pillRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
+    alignItems: "center",
     gap: 6
+  },
+  refutationLine: {
+    color: theme.colors.text.secondary
   },
   actionBar: {
     flexDirection: "row",
     flexWrap: "wrap",
+    gap: 8
+  },
+  actionBarStacked: {
+    flexDirection: "column",
     gap: 8
   },
   engineRow: {
@@ -994,6 +1150,16 @@ const useStyles = makeStyles((theme) => ({
     minWidth: 34,
     textAlign: "right",
     color: theme.colors.text.secondary
+  },
+  expandRow: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+    minHeight: 44
+  },
+  expandText: {
+    color: theme.colors.accent.s500,
+    fontWeight: "600"
   },
   emptyStudyHint: {
     color: theme.colors.text.secondary

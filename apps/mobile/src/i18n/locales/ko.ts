@@ -1755,5 +1755,17 @@ export const koMessages = {
   "openings.study.backToLine": "원래 수순으로",
   "openings.study.engineTitle": "엔진 추천 수",
   "openings.study.engineToggle": "엔진",
-  "openings.study.engineThinking": "분석 중…"
+  "openings.study.engineThinking": "분석 중…",
+  "openings.section.resolvedHabits": "교정된 습관 ({{count}})",
+  "openings.action.showAll": "모두 보기 ({{count}})",
+  "openings.action.retry": "다시 시도",
+  "openings.progress.needsAnalysis": "핵심 국면 {{count}}개를 분석해 약점과 사각지대를 찾습니다.",
+  "openings.progress.error": "엔진 오류로 오프닝 분석이 일시 중지되었습니다.",
+  "openings.quadrant.activeLeak": "활성 약점",
+  "openings.quadrant.workingTrap": "효과적 함정",
+  "openings.quadrant.blindSpot": "실전 사각지대",
+  "openings.quadrant.coreStrength": "핵심 강점",
+  "openings.quadrant.resolved": "교정됨",
+  "openings.metric.punished": "응징률 {{pct}}%",
+  "openings.metric.refutation": "반격: {{line}}"
 } as const satisfies LocaleCatalog;

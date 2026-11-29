@@ -26,7 +26,12 @@ export function OpeningWinRateBar({
   const lPct = Math.max(0, 100 - wPct - dPct);
 
   return (
-    <View style={styles.track} testID={testID}>
+    <View
+      accessibilityLabel={`${wins}W ${draws}D ${losses}L`}
+      accessible
+      style={styles.track}
+      testID={testID}
+    >
       {wPct > 0 ? (
         <View
           style={[styles.segment, { flex: wPct, backgroundColor: theme.colors.positive.s600 }]}

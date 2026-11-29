@@ -1,7 +1,8 @@
 /**
- * Practical 2x2 opening repertoire classifier, DAG root-cause folder,
- * cross-FEN habit clusterer, negative-transfer sibling diff detector,
- * and reinforcement action generator (Issue #807).
+ * Practical 2x2 opening repertoire classifier, longitudinal habit recovery,
+ * statistically calibrated blind-spot/strength detection, exact-overlap DAG
+ * root-cause folding, cross-FEN habit clustering, engine-verified negative-transfer
+ * sibling detection, and reinforcement action generation (Issue #807).
  *
  * Pure TypeScript — zero React/UI or cloud/LLM dependencies.
  */
@@ -12,7 +13,7 @@ import { scoreToCentipawns, winPercent, type ScorePov } from "../game-review/win
 import {
   buildOpeningRepertoireTree,
   detectRepertoireDrift,
-  selectRepertoireEvalTargets,
+  selectRepertoireEvalTargetsWithMeta,
   summarizeRepertoireMainLines
 } from "./tree.ts";
 import type {
@@ -27,7 +28,6 @@ import type {
   ReinforcementAction,
   RepertoireAnalysisOptions,
   RepertoireColor,
-  RepertoireDriftItem,
   RepertoireEngineLine,
   RepertoireFinding,
   RepertoireGameInput,
@@ -45,12 +45,18 @@ export const DEFAULT_ACTIVE_PUNISH_THRESHOLD = 0.35;
 export const DEFAULT_WORKING_TRAP_MAX_PUNISH_PROB = 0.25;
 export const DEFAULT_MAX_EVAL_TARGETS_PER_COLOR = 200;
 
-const PUNISH_WIN_TOLERANCE_PCT = 5.0;
 const MAIA_PUNISH_PRIOR_GAMES = 4;
+const UNINFORMATIVE_PUNISH_PRIOR_GAMES = 1.5;
+const UNINFORMATIVE_PUNISH_PRIOR_RATE = 0.5;
 const MAX_NEGATIVE_TRANSFER_SQUARE_DISTANCE = 4;
+const SIGNIFICANCE_Z_THRESHOLD = 1.65; // one-sided p < 0.05
 
 function round1(value: number): number {
   return Math.round(value * 10) / 10;
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 function round3(value: number): number {
@@ -75,6 +81,25 @@ function userCentipawns(evalInput: RepertoireNodeEvalInput | undefined, color: R
   const best = bestEngineLine(evalInput);
   if (!best) return undefined;
   return scoreToCentipawns(best.score, povForColor(color), 1500);
+}
+
+/**
+ * One-sided normal-approximation z-score for chess score (win=1, draw=0.5, loss=0)
+ * against the player's own color baseline. Uses Bernoulli upper-bound variance
+ * `max(0.08, b * (1 - b)) / n` so draws make the test slightly conservative.
+ */
+function computeScoreZScore(
+  wins: number,
+  draws: number,
+  count: number,
+  baselineScorePct: number
+): number {
+  if (count <= 0) return 0;
+  const p = (wins + 0.5 * draws) / count;
+  const b = Math.max(0.05, Math.min(0.95, baselineScorePct / 100));
+  const variance = Math.max(0.08, b * (1 - b));
+  const se = Math.sqrt(variance / count);
+  return round2((p - b) / se);
 }
 
 function uciToSanSafe(fullFen: string, uci: string | undefined): string | undefined {
@@ -124,10 +149,6 @@ function pieceAtSquare(fullFen: string, square: string): string | undefined {
   }
 }
 
-/**
- * Parse the piece placement section of a FEN into a square -> pieceCode map
- * (e.g., "f6" -> "bN", "c6" -> "bP").
- */
 function parseBoardPieceMap(fen: string): Map<string, string> {
   const placement = fen.split(" ")[0] ?? "";
   const ranks = placement.split("/");
@@ -187,28 +208,32 @@ function smoothedScorePercent(
   return round1((100 * (wins + 0.5 * draws + priorStrength * priorRate)) / (count + priorStrength));
 }
 
-function computeAbandonedNodeKeys(
-  tree: OpeningRepertoireTree,
-  drift: readonly RepertoireDriftItem[]
-): Set<string> {
+function gameOverlapRatio(
+  ancestorGames: readonly string[],
+  descendantGames: readonly string[]
+): number {
+  if (descendantGames.length === 0 || ancestorGames.length === 0) return 0;
+  const ancSet = new Set(ancestorGames);
+  let shared = 0;
+  for (const id of descendantGames) {
+    if (ancSet.has(id)) shared++;
+  }
+  return shared / descendantGames.length;
+}
+
+/**
+ * Identify user-turn positions the player no longer reaches at all in the recent window.
+ * Distinct from "habit recovered" (where the player STILL reaches `fenKey` recently
+ * and now chooses a better move).
+ */
+function computeAbandonedNodeKeys(tree: OpeningRepertoireTree): Set<string> {
   const abandoned = new Set<string>();
   if (tree.recentGames < 15) return abandoned;
 
-  // Mark drift-abandoned branches explicitly
-  for (const item of drift) {
-    const node = tree.nodes[item.fenKey];
-    if (!node) continue;
-    for (const edge of node.moves) {
-      if (edge.recentCount === 0 && edge.olderCount >= 5) {
-        abandoned.add(edge.toFenKey);
-      }
-    }
-  }
-
-  // Also mark any node with substantial historical visits but zero recent visits
-  // when the player has a strong recent sample size.
+  const minOlderVisits = tree.recentGames >= 25 ? 3 : 4;
   for (const node of Object.values(tree.nodes)) {
-    if (node.recentVisits === 0 && node.olderVisits >= 4 && tree.recentGames >= 20) {
+    if (!node.isUserTurn) continue;
+    if (node.recentVisits === 0 && node.olderVisits >= minOlderVisits) {
       abandoned.add(node.fenKey);
     }
   }
@@ -216,11 +241,29 @@ function computeAbandonedNodeKeys(
   return abandoned;
 }
 
+/**
+ * Determine whether a player has cured a historical mistake at a position they still reach.
+ */
+function isHabitResolved(node: OpeningTreeNode, edge: OpeningTreeMoveEdge): boolean {
+  if (node.recentVisits < 3) {
+    return false;
+  }
+  // Zero occurrences across >= 3 recent visits to the exact same position -> clearly fixed.
+  if (edge.recentCount === 0) {
+    return true;
+  }
+  // Sharp drop to <= 15% (at most 1 slip in >= 7 recent visits) from a historical habit >= 35%.
+  const recentShare = edge.recentCount / node.recentVisits;
+  const historicalShare =
+    node.olderVisits > 0 ? edge.olderCount / node.olderVisits : edge.count / node.visits;
+  return edge.recentCount <= 1 && recentShare <= 0.15 && historicalShare >= 0.35;
+}
+
 interface PunishmentEstimate {
   observedPunishRate?: number;
   maiaPunishProb?: number;
   effectivePunishProb?: number;
-  observedTotal: number;
+  knownObservedTotal: number;
   punishedCount: number;
 }
 
@@ -229,44 +272,68 @@ function estimatePunishment(
   afterNode: OpeningTreeNode | undefined,
   afterEval: RepertoireNodeEvalInput,
   afterUserWinPct: number,
+  winLoss: number,
   color: RepertoireColor,
   evalByFen: ReadonlyMap<string, RepertoireNodeEvalInput>,
   maiaByFen: ReadonlyMap<string, RepertoireNodeMaiaInput>
 ): PunishmentEstimate {
+  // Proportional tolerance: a reply counts as punishing if it preserves >= 60% of the refutation swing
+  // (clamped to [2.0, 3.5] win%).
+  const punishTolerance = Math.min(3.5, Math.max(2.0, winLoss * 0.4));
+
   const punishingUcis = new Set<string>();
+  const evaluatedNonPunishingUcis = new Set<string>();
   const topRefute = afterEval.lines[0];
   if (topRefute) {
     punishingUcis.add(topRefute.move);
   }
-  // Any MultiPV line that keeps user's win% within tolerance of the best refutation is also a punishment.
   for (const line of afterEval.lines) {
     const lineUserWin = winPercent(line.score, povForColor(color));
-    if (lineUserWin <= afterUserWinPct + PUNISH_WIN_TOLERANCE_PCT) {
+    if (lineUserWin <= afterUserWinPct + punishTolerance) {
       punishingUcis.add(line.move);
+    } else {
+      evaluatedNonPunishingUcis.add(line.move);
     }
   }
 
-  let observedTotal = 0;
+  // If MultiPV >= 3 and the weakest MultiPV line is already NOT punishing, then every move
+  // outside MultiPV is mathematically weaker still and therefore guaranteed non-punishing.
+  const lastLine = afterEval.lines[afterEval.lines.length - 1];
+  const outsideMultiPvGuaranteedNonPunishing =
+    afterEval.lines.length >= 3 &&
+    lastLine !== undefined &&
+    winPercent(lastLine.score, povForColor(color)) > afterUserWinPct + punishTolerance;
+
+  let knownObservedTotal = 0;
   let punishedCount = 0;
   if (afterNode && afterNode.moves.length > 0) {
     for (const oppEdge of afterNode.moves) {
-      observedTotal += oppEdge.count;
-      let isPunishing = punishingUcis.has(oppEdge.uci);
-      if (!isPunishing) {
-        const afterOppEval = evalByFen.get(oppEdge.toFenKey);
-        const uw = userWinPercent(afterOppEval, color);
-        if (uw !== undefined && uw <= afterUserWinPct + PUNISH_WIN_TOLERANCE_PCT) {
-          isPunishing = true;
+      if (punishingUcis.has(oppEdge.uci)) {
+        knownObservedTotal += oppEdge.count;
+        punishedCount += oppEdge.count;
+        continue;
+      }
+      if (evaluatedNonPunishingUcis.has(oppEdge.uci)) {
+        knownObservedTotal += oppEdge.count;
+        continue;
+      }
+      const afterOppEval = evalByFen.get(oppEdge.toFenKey);
+      const uw = userWinPercent(afterOppEval, color);
+      if (uw !== undefined) {
+        knownObservedTotal += oppEdge.count;
+        if (uw <= afterUserWinPct + punishTolerance) {
+          punishedCount += oppEdge.count;
           punishingUcis.add(oppEdge.uci);
         }
+      } else if (outsideMultiPvGuaranteedNonPunishing) {
+        knownObservedTotal += oppEdge.count;
       }
-      if (isPunishing) {
-        punishedCount += oppEdge.count;
-      }
+      // Otherwise: reply's refutation status is genuinely unknown — do NOT dilute denominator.
     }
   }
 
-  const observedPunishRate = observedTotal > 0 ? round3(punishedCount / observedTotal) : undefined;
+  const observedPunishRate =
+    knownObservedTotal > 0 ? round3(punishedCount / knownObservedTotal) : undefined;
 
   let maiaPunishProb: number | undefined;
   const maiaEntry = maiaByFen.get(afterEdge.toFenKey);
@@ -285,19 +352,23 @@ function estimatePunishment(
   if (observedPunishRate !== undefined && maiaPunishProb !== undefined) {
     effectivePunishProb = round3(
       (punishedCount + MAIA_PUNISH_PRIOR_GAMES * maiaPunishProb) /
-        (observedTotal + MAIA_PUNISH_PRIOR_GAMES)
+        (knownObservedTotal + MAIA_PUNISH_PRIOR_GAMES)
     );
   } else if (maiaPunishProb !== undefined) {
     effectivePunishProb = maiaPunishProb;
   } else if (observedPunishRate !== undefined) {
-    effectivePunishProb = observedPunishRate;
+    // Mild Bayesian smoothing when Maia2 is absent so small samples don't snap to 0 or 1.
+    effectivePunishProb = round3(
+      (punishedCount + UNINFORMATIVE_PUNISH_PRIOR_GAMES * UNINFORMATIVE_PUNISH_PRIOR_RATE) /
+        (knownObservedTotal + UNINFORMATIVE_PUNISH_PRIOR_GAMES)
+    );
   }
 
   return {
     ...(observedPunishRate !== undefined ? { observedPunishRate } : {}),
     ...(maiaPunishProb !== undefined ? { maiaPunishProb } : {}),
     ...(effectivePunishProb !== undefined ? { effectivePunishProb } : {}),
-    observedTotal,
+    knownObservedTotal,
     punishedCount
   };
 }
@@ -306,7 +377,8 @@ function findNegativeTransferSibling(
   tree: OpeningRepertoireTree,
   findingNode: OpeningTreeNode,
   playedEdge: OpeningTreeMoveEdge,
-  baselineScorePct: number
+  baselineScorePct: number,
+  evalByFen: ReadonlyMap<string, RepertoireNodeEvalInput>
 ): NegativeTransferSibling | undefined {
   let bestSibling: NegativeTransferSibling | undefined;
   let bestScore = -1;
@@ -319,7 +391,6 @@ function findNegativeTransferSibling(
 
     const matchingEdge = candidate.moves.find((m) => m.uci === playedEdge.uci);
     if (!matchingEdge || matchingEdge.count < 3) continue;
-    // Sibling must genuinely perform much better than the failing position
     if (matchingEdge.scorePct < playedEdge.scorePct + 12) continue;
     if (matchingEdge.scorePct < baselineScorePct - 2) continue;
 
@@ -328,9 +399,36 @@ function findNegativeTransferSibling(
       continue;
     }
 
+    // Engine check when cached: reject if the shared move is ALSO objectively bad in the sibling!
+    let engineVerified = false;
+    let siblingEvalAfterCp: number | undefined;
+    const siblingBeforeEval = evalByFen.get(candidate.fenKey);
+    const siblingAfterEval = evalByFen.get(matchingEdge.toFenKey);
+    if (siblingBeforeEval && siblingAfterEval) {
+      const sibBeforeWin = userWinPercent(siblingBeforeEval, tree.color);
+      const sibAfterWin = userWinPercent(siblingAfterEval, tree.color);
+      const sibAfterCp = userCentipawns(siblingAfterEval, tree.color);
+      if (sibBeforeWin !== undefined && sibAfterWin !== undefined && sibAfterCp !== undefined) {
+        const sibWinLoss = sibBeforeWin - sibAfterWin;
+        // Reject sibling if Stockfish says the move is also an objective mistake there
+        if (sibWinLoss > 4.5 && sibAfterCp < -25) {
+          continue;
+        }
+        engineVerified = true;
+        siblingEvalAfterCp = Math.round(sibAfterCp);
+      }
+    } else {
+      // Without engine verification, require stronger empirical evidence
+      if (matchingEdge.count < 5 || matchingEdge.scorePct < baselineScorePct + 4) {
+        continue;
+      }
+    }
+
+    const verifiedBonus = engineVerified ? 1.5 : 1.0;
     const rankScore =
-      (matchingEdge.scorePct - playedEdge.scorePct) *
-      Math.log2(matchingEdge.count + 1) /
+      ((matchingEdge.scorePct - playedEdge.scorePct) *
+        Math.log2(matchingEdge.count + 1) *
+        verifiedBonus) /
       diff.squareDistance;
     if (rankScore > bestScore) {
       bestScore = rankScore;
@@ -343,6 +441,8 @@ function findNegativeTransferSibling(
         siblingVisits: candidate.visits,
         siblingMoveCount: matchingEdge.count,
         siblingScorePct: matchingEdge.scorePct,
+        engineVerified,
+        ...(siblingEvalAfterCp !== undefined ? { siblingEvalAfterCp } : {}),
         boardDiff: diff
       };
     }
@@ -377,8 +477,9 @@ function collectReachableFenKeys(
 }
 
 /**
- * Fold downstream symptoms whose game traffic flows primarily through an
- * upstream active leak so users see the earliest decision root cause.
+ * Fold downstream symptoms ONLY when exact game-ID overlap confirms >= 70% of the
+ * downstream mistake's games came directly from the upstream mistake AND the position
+ * was already significantly worse before the downstream move.
  */
 function foldRootCauseActiveLeaks(
   tree: OpeningRepertoireTree,
@@ -392,6 +493,10 @@ function foldRootCauseActiveLeaks(
   const foldedMap = new Map<string, string[]>();
 
   for (const candidate of byPlyAsc) {
+    const candidateNode = tree.nodes[candidate.fenKey];
+    const candidateEdge = candidateNode?.moves.find((m) => m.uci === candidate.playedUci);
+    const candidateGames = candidateEdge?.gameIds ?? [];
+
     let parentOwner: RepertoireFinding | undefined;
     for (const parent of kept) {
       if (parent.ply >= candidate.ply) continue;
@@ -407,11 +512,16 @@ function foldRootCauseActiveLeaks(
       }
       if (!reachable.has(candidate.fenKey)) continue;
 
-      // Traffic flows predominantly from parent's mistake AND position is already degraded
-      const trafficCovered = candidate.visits <= parent.moveCount * 1.15;
+      // Exact game-ID overlap check: >= 70% of candidate's games must flow through parentEdge
+      const overlap = gameOverlapRatio(parentEdge.gameIds, candidateGames);
+      if (overlap < 0.7) continue;
+
+      // Position must already be materially damaged AND candidate must not be a much larger independent blunder
       const alreadyDegraded =
-        candidate.evalBeforeUserCp !== undefined && candidate.evalBeforeUserCp <= -25;
-      if (trafficCovered && alreadyDegraded) {
+        candidate.evalBeforeUserCp !== undefined && candidate.evalBeforeUserCp <= -75;
+      const notMuchLargerBlunder =
+        (candidate.winPercentLoss ?? 0) <= Math.max(12, (parent.winPercentLoss ?? 10) * 1.15);
+      if (alreadyDegraded && notMuchLargerBlunder) {
         parentOwner = parent;
         break;
       }
@@ -440,13 +550,59 @@ function foldRootCauseActiveLeaks(
     .sort((a, b) => b.priorityScore - a.priorityScore || b.moveCount - a.moveCount);
 }
 
+/**
+ * Deduplicate node-level findings (Blind Spots or Core Strengths) along ancestor-descendant
+ * chains when two flagged nodes share >= 60% of the same games, keeping the highest-priority
+ * representative (preferring deeper specific nodes on ties).
+ */
+function deduplicateLineFindings(
+  tree: OpeningRepertoireTree,
+  findings: RepertoireFinding[]
+): RepertoireFinding[] {
+  const sorted = [...findings].sort(
+    (a, b) => b.priorityScore - a.priorityScore || b.ply - a.ply || b.visits - a.visits
+  );
+  const kept: RepertoireFinding[] = [];
+  const reachCache = new Map<string, Set<string>>();
+
+  const getReach = (fenKey: string): Set<string> => {
+    let reach = reachCache.get(fenKey);
+    if (!reach) {
+      reach = collectReachableFenKeys(tree, fenKey, 6);
+      reachCache.set(fenKey, reach);
+    }
+    return reach;
+  };
+
+  for (const candidate of sorted) {
+    const candGames = tree.nodes[candidate.fenKey]?.gameIds ?? [];
+    const candReach = getReach(candidate.fenKey);
+    const redundant = kept.some((existing) => {
+      const existGames = tree.nodes[existing.fenKey]?.gameIds ?? [];
+      const existReach = getReach(existing.fenKey);
+      const isAncestorDescendant =
+        existReach.has(candidate.fenKey) || candReach.has(existing.fenKey);
+      if (!isAncestorDescendant) return false;
+      const overlap = Math.max(
+        gameOverlapRatio(existGames, candGames),
+        gameOverlapRatio(candGames, existGames)
+      );
+      return overlap >= 0.6;
+    });
+    if (!redundant) {
+      kept.push(candidate);
+    }
+  }
+  return kept;
+}
+
 function buildHabitClusters(
   tree: OpeningRepertoireTree,
   findings: readonly RepertoireFinding[]
 ): RepertoireHabitCluster[] {
   const byKey = new Map<string, RepertoireFinding[]>();
   for (const f of findings) {
-    if (!f.habitClusterKey || f.isAbandoned) continue;
+    if (!f.habitClusterKey || f.isAbandoned || f.isResolved) continue;
     if (f.quadrant !== "active_leak" && f.quadrant !== "working_trap") continue;
     const list = byKey.get(f.habitClusterKey) ?? [];
     list.push(f);
@@ -627,7 +783,7 @@ function generateReinforcementActions(
   const seenKeys = new Set<string>();
 
   for (const leak of activeLeaks) {
-    if (leak.isAbandoned) continue;
+    if (leak.isAbandoned || leak.isResolved) continue;
     if (!leak.playedUci || !leak.playedSan || !leak.bestUci || !leak.bestSan) continue;
     const dedupeKey = `duel:${leak.fenKey}:${leak.playedUci}`;
     if (seenKeys.has(dedupeKey)) continue;
@@ -648,7 +804,7 @@ function generateReinforcementActions(
       habitualMoveSan: leak.playedSan,
       recommendedMoveUci: leak.bestUci,
       recommendedMoveSan: leak.bestSan,
-      ...(leak.negativeTransferSibling
+      ...(leak.negativeTransferSibling?.engineVerified
         ? {
             contrastiveSiblingFen: leak.negativeTransferSibling.fullFen,
             contrastiveSiblingLine: leak.negativeTransferSibling.canonicalLine
@@ -658,7 +814,7 @@ function generateReinforcementActions(
   }
 
   for (const spot of practicalBlindSpots) {
-    if (spot.isAbandoned) continue;
+    if (spot.isAbandoned || spot.isResolved) continue;
     if (spot.responseEntropy >= 1.0 && spot.bestUci && spot.bestSan) {
       const dedupeKey = `drill:${spot.fenKey}`;
       if (!seenKeys.has(dedupeKey)) {
@@ -734,7 +890,9 @@ export function analyzeColorRepertoire(
 
   const mainLines = summarizeRepertoireMainLines(tree);
   const drift = detectRepertoireDrift(tree);
-  const evalTargets = selectRepertoireEvalTargets(tree, maxEvalTargets);
+  const evalSelection = selectRepertoireEvalTargetsWithMeta(tree, maxEvalTargets);
+  const evalTargets = evalSelection.targets;
+  const totalEvalCandidates = evalSelection.totalCandidates;
 
   if (tree.totalGames < minGames) {
     return {
@@ -749,17 +907,20 @@ export function analyzeColorRepertoire(
       practicalBlindSpots: [],
       workingTraps: [],
       coreStrengths: [],
+      resolvedHabits: [],
       habitClusters: [],
       reinforcementActions: [],
-      evalTargets
+      evalTargets,
+      totalEvalCandidates
     };
   }
 
-  const abandonedKeys = computeAbandonedNodeKeys(tree, drift);
+  const abandonedKeys = computeAbandonedNodeKeys(tree);
   const baseline = tree.baselineScorePct;
 
   const rawActiveLeaks: RepertoireFinding[] = [];
   const rawWorkingTraps: RepertoireFinding[] = [];
+  const rawResolvedHabits: RepertoireFinding[] = [];
   const rawPracticalBlindSpots: RepertoireFinding[] = [];
   const rawCoreStrengths: RepertoireFinding[] = [];
   const activeLeakCoverageByFen = new Map<string, number>();
@@ -775,15 +936,17 @@ export function analyzeColorRepertoire(
     const bestLine = bestEngineLine(beforeEval);
     const bestUci = bestLine?.move;
     const bestSan = uciToSanSafe(node.fullFen, bestUci);
+    const bestPvUci = bestLine?.pv && bestLine.pv.length > 0 ? [...bestLine.pv] : undefined;
     const bestPvSan = pvToSanSafe(node.fullFen, bestLine?.pv, 5);
 
-    // 1. Evaluate recurring user moves for Active Leak vs Working Trap
+    // 1. Evaluate recurring user moves for Active Leak vs Working Trap vs Resolved Habit
+    // Allow minPly >= 1 so Black's 1st-move mistakes (e.g. 1. d4 e5?!) are covered too.
     if (
       beforeEval &&
       beforeWinPct !== undefined &&
       beforeCp !== undefined &&
       bestUci &&
-      node.minPly >= 2 &&
+      node.minPly >= 1 &&
       beforeWinPct >= 12 &&
       beforeWinPct <= 92
     ) {
@@ -803,6 +966,30 @@ export function analyzeColorRepertoire(
           continue;
         }
 
+        const afterNode = tree.nodes[edge.toFenKey];
+        const punish = estimatePunishment(
+          edge,
+          afterNode,
+          afterEval,
+          afterWinPct,
+          winLoss,
+          tree.color,
+          evalByFen,
+          maiaByFen
+        );
+
+        const effectivePunish = punish.effectivePunishProb;
+
+        // Reliability floor: require count >= 3 unless it is a clear recent blunder (>= 14 win% loss)
+        // that opponents reliably punish (>= 40% effective punishment probability).
+        if (edge.count < 3) {
+          const isSeriousRecentBlunder =
+            winLoss >= 14.0 &&
+            (effectivePunish ?? 0.5) >= Math.max(0.4, activePunishThreshold) &&
+            (tree.recentGames === 0 || edge.recentCount >= 1);
+          if (!isSeriousRecentBlunder) continue;
+        }
+
         const smoothed = smoothedScorePercent(
           edge.wins,
           edge.draws,
@@ -811,20 +998,16 @@ export function analyzeColorRepertoire(
           priorStrength
         );
         const scoreDeficitPct = round1(baseline - smoothed);
-
-        const afterNode = tree.nodes[edge.toFenKey];
-        const punish = estimatePunishment(
-          edge,
-          afterNode,
-          afterEval,
-          afterWinPct,
-          tree.color,
-          evalByFen,
-          maiaByFen
-        );
+        const significanceZ = computeScoreZScore(edge.wins, edge.draws, edge.count, baseline);
 
         const refuteLine = bestEngineLine(afterEval);
         const refutationSan = uciToSanSafe(edge.toFullFen, refuteLine?.move);
+        const refutationPvUci =
+          refuteLine?.pv && refuteLine.pv.length > 0
+            ? [...refuteLine.pv]
+            : refuteLine?.move
+              ? [refuteLine.move]
+              : undefined;
         const refutationPvSan = pvToSanSafe(edge.toFullFen, refuteLine?.pv, 5);
 
         const movedPiece = pieceAtSquare(node.fullFen, edge.uci.slice(0, 2));
@@ -832,76 +1015,130 @@ export function analyzeColorRepertoire(
           ? `${tree.color}:${movedPiece}:${edge.uci.slice(0, 2)}->${edge.uci.slice(2, 4)}`
           : undefined;
 
-        const effectivePunish = punish.effectivePunishProb;
-        const isWinningPractically = edge.scorePct >= baseline - 3.0;
-        const hasProvenPracticalEdge =
-          edge.count >= 6 && edge.scorePct >= baseline + 3.0;
+        const historicalSharePct =
+          node.olderVisits > 0
+            ? round1((100 * edge.olderCount) / node.olderVisits)
+            : round1((100 * edge.count) / node.visits);
+        const recentSharePct =
+          node.recentVisits > 0 ? round1((100 * edge.recentCount) / node.recentVisits) : 0;
+
+        // Check longitudinal habit recovery FIRST: if the player still reaches this exact
+        // position recently (>= 3 visits) and has stopped playing this mistake, retire it!
+        const resolved = !isAbandoned && isHabitResolved(node, edge);
+
+        // Pure exponential recency weight with NO 0.4 floor, plus dormancy penalty when 0 recent plays
+        const isDormant = tree.recentGames >= 10 && edge.recentCount === 0;
+        const dormancyMultiplier = isAbandoned ? 0.05 : isDormant ? 0.2 : 1.0;
+        const effectiveWeight = round3(edge.weightedCount * dormancyMultiplier);
+
+        const baseFindingFields = {
+          color: tree.color,
+          fenKey: node.fenKey,
+          fullFen: node.fullFen,
+          canonicalLine: node.canonicalLine,
+          ply: node.minPly,
+          ...(node.topOpeningName ? { openingName: node.topOpeningName } : {}),
+          playedSan: edge.san,
+          playedUci: edge.uci,
+          ...(bestSan ? { bestSan } : {}),
+          bestUci,
+          ...(bestPvSan ? { bestPvSan } : {}),
+          ...(bestPvUci ? { bestPvUci } : {}),
+          ...(refutationSan ? { refutationSan } : {}),
+          ...(refutationPvSan ? { refutationPvSan } : {}),
+          ...(refutationPvUci ? { refutationPvUci } : {}),
+          visits: node.visits,
+          moveCount: edge.count,
+          recentVisits: node.recentVisits,
+          recentMoveCount: edge.recentCount,
+          edgeWins: edge.wins,
+          edgeDraws: edge.draws,
+          edgeLosses: edge.losses,
+          historicalSharePct,
+          recentSharePct,
+          effectiveWeight,
+          actualScorePct: edge.scorePct,
+          smoothedScorePct: smoothed,
+          baselineScorePct: baseline,
+          scoreDeficitPct,
+          significanceZ,
+          evalBeforeUserCp: Math.round(beforeCp),
+          evalAfterUserCp: Math.round(afterCp),
+          winPercentLoss: winLoss,
+          ...(punish.observedPunishRate !== undefined
+            ? { observedPunishRate: punish.observedPunishRate }
+            : {}),
+          ...(punish.maiaPunishProb !== undefined ? { maiaPunishProb: punish.maiaPunishProb } : {}),
+          ...(effectivePunish !== undefined ? { effectivePunishProb: effectivePunish } : {}),
+          responseEntropy: node.responseEntropy,
+          topMoveShare: node.topMoveShare,
+          isAbandoned,
+          isResolved: resolved,
+          evalVerified: true,
+          foldedChildCount: 0,
+          foldedChildLines: [] as readonly string[],
+          ...(habitClusterKey ? { habitClusterKey } : {}),
+          sampleGameIds: edge.sampleGameIds
+        };
+
+        if (resolved) {
+          rawResolvedHabits.push({
+            ...baseFindingFields,
+            id: `${tree.color}:resolved:${node.fenKey}:${edge.uci}`,
+            quadrant: "resolved_habit",
+            priorityScore: round1(edge.count * winLoss * 0.25)
+          });
+          continue;
+        }
+
+        const isWinningPractically = edge.scorePct >= baseline - 2.0;
         const isRarelyPunished =
           effectivePunish !== undefined ? effectivePunish <= workingTrapMaxPunishProb : false;
         const isClearlyPunished =
           effectivePunish !== undefined ? effectivePunish >= activePunishThreshold : false;
 
-        // Core 2x2 distinction:
-        // Do NOT nag on empirically winning moves that either outperform the player's
-        // baseline over a meaningful sample or are rarely punished at the player's rating.
+        // Working Trap requires a meaningful sample (>= 5 games), practical results at/above
+        // baseline, AND opponents must NOT regularly refute it.
         const isWorkingTrap =
-          hasProvenPracticalEdge ||
-          (isWinningPractically &&
-            (isRarelyPunished || (!isClearlyPunished && scoreDeficitPct <= 0)));
-
-        const recencyFactor = isAbandoned ? 0.15 : 0.4 + 0.6 * (edge.weightedCount / edge.count);
-        const effectiveWeight = round3(edge.count * recencyFactor);
+          edge.count >= 5 &&
+          isWinningPractically &&
+          !isClearlyPunished &&
+          (isRarelyPunished ||
+            (edge.scorePct >= baseline + 3.0 && (effectivePunish ?? 0.3) <= 0.32));
 
         if (isWorkingTrap) {
           const priorityScore = round1(effectiveWeight * winLoss * 0.5);
           rawWorkingTraps.push({
+            ...baseFindingFields,
             id: `${tree.color}:trap:${node.fenKey}:${edge.uci}`,
             quadrant: "working_trap",
-            color: tree.color,
-            fenKey: node.fenKey,
-            fullFen: node.fullFen,
-            canonicalLine: node.canonicalLine,
-            ply: node.minPly,
-            ...(node.topOpeningName ? { openingName: node.topOpeningName } : {}),
-            playedSan: edge.san,
-            playedUci: edge.uci,
-            ...(bestSan ? { bestSan } : {}),
-            bestUci,
-            ...(bestPvSan ? { bestPvSan } : {}),
-            ...(refutationSan ? { refutationSan } : {}),
-            ...(refutationPvSan ? { refutationPvSan } : {}),
-            visits: node.visits,
-            moveCount: edge.count,
-            recentVisits: node.recentVisits,
-            recentMoveCount: edge.recentCount,
-            effectiveWeight,
-            actualScorePct: edge.scorePct,
-            smoothedScorePct: smoothed,
-            baselineScorePct: baseline,
-            scoreDeficitPct,
-            evalBeforeUserCp: beforeCp,
-            evalAfterUserCp: afterCp,
-            winPercentLoss: winLoss,
-            ...(punish.observedPunishRate !== undefined
-              ? { observedPunishRate: punish.observedPunishRate }
-              : {}),
-            ...(punish.maiaPunishProb !== undefined ? { maiaPunishProb: punish.maiaPunishProb } : {}),
-            ...(effectivePunish !== undefined ? { effectivePunishProb: effectivePunish } : {}),
-            responseEntropy: node.responseEntropy,
-            topMoveShare: node.topMoveShare,
-            isAbandoned,
-            priorityScore,
-            foldedChildCount: 0,
-            foldedChildLines: [],
-            ...(habitClusterKey ? { habitClusterKey } : {}),
-            sampleGameIds: edge.sampleGameIds
+            priorityScore
           });
         } else {
+          // Only flag as an Active Leak if the move is ACTUALLY hurting in results OR reliably
+          // punished at this rating band (never nag on low-sample moves winning >= baseline that
+          // opponents rarely punish). Also suppress dormant old sidelines with 0 recent plays.
+          const isHurtingOrPunished =
+            edge.scorePct < baseline - 2.0 ||
+            isClearlyPunished ||
+            (effectivePunish === undefined && scoreDeficitPct > 0);
+          if (!isHurtingOrPunished) {
+            continue;
+          }
+          if (tree.recentGames >= 25 && edge.recentCount === 0 && edge.weightedCount < 1.5) {
+            continue;
+          }
           // Active Leak: hurting in actual games and/or reliably punished at this rating band
-          const negativeTransferSibling = findNegativeTransferSibling(tree, node, edge, baseline);
+          const negativeTransferSibling = findNegativeTransferSibling(
+            tree,
+            node,
+            edge,
+            baseline,
+            evalByFen
+          );
           const deficitBoost = 1 + Math.max(0, scoreDeficitPct) / 10;
           const punishBoost = 0.5 + (effectivePunish ?? 0.5);
-          const transferBoost = negativeTransferSibling ? 1.15 : 1.0;
+          const transferBoost = negativeTransferSibling?.engineVerified ? 1.15 : 1.0;
           const priorityScore = round1(
             effectiveWeight * winLoss * deficitBoost * punishBoost * transferBoost
           );
@@ -912,57 +1149,31 @@ export function analyzeColorRepertoire(
           );
 
           rawActiveLeaks.push({
+            ...baseFindingFields,
             id: `${tree.color}:leak:${node.fenKey}:${edge.uci}`,
             quadrant: "active_leak",
-            color: tree.color,
-            fenKey: node.fenKey,
-            fullFen: node.fullFen,
-            canonicalLine: node.canonicalLine,
-            ply: node.minPly,
-            ...(node.topOpeningName ? { openingName: node.topOpeningName } : {}),
-            playedSan: edge.san,
-            playedUci: edge.uci,
-            ...(bestSan ? { bestSan } : {}),
-            bestUci,
-            ...(bestPvSan ? { bestPvSan } : {}),
-            ...(refutationSan ? { refutationSan } : {}),
-            ...(refutationPvSan ? { refutationPvSan } : {}),
-            visits: node.visits,
-            moveCount: edge.count,
-            recentVisits: node.recentVisits,
-            recentMoveCount: edge.recentCount,
-            effectiveWeight,
-            actualScorePct: edge.scorePct,
-            smoothedScorePct: smoothed,
-            baselineScorePct: baseline,
-            scoreDeficitPct,
-            evalBeforeUserCp: beforeCp,
-            evalAfterUserCp: afterCp,
-            winPercentLoss: winLoss,
-            ...(punish.observedPunishRate !== undefined
-              ? { observedPunishRate: punish.observedPunishRate }
-              : {}),
-            ...(punish.maiaPunishProb !== undefined ? { maiaPunishProb: punish.maiaPunishProb } : {}),
-            ...(effectivePunish !== undefined ? { effectivePunishProb: effectivePunish } : {}),
-            responseEntropy: node.responseEntropy,
-            topMoveShare: node.topMoveShare,
-            isAbandoned,
             priorityScore,
-            foldedChildCount: 0,
-            foldedChildLines: [],
-            ...(habitClusterKey ? { habitClusterKey } : {}),
-            ...(negativeTransferSibling ? { negativeTransferSibling } : {}),
-            sampleGameIds: edge.sampleGameIds
+            ...(negativeTransferSibling ? { negativeTransferSibling } : {})
           });
         }
       }
     }
 
-    // 2. Practical Blind Spots (objectively fine/winning position where player bleeds or improvises)
-    if (!isAbandoned && node.visits >= 5 && node.minPly >= 1 && node.minPly <= 16) {
+    // 2. Practical Blind Spots — requires Stockfish verification (no unanalyzed coin-flip noise!),
+    //    sufficient sample size (>= 8), recent relevance, and one-sided statistical significance.
+    const hasRecentActivity = tree.recentGames < 15 || node.recentVisits >= 2;
+    if (
+      !isAbandoned &&
+      hasRecentActivity &&
+      beforeEval !== undefined &&
+      beforeCp !== undefined &&
+      beforeCp >= -50 &&
+      node.visits >= 8 &&
+      node.minPly >= 1 &&
+      node.minPly <= 16
+    ) {
       const leakCoverage = (activeLeakCoverageByFen.get(node.fenKey) ?? 0) / node.visits;
-      const objectivelyPlayable = beforeCp === undefined || beforeCp >= -50;
-      if (leakCoverage < 0.7 && objectivelyPlayable) {
+      if (leakCoverage < 0.7) {
         const smoothed = smoothedScorePercent(
           node.wins,
           node.draws,
@@ -971,26 +1182,27 @@ export function analyzeColorRepertoire(
           priorStrength
         );
         const scoreDeficitPct = round1(baseline - smoothed);
-        const severeScoreDrop =
-          scoreDeficitPct >= 5.5 && node.scorePct <= baseline - 10.0;
-        const unpreparedHighEntropy =
-          node.visits >= 6 &&
-          node.responseEntropy >= 1.2 &&
-          node.topMoveShare <= 0.58 &&
-          node.scorePct <= baseline - 3.0;
-        const zeroPrepCollapse =
-          node.visits >= 5 &&
-          node.responseEntropy >= 1.5 &&
-          node.scorePct <= 25.0;
+        const z = computeScoreZScore(node.wins, node.draws, node.visits, baseline);
 
-        if (severeScoreDrop || unpreparedHighEntropy || zeroPrepCollapse) {
-          const recencyFactor = 0.4 + 0.6 * (node.weightedVisits / node.visits);
-          const effectiveWeight = round3(node.visits * recencyFactor);
-          const winningEvalBonus = beforeCp !== undefined && beforeCp >= 80 ? 1.35 : 1.0;
-          const entropyBonus = 1 + Math.max(0, node.responseEntropy - 0.8) * 0.45;
+        const statisticallySignificantDrop =
+          z <= -SIGNIFICANCE_Z_THRESHOLD &&
+          scoreDeficitPct >= 6.0 &&
+          node.scorePct <= baseline - 12.0;
+        const unpreparedCollapse =
+          node.visits >= 8 &&
+          node.responseEntropy >= 1.4 &&
+          node.topMoveShare <= 0.5 &&
+          z <= -1.4 &&
+          node.scorePct <= baseline - 10.0;
+
+        if (statisticallySignificantDrop || unpreparedCollapse) {
+          const effectiveWeight = round3(node.weightedVisits);
+          const winningEvalBonus = beforeCp >= 80 ? 1.3 : 1.0;
+          const entropyBonus = 1 + Math.max(0, node.responseEntropy - 0.8) * 0.35;
           const priorityScore = round1(
-            Math.sqrt(effectiveWeight) *
+            Math.abs(z) *
               Math.max(4, scoreDeficitPct) *
+              Math.log2(effectiveWeight + 1) *
               entropyBonus *
               winningEvalBonus
           );
@@ -1008,19 +1220,26 @@ export function analyzeColorRepertoire(
             ...(bestSan ? { bestSan } : {}),
             ...(bestUci ? { bestUci } : {}),
             ...(bestPvSan ? { bestPvSan } : {}),
+            ...(bestPvUci ? { bestPvUci } : {}),
             visits: node.visits,
             moveCount: node.visits,
             recentVisits: node.recentVisits,
             recentMoveCount: node.recentVisits,
+            edgeWins: node.wins,
+            edgeDraws: node.draws,
+            edgeLosses: node.losses,
             effectiveWeight,
             actualScorePct: node.scorePct,
             smoothedScorePct: smoothed,
             baselineScorePct: baseline,
             scoreDeficitPct,
-            ...(beforeCp !== undefined ? { evalBeforeUserCp: beforeCp } : {}),
+            significanceZ: z,
+            evalBeforeUserCp: Math.round(beforeCp),
             responseEntropy: node.responseEntropy,
             topMoveShare: node.topMoveShare,
             isAbandoned: false,
+            isResolved: false,
+            evalVerified: true,
             priorityScore,
             foldedChildCount: 0,
             foldedChildLines: [],
@@ -1030,8 +1249,15 @@ export function analyzeColorRepertoire(
       }
     }
 
-    // 3. Core Strengths
-    if (!isAbandoned && node.visits >= 8 && node.minPly >= 2 && node.minPly <= 10) {
+    // 3. Core Strengths — requires >= 10 visits, consistent choice, recent activity,
+    //    and one-sided statistical significance (z >= 1.65) to eliminate coin-flip noise.
+    if (
+      !isAbandoned &&
+      hasRecentActivity &&
+      node.visits >= 10 &&
+      node.minPly >= 2 &&
+      node.minPly <= 10
+    ) {
       const smoothed = smoothedScorePercent(
         node.wins,
         node.draws,
@@ -1039,10 +1265,15 @@ export function analyzeColorRepertoire(
         baseline,
         priorStrength
       );
-      if (node.scorePct >= baseline + 5.0 && smoothed >= baseline + 3.0 && node.topMoveShare >= 0.65) {
+      const z = computeScoreZScore(node.wins, node.draws, node.visits, baseline);
+      if (
+        z >= SIGNIFICANCE_Z_THRESHOLD &&
+        node.scorePct >= baseline + 8.0 &&
+        smoothed >= baseline + 4.0 &&
+        node.topMoveShare >= 0.65
+      ) {
         const topEdge = node.moves[0];
-        const recencyFactor = 0.4 + 0.6 * (node.weightedVisits / node.visits);
-        const effectiveWeight = round3(node.visits * recencyFactor);
+        const effectiveWeight = round3(node.weightedVisits);
         const excess = round1(smoothed - baseline);
         rawCoreStrengths.push({
           id: `${tree.color}:strength:${node.fenKey}`,
@@ -1058,16 +1289,22 @@ export function analyzeColorRepertoire(
           moveCount: topEdge?.count ?? node.visits,
           recentVisits: node.recentVisits,
           recentMoveCount: topEdge?.recentCount ?? node.recentVisits,
+          edgeWins: node.wins,
+          edgeDraws: node.draws,
+          edgeLosses: node.losses,
           effectiveWeight,
           actualScorePct: node.scorePct,
           smoothedScorePct: smoothed,
           baselineScorePct: baseline,
           scoreDeficitPct: round1(baseline - smoothed),
-          ...(beforeCp !== undefined ? { evalBeforeUserCp: beforeCp } : {}),
+          significanceZ: z,
+          ...(beforeCp !== undefined ? { evalBeforeUserCp: Math.round(beforeCp) } : {}),
           responseEntropy: node.responseEntropy,
           topMoveShare: node.topMoveShare,
           isAbandoned: false,
-          priorityScore: round1(Math.sqrt(effectiveWeight) * excess),
+          isResolved: false,
+          evalVerified: beforeCp !== undefined,
+          priorityScore: round1(z * excess * Math.log2(effectiveWeight + 1)),
           foldedChildCount: 0,
           foldedChildLines: [],
           sampleGameIds: topEdge?.sampleGameIds ?? []
@@ -1076,33 +1313,18 @@ export function analyzeColorRepertoire(
     }
   }
 
-  // Fold downstream symptom leaks into their upstream root-cause mistakes
+  // Fold downstream symptom leaks into their upstream root-cause mistakes (exact game-ID overlap)
   const foldedActiveLeaks = foldRootCauseActiveLeaks(
     tree,
     rawActiveLeaks.filter((l) => !l.isAbandoned)
   );
 
-  // Build cross-FEN habit clusters across all non-abandoned engine-mistake findings
+  // Build cross-FEN habit clusters across all non-abandoned, non-resolved engine-mistake findings
   const habitClusters = buildHabitClusters(tree, [...foldedActiveLeaks, ...rawWorkingTraps]);
 
-  // Fold redundant forced-move chains in Practical Blind Spots:
-  // when an upstream node has a single forced move (topMoveShare >= 0.9) and a deeper
-  // blind spot already captures >= 55% of its traffic, prefer the more specific decision node.
-  const dedupedBlindSpots = rawPracticalBlindSpots.filter((spot) => {
-    if (spot.topMoveShare < 0.9) return true;
-    const node = tree.nodes[spot.fenKey];
-    const forcedEdge = node?.moves[0];
-    if (!forcedEdge) return true;
-    const reachable = collectReachableFenKeys(tree, forcedEdge.toFenKey, 4);
-    const supersededBySpecific = rawPracticalBlindSpots.some(
-      (other) =>
-        other.id !== spot.id &&
-        other.ply > spot.ply &&
-        reachable.has(other.fenKey) &&
-        other.visits >= spot.visits * 0.55
-    );
-    return !supersededBySpecific;
-  });
+  // Deduplicate ancestor-descendant chains in Practical Blind Spots and Core Strengths
+  const dedupedBlindSpots = deduplicateLineFindings(tree, rawPracticalBlindSpots);
+  const dedupedStrengths = deduplicateLineFindings(tree, rawCoreStrengths);
 
   const activeLeaks = foldedActiveLeaks.slice(0, maxPerQuadrant);
   const workingTraps = rawWorkingTraps
@@ -1112,8 +1334,11 @@ export function analyzeColorRepertoire(
   const practicalBlindSpots = dedupedBlindSpots
     .sort((a, b) => b.priorityScore - a.priorityScore || b.visits - a.visits)
     .slice(0, maxPerQuadrant);
-  const coreStrengths = rawCoreStrengths
+  const coreStrengths = dedupedStrengths
     .sort((a, b) => b.priorityScore - a.priorityScore || b.visits - a.visits)
+    .slice(0, maxPerQuadrant);
+  const resolvedHabits = rawResolvedHabits
+    .sort((a, b) => b.moveCount - a.moveCount || b.recentVisits - a.recentVisits)
     .slice(0, maxPerQuadrant);
 
   const reinforcementActions = generateReinforcementActions(
@@ -1136,9 +1361,11 @@ export function analyzeColorRepertoire(
     practicalBlindSpots,
     workingTraps,
     coreStrengths,
+    resolvedHabits,
     habitClusters,
     reinforcementActions,
-    evalTargets
+    evalTargets,
+    totalEvalCandidates
   };
 }
 
@@ -1151,6 +1378,7 @@ export interface AnalyzeOpeningRepertoireInput {
 
 /**
  * End-to-end pure-TS repertoire analysis for both White and Black.
+ * Returns both the analysis AND the built trees so callers never build trees twice.
  */
 export function analyzeOpeningRepertoire(
   input: AnalyzeOpeningRepertoireInput
@@ -1184,6 +1412,10 @@ export function analyzeOpeningRepertoire(
   return {
     white: analyzeColorRepertoire(whiteTree, evalByFen, maiaByFen, resolvedOptions),
     black: analyzeColorRepertoire(blackTree, evalByFen, maiaByFen, resolvedOptions),
+    trees: {
+      white: whiteTree,
+      black: blackTree
+    },
     totalGames: input.games.length,
     referenceTimestampMs
   };

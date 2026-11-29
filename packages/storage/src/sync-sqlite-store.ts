@@ -77,7 +77,12 @@ import type {
   SurvivalPreferences
 } from "../../core/src/index.ts";
 import type { AttemptHistoryRow, HistoryFilter, PuzzleSelectionFilter } from "./query-types.ts";
-import type { StoredOpeningNodeEval } from "./opening-repertoire-store.ts";
+import {
+  storedOpeningPuzzleToPuzzle,
+  type OpeningPuzzleFilter,
+  type StoredOpeningNodeEval,
+  type StoredOpeningPuzzle
+} from "./opening-repertoire-store.ts";
 import type {
   ClearSyncedHistoryResult,
   ExportedSprintSession,
@@ -982,6 +987,10 @@ export class SyncSQLiteStore implements PracticeStore {
       const stored = this.getUserPuzzle(id);
       if (stored) {
         return storedUserPuzzleToPuzzle(stored);
+      }
+      const openingStored = this.getOpeningPuzzle(id);
+      if (openingStored) {
+        return storedOpeningPuzzleToPuzzle(openingStored);
       }
     }
     const row = this.db.prepare("SELECT * FROM puzzles WHERE id = ?").get(id) as PuzzleRow | undefined;
@@ -3945,6 +3954,117 @@ export class SyncSQLiteStore implements PracticeStore {
     this.db.prepare("DELETE FROM opening_node_evals").run();
   }
 
+  upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle {
+    return this.transaction(() => {
+      const existing = this.getOpeningPuzzle(record.id);
+      const themes = record.themes.includes("opening")
+        ? [...record.themes]
+        : ["opening", ...record.themes];
+      const stored: StoredOpeningPuzzle = {
+        ...record,
+        themes,
+        createdAt: existing?.createdAt ?? record.createdAt,
+        updatedAt: record.updatedAt
+      };
+      this.db
+        .prepare(
+          `INSERT INTO opening_puzzles (
+            id, fen_key, color, ply, move_number, puzzle_kind, initial_fen,
+            solution_moves_json, stockfish_eval, stockfish_best_move,
+            stockfish_eval_after_first_move, punishment_line_json, themes_json,
+            rating, caliber_score, canonical_line, sample_game_id,
+            created_at, updated_at, archived
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            fen_key = excluded.fen_key,
+            color = excluded.color,
+            ply = excluded.ply,
+            move_number = excluded.move_number,
+            puzzle_kind = excluded.puzzle_kind,
+            initial_fen = excluded.initial_fen,
+            solution_moves_json = excluded.solution_moves_json,
+            stockfish_eval = excluded.stockfish_eval,
+            stockfish_best_move = excluded.stockfish_best_move,
+            stockfish_eval_after_first_move = excluded.stockfish_eval_after_first_move,
+            punishment_line_json = excluded.punishment_line_json,
+            themes_json = excluded.themes_json,
+            rating = excluded.rating,
+            caliber_score = excluded.caliber_score,
+            canonical_line = excluded.canonical_line,
+            sample_game_id = excluded.sample_game_id,
+            updated_at = excluded.updated_at,
+            archived = excluded.archived`
+        )
+        .run(
+          stored.id,
+          stored.fenKey,
+          stored.color,
+          stored.ply,
+          stored.moveNumber,
+          stored.puzzleKind,
+          stored.initialFen,
+          JSON.stringify(stored.solutionMoves),
+          stored.stockfishEval ?? null,
+          stored.stockfishBestMove ?? null,
+          stored.stockfishEvalAfterFirstMove ?? null,
+          stored.punishmentLine === undefined ? null : JSON.stringify(stored.punishmentLine),
+          JSON.stringify(stored.themes),
+          Math.round(stored.rating),
+          stored.caliberScore ?? null,
+          stored.canonicalLine ?? null,
+          stored.sampleGameId ?? null,
+          stored.createdAt,
+          stored.updatedAt,
+          boolToInt(stored.archived)
+        );
+      this.seedPuzzles([storedOpeningPuzzleToPuzzle(stored)]);
+      return stored;
+    });
+  }
+
+  getOpeningPuzzle(puzzleId: string): StoredOpeningPuzzle | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM opening_puzzles WHERE id = ?")
+      .get(puzzleId) as Record<string, unknown> | undefined;
+    return row ? decodeOpeningPuzzleRow(row) : undefined;
+  }
+
+  listOpeningPuzzles(filter?: OpeningPuzzleFilter): StoredOpeningPuzzle[] {
+    const clauses: string[] = [];
+    const params: SyncSqliteValue[] = [];
+    if (!filter?.includeArchived) {
+      clauses.push("archived = 0");
+    }
+    if (filter?.puzzleKind) {
+      clauses.push("puzzle_kind = ?");
+      params.push(filter.puzzleKind);
+    }
+    if (filter?.fenKey) {
+      clauses.push("fen_key = ?");
+      params.push(filter.fenKey);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM opening_puzzles ${whereSql} ORDER BY updated_at DESC, created_at DESC, id ASC`
+      )
+      .all(...params) as Record<string, unknown>[];
+    const decoded = rows
+      .map(decodeOpeningPuzzleRow)
+      .filter((item): item is StoredOpeningPuzzle => item !== undefined);
+    if (filter?.themes && filter.themes.length > 0) {
+      const wanted = new Set(filter.themes);
+      return decoded.filter((item) => item.themes.some((t) => wanted.has(t)));
+    }
+    return decoded;
+  }
+
+  archiveOpeningPuzzle(puzzleId: string, archived = true): void {
+    this.db
+      .prepare("UPDATE opening_puzzles SET archived = ?, updated_at = ? WHERE id = ?")
+      .run(boolToInt(archived), new Date().toISOString(), puzzleId);
+  }
+
   private deleteUnreferencedUserPuzzleCacheRow(puzzleId: string): void {
     const referenced = this.db
       .prepare(
@@ -6537,7 +6657,82 @@ function migrateV36ToV37(db: SyncSqliteDatabase): void {
       maia_move_probs_json TEXT,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS opening_puzzles (
+      id TEXT PRIMARY KEY,
+      fen_key TEXT NOT NULL,
+      color TEXT NOT NULL CHECK (color IN ('w', 'b')),
+      ply INTEGER NOT NULL,
+      move_number INTEGER NOT NULL,
+      puzzle_kind TEXT NOT NULL CHECK (puzzle_kind IN ('line', 'arrow_duel')),
+      initial_fen TEXT NOT NULL,
+      solution_moves_json TEXT NOT NULL,
+      stockfish_eval REAL,
+      stockfish_best_move TEXT,
+      stockfish_eval_after_first_move REAL,
+      punishment_line_json TEXT,
+      themes_json TEXT NOT NULL,
+      rating INTEGER NOT NULL,
+      caliber_score REAL,
+      canonical_line TEXT,
+      sample_game_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
+    );
+
+    CREATE INDEX IF NOT EXISTS opening_puzzles_fen_key_idx
+      ON opening_puzzles(fen_key, archived);
   `);
+}
+
+function decodeOpeningPuzzleRow(row: Record<string, unknown>): StoredOpeningPuzzle | undefined {
+  if (
+    typeof row.id !== "string" ||
+    typeof row.fen_key !== "string" ||
+    (row.color !== "w" && row.color !== "b") ||
+    typeof row.initial_fen !== "string" ||
+    typeof row.solution_moves_json !== "string" ||
+    typeof row.themes_json !== "string"
+  ) {
+    return undefined;
+  }
+  try {
+    const solutionMoves = JSON.parse(row.solution_moves_json) as string[];
+    const themes = JSON.parse(row.themes_json) as string[];
+    const punishmentLine =
+      typeof row.punishment_line_json === "string"
+        ? (JSON.parse(row.punishment_line_json) as string[])
+        : undefined;
+    return {
+      id: row.id,
+      fenKey: row.fen_key,
+      color: row.color,
+      ply: Number(row.ply ?? 0),
+      moveNumber: Number(row.move_number ?? 1),
+      puzzleKind: row.puzzle_kind === "arrow_duel" ? "arrow_duel" : "line",
+      initialFen: row.initial_fen,
+      solutionMoves: Array.isArray(solutionMoves) ? solutionMoves : [],
+      ...(typeof row.stockfish_eval === "number" ? { stockfishEval: row.stockfish_eval } : {}),
+      ...(typeof row.stockfish_best_move === "string"
+        ? { stockfishBestMove: row.stockfish_best_move }
+        : {}),
+      ...(typeof row.stockfish_eval_after_first_move === "number"
+        ? { stockfishEvalAfterFirstMove: row.stockfish_eval_after_first_move }
+        : {}),
+      ...(Array.isArray(punishmentLine) ? { punishmentLine } : {}),
+      themes: Array.isArray(themes) ? themes : ["opening"],
+      rating: Number(row.rating ?? 1500),
+      ...(typeof row.caliber_score === "number" ? { caliberScore: row.caliber_score } : {}),
+      ...(typeof row.canonical_line === "string" ? { canonicalLine: row.canonical_line } : {}),
+      ...(typeof row.sample_game_id === "string" ? { sampleGameId: row.sample_game_id } : {}),
+      createdAt: typeof row.created_at === "string" ? row.created_at : new Date(0).toISOString(),
+      updatedAt: typeof row.updated_at === "string" ? row.updated_at : new Date(0).toISOString(),
+      archived: Boolean(row.archived)
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function decodeOpeningNodeEvalRow(row: Record<string, unknown>): StoredOpeningNodeEval | undefined {

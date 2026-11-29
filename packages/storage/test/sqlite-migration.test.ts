@@ -44,6 +44,7 @@ const SNAPSHOT_TABLES = [
   "maia_rating_anchors",
   "maia_ratings",
   "opening_node_evals",
+  "opening_puzzles",
   "puzzles",
   "ratings",
   "sprint_sessions",

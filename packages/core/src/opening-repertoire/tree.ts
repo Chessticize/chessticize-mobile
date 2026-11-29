@@ -1,10 +1,9 @@
 /**
  * Transposition-aware opening repertoire DAG builder, recency weighting,
- * repertoire drift detection, and Phase-2 Stockfish/Maia2 target selection.
+ * repertoire drift detection, and paired Phase-2 Stockfish/Maia2 target selection.
  */
 
 import { Chess } from "chess.js";
-import { parsePgnGame } from "../game-review/pgn-parser.ts";
 import type {
   ColorRepertoireAnalysis,
   OpeningRepertoireTree,
@@ -28,6 +27,7 @@ export const DEFAULT_RECENT_WINDOW_DAYS = 180;
 export const DEFAULT_MAX_SAMPLE_GAME_IDS = 5;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const STANDARD_START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const STANDARD_START_FEN_KEY = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
 
 /**
  * Strip halfmove clock and fullmove number so transpositions merge on
@@ -68,33 +68,192 @@ export interface RepertoireGameFromPgnParams {
   maxPly?: number;
 }
 
+const PGN_HEADER_RE = /^\s*\[([A-Za-z0-9_]+)\s+"((?:\\.|[^"\\])*)"\]\s*$/;
+const PGN_RESULT_TOKENS = new Set(["1-0", "0-1", "1/2-1/2", "*"]);
+
+/**
+ * Fast ply-capped SAN extractor from PGN movetext.
+ * Strips `{...}` comments, `;...` line comments, nested `(...)` variations,
+ * `$n` NAGs, and move numbers, stopping as soon as `maxPly` SANs are collected.
+ */
+function extractOpeningSansFromPgn(
+  pgn: string,
+  maxPly: number
+): {
+  headers: Record<string, string>;
+  sans: string[];
+} {
+  const headers: Record<string, string> = {};
+  const lines = pgn.split(/\r?\n/);
+  let bodyStart = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    if (trimmed.length === 0) {
+      if (Object.keys(headers).length > 0) {
+        bodyStart = i + 1;
+        break;
+      }
+      continue;
+    }
+    const match = PGN_HEADER_RE.exec(line);
+    if (match) {
+      const key = match[1];
+      const value = match[2]?.replace(/\\"/g, '"').replace(/\\\\/g, "\\") ?? "";
+      if (key) headers[key] = value;
+      bodyStart = i + 1;
+    } else {
+      bodyStart = i;
+      break;
+    }
+  }
+
+  const body = lines.slice(bodyStart).join("\n");
+  const sans: string[] = [];
+  let inBrace = false;
+  let inLineComment = false;
+  let parenDepth = 0;
+  let token = "";
+
+  const flushToken = (): boolean => {
+    if (token.length === 0) return false;
+    const raw = token;
+    token = "";
+    if (raw.startsWith("$")) return false;
+    if (PGN_RESULT_TOKENS.has(raw)) return true;
+    // Strip leading move numbers like "1.", "12...", or "1.e4" / "1...c5"
+    let cleaned = raw;
+    const moveNumMatch = /^\d+\.+(.*)$/.exec(cleaned);
+    if (moveNumMatch) {
+      cleaned = moveNumMatch[1] ?? "";
+    }
+    if (cleaned.length === 0 || cleaned === "...") return false;
+    // Strip trailing annotation glyphs like !, ?, !?, ?!
+    cleaned = cleaned.replace(/[!?]+$/, "");
+    if (cleaned.length === 0) return false;
+    sans.push(cleaned);
+    return sans.length >= maxPly;
+  };
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!;
+    if (inLineComment) {
+      if (ch === "\n") inLineComment = false;
+      continue;
+    }
+    if (inBrace) {
+      if (ch === "}") inBrace = false;
+      continue;
+    }
+    if (ch === "{") {
+      if (flushToken()) break;
+      inBrace = true;
+      continue;
+    }
+    if (ch === ";") {
+      if (flushToken()) break;
+      inLineComment = true;
+      continue;
+    }
+    if (ch === "(") {
+      if (flushToken()) break;
+      parenDepth += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth > 0) parenDepth -= 1;
+      continue;
+    }
+    if (parenDepth > 0) continue;
+
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      if (flushToken()) break;
+    } else {
+      token += ch;
+    }
+  }
+  if (sans.length < maxPly) {
+    flushToken();
+  }
+
+  return { headers, sans };
+}
+
+function inferTimeClassFromHeader(timeControl: string | undefined): string | undefined {
+  if (!timeControl) return undefined;
+  const trimmed = timeControl.trim();
+  if (trimmed === "-" || trimmed === "?") return undefined;
+  if (trimmed.includes("/")) return "daily";
+  const parts = trimmed.split("+");
+  const base = Number(parts[0]);
+  const inc = Number(parts[1] ?? 0);
+  if (!Number.isFinite(base)) return undefined;
+  const estimatedSec = base + 40 * (Number.isFinite(inc) ? inc : 0);
+  if (estimatedSec < 180) return "bullet";
+  if (estimatedSec < 480) return "blitz";
+  if (estimatedSec < 1500) return "rapid";
+  return "classical";
+}
+
+/**
+ * Parse only the opening prefix (up to `maxPly` plies) of a PGN into a
+ * `RepertoireGameInput`. Isolated with try/catch so a single malformed PGN
+ * never disrupts repertoire analysis, and excludes `[SetUp "1"]` / custom-FEN games.
+ */
 export function repertoireGameFromPgn(
   params: RepertoireGameFromPgnParams
 ): RepertoireGameInput | undefined {
-  const maxPly = params.maxPly ?? DEFAULT_REPERTOIRE_MAX_PLY;
-  const parsed = parsePgnGame(params.pgn);
-  if (parsed.initialFen || parsed.plies.length === 0) {
+  try {
+    const maxPly = params.maxPly ?? DEFAULT_REPERTOIRE_MAX_PLY;
+    if (!params.pgn || params.pgn.trim().length === 0) return undefined;
+
+    const { headers, sans } = extractOpeningSansFromPgn(params.pgn, maxPly);
+
+    // Exclude FEN-seeded / sparring / non-standard-start games from repertoire stats
+    if (headers.SetUp === "1") {
+      return undefined;
+    }
+    if (headers.FEN && normalizeRepertoireFenKey(headers.FEN) !== STANDARD_START_FEN_KEY) {
+      return undefined;
+    }
+    if (sans.length === 0) {
+      return undefined;
+    }
+
+    const chess = new Chess();
+    const moves: RepertoireMoveInput[] = [];
+    for (const san of sans) {
+      const fenBefore = chess.fen();
+      const mv = chess.move(san);
+      if (!mv) break;
+      moves.push({
+        san: mv.san,
+        uci: `${mv.from}${mv.to}${mv.promotion ?? ""}`,
+        fenBefore,
+        fenAfter: chess.fen()
+      });
+    }
+    if (moves.length === 0) {
+      return undefined;
+    }
+
+    const eco = params.eco ?? headers.ECO;
+    const openingName = params.openingName ?? headers.Opening;
+    const timeClass = params.timeClass ?? inferTimeClassFromHeader(headers.TimeControl);
+    return {
+      id: params.id,
+      userColor: params.userColor,
+      outcome: params.outcome,
+      playedAtMs: params.playedAtMs,
+      ...(timeClass !== undefined ? { timeClass } : {}),
+      ...(params.userRating !== undefined ? { userRating: params.userRating } : {}),
+      ...(eco ? { eco } : {}),
+      ...(openingName ? { openingName } : {}),
+      moves
+    };
+  } catch {
     return undefined;
   }
-  const moves: RepertoireMoveInput[] = parsed.plies.slice(0, maxPly).map((p) => ({
-    san: p.san,
-    uci: p.uci,
-    fenBefore: p.fenBefore,
-    fenAfter: p.fenAfter
-  }));
-  const eco = params.eco ?? parsed.eco;
-  const openingName = params.openingName ?? parsed.opening;
-  return {
-    id: params.id,
-    userColor: params.userColor,
-    outcome: params.outcome,
-    playedAtMs: params.playedAtMs,
-    ...(params.timeClass !== undefined ? { timeClass: params.timeClass } : { timeClass: parsed.timeClass }),
-    ...(params.userRating !== undefined ? { userRating: params.userRating } : {}),
-    ...(eco ? { eco } : {}),
-    ...(openingName ? { openingName } : {}),
-    moves
-  };
 }
 
 export interface RepertoireGameFromSansParams {
@@ -157,8 +316,12 @@ interface MutableMoveEdge {
   wins: number;
   draws: number;
   losses: number;
+  recentWins: number;
+  recentDraws: number;
+  recentLosses: number;
   weightedScoreSum: number;
   sampleGameIds: string[];
+  gameIds: string[];
 }
 
 interface MutableTreeNode {
@@ -173,6 +336,9 @@ interface MutableTreeNode {
   wins: number;
   draws: number;
   losses: number;
+  recentWins: number;
+  recentDraws: number;
+  recentLosses: number;
   weightedScoreSum: number;
   minPly: number;
   plySum: number;
@@ -180,6 +346,7 @@ interface MutableTreeNode {
   lastOppMoves: Map<string, { san: string; uci: string; count: number }>;
   openings: Map<string, number>;
   moves: Map<string, MutableMoveEdge>;
+  gameIds: string[];
 }
 
 function outcomeNumericScore(outcome: RepertoireGameOutcome): number {
@@ -228,16 +395,15 @@ export function buildOpeningRepertoireTree(
   const recentWindowDays = options.recentWindowDays ?? DEFAULT_RECENT_WINDOW_DAYS;
   const maxSampleGameIds = options.maxSampleGameIds ?? DEFAULT_MAX_SAMPLE_GAME_IDS;
 
-  const colorGames = games.filter((g) => g.userColor === color && g.moves.length > 0);
+  // Sort newest first so sampleGameIds consistently surfaces the most recent examples.
+  const colorGames = games
+    .filter((g) => g.userColor === color && g.moves.length > 0)
+    .sort((a, b) => b.playedAtMs - a.playedAtMs || a.id.localeCompare(b.id));
   const startFenKey = normalizeRepertoireFenKey(STANDARD_START_FEN);
 
   let referenceTimestampMs = options.referenceTimestampMs ?? 0;
-  if (options.referenceTimestampMs === undefined) {
-    for (const g of colorGames) {
-      if (g.playedAtMs > referenceTimestampMs) {
-        referenceTimestampMs = g.playedAtMs;
-      }
-    }
+  if (options.referenceTimestampMs === undefined && colorGames[0]) {
+    referenceTimestampMs = colorGames[0].playedAtMs;
   }
   const recentCutoffMs = referenceTimestampMs - recentWindowDays * MS_PER_DAY;
 
@@ -259,13 +425,17 @@ export function buildOpeningRepertoireTree(
         wins: 0,
         draws: 0,
         losses: 0,
+        recentWins: 0,
+        recentDraws: 0,
+        recentLosses: 0,
         weightedScoreSum: 0,
         minPly: Number.POSITIVE_INFINITY,
         plySum: 0,
         lines: new Map(),
         lastOppMoves: new Map(),
         openings: new Map(),
-        moves: new Map()
+        moves: new Map(),
+        gameIds: []
       };
       mutableNodes.set(fenKey, existing);
     }
@@ -296,36 +466,50 @@ export function buildOpeningRepertoireTree(
     const sanSeq: string[] = [];
     const plyLimit = Math.min(game.moves.length, maxPly);
 
+    // Deduplicate per game so move-repetition shuffles never inflate visit or outcome counts.
+    const seenNodesInGame = new Set<string>();
+    const seenEdgesInGame = new Set<string>();
+
     for (let ply = 0; ply <= plyLimit; ply++) {
       const node = getOrCreateNode(currentKey, currentFullFen);
-      node.visits++;
-      if (isRecent) node.recentVisits++;
-      else node.olderVisits++;
-      node.weightedVisits += weight;
-      if (game.outcome === "win") node.wins++;
-      else if (game.outcome === "draw") node.draws++;
-      else node.losses++;
-      node.weightedScoreSum += score * weight;
-      if (ply < node.minPly) node.minPly = ply;
-      node.plySum += ply;
+      if (!seenNodesInGame.has(currentKey)) {
+        seenNodesInGame.add(currentKey);
+        node.visits++;
+        node.gameIds.push(game.id);
+        if (isRecent) {
+          node.recentVisits++;
+          if (game.outcome === "win") node.recentWins++;
+          else if (game.outcome === "draw") node.recentDraws++;
+          else node.recentLosses++;
+        } else {
+          node.olderVisits++;
+        }
+        node.weightedVisits += weight;
+        if (game.outcome === "win") node.wins++;
+        else if (game.outcome === "draw") node.draws++;
+        else node.losses++;
+        node.weightedScoreSum += score * weight;
+        if (ply < node.minPly) node.minPly = ply;
+        node.plySum += ply;
 
-      const lineStr = formatCanonicalMoveLine(sanSeq);
-      node.lines.set(lineStr, (node.lines.get(lineStr) ?? 0) + 1);
-      if (game.openingName) {
-        node.openings.set(game.openingName, (node.openings.get(game.openingName) ?? 0) + 1);
-      }
-      if (ply > 0 && node.isUserTurn) {
-        const prevMove = game.moves[ply - 1];
-        if (prevMove) {
-          const prevEntry = node.lastOppMoves.get(prevMove.uci);
-          if (prevEntry) {
-            prevEntry.count++;
-          } else {
-            node.lastOppMoves.set(prevMove.uci, {
-              san: prevMove.san,
-              uci: prevMove.uci,
-              count: 1
-            });
+        const lineStr = formatCanonicalMoveLine(sanSeq);
+        node.lines.set(lineStr, (node.lines.get(lineStr) ?? 0) + 1);
+        if (game.openingName) {
+          node.openings.set(game.openingName, (node.openings.get(game.openingName) ?? 0) + 1);
+        }
+        if (ply > 0 && node.isUserTurn) {
+          const prevMove = game.moves[ply - 1];
+          if (prevMove) {
+            const prevEntry = node.lastOppMoves.get(prevMove.uci);
+            if (prevEntry) {
+              prevEntry.count++;
+            } else {
+              node.lastOppMoves.set(prevMove.uci, {
+                san: prevMove.san,
+                uci: prevMove.uci,
+                count: 1
+              });
+            }
           }
         }
       }
@@ -335,35 +519,50 @@ export function buildOpeningRepertoireTree(
       const mv = game.moves[ply];
       if (!mv) break;
       const nextKey = normalizeRepertoireFenKey(mv.fenAfter);
-      let edge = node.moves.get(mv.uci);
-      if (!edge) {
-        edge = {
-          san: mv.san,
-          uci: mv.uci,
-          toFenKey: nextKey,
-          toFullFen: mv.fenAfter,
-          count: 0,
-          recentCount: 0,
-          olderCount: 0,
-          weightedCount: 0,
-          wins: 0,
-          draws: 0,
-          losses: 0,
-          weightedScoreSum: 0,
-          sampleGameIds: []
-        };
-        node.moves.set(mv.uci, edge);
-      }
-      edge.count++;
-      if (isRecent) edge.recentCount++;
-      else edge.olderCount++;
-      edge.weightedCount += weight;
-      if (game.outcome === "win") edge.wins++;
-      else if (game.outcome === "draw") edge.draws++;
-      else edge.losses++;
-      edge.weightedScoreSum += score * weight;
-      if (edge.sampleGameIds.length < maxSampleGameIds && !edge.sampleGameIds.includes(game.id)) {
-        edge.sampleGameIds.push(game.id);
+      const edgeKey = `${currentKey}|${mv.uci}`;
+      if (!seenEdgesInGame.has(edgeKey)) {
+        seenEdgesInGame.add(edgeKey);
+        let edge = node.moves.get(mv.uci);
+        if (!edge) {
+          edge = {
+            san: mv.san,
+            uci: mv.uci,
+            toFenKey: nextKey,
+            toFullFen: mv.fenAfter,
+            count: 0,
+            recentCount: 0,
+            olderCount: 0,
+            weightedCount: 0,
+            wins: 0,
+            draws: 0,
+            losses: 0,
+            recentWins: 0,
+            recentDraws: 0,
+            recentLosses: 0,
+            weightedScoreSum: 0,
+            sampleGameIds: [],
+            gameIds: []
+          };
+          node.moves.set(mv.uci, edge);
+        }
+        edge.count++;
+        edge.gameIds.push(game.id);
+        if (isRecent) {
+          edge.recentCount++;
+          if (game.outcome === "win") edge.recentWins++;
+          else if (game.outcome === "draw") edge.recentDraws++;
+          else edge.recentLosses++;
+        } else {
+          edge.olderCount++;
+        }
+        edge.weightedCount += weight;
+        if (game.outcome === "win") edge.wins++;
+        else if (game.outcome === "draw") edge.draws++;
+        else edge.losses++;
+        edge.weightedScoreSum += score * weight;
+        if (edge.sampleGameIds.length < maxSampleGameIds) {
+          edge.sampleGameIds.push(game.id);
+        }
       }
 
       sanSeq.push(mv.san);
@@ -388,11 +587,22 @@ export function buildOpeningRepertoireTree(
         wins: edge.wins,
         draws: edge.draws,
         losses: edge.losses,
+        recentWins: edge.recentWins,
+        recentDraws: edge.recentDraws,
+        recentLosses: edge.recentLosses,
         weightedScoreSum: round3(edge.weightedScoreSum),
         scorePct: edge.count > 0 ? round1((100 * (edge.wins + 0.5 * edge.draws)) / edge.count) : 50,
+        ...(edge.recentCount > 0
+          ? {
+              recentScorePct: round1(
+                (100 * (edge.recentWins + 0.5 * edge.recentDraws)) / edge.recentCount
+              )
+            }
+          : {}),
         weightedScorePct:
           edge.weightedCount > 0 ? round1((100 * edge.weightedScoreSum) / edge.weightedCount) : 50,
-        sampleGameIds: edge.sampleGameIds
+        sampleGameIds: edge.sampleGameIds,
+        gameIds: edge.gameIds
       }));
 
     let entropy = 0;
@@ -427,7 +637,17 @@ export function buildOpeningRepertoireTree(
       wins: node.wins,
       draws: node.draws,
       losses: node.losses,
+      recentWins: node.recentWins,
+      recentDraws: node.recentDraws,
+      recentLosses: node.recentLosses,
       scorePct: node.visits > 0 ? round1((100 * (node.wins + 0.5 * node.draws)) / node.visits) : 50,
+      ...(node.recentVisits > 0
+        ? {
+            recentScorePct: round1(
+              (100 * (node.recentWins + 0.5 * node.recentDraws)) / node.recentVisits
+            )
+          }
+        : {}),
       weightedScorePct:
         node.weightedVisits > 0 ? round1((100 * node.weightedScoreSum) / node.weightedVisits) : 50,
       minPly: Number.isFinite(node.minPly) ? node.minPly : 0,
@@ -439,7 +659,8 @@ export function buildOpeningRepertoireTree(
       ...(topOpeningName ? { topOpeningName } : {}),
       responseEntropy: round3(entropy),
       topMoveShare: round3(topMoveShare),
-      moves: sortedEdges
+      moves: sortedEdges,
+      gameIds: node.gameIds
     };
   }
 
@@ -513,6 +734,7 @@ export function detectRepertoireDrift(tree: OpeningRepertoireTree): RepertoireDr
 
 /**
  * Summarize the player's primary repertoire lines (ply 2-4 after user's defining response).
+ * Deduplicated by `fenKey` so transpositions never create duplicate rows.
  */
 export function summarizeRepertoireMainLines(
   tree: OpeningRepertoireTree,
@@ -521,15 +743,21 @@ export function summarizeRepertoireMainLines(
   const root = tree.nodes[tree.startFenKey];
   if (!root || tree.totalGames === 0) return [];
 
-  const summaries: RepertoireMainLineSummary[] = [];
+  const summariesByFen = new Map<string, RepertoireMainLineSummary>();
+  const registerSummary = (summary: RepertoireMainLineSummary) => {
+    const existing = summariesByFen.get(summary.fenKey);
+    if (!existing || summary.visits > existing.visits) {
+      summariesByFen.set(summary.fenKey, summary);
+    }
+  };
+
   if (tree.color === "w") {
-    // Summarize White's 1st move -> major opponent replies -> White's 2nd move
     for (const first of root.moves) {
-      if (first.count < Math.max(3, tree.totalGames * 0.03)) continue;
+      if (first.count < Math.max(2, tree.totalGames * 0.03)) continue;
       const oppNode = tree.nodes[first.toFenKey];
       if (!oppNode) continue;
       for (const oppReply of oppNode.moves.slice(0, 6)) {
-        if (oppReply.count < Math.max(3, tree.totalGames * 0.02)) continue;
+        if (oppReply.count < Math.max(2, tree.totalGames * 0.02)) continue;
         const userNode = tree.nodes[oppReply.toFenKey];
         const mainSecond = userNode?.moves[0];
         const targetNode = mainSecond ? tree.nodes[mainSecond.toFenKey] : userNode;
@@ -537,7 +765,7 @@ export function summarizeRepertoireMainLines(
         const recentSharePct =
           tree.recentGames > 0 ? round1((100 * targetNode.recentVisits) / tree.recentGames) : 0;
         const isAbandoned = tree.recentGames >= 15 && targetNode.recentVisits === 0 && targetNode.olderVisits >= 5;
-        summaries.push({
+        registerSummary({
           fenKey: targetNode.fenKey,
           canonicalLine: targetNode.canonicalLine,
           ...(targetNode.topOpeningName ? { openingName: targetNode.topOpeningName } : {}),
@@ -554,20 +782,19 @@ export function summarizeRepertoireMainLines(
       }
     }
   } else {
-    // Summarize Black's primary responses to each major White 1st move
     for (const whiteFirst of root.moves.slice(0, 5)) {
-      if (whiteFirst.count < Math.max(3, tree.totalGames * 0.02)) continue;
+      if (whiteFirst.count < Math.max(2, tree.totalGames * 0.02)) continue;
       const blackNode = tree.nodes[whiteFirst.toFenKey];
       if (!blackNode) continue;
       for (const blackReply of blackNode.moves.slice(0, 3)) {
-        if (blackReply.count < Math.max(3, blackNode.visits * 0.08)) continue;
+        if (blackReply.count < Math.max(2, blackNode.visits * 0.08)) continue;
         const afterNode = tree.nodes[blackReply.toFenKey];
         if (!afterNode) continue;
         const recentSharePct =
           tree.recentGames > 0 ? round1((100 * afterNode.recentVisits) / tree.recentGames) : 0;
         const isAbandoned =
           blackNode.recentVisits >= 8 && blackReply.recentCount === 0 && blackReply.olderCount >= 5;
-        summaries.push({
+        registerSummary({
           fenKey: afterNode.fenKey,
           canonicalLine: afterNode.canonicalLine,
           ...(afterNode.topOpeningName ? { openingName: afterNode.topOpeningName } : {}),
@@ -585,64 +812,149 @@ export function summarizeRepertoireMainLines(
     }
   }
 
-  return summaries
-    .sort((a, b) => b.visits - a.visits)
+  return [...summariesByFen.values()]
+    .sort((a, b) => b.visits - a.visits || a.fenKey.localeCompare(b.fenKey))
     .slice(0, maxLines);
 }
 
+export interface RepertoireEvalTargetSelection {
+  targets: RepertoireEvalTarget[];
+  totalCandidates: number;
+}
+
 /**
- * Select a budgeted, priority-ordered list of unique FENs for Phase-2
- * local Stockfish + Maia2 evaluation (avoids evaluating every ply of every game).
+ * Select a budgeted, priority-ordered list of unique FENs for Phase-2 local
+ * Stockfish + Maia2 evaluation. Selects `(parent, child)` pairs together so
+ * the classifier never receives orphaned half-pairs, includes ply >= 1 for
+ * Black's move 1, prioritizes recent + underperforming nodes, and attaches
+ * observed opponent replies so Maia2 can score both engine refutations and
+ * actual opponent responses.
  */
-export function selectRepertoireEvalTargets(
+export function selectRepertoireEvalTargetsWithMeta(
   tree: OpeningRepertoireTree,
   maxTargets = 200
-): RepertoireEvalTarget[] {
-  const candidates = new Map<string, RepertoireEvalTarget>();
-
-  function upsert(target: RepertoireEvalTarget): void {
-    const existing = candidates.get(target.fenKey);
-    if (!existing || target.priority > existing.priority) {
-      candidates.set(target.fenKey, target);
-    }
+): RepertoireEvalTargetSelection {
+  interface CandidateBundle {
+    parent: RepertoireEvalTarget;
+    children: RepertoireEvalTarget[];
+    bundlePriority: number;
   }
 
-  for (const node of Object.values(tree.nodes)) {
-    if (node.visits < 2 || node.minPly < 1 || node.minPly > 24) continue;
-    const recencyBoost = 1 + (node.recentVisits > 0 ? 0.5 : 0);
-    const turnBoost = node.isUserTurn ? 1.5 : 0.8;
-    const priority = round3(node.weightedVisits * recencyBoost * turnBoost);
+  const bundles: CandidateBundle[] = [];
+  const allCandidateKeys = new Set<string>();
+  const baseline = tree.baselineScorePct;
 
-    upsert({
+  for (const node of Object.values(tree.nodes)) {
+    if (!node.isUserTurn) continue;
+    if (node.visits < 2 || node.minPly < 1 || node.minPly > 24) continue;
+
+    // Skip dormant/abandoned positions when recent games exist
+    const isDormant = tree.recentGames >= 15 && node.recentVisits === 0 && node.olderVisits >= 4;
+    const recencyMultiplier = isDormant
+      ? 0.2
+      : 0.5 + (node.visits > 0 ? node.recentVisits / node.visits : 0);
+    const deficitBoost = 1 + Math.max(0, baseline - node.scorePct) / 25;
+    const parentPriority = round3(node.weightedVisits * recencyMultiplier * deficitBoost * 1.5);
+
+    const parentTarget: RepertoireEvalTarget = {
       fenKey: node.fenKey,
       fullFen: node.fullFen,
       color: tree.color,
       ply: node.minPly,
       visits: node.visits,
-      isUserTurn: node.isUserTurn,
-      priority
-    });
+      isUserTurn: true,
+      priority: parentPriority
+    };
+    allCandidateKeys.add(node.fenKey);
 
-    if (node.isUserTurn) {
-      for (const edge of node.moves) {
-        if (edge.count >= 2 || node.visits >= 5) {
-          upsert({
-            fenKey: edge.toFenKey,
-            fullFen: edge.toFullFen,
-            color: tree.color,
-            ply: node.minPly + 1,
-            visits: edge.count,
-            isUserTurn: false,
-            priority: round3(edge.weightedCount * recencyBoost * 1.35)
-          });
-        }
+    const children: RepertoireEvalTarget[] = [];
+    for (const edge of node.moves) {
+      if (edge.count < 2) continue;
+      // If the user completely stopped playing this move in >=3 recent visits, deprioritize it
+      const edgeRecovered = node.recentVisits >= 3 && edge.recentCount === 0;
+      const edgeDeficitBoost = 1 + Math.max(0, baseline - edge.scorePct) / 20;
+      const edgePriority = round3(
+        edge.weightedCount * (edgeRecovered ? 0.15 : recencyMultiplier) * edgeDeficitBoost * 1.35
+      );
+      const childNode = tree.nodes[edge.toFenKey];
+      const observedReplyUcis = childNode
+        ? childNode.moves.slice(0, 6).map((m) => m.uci)
+        : undefined;
+
+      children.push({
+        fenKey: edge.toFenKey,
+        fullFen: edge.toFullFen,
+        color: tree.color,
+        ply: node.minPly + 1,
+        visits: edge.count,
+        isUserTurn: false,
+        priority: edgePriority,
+        ...(observedReplyUcis && observedReplyUcis.length > 0 ? { observedReplyUcis } : {})
+      });
+      allCandidateKeys.add(edge.toFenKey);
+    }
+
+    children.sort((a, b) => b.priority - a.priority || b.visits - a.visits);
+    const maxChildPriority = children[0]?.priority ?? 0;
+    bundles.push({
+      parent: parentTarget,
+      children: children.slice(0, 3),
+      bundlePriority: Math.max(parentPriority, maxChildPriority)
+    });
+  }
+
+  bundles.sort(
+    (a, b) =>
+      b.bundlePriority - a.bundlePriority ||
+      b.parent.visits - a.parent.visits ||
+      a.parent.fenKey.localeCompare(b.parent.fenKey)
+  );
+
+  const selected = new Map<string, RepertoireEvalTarget>();
+  for (const bundle of bundles) {
+    if (selected.size >= maxTargets) break;
+    const needParent = !selected.has(bundle.parent.fenKey);
+    const firstChild = bundle.children[0];
+    const needFirstChild = firstChild ? !selected.has(firstChild.fenKey) : false;
+    const minPairCost = (needParent ? 1 : 0) + (needFirstChild ? 1 : 0);
+
+    // Ensure at least the parent + primary child fit together when pairing
+    if (selected.size + minPairCost > maxTargets && needParent && needFirstChild) {
+      continue;
+    }
+
+    if (needParent && selected.size < maxTargets) {
+      selected.set(bundle.parent.fenKey, bundle.parent);
+    }
+    for (const child of bundle.children) {
+      if (selected.size >= maxTargets) break;
+      const existing = selected.get(child.fenKey);
+      if (!existing) {
+        selected.set(child.fenKey, child);
+      } else if (child.observedReplyUcis && child.observedReplyUcis.length > 0) {
+        const mergedReplies = Array.from(
+          new Set([...(existing.observedReplyUcis ?? []), ...child.observedReplyUcis])
+        );
+        selected.set(child.fenKey, {
+          ...existing,
+          priority: Math.max(existing.priority, child.priority),
+          observedReplyUcis: mergedReplies
+        });
       }
     }
   }
 
-  return [...candidates.values()]
-    .sort((a, b) => b.priority - a.priority || b.visits - a.visits || a.fenKey.localeCompare(b.fenKey))
-    .slice(0, maxTargets);
+  return {
+    targets: [...selected.values()],
+    totalCandidates: allCandidateKeys.size
+  };
+}
+
+export function selectRepertoireEvalTargets(
+  tree: OpeningRepertoireTree,
+  maxTargets = 200
+): RepertoireEvalTarget[] {
+  return selectRepertoireEvalTargetsWithMeta(tree, maxTargets).targets;
 }
 
 export interface RepertoireBreadcrumbStep {
@@ -737,7 +1049,6 @@ export function computeSubtreeFindingSummary(
     "activeLeaks" | "practicalBlindSpots" | "workingTraps" | "coreStrengths"
   >
 ): Record<string, RepertoireSubtreeSummary> {
-  // Build reverse adjacency map (childFenKey -> Set<parentFenKey>)
   const parentsByChild = new Map<string, Set<string>>();
   for (const node of Object.values(tree.nodes)) {
     for (const edge of node.moves) {
@@ -758,7 +1069,15 @@ export function computeSubtreeFindingSummary(
   const registerDirect = (finding: RepertoireFinding) => {
     const existing = directFindingByFen.get(finding.fenKey);
     const rank = (q: RepertoireFinding["quadrant"]) =>
-      q === "active_leak" ? 4 : q === "practical_blind_spot" ? 3 : q === "working_trap" ? 2 : 1;
+      q === "active_leak"
+        ? 4
+        : q === "practical_blind_spot"
+          ? 3
+          : q === "working_trap"
+            ? 2
+            : q === "core_strength"
+              ? 1
+              : 0;
     if (
       !existing ||
       rank(finding.quadrant) > rank(existing.quadrant) ||
@@ -806,14 +1125,14 @@ export function computeSubtreeFindingSummary(
     registerDirect(f);
   }
 
-  const out: Record<string, RepertoireSubtreeSummary> = {};
+  const result: Record<string, RepertoireSubtreeSummary> = {};
   for (const fenKey of Object.keys(tree.nodes)) {
     const activeLeaks = leakIdsByFen.get(fenKey)?.size ?? 0;
     const blindSpots = blindSpotIdsByFen.get(fenKey)?.size ?? 0;
     const workingTraps = trapIdsByFen.get(fenKey)?.size ?? 0;
     const directFinding = directFindingByFen.get(fenKey);
     if (activeLeaks > 0 || blindSpots > 0 || workingTraps > 0 || directFinding) {
-      out[fenKey] = {
+      result[fenKey] = {
         activeLeaks,
         blindSpots,
         workingTraps,
@@ -821,5 +1140,5 @@ export function computeSubtreeFindingSummary(
       };
     }
   }
-  return out;
+  return result;
 }

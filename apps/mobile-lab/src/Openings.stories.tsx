@@ -168,6 +168,19 @@ function createPopulatedOpeningsService(includePhase2Evals: boolean): PracticeSe
   service.upsertImportedGames(games, STORY_NOW_ISO);
 
   if (includePhase2Evals) {
+    // Verified winning sibling: 5.g4 is objectively sound when Black has ...Nf6
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6"]),
+      depth: 14,
+      lines: [{ move: "g2g4", score: createRepertoireCpScore(45, "w"), pv: ["g2g4", "f5g6"] }],
+      updatedAt: STORY_NOW_ISO
+    });
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4"]),
+      depth: 14,
+      lines: [{ move: "f5g6", score: createRepertoireCpScore(40, "b"), pv: ["f5g6", "h4"] }],
+      updatedAt: STORY_NOW_ISO
+    });
     // Active leak: 5.g4?! vs ...c6
     service.saveOpeningNodeEval({
       fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"]),
@@ -207,6 +220,13 @@ function createPopulatedOpeningsService(includePhase2Evals: boolean): PracticeSe
       fenKey: fenKeyAfter(["d4", "e5", "dxe5", "d6"]),
       depth: 14,
       lines: [{ move: "g1f3", score: createRepertoireCpScore(149, "w"), pv: ["g1f3", "b8c6"] }],
+      updatedAt: STORY_NOW_ISO
+    });
+    // Alien Gambit 5.Ng5 blind spot (Black)
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5"]),
+      depth: 14,
+      lines: [{ move: "c6c5", score: createRepertoireCpScore(-25, "b"), pv: ["c6c5", "c2c3"] }],
       updatedAt: STORY_NOW_ISO
     });
   }
@@ -324,6 +344,13 @@ function OpeningNodeInspectorStoryShell({
         finding={finding}
         initialEngineEnabled={mode === "browser"}
         initialFenKey={startKey}
+        resolveSourceGame={(gameId) => {
+          const g = service.getImportedGame(gameId);
+          if (!g) return undefined;
+          const opp = g.userColor === "w" ? g.black.username : g.white.username;
+          const res = g.winner === "none" ? "Draw" : g.winner === g.userColor ? "Win" : "Loss";
+          return { label: `vs ${opp} · ${g.playedAt.slice(0, 10)}`, result: res };
+        }}
         tree={snapshot.trees.white}
         onBack={() => undefined}
         onLaunchArrowDuel={() => undefined}

@@ -1756,5 +1756,17 @@ export const jaMessages = {
   "openings.study.backToLine": "元の手順へ",
   "openings.study.engineTitle": "エンジン候補手",
   "openings.study.engineToggle": "エンジン",
-  "openings.study.engineThinking": "解析中…"
+  "openings.study.engineThinking": "解析中…",
+  "openings.section.resolvedHabits": "改善済みの癖 ({{count}})",
+  "openings.action.showAll": "すべて表示 ({{count}})",
+  "openings.action.retry": "再試行",
+  "openings.progress.needsAnalysis": "{{count}}個の重要局面を解析して弱点を見つけます。",
+  "openings.progress.error": "エンジンエラーにより序盤解析を一時停止しました。",
+  "openings.quadrant.activeLeak": "要修正",
+  "openings.quadrant.workingTrap": "有効な罠",
+  "openings.quadrant.blindSpot": "実戦の盲点",
+  "openings.quadrant.coreStrength": "得意形",
+  "openings.quadrant.resolved": "改善済み",
+  "openings.metric.punished": "咎め率 {{pct}}%",
+  "openings.metric.refutation": "反撃: {{line}}"
 } as const satisfies LocaleCatalog;

@@ -1786,5 +1786,17 @@ export const ptBRMessages = {
   "openings.study.backToLine": "Voltar à linha",
   "openings.study.engineTitle": "Linhas do motor",
   "openings.study.engineToggle": "Motor",
-  "openings.study.engineThinking": "Analisando…"
+  "openings.study.engineThinking": "Analisando…",
+  "openings.section.resolvedHabits": "Hábitos corrigidos ({{count}})",
+  "openings.action.showAll": "Mostrar tudo ({{count}})",
+  "openings.action.retry": "Tentar de novo",
+  "openings.progress.needsAnalysis": "Analise {{count}} posições-chave para achar falhas e pontos cegos.",
+  "openings.progress.error": "Análise de aberturas pausada por erro do motor.",
+  "openings.quadrant.activeLeak": "Falha ativa",
+  "openings.quadrant.workingTrap": "Armadilha útil",
+  "openings.quadrant.blindSpot": "Ponto cego",
+  "openings.quadrant.coreStrength": "Ponto forte",
+  "openings.quadrant.resolved": "Corrigido",
+  "openings.metric.punished": "Punido {{pct}}%",
+  "openings.metric.refutation": "Refutação: {{line}}"
 } as const satisfies LocaleCatalog;

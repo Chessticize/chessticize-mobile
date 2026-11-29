@@ -1786,7 +1786,19 @@ export const enMessages = {
   "openings.study.backToLine": "Back to line",
   "openings.study.engineTitle": "Engine Lines",
   "openings.study.engineToggle": "Engine",
-  "openings.study.engineThinking": "Analyzing…"
+  "openings.study.engineThinking": "Analyzing…",
+  "openings.section.resolvedHabits": "Fixed Habits ({{count}})",
+  "openings.action.showAll": "Show all ({{count}})",
+  "openings.action.retry": "Retry",
+  "openings.progress.needsAnalysis": "Analyze {{count}} key positions to find active leaks and blind spots.",
+  "openings.progress.error": "Opening analysis paused due to an engine error.",
+  "openings.quadrant.activeLeak": "Active Leak",
+  "openings.quadrant.workingTrap": "Working Trap",
+  "openings.quadrant.blindSpot": "Blind Spot",
+  "openings.quadrant.coreStrength": "Core Strength",
+  "openings.quadrant.resolved": "Fixed",
+  "openings.metric.punished": "Punished {{pct}}%",
+  "openings.metric.refutation": "Refutation: {{line}}"
 } as const satisfies Record<string, MessageValue>;
 
 export type EnMessages = typeof enMessages;

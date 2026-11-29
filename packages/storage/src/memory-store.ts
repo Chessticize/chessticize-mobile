@@ -57,7 +57,12 @@ import type {
   SurvivalBestRecord,
   SurvivalPreferences
 } from "../../core/src/index.ts";
-import type { StoredOpeningNodeEval } from "./opening-repertoire-store.ts";
+import {
+  storedOpeningPuzzleToPuzzle,
+  type OpeningPuzzleFilter,
+  type StoredOpeningNodeEval,
+  type StoredOpeningPuzzle
+} from "./opening-repertoire-store.ts";
 import { selectUserGamePuzzlesFromStore } from "./composite-puzzle-source.ts";
 import {
   extractedGamePuzzleToStoredUserPuzzle,
@@ -170,6 +175,7 @@ export class MemoryStore implements PracticeStore {
   );
   private activeMaiaGame: MaiaGameState | undefined;
   private openingNodeEvals = new Map<string, StoredOpeningNodeEval>();
+  private openingPuzzles = new Map<string, StoredOpeningPuzzle>();
   private settings = defaultPracticeSettings();
   private appReviewRequestAttempt: AppReviewRequestAttempt | undefined;
   private tacticalProfileSourceRevision = 0;
@@ -226,6 +232,10 @@ export class MemoryStore implements PracticeStore {
       const stored = this.userPuzzles.get(id);
       if (stored) {
         return storedUserPuzzleToPuzzle(stored);
+      }
+      const openingStored = this.openingPuzzles.get(id);
+      if (openingStored) {
+        return storedOpeningPuzzleToPuzzle(openingStored);
       }
     }
     return this.puzzles.get(id);
@@ -1894,6 +1904,55 @@ export class MemoryStore implements PracticeStore {
 
   deleteOpeningNodeEvals(): void {
     this.openingNodeEvals.clear();
+  }
+
+  upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle {
+    const existing = this.openingPuzzles.get(record.id);
+    const themes = record.themes.includes("opening")
+      ? [...record.themes]
+      : ["opening", ...record.themes];
+    const stored: StoredOpeningPuzzle = {
+      ...record,
+      themes,
+      solutionMoves: [...record.solutionMoves],
+      ...(record.punishmentLine ? { punishmentLine: [...record.punishmentLine] } : {}),
+      createdAt: existing?.createdAt ?? record.createdAt,
+      updatedAt: record.updatedAt
+    };
+    this.openingPuzzles.set(stored.id, JSON.parse(JSON.stringify(stored)) as StoredOpeningPuzzle);
+    this.seedPuzzles([storedOpeningPuzzleToPuzzle(stored)]);
+    return stored;
+  }
+
+  getOpeningPuzzle(puzzleId: string): StoredOpeningPuzzle | undefined {
+    const existing = this.openingPuzzles.get(puzzleId);
+    return existing ? (JSON.parse(JSON.stringify(existing)) as StoredOpeningPuzzle) : undefined;
+  }
+
+  listOpeningPuzzles(filter?: OpeningPuzzleFilter): StoredOpeningPuzzle[] {
+    const wantedThemes = filter?.themes && filter.themes.length > 0 ? new Set(filter.themes) : null;
+    return [...this.openingPuzzles.values()]
+      .filter((item) => {
+        if (!filter?.includeArchived && item.archived) return false;
+        if (filter?.puzzleKind && item.puzzleKind !== filter.puzzleKind) return false;
+        if (filter?.fenKey && item.fenKey !== filter.fenKey) return false;
+        if (wantedThemes && !item.themes.some((t) => wantedThemes.has(t))) return false;
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt) ||
+          b.createdAt.localeCompare(a.createdAt) ||
+          a.id.localeCompare(b.id)
+      )
+      .map((item) => JSON.parse(JSON.stringify(item)) as StoredOpeningPuzzle);
+  }
+
+  archiveOpeningPuzzle(puzzleId: string, archived = true): void {
+    const existing = this.openingPuzzles.get(puzzleId);
+    if (!existing) return;
+    existing.archived = archived;
+    existing.updatedAt = new Date().toISOString();
   }
 
   private isPuzzleReferencedByHistoryOrReview(puzzleId: string): boolean {

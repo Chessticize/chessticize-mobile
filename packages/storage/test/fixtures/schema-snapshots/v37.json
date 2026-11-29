@@ -1328,6 +1328,162 @@
     "foreignKeys": []
   },
   {
+    "name": "opening_puzzles",
+    "columns": [
+      {
+        "name": "archived",
+        "type": "INTEGER",
+        "notNull": true,
+        "defaultValue": "0",
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "caliber_score",
+        "type": "REAL",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "canonical_line",
+        "type": "TEXT",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "color",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "fen_key",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "id",
+        "type": "TEXT",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 1
+      },
+      {
+        "name": "initial_fen",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "move_number",
+        "type": "INTEGER",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "ply",
+        "type": "INTEGER",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "punishment_line_json",
+        "type": "TEXT",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "puzzle_kind",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "rating",
+        "type": "INTEGER",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "sample_game_id",
+        "type": "TEXT",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "solution_moves_json",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "stockfish_best_move",
+        "type": "TEXT",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "stockfish_eval",
+        "type": "REAL",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "stockfish_eval_after_first_move",
+        "type": "REAL",
+        "notNull": false,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "themes_json",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "notNull": true,
+        "defaultValue": null,
+        "primaryKeyIndex": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "opening_puzzles_fen_key_idx",
+        "unique": false,
+        "columns": [
+          "fen_key",
+          "archived"
+        ]
+      }
+    ],
+    "foreignKeys": []
+  },
+  {
     "name": "practice_runs",
     "columns": [
       {

@@ -1786,5 +1786,17 @@ export const esMessages = {
   "openings.study.backToLine": "Volver a la línea",
   "openings.study.engineTitle": "Líneas del motor",
   "openings.study.engineToggle": "Motor",
-  "openings.study.engineThinking": "Analizando…"
+  "openings.study.engineThinking": "Analizando…",
+  "openings.section.resolvedHabits": "Hábitos corregidos ({{count}})",
+  "openings.action.showAll": "Ver todos ({{count}})",
+  "openings.action.retry": "Reintentar",
+  "openings.progress.needsAnalysis": "Analiza {{count}} posiciones clave para detectar fugas y puntos ciegos.",
+  "openings.progress.error": "El análisis de aperturas se pausó por un error del motor.",
+  "openings.quadrant.activeLeak": "Fuga activa",
+  "openings.quadrant.workingTrap": "Trampa útil",
+  "openings.quadrant.blindSpot": "Punto ciego",
+  "openings.quadrant.coreStrength": "Fortaleza",
+  "openings.quadrant.resolved": "Corregido",
+  "openings.metric.punished": "Castigado {{pct}}%",
+  "openings.metric.refutation": "Refutación: {{line}}"
 } as const satisfies LocaleCatalog;

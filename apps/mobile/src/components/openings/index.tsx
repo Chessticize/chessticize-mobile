@@ -8,7 +8,8 @@ export {
   OpeningNodeScreen,
   type OpeningNodeScreenProps,
   type OpeningNodeBoardComponent,
-  type OpeningNodeBoardProps
+  type OpeningNodeBoardProps,
+  type OpeningSourceGameMeta
 } from "./OpeningNodeScreen.tsx";
 export {
   useOpeningNodeAnalysis,

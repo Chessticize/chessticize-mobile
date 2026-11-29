@@ -13,9 +13,12 @@ import {
 } from "../../core/src/index.ts";
 import {
   MemoryStore,
+  openingPuzzleIdFor,
   PracticeService,
   SQLiteStore,
-  type StoredOpeningNodeEval
+  userPuzzleReviewContextFor,
+  type StoredOpeningNodeEval,
+  type StoredOpeningPuzzle
 } from "../src/index.ts";
 import { Chess } from "chess.js";
 
@@ -155,5 +158,132 @@ test("PracticeService opening repertoire snapshot excludes [SetUp 1] sparring ga
   assert.equal(snapshot.cachedEvalCount, 2);
   assert.ok(
     snapshot.analysis.white.activeLeaks.some((l) => l.playedSan === "dxc5" && l.bestSan === "Nb5")
+  );
+  // Per-color evalCoverage must accurately reflect covered vs pending targets per color
+  assert.ok(snapshot.evalCoverage.white.covered >= 2);
+  assert.equal(snapshot.evalCoverage.black.total, 0);
+});
+
+test("SQLiteStore persists opening_puzzles without imported_games FK crash, supports Review enrollment & reopen", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "chessticize-openings-puzzle-"));
+  const dbPath = join(dir, "practice.sqlite");
+  try {
+    const store1 = new SQLiteStore(dbPath);
+    store1.migrate();
+    const service1 = new PracticeService(store1);
+
+    // Two FENs that share the exact same first 32 characters (ranks 8-4) must NEVER collide!
+    const fenA = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+    const fenB = "rnbqkbnr/pppppppp/8/8/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 1";
+    const idA = openingPuzzleIdFor({
+      color: "b",
+      fenKey: normalizeRepertoireFenKey(fenA),
+      playedUci: "e7e5",
+      bestUci: "c7c5",
+      puzzleKind: "arrow_duel"
+    });
+    const idB = openingPuzzleIdFor({
+      color: "b",
+      fenKey: normalizeRepertoireFenKey(fenB),
+      playedUci: "e7e5",
+      bestUci: "c7c5",
+      puzzleKind: "arrow_duel"
+    });
+    assert.notEqual(idA, idB, "FENs differing only on ranks 1-3 must produce distinct opening puzzle IDs");
+
+    const draft: StoredOpeningPuzzle = {
+      id: idA,
+      fenKey: normalizeRepertoireFenKey(fenA),
+      color: "b",
+      ply: 1,
+      moveNumber: 1,
+      puzzleKind: "arrow_duel",
+      initialFen: fenA,
+      solutionMoves: ["c7c5", "e7e5"],
+      stockfishEval: 25,
+      stockfishBestMove: "c7c5",
+      stockfishEvalAfterFirstMove: 120,
+      punishmentLine: ["g1f3", "b8c6", "f1b5"],
+      themes: ["opening"],
+      rating: 1450,
+      caliberScore: 88,
+      canonicalLine: "1. e4",
+      createdAt: "2026-11-28T10:00:00.000Z",
+      updatedAt: "2026-11-28T10:00:00.000Z",
+      archived: false
+    };
+
+    // Must succeed in REAL SQLite with ZERO imported_games rows (no FK crash!)
+    const saved = service1.upsertOpeningPuzzle(draft);
+    assert.equal(saved.id, idA);
+    assert.deepEqual(saved.punishmentLine, ["g1f3", "b8c6", "f1b5"]);
+
+    // Must be resolvable via getPuzzle and enrollable in FSRS Review under canonical ratingKey!
+    const puzzle = store1.getPuzzle(saved.id);
+    assert.ok(puzzle, "opening puzzle must resolve via store.getPuzzle");
+    assert.deepEqual(puzzle.userGameMeta?.punishmentLine, ["g1f3", "b8c6", "f1b5"]);
+
+    const reviewCtx = userPuzzleReviewContextFor({ id: saved.id, puzzleKind: "arrow_duel" });
+    service1.enrollReview(reviewCtx);
+    assert.ok(service1.getReviewQueueState(reviewCtx), "opening puzzle must enroll cleanly in Review");
+    store1.close();
+
+    // Reopen SQLite database and verify opening puzzle + review state persist intact
+    const store2 = new SQLiteStore(dbPath);
+    store2.migrate();
+    const service2 = new PracticeService(store2);
+    const reloaded = service2.getOpeningPuzzle(saved.id);
+    assert.ok(reloaded);
+    assert.deepEqual(reloaded.punishmentLine, ["g1f3", "b8c6", "f1b5"]);
+    assert.ok(store2.getPuzzle(saved.id));
+    assert.ok(service2.getReviewQueueState(reviewCtx));
+    assert.equal(service2.listOpeningPuzzlesAsUserPuzzles().length, 1);
+    store2.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("PracticeService opening snapshot computes independent per-color evalCoverage and filters cohorts cleanly", () => {
+  const store = new MemoryStore();
+  const service = new PracticeService(store);
+
+  const games: ImportedGameDraft[] = [];
+  for (let i = 0; i < 6; i++) {
+    games.push({
+      ...makeImportedGame(`w-blitz-${i}`, "w", "w", "1. d4 d5 2. Nc3 Nf6 3. Bf4 e6"),
+      username: "alice",
+      timeClass: "blitz"
+    });
+    games.push({
+      ...makeImportedGame(`b-blitz-${i}`, "b", "b", "1. e4 c6 2. d4 d5 3. e5 Bf5"),
+      username: "alice",
+      timeClass: "blitz"
+    });
+    games.push({
+      ...makeImportedGame(`w-bullet-${i}`, "w", "b", "1. e4 e5 2. Nf3 Nc6"),
+      username: "bob",
+      timeClass: "ultraBullet"
+    });
+  }
+  service.upsertImportedGames(games, "2026-11-28T10:00:00.000Z");
+
+  // Cache ALL of White's eval targets — Black MUST still show pending targets!
+  const before = service.getOpeningRepertoireSnapshot({ username: "alice", timeClasses: ["blitz"] });
+  assert.equal(before.analyzedGames, 12, "cohort filter must exclude bob/ultraBullet games");
+  for (const target of before.evalCoverage.white.pendingTargets) {
+    service.saveOpeningNodeEval({
+      fenKey: target.fenKey,
+      depth: 13,
+      lines: [{ move: "e2e4", score: createRepertoireCpScore(20, "w") }],
+      updatedAt: "2026-11-28T10:05:00.000Z"
+    });
+  }
+
+  const afterWhiteOnly = service.getOpeningRepertoireSnapshot({ username: "alice", timeClasses: ["blitz"] });
+  assert.equal(afterWhiteOnly.evalCoverage.white.pendingTargets.length, 0);
+  assert.ok(
+    afterWhiteOnly.evalCoverage.black.pendingTargets.length > 0,
+    "caching White evals must NEVER hide Black's pending targets!"
   );
 });

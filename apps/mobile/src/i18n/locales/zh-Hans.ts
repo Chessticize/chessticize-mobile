@@ -1755,5 +1755,17 @@ export const zhHansMessages = {
   "openings.study.backToLine": "回到原谱",
   "openings.study.engineTitle": "引擎候选线",
   "openings.study.engineToggle": "引擎",
-  "openings.study.engineThinking": "计算中…"
+  "openings.study.engineThinking": "计算中…",
+  "openings.section.resolvedHabits": "已改正习惯 ({{count}})",
+  "openings.action.showAll": "显示全部 ({{count}})",
+  "openings.action.retry": "重试",
+  "openings.progress.needsAnalysis": "分析 {{count}} 个关键局面以识别活跃漏洞与盲点。",
+  "openings.progress.error": "引擎出错，开局分析已暂停。",
+  "openings.quadrant.activeLeak": "活跃漏洞",
+  "openings.quadrant.workingTrap": "有效陷阱",
+  "openings.quadrant.blindSpot": "实战盲点",
+  "openings.quadrant.coreStrength": "核心强项",
+  "openings.quadrant.resolved": "已改正",
+  "openings.metric.punished": "被惩罚 {{pct}}%",
+  "openings.metric.refutation": "反击：{{line}}"
 } as const satisfies LocaleCatalog;

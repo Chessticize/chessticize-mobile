@@ -1786,5 +1786,17 @@ export const deMessages = {
   "openings.study.backToLine": "Zurück zur Linie",
   "openings.study.engineTitle": "Engine-Varianten",
   "openings.study.engineToggle": "Engine",
-  "openings.study.engineThinking": "Analysiere…"
+  "openings.study.engineThinking": "Analysiere…",
+  "openings.section.resolvedHabits": "Behobene Fehler ({{count}})",
+  "openings.action.showAll": "Alle zeigen ({{count}})",
+  "openings.action.retry": "Erneut",
+  "openings.progress.needsAnalysis": "{{count}} Schlüsselstellungen analysieren, um Schwächen zu finden.",
+  "openings.progress.error": "Eröffnungsanalyse wegen Engine-Fehler pausiert.",
+  "openings.quadrant.activeLeak": "Aktives Leck",
+  "openings.quadrant.workingTrap": "Falle",
+  "openings.quadrant.blindSpot": "Blinder Fleck",
+  "openings.quadrant.coreStrength": "Stärke",
+  "openings.quadrant.resolved": "Behoben",
+  "openings.metric.punished": "Bestraft {{pct}}%",
+  "openings.metric.refutation": "Widerlegung: {{line}}"
 } as const satisfies LocaleCatalog;

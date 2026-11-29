@@ -21,13 +21,20 @@ import {
   UciEngineArbiter,
   type GameColor,
   type GameImportHttpClient,
+  type GamePlatform,
   type GameReviewEngine,
-  type PuzzleExtractionEngine
+  type PuzzleExtractionEngine,
+  type RepertoireColor
 } from "../../../../../packages/core/src/index.ts";
 import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES
 } from "../../../../../packages/storage/src/practice-store.ts";
-import type { PracticeService } from "../../../../../packages/storage/src/practice-service.ts";
+import type {
+  OpeningRepertoireCohortFilter,
+  OpeningRepertoireSnapshot,
+  PracticeService
+} from "../../../../../packages/storage/src/practice-service.ts";
+import { isOpeningPuzzleId } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import {
   USER_GAME_RATING_KEY_PREFIX,
   type LinkedGameAccount,
@@ -65,6 +72,7 @@ import { InGameDiagnosisCard } from "./InGameDiagnosisCard.tsx";
 import {
   OpeningsHubView,
   useOpeningNodeAnalysis,
+  type OpeningNodeAnalysisController,
   type OpeningNodeAnalysisState,
   type OpeningNodeSelection
 } from "../openings/index.tsx";
@@ -140,7 +148,12 @@ export interface GamesHubScreenProps {
   hubView?: GamesHubView;
   initialHubView?: GamesHubView;
   onHubViewChange?: (view: GamesHubView) => void;
-  initialOpeningColor?: "w" | "b";
+  openingColor?: RepertoireColor;
+  initialOpeningColor?: RepertoireColor;
+  onOpeningColorChange?: (color: RepertoireColor) => void;
+  openingController?: OpeningNodeAnalysisController;
+  openingSnapshot?: OpeningRepertoireSnapshot | null;
+  onOpeningCohortFilterChange?: (filter: OpeningRepertoireCohortFilter) => void;
   openingAnalysisStateOverride?: OpeningNodeAnalysisState;
   importModalVisible?: boolean;
   onImportModalVisibleChange?: (visible: boolean) => void;
@@ -169,7 +182,12 @@ export function GamesHubScreen({
   hubView: controlledHubView,
   initialHubView = "games",
   onHubViewChange,
+  openingColor,
   initialOpeningColor = "w",
+  onOpeningColorChange,
+  openingController,
+  openingSnapshot: externalOpeningSnapshot,
+  onOpeningCohortFilterChange,
   openingAnalysisStateOverride,
   importModalVisible,
   onImportModalVisibleChange,
@@ -302,7 +320,10 @@ export function GamesHubScreen({
     void batch.state.status;
     const allGames = service.listImportedGames();
     const linkedAccounts = service.listLinkedAccounts();
-    const userPuzzles = service.listUserPuzzles();
+    const userPuzzles = [
+      ...service.listUserPuzzles(),
+      ...service.listOpeningPuzzlesAsUserPuzzles()
+    ];
     const userPuzzleCount = userPuzzles.length;
     const gameById = new Map<string, StoredImportedGame>();
     const gameOrderById = new Map<string, number>();
@@ -434,6 +455,16 @@ export function GamesHubScreen({
   const puzzlesInGameScope = useMemo(
     () =>
       snapshot.orderedUserPuzzles.filter((puzzle) => {
+        if (isOpeningPuzzleId(puzzle.id)) {
+          if (effectiveTimeClassFilter !== "all") {
+            return false;
+          }
+          if (effectiveAccountFilter === "all") {
+            return true;
+          }
+          const sourceGame = snapshot.gameById.get(puzzle.gameId);
+          return sourceGame ? matchesAccountFilter(sourceGame) : false;
+        }
         const sourceGame = snapshot.gameById.get(puzzle.gameId);
         if (!matchesAccountFilter(sourceGame)) {
           return false;
@@ -441,7 +472,7 @@ export function GamesHubScreen({
         const puzzleTimeClass = puzzle.timeClass ?? sourceGame?.timeClass ?? "other";
         return matchesGamesTimeClassFilter(puzzleTimeClass, effectiveTimeClassFilter);
       }),
-    [effectiveTimeClassFilter, matchesAccountFilter, snapshot.gameById, snapshot.orderedUserPuzzles]
+    [effectiveAccountFilter, effectiveTimeClassFilter, matchesAccountFilter, snapshot.gameById, snapshot.orderedUserPuzzles]
   );
 
   const hasBothPuzzleKindsInScope = useMemo(() => {
@@ -1020,25 +1051,100 @@ export function GamesHubScreen({
         ? "games"
         : hubView;
 
-  const openingNodeAnalysis = useOpeningNodeAnalysis({
+  const openingCohortFilter = useMemo<OpeningRepertoireCohortFilter>(() => {
+    const filter: OpeningRepertoireCohortFilter = { excludeBotGames: true };
+    if (effectiveAccountFilter === "pgn") {
+      filter.platform = "pgn";
+    } else if (effectiveAccountFilter === "maia") {
+      filter.platform = "maia";
+      filter.excludeBotGames = false;
+    } else if (effectiveAccountFilter !== "all") {
+      const colonIdx = effectiveAccountFilter.indexOf(":");
+      if (colonIdx > 0) {
+        filter.platform = effectiveAccountFilter.slice(0, colonIdx) as GamePlatform;
+        filter.username = effectiveAccountFilter.slice(colonIdx + 1);
+      }
+    }
+    if (effectiveTimeClassFilter === "bullet") {
+      filter.timeClasses = ["bullet", "ultraBullet"];
+    } else if (effectiveTimeClassFilter === "classical") {
+      filter.timeClasses = ["classical", "daily", "correspondence"];
+    } else if (effectiveTimeClassFilter !== "all") {
+      filter.timeClasses = [effectiveTimeClassFilter];
+    }
+    return filter;
+  }, [effectiveAccountFilter, effectiveTimeClassFilter]);
+
+  useEffect(() => {
+    onOpeningCohortFilterChange?.(openingCohortFilter);
+  }, [onOpeningCohortFilterChange, openingCohortFilter]);
+
+  const localOpeningNodeAnalysis = useOpeningNodeAnalysis({
     service,
-    engine: analysisEngine ?? null,
+    engine: openingController ? null : (analysisEngine ?? null),
     suspended: batchBusy,
     onNodeEvaluated: refreshHub,
     ...(openingAnalysisStateOverride ? { initialState: openingAnalysisStateOverride } : {})
   });
+  const openingNodeAnalysis = openingController ?? localOpeningNodeAnalysis;
 
   const openingSnapshot = useMemo(() => {
     void revision;
     if (effectiveHubView !== "openings" || snapshot.allGames.length === 0) {
       return null;
     }
-    const timeClass =
-      effectiveTimeClassFilter !== "all" ? effectiveTimeClassFilter : undefined;
-    return service.getOpeningRepertoireSnapshot(
-      timeClass ? { timeClass } : undefined
-    );
-  }, [effectiveHubView, effectiveTimeClassFilter, revision, service, snapshot.allGames.length]);
+    if (externalOpeningSnapshot !== undefined) {
+      return externalOpeningSnapshot;
+    }
+    return service.getOpeningRepertoireSnapshot(openingCohortFilter);
+  }, [
+    effectiveHubView,
+    externalOpeningSnapshot,
+    openingCohortFilter,
+    revision,
+    service,
+    snapshot.allGames.length
+  ]);
+
+  // Gently auto-start Phase 2 background analysis once when user enters Openings tab with pending targets
+  const autoStartedOpeningKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      effectiveHubView !== "openings" ||
+      !openingSnapshot ||
+      openingAnalysisStateOverride ||
+      !analysisEngine ||
+      batchBusy
+    ) {
+      return;
+    }
+    if (openingNodeAnalysis.state.status !== "idle") {
+      return;
+    }
+    const activeCol = openingColor ?? initialOpeningColor;
+    const primary = activeCol === "w" ? openingSnapshot.evalCoverage.white : openingSnapshot.evalCoverage.black;
+    const secondary = activeCol === "w" ? openingSnapshot.evalCoverage.black : openingSnapshot.evalCoverage.white;
+    const combined = [
+      ...primary.pendingTargets,
+      ...secondary.pendingTargets,
+      ...primary.missingMaiaTargets,
+      ...secondary.missingMaiaTargets
+    ];
+    if (combined.length === 0) return;
+    const key = `${openingSnapshot.analyzedGames}:${combined.length}:${combined[0]?.fenKey ?? ""}`;
+    if (autoStartedOpeningKeyRef.current === key) return;
+    autoStartedOpeningKeyRef.current = key;
+    openingNodeAnalysis.start(combined, openingSnapshot.estimatedUserRating);
+  }, [
+    analysisEngine,
+    batchBusy,
+    effectiveHubView,
+    initialOpeningColor,
+    openingAnalysisStateOverride,
+    openingColor,
+    openingNodeAnalysis,
+    openingSnapshot
+  ]);
   const recommendedPuzzleIds = useMemo(
     () =>
       selectRecommendedGamePuzzleIds(snapshot.orderedUserPuzzles, {
@@ -1538,13 +1644,19 @@ export function GamesHubScreen({
               blackTree={openingSnapshot.trees.black}
               cachedEvalCount={openingSnapshot.cachedEvalCount}
               canRunPhase2={Boolean(analysisEngine)}
+              {...(openingColor !== undefined ? { color: openingColor } : {})}
+              evalCoverage={openingSnapshot.evalCoverage}
               initialColor={initialOpeningColor}
               whiteAnalysis={openingSnapshot.analysis.white}
               whiteTree={openingSnapshot.trees.white}
+              {...(onOpeningColorChange ? { onColorChange: onOpeningColorChange } : {})}
               onPausePhase2={openingNodeAnalysis.pause}
               onResumePhase2={openingNodeAnalysis.resume}
+              onRetryPhase2={openingNodeAnalysis.retry}
               onSelectNode={(selection) => onOpenOpeningNode?.(selection)}
-              onStartPhase2={(targets) => openingNodeAnalysis.start(targets)}
+              onStartPhase2={(targets) =>
+                openingNodeAnalysis.start(targets, openingSnapshot.estimatedUserRating)
+              }
             />
           ) : effectiveHubView === "puzzles" ? (
             <View style={styles.puzzlesTabSection} testID="games-puzzles-view">

@@ -24,7 +24,11 @@ import type {
   SurvivalBestRecord,
   SurvivalPreferences
 } from "../../core/src/index.ts";
-import type { StoredOpeningNodeEval } from "./opening-repertoire-store.ts";
+import type {
+  OpeningPuzzleFilter,
+  StoredOpeningNodeEval,
+  StoredOpeningPuzzle
+} from "./opening-repertoire-store.ts";
 import { CompositePuzzleSource } from "./composite-puzzle-source.ts";
 import type {
   GameListFilter,
@@ -586,6 +590,22 @@ export class PackBackedPracticeStore implements PracticeStore {
 
   deleteOpeningNodeEvals(): void {
     this.userStore.deleteOpeningNodeEvals();
+  }
+
+  upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle {
+    return this.userStore.upsertOpeningPuzzle(record);
+  }
+
+  getOpeningPuzzle(puzzleId: string): StoredOpeningPuzzle | undefined {
+    return this.userStore.getOpeningPuzzle(puzzleId);
+  }
+
+  listOpeningPuzzles(filter?: OpeningPuzzleFilter): StoredOpeningPuzzle[] {
+    return this.userStore.listOpeningPuzzles(filter);
+  }
+
+  archiveOpeningPuzzle(puzzleId: string, archived?: boolean): void {
+    this.userStore.archiveOpeningPuzzle(puzzleId, archived);
   }
 }
 

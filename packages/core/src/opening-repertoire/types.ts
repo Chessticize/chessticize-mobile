@@ -1,7 +1,7 @@
 /**
  * Pure-TypeScript domain contracts for practical opening repertoire analysis,
- * 2x2 blind-spot classification, negative-transfer detection, and targeted
- * reinforcement generation (Issue #807).
+ * 2x2 blind-spot classification, longitudinal habit recovery, negative-transfer
+ * detection, and targeted reinforcement generation (Issue #807).
  */
 
 import type { AnalysisScore } from "../engine-analysis.ts";
@@ -53,11 +53,11 @@ export interface RepertoireTreeOptions {
   maxPly?: number;
   /** Exponential recency half-life in days (default: 120). */
   recencyHalfLifeDays?: number;
-  /** Window in days treated as "recent" for repertoire-drift detection (default: 180). */
+  /** Window in days treated as "recent" for repertoire-drift & habit-recovery detection (default: 180). */
   recentWindowDays?: number;
   /** Anchor timestamp (ms). Defaults to the newest game's `playedAtMs`. */
   referenceTimestampMs?: number;
-  /** Maximum sample game IDs retained per move edge (default: 5). */
+  /** Maximum sample game IDs retained per move edge for UI links (default: 5). */
   maxSampleGameIds?: number;
 }
 
@@ -73,10 +73,17 @@ export interface OpeningTreeMoveEdge {
   wins: number;
   draws: number;
   losses: number;
+  recentWins: number;
+  recentDraws: number;
+  recentLosses: number;
   weightedScoreSum: number;
   scorePct: number;
+  recentScorePct?: number;
   weightedScorePct: number;
+  /** Most recent sample game IDs for UI display (capped by `maxSampleGameIds`). */
   sampleGameIds: readonly string[];
+  /** Distinct game IDs that played this edge (used for exact DAG overlap checks). */
+  gameIds: readonly string[];
 }
 
 export interface OpeningTreeNode {
@@ -91,7 +98,11 @@ export interface OpeningTreeNode {
   wins: number;
   draws: number;
   losses: number;
+  recentWins: number;
+  recentDraws: number;
+  recentLosses: number;
   scorePct: number;
+  recentScorePct?: number;
   weightedScorePct: number;
   minPly: number;
   avgPly: number;
@@ -105,6 +116,8 @@ export interface OpeningTreeNode {
   topMoveShare: number;
   /** Sorted descending by count. */
   moves: readonly OpeningTreeMoveEdge[];
+  /** Distinct game IDs that visited this node (used for exact ancestor/descendant overlap checks). */
+  gameIds: readonly string[];
 }
 
 export interface OpeningRepertoireTree {
@@ -161,7 +174,8 @@ export type RepertoireQuadrant =
   | "active_leak"
   | "working_trap"
   | "practical_blind_spot"
-  | "core_strength";
+  | "core_strength"
+  | "resolved_habit";
 
 export interface NegativeTransferBoardDiff {
   /** Pieces present in the failing position that are absent in the winning sibling (e.g. "bPc6"). */
@@ -180,6 +194,9 @@ export interface NegativeTransferSibling {
   siblingVisits: number;
   siblingMoveCount: number;
   siblingScorePct: number;
+  /** True when Stockfish confirmed the shared move is objectively sound in this sibling position. */
+  engineVerified: boolean;
+  siblingEvalAfterCp?: number;
   boardDiff: NegativeTransferBoardDiff;
 }
 
@@ -197,18 +214,29 @@ export interface RepertoireFinding {
   bestSan?: string;
   bestUci?: string;
   bestPvSan?: string;
+  bestPvUci?: readonly string[];
   refutationSan?: string;
   refutationPvSan?: string;
+  refutationPvUci?: readonly string[];
   visits: number;
   moveCount: number;
   recentVisits: number;
   recentMoveCount: number;
+  /** Wins/draws/losses of the specific move edge (or node for node-level findings). */
+  edgeWins: number;
+  edgeDraws: number;
+  edgeLosses: number;
+  /** Historical vs recent share (%) of this move when reaching `fenKey`. */
+  historicalSharePct?: number;
+  recentSharePct?: number;
   effectiveWeight: number;
   actualScorePct: number;
   smoothedScorePct: number;
   baselineScorePct: number;
   /** Positive means underperforming relative to the player's own baseline. */
   scoreDeficitPct: number;
+  /** One-sided normal-approx z-score vs baseline (negative = underperforming). */
+  significanceZ?: number;
   evalBeforeUserCp?: number;
   evalAfterUserCp?: number;
   winPercentLoss?: number;
@@ -218,6 +246,10 @@ export interface RepertoireFinding {
   responseEntropy: number;
   topMoveShare: number;
   isAbandoned: boolean;
+  /** True when the player still reaches this position recently and stopped playing this mistake. */
+  isResolved: boolean;
+  /** True when Stockfish evaluation backed this classification. */
+  evalVerified: boolean;
   priorityScore: number;
   foldedChildCount: number;
   foldedChildLines: readonly string[];
@@ -288,6 +320,8 @@ export interface RepertoireEvalTarget {
   visits: number;
   isUserTurn: boolean;
   priority: number;
+  /** Observed opponent reply UCIs at opponent-turn nodes so Maia-2 can score them alongside engine top moves. */
+  observedReplyUcis?: readonly string[];
 }
 
 export interface RepertoireAnalysisOptions extends RepertoireTreeOptions {
@@ -321,14 +355,22 @@ export interface ColorRepertoireAnalysis {
   practicalBlindSpots: readonly RepertoireFinding[];
   workingTraps: readonly RepertoireFinding[];
   coreStrengths: readonly RepertoireFinding[];
+  /** Recurring mistakes the player used to make at still-visited positions but has recently corrected. */
+  resolvedHabits: readonly RepertoireFinding[];
   habitClusters: readonly RepertoireHabitCluster[];
   reinforcementActions: readonly ReinforcementAction[];
   evalTargets: readonly RepertoireEvalTarget[];
+  /** Total unique eligible FEN candidates before capping to `maxEvalTargetsPerColor`. */
+  totalEvalCandidates: number;
 }
 
 export interface OpeningRepertoireAnalysisResult {
   white: ColorRepertoireAnalysis;
   black: ColorRepertoireAnalysis;
+  trees: {
+    white: OpeningRepertoireTree;
+    black: OpeningRepertoireTree;
+  };
   totalGames: number;
   referenceTimestampMs: number;
 }

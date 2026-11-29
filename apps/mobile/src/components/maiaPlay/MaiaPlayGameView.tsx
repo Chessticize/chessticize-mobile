@@ -108,7 +108,7 @@ export interface MaiaPlayGameViewProps {
   onThinkingPaceChanged: (pace: MaiaThinkingPace) => void;
   onReviewGame: (savedGameId: string) => void;
   onRematch: () => void;
-  onNewSetup: () => void;
+  onNewSetup?: () => void;
   onExit: () => void;
 }
 
@@ -1014,16 +1014,18 @@ export function MaiaPlayGameView({
                   onPress={onRematch}
                 />
               </View>
-              <View style={styles.flexButton}>
-                <Button
-                  label={t("maiaPlay.action.newSetup")}
-                  size={layout.isRegularWidth ? "regular" : "compact"}
-                  stretch
-                  testID="maia-result-new-setup"
-                  variant="secondary"
-                  onPress={onNewSetup}
-                />
-              </View>
+              {onNewSetup ? (
+                <View style={styles.flexButton}>
+                  <Button
+                    label={t("maiaPlay.action.newSetup")}
+                    size={layout.isRegularWidth ? "regular" : "compact"}
+                    stretch
+                    testID="maia-result-new-setup"
+                    variant="secondary"
+                    onPress={onNewSetup}
+                  />
+                </View>
+              ) : null}
             </View>
           </View>
         </Section>

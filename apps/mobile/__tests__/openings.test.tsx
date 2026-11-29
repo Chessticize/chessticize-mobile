@@ -80,6 +80,19 @@ function buildSeededService(): PracticeService {
 
   service.upsertImportedGames(games, NOW_ISO);
 
+  // Cache Stockfish eval for winning sibling too so negative-transfer verification passes
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6"]),
+    depth: 14,
+    lines: [{ move: "g2g4", score: createRepertoireCpScore(45, "w"), pv: ["g2g4", "f5g6"] }],
+    updatedAt: NOW_ISO
+  });
+  service.saveOpeningNodeEval({
+    fenKey: fenKeyAfter(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4"]),
+    depth: 14,
+    lines: [{ move: "f5g6", score: createRepertoireCpScore(40, "b"), pv: ["f5g6", "h4"] }],
+    updatedAt: NOW_ISO
+  });
   service.saveOpeningNodeEval({
     fenKey: fenKeyAfter(["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"]),
     depth: 14,
@@ -173,8 +186,10 @@ describe("Openings Repertoire UI (#807)", () => {
     const evalByFen = new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec]));
 
     let renderedFen = "";
+    let lastGestureEnabled = true;
     const MockBoard: OpeningNodeBoardComponent = (props) => {
       renderedFen = props.fen;
+      lastGestureEnabled = Boolean(props.gestureEnabled);
       return React.createElement(View, { testID: "mock-opening-board" });
     };
 
@@ -188,10 +203,12 @@ describe("Openings Repertoire UI (#807)", () => {
           evalByFen={evalByFen}
           finding={leak}
           initialFenKey={leak.fenKey}
+          isFindingInReview={() => false}
+          resolveSourceGame={(id) => ({ label: `vs Rival (${id})`, result: "Loss" })}
           tree={snapshot.trees.white}
           onBack={() => actions.push("back")}
           onLaunchArrowDuel={() => actions.push("arrow_duel")}
-          onOpenGameReview={(id) => actions.push(`review_game:${id}`)}
+          onOpenGameReview={(id, ply) => actions.push(`review_game:${id}:${ply ?? ""}`)}
           onSparWithMaia={(seed) => actions.push(`spar:${seed.userColor}:${seed.initialFen}`)}
           onToggleReview={() => actions.push("toggle_review")}
         />
@@ -199,15 +216,19 @@ describe("Openings Repertoire UI (#807)", () => {
     });
 
     expect(renderedFen).toBe(leak.fullFen);
+    expect(lastGestureEnabled).toBe(true);
+    expect(queryByTestId(renderer.root, "opening-diagnostic-summary")).not.toBeNull();
     expect(queryByTestId(renderer.root, "opening-sibling-toggle")).not.toBeNull();
 
-    // Toggle to winning sibling position
+    // Toggle to winning sibling position: board gestures must lock & board diff chips appear
     await act(async () => {
       findByTestId(renderer.root, "opening-sibling-winning").props.onPress();
     });
     expect(renderedFen).toBe(leak.negativeTransferSibling?.fullFen);
+    expect(lastGestureEnabled).toBe(false);
+    expect(queryByTestId(renderer.root, "opening-sibling-diff")).not.toBeNull();
 
-    // Toggle back and trigger all 3 reinforcement buttons
+    // Toggle back and trigger all 3 reinforcement buttons + Source Game with ply + 1-tap Header Back
     await act(async () => {
       findByTestId(renderer.root, "opening-sibling-current").props.onPress();
     });
@@ -215,12 +236,42 @@ describe("Openings Repertoire UI (#807)", () => {
       findByTestId(renderer.root, "opening-action-arrow-duel").props.onPress();
       findByTestId(renderer.root, "opening-action-review").props.onPress();
       findByTestId(renderer.root, "opening-action-spar-maia").props.onPress();
+      findByTestId(renderer.root, "opening-source-games-toggle").props.onPress();
+    });
+    await act(async () => {
+      findByTestId(renderer.root, "opening-source-game-0").props.onPress();
+      findByTestId(renderer.root, "opening-node-back").props.onPress();
     });
 
     expect(actions).toContain("arrow_duel");
     expect(actions).toContain("toggle_review");
     expect(actions.some((a) => a.startsWith(`spar:w:${leak.fullFen}`))).toBe(true);
+    expect(actions.some((a) => a.startsWith("review_game:") && a.endsWith(`:${leak.ply}`))).toBe(true);
+    expect(actions).toContain("back");
 
+    await act(async () => {
+      renderer.unmount();
+    });
+
+    // Verify Arrow Duel is NOT offered on Working Traps (e.g. 5.e5?!)
+    const trap = snapshot.analysis.white.workingTraps[0]!;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningNodeScreen
+          BoardComponent={MockBoard}
+          color="w"
+          evalByFen={evalByFen}
+          finding={trap}
+          initialFenKey={trap.fenKey}
+          tree={snapshot.trees.white}
+          onBack={() => undefined}
+          onLaunchArrowDuel={() => undefined}
+          onToggleReview={() => undefined}
+        />
+      );
+    });
+    expect(queryByTestId(renderer.root, "opening-action-arrow-duel")).toBeNull();
+    expect(queryByTestId(renderer.root, "opening-action-review")).toBeNull();
     await act(async () => {
       renderer.unmount();
     });

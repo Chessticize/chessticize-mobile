@@ -168,6 +168,10 @@ export function MaiaPlayScreen({
 
   const startNewGameWithPrefs = useCallback(
     (prefs: MaiaSetupPreferences) => {
+      // Ephemeral FEN-seeded opening sparring must NEVER overwrite an active rated Maia game.
+      if (isEphemeralSeed) {
+        return;
+      }
       const timeClass = classifyMaiaTimeControl(prefs.timeControl);
       const ratingRecord = service.getMaiaRating(timeClass);
       const override = customOpponentRatingRef.current;
@@ -186,7 +190,7 @@ export function MaiaPlayScreen({
       setRevision((r) => r + 1);
       onStoreMutated?.();
     },
-    [onStoreMutated, service]
+    [isEphemeralSeed, onStoreMutated, service]
   );
 
   const handleStartGame = useCallback(() => {
@@ -272,10 +276,14 @@ export function MaiaPlayScreen({
           onBack();
         }}
         onFinishGame={handleFinishGame}
-        onNewSetup={() => {
-          setRevision((r) => r + 1);
-          setView("setup");
-        }}
+        {...(isEphemeralSeed
+          ? {}
+          : {
+              onNewSetup: () => {
+                setRevision((r) => r + 1);
+                setView("setup");
+              }
+            })}
         onPersistState={handlePersistState}
         onRematch={handleRematch}
         onReviewGame={onOpenGameReview}

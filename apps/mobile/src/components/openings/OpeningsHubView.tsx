@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import {
   computeSubtreeFindingSummary,
   type ColorRepertoireAnalysis,
@@ -9,6 +9,7 @@ import {
   type RepertoireFinding,
   type RepertoireMainLineSummary
 } from "../../../../../packages/core/src/index.ts";
+import type { OpeningColorEvalCoverage } from "../../../../../packages/storage/src/practice-service.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import { makeStyles, useTheme } from "../../theme/index.ts";
 import type { AdaptiveLayout } from "../adaptivePracticeLayout.ts";
@@ -29,6 +30,10 @@ export interface OpeningsHubViewProps {
   whiteTree: OpeningRepertoireTree;
   blackTree: OpeningRepertoireTree;
   cachedEvalCount: number;
+  evalCoverage?: {
+    white: OpeningColorEvalCoverage;
+    black: OpeningColorEvalCoverage;
+  };
   color?: RepertoireColor;
   initialColor?: RepertoireColor;
   onColorChange?: (color: RepertoireColor) => void;
@@ -38,6 +43,7 @@ export interface OpeningsHubViewProps {
   onStartPhase2?: (targets: readonly RepertoireEvalTarget[]) => void;
   onPausePhase2?: () => void;
   onResumePhase2?: () => void;
+  onRetryPhase2?: () => void;
   onSelectNode: (selection: OpeningNodeSelection) => void;
 }
 
@@ -73,6 +79,7 @@ export function OpeningsHubView({
   whiteTree,
   blackTree,
   cachedEvalCount,
+  evalCoverage,
   color: controlledColor,
   initialColor = "w",
   onColorChange,
@@ -82,6 +89,7 @@ export function OpeningsHubView({
   onStartPhase2,
   onPausePhase2,
   onResumePhase2,
+  onRetryPhase2,
   onSelectNode
 }: OpeningsHubViewProps): React.JSX.Element {
   const styles = useStyles();
@@ -90,15 +98,30 @@ export function OpeningsHubView({
 
   const [internalColor, setInternalColor] = useState<RepertoireColor>(initialColor);
   const [watchlistOpen, setWatchlistOpen] = useState(false);
+  const [resolvedOpen, setResolvedOpen] = useState(false);
+  const [showAllLeaks, setShowAllLeaks] = useState(false);
+  const [showAllBlindSpots, setShowAllBlindSpots] = useState(false);
 
   const activeColor = controlledColor ?? internalColor;
   const setActiveColor = (next: RepertoireColor) => {
     setInternalColor(next);
+    setShowAllLeaks(false);
+    setShowAllBlindSpots(false);
     onColorChange?.(next);
   };
 
   const analysis = activeColor === "w" ? whiteAnalysis : blackAnalysis;
   const tree = activeColor === "w" ? whiteTree : blackTree;
+  const activeCoverage = evalCoverage
+    ? activeColor === "w"
+      ? evalCoverage.white
+      : evalCoverage.black
+    : undefined;
+  const otherCoverage = evalCoverage
+    ? activeColor === "w"
+      ? evalCoverage.black
+      : evalCoverage.white
+    : undefined;
   const useTwoColumns = Boolean(adaptiveLayout?.usesHomeColumns);
 
   const subtreeSummary = useMemo(
@@ -106,18 +129,41 @@ export function OpeningsHubView({
     [analysis, tree]
   );
 
+  // Combine active color's pending targets first, then the other color's pending targets + Maia backfills
+  const combinedPendingTargets = useMemo<RepertoireEvalTarget[]>(() => {
+    if (activeCoverage && otherCoverage) {
+      return [
+        ...activeCoverage.pendingTargets,
+        ...otherCoverage.pendingTargets,
+        ...activeCoverage.missingMaiaTargets,
+        ...otherCoverage.missingMaiaTargets
+      ];
+    }
+    return [...analysis.evalTargets];
+  }, [activeCoverage, analysis.evalTargets, otherCoverage]);
+
+  const activeColorPendingCount = activeCoverage
+    ? activeCoverage.pendingTargets.length
+    : Math.max(0, analysis.evalTargets.length - cachedEvalCount);
+
   const colorLabel =
     activeColor === "w" ? t("openings.color.white") : t("openings.color.black");
   const isPhase2Running = analysisState?.status === "running";
   const isPhase2Paused = analysisState?.status === "paused";
+  const isPhase2Error = analysisState?.status === "error";
   const showPhase2Trigger =
     canRunPhase2 &&
     !isPhase2Running &&
     !isPhase2Paused &&
-    analysis.evalTargets.length > 0 &&
-    cachedEvalCount < analysis.evalTargets.length;
+    !isPhase2Error &&
+    activeColorPendingCount > 0 &&
+    combinedPendingTargets.length > 0;
 
-  const primaryDrift = analysis.drift[0];
+  const hasEngineFindings =
+    analysis.activeLeaks.length > 0 ||
+    analysis.practicalBlindSpots.length > 0 ||
+    analysis.workingTraps.length > 0 ||
+    (analysis.resolvedHabits?.length ?? 0) > 0;
 
   const renderMainLineRow = (line: RepertoireMainLineSummary) => {
     const summary = subtreeSummary[line.fenKey];
@@ -193,7 +239,6 @@ export function OpeningsHubView({
     finding: RepertoireFinding,
     tone: "negative" | "warning" | "positive" | "neutral"
   ) => {
-    const node = tree.nodes[finding.fenKey];
     const evalDrop = formatEvalDrop(finding);
     const gamesText = t("openings.metric.games", { count: finding.moveCount });
     const scoreText = `${Math.round(finding.actualScorePct)}%`;
@@ -201,6 +246,12 @@ export function OpeningsHubView({
     if (finding.bestSan) {
       subtitleParts.push(t("openings.metric.best", { move: finding.bestSan }));
     }
+
+    // Use the move edge's own W/D/L counts so the bar always matches `actualScorePct`
+    const barWins = finding.edgeWins ?? 0;
+    const barDraws = finding.edgeDraws ?? 0;
+    const barLosses = finding.edgeLosses ?? 0;
+    const hasBar = barWins + barDraws + barLosses > 0;
 
     return (
       <Pressable
@@ -224,15 +275,11 @@ export function OpeningsHubView({
             {finding.canonicalLine}
           </AppText>
           <View style={styles.rowMeta}>
-            <AppText style={styles.metaText} variant="caption">
+            <AppText numberOfLines={1} style={styles.metaText} variant="caption">
               {subtitleParts.join(" · ")}
             </AppText>
-            {node ? (
-              <OpeningWinRateBar
-                draws={node.draws}
-                losses={node.losses}
-                wins={node.wins}
-              />
+            {hasBar ? (
+              <OpeningWinRateBar draws={barDraws} losses={barLosses} wins={barWins} />
             ) : null}
           </View>
         </View>
@@ -268,11 +315,31 @@ export function OpeningsHubView({
             <AppText style={styles.emptyBody} variant="caption">
               {t("openings.empty.body", { color: colorLabel })}
             </AppText>
+            {tree.totalGames > 0 ? (
+              <Button
+                label={t("openings.action.browseTree")}
+                size="compact"
+                testID="openings-browse-tree"
+                variant="secondary"
+                onPress={() =>
+                  onSelectNode({
+                    color: activeColor,
+                    fenKey: tree.startFenKey
+                  })
+                }
+              />
+            ) : null}
           </View>
         </Section>
       </View>
     );
   }
+
+  const displayedLeaks = showAllLeaks ? analysis.activeLeaks : analysis.activeLeaks.slice(0, 6);
+  const displayedBlindSpots = showAllBlindSpots
+    ? analysis.practicalBlindSpots
+    : analysis.practicalBlindSpots.slice(0, 6);
+  const resolvedHabits = analysis.resolvedHabits ?? [];
 
   const repertoireSection = (
     <Section
@@ -291,16 +358,44 @@ export function OpeningsHubView({
           }
         />
       }
-      rows
+      rows={analysis.mainLines.length > 0}
       testID="openings-repertoire-section"
     >
-      {analysis.mainLines.slice(0, 6).map((line) => renderMainLineRow(line))}
+      {analysis.mainLines.length > 0 ? (
+        analysis.mainLines.slice(0, 6).map((line) => renderMainLineRow(line))
+      ) : (
+        <View style={styles.emptyBox}>
+          <AppText style={styles.emptyBody} variant="caption">
+            {t("openings.metric.games", { count: analysis.totalGames })}
+          </AppText>
+        </View>
+      )}
     </Section>
   );
 
+  const needsAnalysisCard =
+    !hasEngineFindings && showPhase2Trigger && onStartPhase2 ? (
+      <Section testID="openings-needs-analysis">
+        <View style={styles.emptyBox}>
+          <AppText style={styles.emptyBody} variant="caption">
+            {t("openings.progress.needsAnalysis", { count: activeColorPendingCount })}
+          </AppText>
+          <Button
+            icon="play"
+            label={t("openings.action.analyzeNodes")}
+            size="compact"
+            testID="openings-start-phase2"
+            variant="primary"
+            onPress={() => onStartPhase2(combinedPendingTargets)}
+          />
+        </View>
+      </Section>
+    ) : null;
+
   const leftColumn = (
     <View style={styles.column}>
-      {!useTwoColumns && analysis.mainLines.length > 0 ? repertoireSection : null}
+      {!useTwoColumns ? repertoireSection : null}
+      {needsAnalysisCard}
 
       {analysis.activeLeaks.length > 0 ? (
         <Section
@@ -315,7 +410,19 @@ export function OpeningsHubView({
           rows
           testID="openings-active-leaks-section"
         >
-          {analysis.activeLeaks.slice(0, 6).map((leak) => renderFindingRow(leak, "negative"))}
+          {displayedLeaks.map((leak) => renderFindingRow(leak, "negative"))}
+          {!showAllLeaks && analysis.activeLeaks.length > 6 ? (
+            <Pressable
+              accessibilityRole="button"
+              style={styles.expandRow}
+              testID="openings-active-leaks-show-all"
+              onPress={() => setShowAllLeaks(true)}
+            >
+              <AppText style={styles.expandText} variant="caption">
+                {t("openings.action.showAll", { count: analysis.activeLeaks.length })}
+              </AppText>
+            </Pressable>
+          ) : null}
         </Section>
       ) : null}
 
@@ -332,7 +439,19 @@ export function OpeningsHubView({
           rows
           testID="openings-blind-spots-section"
         >
-          {analysis.practicalBlindSpots.slice(0, 6).map((spot) => renderFindingRow(spot, "warning"))}
+          {displayedBlindSpots.map((spot) => renderFindingRow(spot, "warning"))}
+          {!showAllBlindSpots && analysis.practicalBlindSpots.length > 6 ? (
+            <Pressable
+              accessibilityRole="button"
+              style={styles.expandRow}
+              testID="openings-blind-spots-show-all"
+              onPress={() => setShowAllBlindSpots(true)}
+            >
+              <AppText style={styles.expandText} variant="caption">
+                {t("openings.action.showAll", { count: analysis.practicalBlindSpots.length })}
+              </AppText>
+            </Pressable>
+          ) : null}
         </Section>
       ) : null}
     </View>
@@ -340,16 +459,13 @@ export function OpeningsHubView({
 
   const rightColumn = (
     <View style={styles.column}>
-      {useTwoColumns && analysis.mainLines.length > 0 ? repertoireSection : null}
+      {useTwoColumns ? repertoireSection : null}
 
       {analysis.coreStrengths.length > 0 ? (
         <Section
           header={t("openings.section.strengths")}
           headerAccessory={
-            <Badge
-              label={`${Math.round(analysis.baselineScorePct)}%`}
-              tone="positive"
-            />
+            <Badge label={String(analysis.coreStrengths.length)} tone="positive" />
           }
           rows
           testID="openings-strengths-section"
@@ -381,6 +497,30 @@ export function OpeningsHubView({
           </CollapsibleRegion>
         </Section>
       ) : null}
+
+      {resolvedHabits.length > 0 ? (
+        <Section rows testID="openings-resolved-section">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: resolvedOpen }}
+            style={styles.watchlistHeader}
+            testID="openings-resolved-toggle"
+            onPress={() => setResolvedOpen((prev) => !prev)}
+          >
+            <AppText variant="headline">
+              {t("openings.section.resolvedHabits", { count: resolvedHabits.length })}
+            </AppText>
+            <Icon
+              color={theme.colors.text.tertiary}
+              name={resolvedOpen ? "chevronUp" : "chevronDown"}
+              size={16}
+            />
+          </Pressable>
+          <CollapsibleRegion contentTestID="openings-resolved-content" expanded={resolvedOpen}>
+            {resolvedHabits.slice(0, 5).map((habit) => renderFindingRow(habit, "positive"))}
+          </CollapsibleRegion>
+        </Section>
+      ) : null}
     </View>
   );
 
@@ -399,16 +539,24 @@ export function OpeningsHubView({
           value={activeColor}
         />
 
-        {primaryDrift ? (
-          <View style={styles.driftRow} testID="openings-drift-badge">
-            <Badge
-              label={t("openings.drift.label", {
-                from: `${primaryDrift.canonicalLine} ${primaryDrift.previousTopMoveSan}`,
-                to: primaryDrift.currentTopMoveSan
-              })}
-              tone="accent"
-            />
-          </View>
+        {analysis.drift.length > 0 ? (
+          <ScrollView
+            contentContainerStyle={styles.driftRow}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            testID="openings-drift-badge"
+          >
+            {analysis.drift.slice(0, 3).map((item) => (
+              <Badge
+                key={`${item.fenKey}-${item.currentTopMoveSan}`}
+                label={t("openings.drift.label", {
+                  from: `${item.canonicalLine} ${item.previousTopMoveSan}`,
+                  to: item.currentTopMoveSan
+                })}
+                tone="accent"
+              />
+            ))}
+          </ScrollView>
         ) : null}
 
         {isPhase2Running || isPhase2Paused ? (
@@ -458,14 +606,37 @@ export function OpeningsHubView({
               ) : null}
             </View>
           </Section>
-        ) : showPhase2Trigger && onStartPhase2 ? (
+        ) : isPhase2Error ? (
+          <Section testID="openings-phase2-error">
+            <View style={styles.progressRow}>
+              <AppText style={styles.errorText} variant="caption">
+                {t("openings.progress.error")}
+              </AppText>
+              {onRetryPhase2 || onStartPhase2 ? (
+                <Button
+                  label={t("openings.action.retry")}
+                  size="compact"
+                  testID="openings-phase2-retry"
+                  variant="secondary"
+                  onPress={() => {
+                    if (onRetryPhase2) {
+                      onRetryPhase2();
+                    } else if (onStartPhase2) {
+                      onStartPhase2(combinedPendingTargets);
+                    }
+                  }}
+                />
+              ) : null}
+            </View>
+          </Section>
+        ) : hasEngineFindings && showPhase2Trigger && onStartPhase2 ? (
           <Button
             icon="play"
             label={t("openings.action.analyzeNodes")}
             size="compact"
             testID="openings-start-phase2"
             variant="secondary"
-            onPress={() => onStartPhase2(analysis.evalTargets)}
+            onPress={() => onStartPhase2(combinedPendingTargets)}
           />
         ) : null}
       </View>
@@ -487,11 +658,13 @@ const useStyles = makeStyles((theme) => ({
   },
   driftRow: {
     flexDirection: "row",
-    alignItems: "center"
+    alignItems: "center",
+    gap: 8
   },
   progressRow: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
     gap: 12
   },
   progressBody: {
@@ -507,6 +680,10 @@ const useStyles = makeStyles((theme) => ({
   progressFill: {
     height: "100%",
     backgroundColor: theme.colors.accent.s500
+  },
+  errorText: {
+    flex: 1,
+    color: theme.colors.danger.s500
   },
   singleColumn: {
     gap: 16
@@ -558,7 +735,8 @@ const useStyles = makeStyles((theme) => ({
     marginTop: 2
   },
   metaText: {
-    color: theme.colors.text.tertiary
+    color: theme.colors.text.tertiary,
+    flexShrink: 1
   },
   shareTrack: {
     height: 3,
@@ -581,6 +759,16 @@ const useStyles = makeStyles((theme) => ({
     height: 7,
     borderRadius: 4
   },
+  expandRow: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+    minHeight: 44
+  },
+  expandText: {
+    color: theme.colors.accent.s500,
+    fontWeight: "600"
+  },
   watchlistHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -590,7 +778,7 @@ const useStyles = makeStyles((theme) => ({
     minHeight: 48
   },
   emptyBox: {
-    gap: 6,
+    gap: 8,
     alignItems: "flex-start"
   },
   emptyBody: {

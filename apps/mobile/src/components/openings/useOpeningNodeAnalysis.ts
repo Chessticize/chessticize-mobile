@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type GameReviewEngine,
   type HumanPolicyModel,
+  type ManagedHumanPolicyModel,
   type RepertoireEngineLine,
   type RepertoireEvalTarget
 } from "../../../../../packages/core/src/index.ts";
 import type { PracticeService } from "../../../../../packages/storage/src/practice-service.ts";
+import { createNativeHumanPolicyModel } from "../../platform/nativeHumanPolicy.ts";
 
 export interface OpeningNodeAnalysisState {
   status: "idle" | "running" | "paused" | "done" | "error";
@@ -19,33 +21,49 @@ export interface OpeningNodeAnalysisController {
   start: (targets: readonly RepertoireEvalTarget[], userRating?: number) => void;
   pause: () => void;
   resume: () => void;
+  retry: () => void;
 }
 
 export interface UseOpeningNodeAnalysisParams {
   service: PracticeService;
   engine?: GameReviewEngine | null;
   policyModel?: HumanPolicyModel | null;
+  /** When true (default), lazily loads on-device Maia-2 if `policyModel` is omitted. */
+  useNativePolicyFallback?: boolean;
   suspended?: boolean;
   depth?: number;
   multiPv?: number;
+  /** Minimum ms between batched `onNodeEvaluated` UI refreshes (default: 1500). */
+  refreshThrottleMs?: number;
   onNodeEvaluated?: () => void;
   initialState?: OpeningNodeAnalysisState;
 }
 
-const DEFAULT_OPENING_NODE_DEPTH = 13;
+export const DEFAULT_OPENING_NODE_DEPTH = 13;
 const DEFAULT_OPENING_NODE_MULTIPV = 3;
+const DEFAULT_REFRESH_THROTTLE_MS = 1500;
+const REFRESH_BATCH_SIZE = 5;
+
+function clampMaiaRatingBand(rating: number): number {
+  return Math.max(800, Math.min(2000, Math.round(rating / 100) * 100));
+}
 
 /**
  * Progressive Phase-2 background evaluation loop for deduplicated opening FEN targets.
- * Shares the singleton UciEngineArbiter and yields cleanly whenever `suspended` is true.
+ * Shares the singleton UciEngineArbiter, wires on-device Maia-2 rating-band scoring
+ * (including backfilling Maia probabilities onto cached Stockfish-only rows and scoring
+ * both engine top moves + observed opponent replies), yields cleanly when `suspended`,
+ * handles Pause -> Resume without race conditions, and throttles UI refreshes.
  */
 export function useOpeningNodeAnalysis({
   service,
   engine = null,
-  policyModel = null,
+  policyModel,
+  useNativePolicyFallback = true,
   suspended = false,
   depth = DEFAULT_OPENING_NODE_DEPTH,
   multiPv = DEFAULT_OPENING_NODE_MULTIPV,
+  refreshThrottleMs = DEFAULT_REFRESH_THROTTLE_MS,
   onNodeEvaluated,
   initialState
 }: UseOpeningNodeAnalysisParams): OpeningNodeAnalysisController {
@@ -58,19 +76,70 @@ export function useOpeningNodeAnalysis({
   const ratingRef = useRef(1400);
   const pausedRef = useRef(false);
   const runningRef = useRef(false);
+  const pendingRestartRef = useRef(false);
   const suspendedRef = useRef(suspended);
   suspendedRef.current = suspended;
   const abortRef = useRef<AbortController | null>(null);
   const onNodeEvaluatedRef = useRef(onNodeEvaluated);
   onNodeEvaluatedRef.current = onNodeEvaluated;
 
+  const ownedNativePolicyRef = useRef<ManagedHumanPolicyModel | null | undefined>(undefined);
+  const resolvePolicyModel = useCallback((): HumanPolicyModel | null => {
+    if (policyModel !== undefined) {
+      return policyModel;
+    }
+    if (!useNativePolicyFallback) {
+      return null;
+    }
+    if (ownedNativePolicyRef.current === undefined) {
+      try {
+        ownedNativePolicyRef.current = createNativeHumanPolicyModel();
+      } catch {
+        ownedNativePolicyRef.current = null;
+      }
+    }
+    return ownedNativePolicyRef.current ?? null;
+  }, [policyModel, useNativePolicyFallback]);
+
+  useEffect(() => {
+    return () => {
+      const owned = ownedNativePolicyRef.current;
+      ownedNativePolicyRef.current = undefined;
+      if (owned) {
+        void owned.unload().catch(() => undefined);
+      }
+    };
+  }, []);
+
   const runLoop = useCallback(async () => {
-    if (runningRef.current || !engine) return;
+    if (!engine) return;
+    if (runningRef.current) {
+      // Remember that a restart/resume was requested while an aborted iteration is unwinding.
+      pendingRestartRef.current = true;
+      return;
+    }
     runningRef.current = true;
+    pendingRestartRef.current = false;
+
+    let dirtySinceRefresh = 0;
+    let lastRefreshMs = Date.now();
+    const flushRefresh = (force: boolean) => {
+      if (dirtySinceRefresh === 0) return;
+      const now = Date.now();
+      if (force || dirtySinceRefresh >= REFRESH_BATCH_SIZE || now - lastRefreshMs >= refreshThrottleMs) {
+        dirtySinceRefresh = 0;
+        lastRefreshMs = now;
+        onNodeEvaluatedRef.current?.();
+      }
+    };
 
     try {
+      const activePolicy = resolvePolicyModel();
+      const targetBand = clampMaiaRatingBand(ratingRef.current);
+
       while (cursorRef.current < queueRef.current.length) {
         if (pausedRef.current || suspendedRef.current) {
+          flushRefresh(true);
           setState((prev) =>
             prev.status === "running" ? { ...prev, status: "paused" } : prev
           );
@@ -80,9 +149,17 @@ export function useOpeningNodeAnalysis({
         const target = queueRef.current[cursorRef.current];
         if (!target) break;
 
-        // Skip if already cached at sufficient depth
         const cached = service.getOpeningNodeEval(target.fenKey);
-        if (cached && cached.depth >= depth) {
+        const hasFreshStockfish = Boolean(cached && cached.depth >= depth && cached.lines.length > 0);
+        const needsMaiaBackfill = Boolean(
+          activePolicy &&
+            !target.isUserTurn &&
+            (!cached?.maiaMoveProbabilities ||
+              Object.keys(cached.maiaMoveProbabilities).length === 0 ||
+              cached.maiaRatingBand !== targetBand)
+        );
+
+        if (hasFreshStockfish && !needsMaiaBackfill) {
           cursorRef.current += 1;
           setState({
             status: "running",
@@ -92,41 +169,50 @@ export function useOpeningNodeAnalysis({
           continue;
         }
 
-        const controller = new AbortController();
-        abortRef.current = controller;
+        let lines: RepertoireEngineLine[] = hasFreshStockfish && cached ? [...cached.lines] : [];
+        if (!hasFreshStockfish) {
+          const controller = new AbortController();
+          abortRef.current = controller;
 
-        const analyzedLines = await engine.analyze({
-          fen: target.fullFen,
-          depth,
-          multiPv,
-          priority: "batch",
-          signal: controller.signal
-        });
-        abortRef.current = null;
+          const analyzedLines = await engine.analyze({
+            fen: target.fullFen,
+            depth,
+            multiPv,
+            priority: "batch",
+            signal: controller.signal
+          });
+          abortRef.current = null;
 
-        if (controller.signal.aborted || pausedRef.current) {
-          setState((prev) => ({ ...prev, status: "paused" }));
-          return;
+          if (controller.signal.aborted || pausedRef.current || suspendedRef.current) {
+            flushRefresh(true);
+            setState((prev) => ({ ...prev, status: "paused" }));
+            return;
+          }
+
+          lines = analyzedLines.map((line) => ({
+            move: line.move,
+            score: line.score,
+            ...(line.pv ? { pv: line.pv } : {})
+          }));
         }
 
-        const lines: RepertoireEngineLine[] = analyzedLines.map((line) => ({
-          move: line.move,
-          score: line.score,
-          ...(line.pv ? { pv: line.pv } : {})
-        }));
+        let maiaMoveProbabilities: Record<string, number> | undefined = cached?.maiaMoveProbabilities
+          ? { ...cached.maiaMoveProbabilities }
+          : undefined;
+        let maiaRatingBand: number | undefined = cached?.maiaRatingBand;
 
-        let maiaMoveProbabilities: Record<string, number> | undefined;
-        let maiaRatingBand: number | undefined;
-        if (policyModel && !target.isUserTurn && lines.length > 0) {
+        if (activePolicy && !target.isUserTurn && lines.length > 0 && needsMaiaBackfill) {
           try {
-            const band = Math.max(800, Math.min(2000, Math.round(ratingRef.current / 100) * 100));
-            const candidateMoves = lines.map((l) => l.move);
-            const [policy] = await policyModel.scoreMoves([
-              { fen: target.fullFen, moves: candidateMoves, elos: [band] }
+            // Score union of Stockfish top moves + actual observed opponent replies!
+            const candidateMoves = Array.from(
+              new Set([...lines.map((l) => l.move), ...(target.observedReplyUcis ?? [])])
+            );
+            const [policy] = await activePolicy.scoreMoves([
+              { fen: target.fullFen, moves: candidateMoves, elos: [targetBand] }
             ]);
-            const eloStats = policy?.byElo[band];
+            const eloStats = policy?.byElo[targetBand];
             if (eloStats && Object.keys(eloStats.probs).length > 0) {
-              maiaRatingBand = band;
+              maiaRatingBand = targetBand;
               maiaMoveProbabilities = {};
               for (const [uci, prob] of Object.entries(eloStats.probs)) {
                 maiaMoveProbabilities[uci] = Math.round(prob * 1000) / 1000;
@@ -140,13 +226,14 @@ export function useOpeningNodeAnalysis({
         if (lines.length > 0) {
           service.saveOpeningNodeEval({
             fenKey: target.fenKey,
-            depth,
+            depth: hasFreshStockfish && cached ? Math.max(cached.depth, depth) : depth,
             lines,
             ...(maiaRatingBand !== undefined ? { maiaRatingBand } : {}),
             ...(maiaMoveProbabilities ? { maiaMoveProbabilities } : {}),
             updatedAt: new Date().toISOString()
           });
-          onNodeEvaluatedRef.current?.();
+          dirtySinceRefresh += 1;
+          flushRefresh(false);
         }
 
         cursorRef.current += 1;
@@ -157,6 +244,7 @@ export function useOpeningNodeAnalysis({
         });
       }
 
+      flushRefresh(true);
       if (queueRef.current.length > 0 && cursorRef.current >= queueRef.current.length) {
         setState({
           status: "done",
@@ -165,6 +253,7 @@ export function useOpeningNodeAnalysis({
         });
       }
     } catch (error) {
+      flushRefresh(true);
       if (pausedRef.current || suspendedRef.current) {
         setState((prev) => ({ ...prev, status: "paused" }));
       } else {
@@ -177,13 +266,27 @@ export function useOpeningNodeAnalysis({
     } finally {
       runningRef.current = false;
       abortRef.current = null;
+      if (
+        pendingRestartRef.current &&
+        !pausedRef.current &&
+        !suspendedRef.current &&
+        cursorRef.current < queueRef.current.length
+      ) {
+        pendingRestartRef.current = false;
+        void runLoop();
+      }
     }
-  }, [depth, engine, multiPv, policyModel, service]);
+  }, [depth, engine, multiPv, refreshThrottleMs, resolvePolicyModel, service]);
 
   useEffect(() => {
     if (suspended && runningRef.current) {
       abortRef.current?.abort();
-    } else if (!suspended && !pausedRef.current && queueRef.current.length > cursorRef.current && state.status === "paused") {
+    } else if (
+      !suspended &&
+      !pausedRef.current &&
+      queueRef.current.length > cursorRef.current &&
+      state.status === "paused"
+    ) {
       setState((prev) => ({ ...prev, status: "running" }));
       void runLoop();
     }
@@ -192,6 +295,7 @@ export function useOpeningNodeAnalysis({
   useEffect(() => {
     return () => {
       pausedRef.current = true;
+      pendingRestartRef.current = false;
       abortRef.current?.abort();
     };
   }, []);
@@ -199,26 +303,44 @@ export function useOpeningNodeAnalysis({
   const start = useCallback(
     (targets: readonly RepertoireEvalTarget[], userRating = 1400) => {
       if (!engine || targets.length === 0) return;
-      const pending = targets.filter((t) => {
+      const activePolicy = resolvePolicyModel();
+      const targetBand = clampMaiaRatingBand(userRating);
+      // Deduplicate by fenKey preserving priority order and keep only targets needing SF or Maia backfill
+      const seen = new Set<string>();
+      const pending: RepertoireEvalTarget[] = [];
+      for (const t of targets) {
+        if (seen.has(t.fenKey)) continue;
+        seen.add(t.fenKey);
         const cached = service.getOpeningNodeEval(t.fenKey);
-        return !cached || cached.depth < depth;
-      });
+        const needsSf = !cached || cached.depth < depth || cached.lines.length === 0;
+        const needsMaia = Boolean(
+          activePolicy &&
+            !t.isUserTurn &&
+            (!cached?.maiaMoveProbabilities ||
+              Object.keys(cached.maiaMoveProbabilities).length === 0 ||
+              cached.maiaRatingBand !== targetBand)
+        );
+        if (needsSf || needsMaia) {
+          pending.push(t);
+        }
+      }
       if (pending.length === 0) {
         setState({ status: "done", completed: targets.length, total: targets.length });
         return;
       }
-      queueRef.current = [...pending];
+      queueRef.current = pending;
       cursorRef.current = 0;
       ratingRef.current = userRating;
       pausedRef.current = false;
       setState({ status: "running", completed: 0, total: pending.length });
       void runLoop();
     },
-    [depth, engine, runLoop, service]
+    [depth, engine, resolvePolicyModel, runLoop, service]
   );
 
   const pause = useCallback(() => {
     pausedRef.current = true;
+    pendingRestartRef.current = false;
     abortRef.current?.abort();
     setState((prev) => (prev.status === "running" ? { ...prev, status: "paused" } : prev));
   }, []);
@@ -230,5 +352,16 @@ export function useOpeningNodeAnalysis({
     void runLoop();
   }, [runLoop]);
 
-  return { state, start, pause, resume };
+  const retry = useCallback(() => {
+    if (queueRef.current.length <= cursorRef.current) return;
+    pausedRef.current = false;
+    setState({
+      status: "running",
+      completed: cursorRef.current,
+      total: queueRef.current.length
+    });
+    void runLoop();
+  }, [runLoop]);
+
+  return { state, start, pause, resume, retry };
 }
