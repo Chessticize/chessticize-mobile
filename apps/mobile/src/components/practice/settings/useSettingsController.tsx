@@ -10,6 +10,7 @@ import {
 } from "../../../../../../packages/storage/src/progress-sync-v2.ts";
 import {
   GAMES_V1_ZONE_NAME,
+  hasGamesV1RemoteChanges,
   syncGamesV1,
   type GamesV1ApplyResult
 } from "../../../../../../packages/storage/src/games-sync-v1.ts";
@@ -538,29 +539,28 @@ export function useSettingsController({
           isCurrent
         });
         let gamesApplied: GamesV1ApplyResult | undefined;
+        let notifiedGamesApplied = false;
         if (iCloudSyncClient.createZoneTransport && isCurrent()) {
           const gamesResult = await syncGamesV1(
             service,
             iCloudSyncClient.createZoneTransport(GAMES_V1_ZONE_NAME),
             {
               now: nowIso,
-              isCurrent
+              isCurrent,
+              onRemoteApplied: (appliedBatch) => {
+                if (!isCurrent()) {
+                  return;
+                }
+                notifiedGamesApplied = true;
+                onGamesV1RemoteAppliedRef.current?.(appliedBatch);
+                refreshState();
+              }
             }
           );
           gamesApplied = gamesResult.applied;
         }
         lastICloudSyncCompletedAtMsRef.current = currentTimeMs();
-        if (
-          gamesApplied &&
-          (gamesApplied.importedGames > 0 ||
-            gamesApplied.userPuzzles > 0 ||
-            gamesApplied.openingPuzzles > 0 ||
-            gamesApplied.openingNodeEvals > 0 ||
-            gamesApplied.ugAttempts > 0 ||
-            gamesApplied.ugReviewQueue > 0 ||
-            gamesApplied.maiaRatedGames > 0 ||
-            gamesApplied.tombstonesApplied > 0)
-        ) {
+        if (!notifiedGamesApplied && gamesApplied && hasGamesV1RemoteChanges(gamesApplied)) {
           onGamesV1RemoteAppliedRef.current?.(gamesApplied);
         }
         refreshState();

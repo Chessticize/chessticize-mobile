@@ -24,6 +24,7 @@ import {
   nativeTabSelectionRequest,
   placeholderIdiomForWindow,
   reconcileNativeTabSelection,
+  reconcileRejectedNativeTabSelection,
   resolveTopLevelChromePlacement,
   reviewTabBadge,
   topLevelTabLabel,
@@ -76,6 +77,54 @@ export function NativeTabHost({
 }: NativeTabHostProps): React.JSX.Element {
   const { locale, t } = useTranslation();
   const [selection, setSelection] = React.useState(() => initialNativeTabSelection(selectedTab));
+  const selectionRef = React.useRef(selection);
+  selectionRef.current = selection;
+  const selectedTabRef = React.useRef(selectedTab);
+  selectedTabRef.current = selectedTab;
+  const onSelectionOutcomeRef = React.useRef(onSelectionOutcome);
+  onSelectionOutcomeRef.current = onSelectionOutcome;
+  const lastAppearedTabRef = React.useRef<TopLevelTab | null>(null);
+  const appearReconcileTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (appearReconcileTimerRef.current !== null) {
+        clearTimeout(appearReconcileTimerRef.current);
+        appearReconcileTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleTabScreenDidAppear = React.useCallback((tab: TopLevelTab) => {
+    lastAppearedTabRef.current = tab;
+    if (appearReconcileTimerRef.current !== null) {
+      clearTimeout(appearReconcileTimerRef.current);
+      appearReconcileTimerRef.current = null;
+    }
+    // Safety net for iPadOS UITabBarController: if UIKit visibly switches to a
+    // tab screen without delivering a matching onTabSelected event (which would
+    // leave the newly shown tab blank because renderTab returns null for
+    // unselected tabs), reconcile JS state to the actually visible tab.
+    if (selectionRef.current.confirmedTab === tab || selectedTabRef.current === tab) {
+      return;
+    }
+    appearReconcileTimerRef.current = setTimeout(() => {
+      appearReconcileTimerRef.current = null;
+      if (
+        lastAppearedTabRef.current === tab &&
+        selectionRef.current.confirmedTab !== tab &&
+        selectedTabRef.current !== tab
+      ) {
+        const nextState = {
+          confirmedTab: tab,
+          provenance: selectionRef.current.provenance
+        };
+        selectionRef.current = nextState;
+        setSelection(nextState);
+        onSelectionOutcomeRef.current({ kind: "select", tab });
+      }
+    }, 80);
+  }, []);
   const windowInsets = useSafeAreaInsets();
   const { height, width } = usePracticeViewport();
   const { fontScale } = useWindowDimensions();
@@ -113,11 +162,23 @@ export function NativeTabHost({
       nativeContainerStyle={{ backgroundColor: colors.background }}
       tabBarHidden={chromeHidden || usesAndroidRail}
       onTabSelected={(event) => {
-        const { outcome, state } = reconcileNativeTabSelection(selection, event.nativeEvent);
+        const { outcome, state } = reconcileNativeTabSelection(
+          selectionRef.current,
+          event.nativeEvent
+        );
+        selectionRef.current = state;
         setSelection(state);
         if (outcome.kind !== "none") {
           onSelectionOutcome(outcome);
         }
+      }}
+      onTabSelectionRejected={(event) => {
+        const { state } = reconcileRejectedNativeTabSelection(
+          selectionRef.current,
+          event.nativeEvent
+        );
+        selectionRef.current = state;
+        setSelection(state);
       }}
       ios={{
         tabBarTintColor: colors.accent,
@@ -137,6 +198,7 @@ export function NativeTabHost({
             tabBarItemTestID={item.testID}
             tabBarItemAccessibilityLabel={[t("tabs.tabA11y", { label: localizedLabel }), itemBadge?.accessibilityLabel].filter(Boolean).join(", ")}
             style={{ backgroundColor: colors.background }}
+            onDidAppear={() => handleTabScreenDidAppear(item.tab)}
             ios={{
               icon: { type: "sfSymbol", name: item.sfSymbol },
               // The app pads its content with the insets the host reports

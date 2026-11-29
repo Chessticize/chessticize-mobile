@@ -1749,3 +1749,47 @@ test("GamesV1 syncs opening_puzzles and ug_op_* review schedules/attempts while 
     }
   }
 });
+
+test("GamesV1 invokes onRemoteApplied right after Phase-1 pull even if Phase-2 push fails", async () => {
+  const devA = await HARNESSES[1]!.create();
+  const devB = await HARNESSES[1]!.create();
+  const zone = new FakeGamesV1ZoneTransport(GAMES_V1_ZONE_NAME);
+
+  try {
+    const gameA = sampleGameDraft("chess_com:live-pull-a");
+    devA.service.upsertImportedGames([gameA], "2026-11-29T10:00:00.000Z");
+    await syncGamesV1(devA.service, zone, { now: () => "2026-11-29T10:01:00.000Z" });
+
+    // Device B has its own local unpushed game so Phase 2 will attempt a push.
+    const gameB = sampleGameDraft("chess_com:live-pull-b");
+    devB.service.upsertImportedGames([gameB], "2026-11-29T10:02:00.000Z");
+
+    const events: string[] = [];
+    const failingPushTransport: Parameters<typeof syncGamesV1>[1] = {
+      ensureZone: () => zone.ensureZone(),
+      fetchZoneChanges: (token) => zone.fetchZoneChanges(token),
+      modifyRecords: async () => {
+        events.push("push-attempted");
+        throw new Error("simulated CloudKit network failure during push");
+      }
+    };
+
+    await assert.rejects(
+      () =>
+        syncGamesV1(devB.service, failingPushTransport, {
+          now: () => "2026-11-29T10:03:00.000Z",
+          onRemoteApplied: (applied) => {
+            events.push(`remote-applied:${applied.importedGames}`);
+            // Imported game from Device A must already be queryable in SQLite for UI counts.
+            assert.equal(devB.service.getImportedGamesSummary().totalCount, 2);
+          }
+        }),
+      /simulated CloudKit network failure/
+    );
+
+    assert.deepEqual(events, ["remote-applied:1", "push-attempted"]);
+  } finally {
+    await devA.cleanup();
+    await devB.cleanup();
+  }
+});

@@ -313,4 +313,47 @@ describe("NativeTabHost", () => {
     expect(textOf(renderer, "app-selected-tab")).toBe("practice");
     expect(hasTestID(renderer, "content-practice")).toBe(true);
   });
+
+  it("reconciles stale native provenance on onTabSelectionRejected and heals a missed onTabSelected via onDidAppear", () => {
+    jest.useFakeTimers();
+    try {
+      const onOutcome = jest.fn();
+      const renderer = render(<Harness onOutcome={onOutcome} />);
+      const host = renderer.root.findAll((node) => node.props.navStateRequest !== undefined)[0];
+      expect(host.props.navStateRequest).toEqual({ baseProvenance: 0, selectedScreenKey: "practice" });
+
+      act(() => {
+        host.props.onTabSelectionRejected({
+          nativeEvent: {
+            provenance: 4,
+            rejectedBaseProvenance: 0,
+            rejectedScreenKey: "practice",
+            rejectionReason: "stale",
+            selectedScreenKey: "games"
+          }
+        });
+      });
+      const updatedHost = renderer.root.findAll((node) => node.props.navStateRequest !== undefined)[0];
+      expect(updatedHost.props.navStateRequest.baseProvenance).toBe(4);
+
+      const screens = React.Children.toArray(updatedHost.props.children as React.ReactNode)
+        .filter((child): child is React.ReactElement<{ onDidAppear?: () => void; screenKey: string }> =>
+          React.isValidElement(child)
+        );
+      const settingsScreen = screens.find((screen) => screen.props.screenKey === "settings");
+      expect(settingsScreen?.props.onDidAppear).toBeDefined();
+
+      // Simulate iPadOS UIKit displaying Settings without delivering onTabSelected.
+      act(() => {
+        settingsScreen?.props.onDidAppear?.();
+        jest.advanceTimersByTime(100);
+      });
+
+      expect(onOutcome).toHaveBeenCalledWith({ kind: "select", tab: "settings" });
+      expect(textOf(renderer, "app-selected-tab")).toBe("settings");
+      expect(hasTestID(renderer, "content-settings")).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

@@ -31,17 +31,27 @@ type FakeTabSelectedEvent = {
   selectedScreenKey: string;
 };
 
+type FakeTabSelectionRejectedEvent = {
+  provenance: number;
+  rejectedBaseProvenance: number;
+  rejectedScreenKey: string;
+  rejectionReason: "stale" | "repeated";
+  selectedScreenKey: string;
+};
+
 type FakeHostProps = {
   children?: React.ReactNode;
   colorScheme?: "light" | "dark" | "inherit";
   navStateRequest: FakeNavStateRequest;
   onTabSelected?: (event: { nativeEvent: FakeTabSelectedEvent }) => void;
+  onTabSelectionRejected?: (event: { nativeEvent: FakeTabSelectionRejectedEvent }) => void;
   tabBarHidden?: boolean;
 };
 
 type FakeScreenProps = {
   badgeValue?: string;
   children?: React.ReactNode;
+  onDidAppear?: () => void;
   screenKey: string;
   tabBarItemAccessibilityLabel?: string;
   tabBarItemTestID?: string;

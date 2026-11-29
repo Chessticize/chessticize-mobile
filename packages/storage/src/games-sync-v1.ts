@@ -245,6 +245,30 @@ export interface GamesV1SyncOptions {
   isCurrent?: () => boolean;
   maxBatchRecords?: number;
   maxBatchBytes?: number;
+  /**
+   * Invoked immediately after Phase-1 remote changes are applied locally (before
+   * outbox seeding and Phase-2 CloudKit pushes) so the UI can refresh counts and
+   * game lists in real time even while uploads are still in flight or later fail.
+   */
+  onRemoteApplied?: (applied: GamesV1ApplyResult) => void;
+}
+
+export function hasGamesV1RemoteChanges(applied: GamesV1ApplyResult): boolean {
+  return (
+    applied.linkedAccounts > 0 ||
+    applied.importedGames > 0 ||
+    applied.userPuzzles > 0 ||
+    applied.openingPuzzles > 0 ||
+    applied.openingNodeEvals > 0 ||
+    applied.ugAttempts > 0 ||
+    applied.ugReviewQueue > 0 ||
+    applied.maiaRatedGames > 0 ||
+    applied.tombstonesApplied > 0
+  );
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 export interface GamesV1SyncResult {
@@ -801,6 +825,8 @@ export async function syncGamesV1(
   // reflects pre-upgrade local preference edits; fresh devices pull first so remote state
   // populates syncedHashes before any one-time seed runs.
   if (state.serverChangeToken !== undefined && state.outboxSeededAt === undefined) {
+    await yieldToEventLoop();
+    assertCurrent(options);
     seedGamesV1OutboxIfNeeded(store.gamesV1, now);
     state = store.gamesV1.readState();
   }
@@ -848,6 +874,10 @@ export async function syncGamesV1(
 
   if (pulledAnyPage && token !== undefined) {
     pulledRecordCount = pulledRecords.length + pulledDeletedRecords.length;
+    if (pulledRecordCount > 0) {
+      await yieldToEventLoop();
+      assertCurrent(options);
+    }
     const localTombstones = store.gamesV1.listTombstones();
     const localPrefsDirty =
       state.serverChangeToken !== undefined &&
@@ -873,9 +903,14 @@ export async function syncGamesV1(
     );
     addApplyResult(applied, pageApplied);
     state = store.gamesV1.readState();
+    if (hasGamesV1RemoteChanges(pageApplied)) {
+      options.onRemoteApplied?.({ ...pageApplied });
+    }
   }
 
   if (state.outboxSeededAt === undefined) {
+    await yieldToEventLoop();
+    assertCurrent(options);
     seedGamesV1OutboxIfNeeded(store.gamesV1, now);
     state = store.gamesV1.readState();
   }
