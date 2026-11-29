@@ -25,6 +25,8 @@ import {
 } from "../src/components/practice/review/ReviewSession.tsx";
 import {
   OpeningNodeScreen,
+  useOpeningNodeAnalysis,
+  type OpeningNodeAnalysisController,
   type OpeningNodeBoardComponent,
   type OpeningNodeSelection
 } from "../src/components/openings/index.tsx";
@@ -455,6 +457,109 @@ describe("Openings Repertoire UI (#807)", () => {
 
     // Must mount without throwing "Puzzle ... is not eligible for Arrow Duel"
     expect(renderer.toJSON()).not.toBeNull();
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("useOpeningNodeAnalysis pauses cleanly when engine detaches on tab switch and auto-resumes on return", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+
+    const fen1 = "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1";
+    const fen2 = "rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2";
+    const targets = [
+      {
+        fenKey: normalizeRepertoireFenKey(fen1),
+        fullFen: fen1,
+        color: "w" as const,
+        ply: 1,
+        visits: 10,
+        isUserTurn: false,
+        priority: 10
+      },
+      {
+        fenKey: normalizeRepertoireFenKey(fen2),
+        fullFen: fen2,
+        color: "w" as const,
+        ply: 2,
+        visits: 8,
+        isUserTurn: true,
+        priority: 8
+      }
+    ];
+
+    let startedFirst = false;
+    const blockingEngine: GameReviewEngine = {
+      analyze({ signal }) {
+        startedFirst = true;
+        return new Promise((_resolve, reject) => {
+          if (signal?.aborted) {
+            reject(new Error("aborted"));
+            return;
+          }
+          signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      }
+    };
+
+    const completingEngine: GameReviewEngine = {
+      async analyze({ fen }) {
+        const turn = fen.split(" ")[1] === "b" ? "b" : "w";
+        return [
+          {
+            multipv: 1,
+            move: turn === "b" ? "d7d5" : "c2c4",
+            depth: 13,
+            score: createRepertoireCpScore(20, turn),
+            pv: [turn === "b" ? "d7d5" : "c2c4"]
+          }
+        ];
+      }
+    };
+
+    let controller!: OpeningNodeAnalysisController;
+    function Harness({ engine }: { engine: GameReviewEngine | null }) {
+      controller = useOpeningNodeAnalysis({
+        service,
+        engine,
+        policyModel: null,
+        useNativePolicyFallback: false,
+        refreshThrottleMs: 0
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness engine={blockingEngine} />);
+    });
+
+    // Start Phase 2 with target 1 in flight
+    await act(async () => {
+      controller.start(targets, 1450);
+    });
+    expect(startedFirst).toBe(true);
+    expect(controller.state.status).toBe("running");
+    expect(controller.hasPolicyModel).toBe(false);
+
+    // Leave Games tab -> engine becomes null -> aborts in-flight call -> MUST pause, NEVER error!
+    await act(async () => {
+      renderer.update(<Harness engine={null} />);
+    });
+    expect(controller.state.status).toBe("paused");
+    expect(controller.state.errorMessage).toBeUndefined();
+
+    // Return to Games tab -> new engine attaches -> auto-resumes and finishes both targets!
+    await act(async () => {
+      renderer.update(<Harness engine={completingEngine} />);
+    });
+    expect(controller.state.status).toBe("done");
+    expect(controller.state.completed).toBe(2);
+    expect(controller.state.total).toBe(2);
+    expect(service.getOpeningNodeEval(targets[0]!.fenKey)).toBeDefined();
+    expect(service.getOpeningNodeEval(targets[1]!.fenKey)).toBeDefined();
 
     await act(async () => {
       renderer.unmount();

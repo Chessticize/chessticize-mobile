@@ -101,9 +101,36 @@ export function isOpeningPuzzleId(puzzleId: string): boolean {
   return puzzleId.startsWith(OPENING_PUZZLE_ID_PREFIX);
 }
 
+/**
+ * Self-heal legacy Round-2 opening puzzles that stored Arrow Duel moves as `[bestMove, wrongMove]`
+ * instead of `[wrongMove, ...punishmentLine]`. Preserves puzzle ID and Review enrollment.
+ */
+export function normalizeStoredOpeningPuzzle(stored: StoredOpeningPuzzle): StoredOpeningPuzzle {
+  if (
+    stored.puzzleKind === "arrow_duel" &&
+    stored.stockfishBestMove &&
+    stored.solutionMoves.length >= 2 &&
+    stored.solutionMoves[0]?.trim().toLowerCase() === stored.stockfishBestMove.trim().toLowerCase()
+  ) {
+    const wrongMove = stored.solutionMoves[1]!;
+    if (wrongMove.trim().toLowerCase() === stored.stockfishBestMove.trim().toLowerCase()) {
+      return stored;
+    }
+    const punishment = stored.punishmentLine && stored.punishmentLine.length > 0
+      ? [...stored.punishmentLine]
+      : [];
+    return {
+      ...stored,
+      solutionMoves: [wrongMove, ...punishment]
+    };
+  }
+  return stored;
+}
+
 export function storedOpeningPuzzleToUserPuzzle(
-  stored: StoredOpeningPuzzle
+  rawStored: StoredOpeningPuzzle
 ): StoredUserPuzzle {
+  const stored = normalizeStoredOpeningPuzzle(rawStored);
   const themes = stored.themes.includes("opening")
     ? [...stored.themes]
     : ["opening", ...stored.themes];

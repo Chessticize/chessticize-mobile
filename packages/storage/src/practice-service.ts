@@ -791,29 +791,35 @@ export class PracticeService {
           : null;
     const wantedUsername = filter?.username?.trim().toLowerCase();
 
-    // Do not apply an arbitrary store-level cap before username/timeClass filtering so an
-    // older account on a shared platform is never silently truncated behind another account.
-    const rawGames = this.store.listImportedGames({
-      ...(filter?.platform !== undefined ? { platform: filter.platform } : {}),
-      ...(wantedTimeClasses && wantedTimeClasses.size === 1
-        ? { timeClass: [...wantedTimeClasses][0]! }
-        : {}),
-      limit: wantedUsername || (wantedTimeClasses && wantedTimeClasses.size > 1) ? 100000 : Math.max(limit * 2, 10000)
-    });
-
+    // Paginate through all matching platform/timeClass rows so bot-heavy or multi-account
+    // libraries NEVER hide eligible games behind an arbitrary prefilter cap.
+    const PAGE_SIZE = 2000;
+    const singleTimeClass =
+      wantedTimeClasses && wantedTimeClasses.size === 1 ? [...wantedTimeClasses][0]! : undefined;
     const matching: StoredImportedGame[] = [];
-    for (const game of rawGames) {
-      if (excludeBotGames && (game.platform === "maia" || game.white.isAi || game.black.isAi)) {
-        continue;
+    for (let offset = 0; ; offset += PAGE_SIZE) {
+      const page = this.store.listImportedGames({
+        ...(filter?.platform !== undefined ? { platform: filter.platform } : {}),
+        ...(singleTimeClass !== undefined ? { timeClass: singleTimeClass } : {}),
+        limit: PAGE_SIZE,
+        offset
+      });
+      for (const game of page) {
+        if (excludeBotGames && (game.platform === "maia" || game.white.isAi || game.black.isAi)) {
+          continue;
+        }
+        if (wantedUsername && game.username.trim().toLowerCase() !== wantedUsername) {
+          continue;
+        }
+        if (wantedTimeClasses) {
+          const tc = (game.timeClass ?? "").trim().toLowerCase();
+          if (!wantedTimeClasses.has(tc)) continue;
+        }
+        matching.push(game);
       }
-      if (wantedUsername && game.username.trim().toLowerCase() !== wantedUsername) {
-        continue;
+      if (page.length < PAGE_SIZE) {
+        break;
       }
-      if (wantedTimeClasses) {
-        const tc = (game.timeClass ?? "").trim().toLowerCase();
-        if (!wantedTimeClasses.has(tc)) continue;
-      }
-      matching.push(game);
     }
 
     const totalMatchingGames = matching.length;
@@ -868,7 +874,8 @@ export class PracticeService {
       const maia = toRepertoireNodeMaiaInput(record);
       if (
         maia &&
-        (record.maiaRatingBand === undefined || Math.abs(record.maiaRatingBand - targetBand) <= 100)
+        record.maiaRatingBand !== undefined &&
+        Math.abs(record.maiaRatingBand - targetBand) <= 100
       ) {
         nodeMaiaPolicies.push(maia);
       }

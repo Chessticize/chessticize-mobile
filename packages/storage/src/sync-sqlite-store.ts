@@ -79,6 +79,7 @@ import type {
 import type { AttemptHistoryRow, HistoryFilter, PuzzleSelectionFilter } from "./query-types.ts";
 import {
   isOpeningPuzzleId,
+  normalizeStoredOpeningPuzzle,
   storedOpeningPuzzleToPuzzle,
   type OpeningPuzzleFilter,
   type StoredOpeningNodeEval,
@@ -659,7 +660,8 @@ export class SyncSQLiteStore implements PracticeStore {
       hasGameReviewSchema(this.db) &&
       hasMaiaPlaySchema(this.db) &&
       hasGamesV1Schema(this.db) &&
-      hasOpeningRepertoireSchema(this.db)
+      hasOpeningRepertoireSchema(this.db) &&
+      !hasLegacyBrokenOpeningPuzzles(this.db)
     ) {
       return;
     }
@@ -5214,6 +5216,7 @@ function repairKnownSchemaDrift(db: SyncSqliteDatabase): void {
   migrateV34ToV35(db);
   migrateV35ToV36(db);
   migrateV36ToV37(db);
+  repairLegacyOpeningPuzzles(db);
 }
 
 function hasOpeningRepertoireSchema(db: SyncSqliteDatabase): boolean {
@@ -5222,6 +5225,92 @@ function hasOpeningRepertoireSchema(db: SyncSqliteDatabase): boolean {
     hasTable(db, "opening_puzzles") &&
     hasIndex(db, "opening_puzzles_fen_key_idx")
   );
+}
+
+function hasLegacyBrokenOpeningPuzzles(db: SyncSqliteDatabase): boolean {
+  if (!hasTable(db, "opening_puzzles")) return false;
+  const rows = db
+    .prepare(
+      `SELECT id, puzzle_kind, solution_moves_json, stockfish_best_move
+       FROM opening_puzzles
+       WHERE archived = 0`
+    )
+    .all() as Array<{
+    id: string;
+    puzzle_kind: string;
+    solution_moves_json: string;
+    stockfish_best_move: string | null;
+  }>;
+  for (const row of rows) {
+    try {
+      const moves = JSON.parse(row.solution_moves_json) as unknown;
+      if (!Array.isArray(moves)) return true;
+      if (row.puzzle_kind === "arrow_duel") {
+        if (
+          moves.length === 0 ||
+          typeof row.stockfish_best_move !== "string" ||
+          row.stockfish_best_move.trim().length === 0 ||
+          String(moves[0]).trim().toLowerCase() === row.stockfish_best_move.trim().toLowerCase()
+        ) {
+          return true;
+        }
+      }
+      if (row.puzzle_kind === "line" && moves.length < 2) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+function repairLegacyOpeningPuzzles(db: SyncSqliteDatabase): void {
+  if (!hasTable(db, "opening_puzzles")) return;
+  const rows = db
+    .prepare("SELECT * FROM opening_puzzles WHERE archived = 0")
+    .all() as Record<string, unknown>[];
+  const updateMoves = db.prepare(
+    "UPDATE opening_puzzles SET solution_moves_json = ? WHERE id = ?"
+  );
+  const updateSeededPuzzle = hasTable(db, "puzzles")
+    ? db.prepare("UPDATE puzzles SET moves_json = ? WHERE id = ?")
+    : null;
+  const archiveBroken = db.prepare("UPDATE opening_puzzles SET archived = 1 WHERE id = ?");
+  const deleteBrokenReview = hasTable(db, "review_queue")
+    ? db.prepare("DELETE FROM review_queue WHERE puzzle_id = ?")
+    : null;
+
+  for (const row of rows) {
+    const decoded = decodeOpeningPuzzleRow(row);
+    if (!decoded) {
+      if (typeof row.id === "string") {
+        archiveBroken.run(row.id);
+        deleteBrokenReview?.run(row.id);
+      }
+      continue;
+    }
+    if (decoded.puzzleKind === "arrow_duel") {
+      const repaired = normalizeStoredOpeningPuzzle(decoded);
+      if (repaired !== decoded) {
+        const json = JSON.stringify(repaired.solutionMoves);
+        updateMoves.run(json, repaired.id);
+        updateSeededPuzzle?.run(json, repaired.id);
+      } else if (
+        repaired.solutionMoves.length === 0 ||
+        !repaired.stockfishBestMove ||
+        repaired.solutionMoves[0]?.trim().toLowerCase() ===
+          repaired.stockfishBestMove.trim().toLowerCase()
+      ) {
+        archiveBroken.run(repaired.id);
+        deleteBrokenReview?.run(repaired.id);
+      }
+    } else if (decoded.puzzleKind === "line" && decoded.solutionMoves.length < 2) {
+      // Unplayable 1-move legacy line puzzle (no opponent setup move) — archive and clear broken queue entry
+      archiveBroken.run(decoded.id);
+      deleteBrokenReview?.run(decoded.id);
+    }
+  }
 }
 
 function hasCurrentSettingsColumns(db: SyncSqliteDatabase): boolean {

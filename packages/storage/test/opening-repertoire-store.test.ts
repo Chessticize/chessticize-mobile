@@ -450,3 +450,133 @@ test("SQLiteStore repairs an existing Round-1 v37 database missing opening_puzzl
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("SQLiteStore repairs Round-2 enrolled opening puzzles on upgrade while preserving Arrow Duel review enrollment", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "chessticize-round2-upgrade-"));
+  const dbPath = join(dir, "practice.sqlite");
+  try {
+    const store1 = new SQLiteStore(dbPath);
+    store1.migrate();
+    const service1 = new PracticeService(store1);
+
+    const duelFen = "rn1qkb1r/pp3ppp/2p1pn2/3p1b2/3P1B2/2N2P2/PPP1P1PP/R2QKBNR w KQkq - 1 5";
+    const duelId = openingPuzzleIdFor({
+      color: "w",
+      fenKey: normalizeRepertoireFenKey(duelFen),
+      playedUci: "g2g4",
+      bestUci: "e2e4",
+      puzzleKind: "arrow_duel"
+    });
+    const lineFen = "rnbqkbnr/ppp2ppp/3p4/4P3/8/8/PPP1PPPP/RNBQKBNR w KQkq - 0 3";
+    const lineId = openingPuzzleIdFor({
+      color: "w",
+      fenKey: normalizeRepertoireFenKey(lineFen),
+      bestUci: "g1f3",
+      puzzleKind: "line"
+    });
+
+    // Save two valid rows first to seed `puzzles` + `review_queue` enrollments
+    service1.upsertOpeningPuzzle({
+      id: duelId,
+      fenKey: normalizeRepertoireFenKey(duelFen),
+      color: "w",
+      ply: 8,
+      moveNumber: 5,
+      puzzleKind: "arrow_duel",
+      initialFen: duelFen,
+      solutionMoves: ["g2g4"],
+      stockfishEval: 55,
+      stockfishBestMove: "e2e4",
+      stockfishEvalAfterFirstMove: -60,
+      themes: ["opening"],
+      rating: 1450,
+      canonicalLine: "1. d4 c6 2. Nc3 d5 3. Bf4 Bf5 4. f3 e6",
+      createdAt: "2026-11-28T09:00:00.000Z",
+      updatedAt: "2026-11-28T09:00:00.000Z",
+      archived: false
+    });
+    service1.upsertOpeningPuzzle({
+      id: lineId,
+      fenKey: normalizeRepertoireFenKey(lineFen),
+      color: "w",
+      ply: 4,
+      moveNumber: 3,
+      puzzleKind: "line",
+      initialFen: lineFen,
+      solutionMoves: ["d7d6", "g1f3"],
+      stockfishEval: 149,
+      stockfishBestMove: "g1f3",
+      themes: ["opening"],
+      rating: 1450,
+      canonicalLine: "1. d4 e5 2. dxe5 d6",
+      createdAt: "2026-11-28T09:00:00.000Z",
+      updatedAt: "2026-11-28T09:00:00.000Z",
+      archived: false
+    });
+
+    const duelReviewCtx = userPuzzleReviewContextFor({ id: duelId, puzzleKind: "arrow_duel" });
+    const lineReviewCtx = userPuzzleReviewContextFor({ id: lineId, puzzleKind: "line" });
+    service1.enrollReview(duelReviewCtx, "2026-11-28T09:00:00.000Z");
+    service1.enrollReview(lineReviewCtx, "2026-11-28T09:00:00.000Z");
+    store1.close();
+
+    // Corrupt rows in-place to match the exact Round-2 (4c219de2) on-disk encoding:
+    // - Arrow Duel had reversed `[bestMove, wrongMove]` with `punishment_line_json = NULL`
+    // - Standard Line had unplayable 1-move `[bestMove]` with no opponent setup move
+    const rawDb = new DatabaseSync(dbPath);
+    rawDb
+      .prepare("UPDATE opening_puzzles SET solution_moves_json = ?, punishment_line_json = NULL WHERE id = ?")
+      .run(JSON.stringify(["e2e4", "g2g4"]), duelId);
+    rawDb
+      .prepare("UPDATE puzzles SET moves_json = ? WHERE id = ?")
+      .run(JSON.stringify(["e2e4", "g2g4"]), duelId);
+    rawDb
+      .prepare("UPDATE opening_puzzles SET solution_moves_json = ? WHERE id = ?")
+      .run(JSON.stringify(["g1f3"]), lineId);
+    rawDb
+      .prepare("UPDATE puzzles SET moves_json = ? WHERE id = ?")
+      .run(JSON.stringify(["g1f3"]), lineId);
+    rawDb.close();
+
+    // Upgrade by opening SQLiteStore and calling migrate() — NO re-save from Inspector!
+    const store2 = new SQLiteStore(dbPath);
+    store2.migrate();
+    const service2 = new PracticeService(store2);
+
+    // 1. Repaired Arrow Duel retains its Review enrollment and starts/grades cleanly in the real trainer!
+    assert.ok(
+      service2.getReviewQueueState(duelReviewCtx),
+      "repaired Arrow Duel must preserve its existing Review queue enrollment"
+    );
+    const loadedDuel = store2.getPuzzle(duelId);
+    assert.ok(loadedDuel);
+    const duelState = beginArrowDuelPuzzle(loadedDuel, "upgrade-seed");
+    assert.equal(duelState.correctMove, "e2e4");
+    assert.equal(duelState.wrongMove, "g2g4");
+    assert.equal(submitArrowDuelChoice(duelState, "e2e4").feedback.result, "correct");
+    assert.equal(submitArrowDuelChoice(duelState, "g2g4").feedback.result, "wrong");
+
+    // 2. Unplayable legacy 1-move line puzzle is archived and cleared from Review queue
+    const loadedLineRow = service2.getOpeningPuzzle(lineId);
+    assert.equal(loadedLineRow?.archived, true);
+    assert.equal(
+      service2.getReviewQueueState(lineReviewCtx),
+      undefined,
+      "unplayable 1-move legacy line puzzle must be cleared from review_queue"
+    );
+    store2.close();
+
+    // 3. Reopening a third time is a clean idempotent no-op
+    const store3 = new SQLiteStore(dbPath);
+    store3.migrate();
+    const rawVerify = new DatabaseSync(dbPath);
+    const puzzleRow = rawVerify
+      .prepare("SELECT moves_json FROM puzzles WHERE id = ?")
+      .get(duelId) as { moves_json: string };
+    assert.deepEqual(JSON.parse(puzzleRow.moves_json), ["g2g4"]);
+    rawVerify.close();
+    store3.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

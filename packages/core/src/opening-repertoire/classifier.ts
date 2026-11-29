@@ -243,30 +243,44 @@ function computeAbandonedNodeKeys(tree: OpeningRepertoireTree): Set<string> {
 
 /**
  * Determine whether a player has cured a historical mistake at a position they still reach.
- * Evaluates BOTH the chronological order of recent decisions at this FEN (works even when
- * old mistakes and recent corrections fall inside the same 180-day window!) and cross-window
- * disappearance.
+ * Scales the required consecutive clean streak to the historical mistake share `p` so that
+ * `(1 - p)^k <= 0.04` (prevents low-share mistakes from oscillating into "Resolved" by chance),
+ * while still retiring cured habits inside the 180-day window as well as across windows.
  */
 function isHabitResolved(node: OpeningTreeNode, edge: OpeningTreeMoveEdge): boolean {
-  // 1. Chronological recovery streak at this exact FEN:
-  //    >= 5 consecutive most-recent visits without repeating this mistake -> cured!
-  if (edge.consecutiveCleanVisits >= 5) {
+  const historicalShare = Math.max(
+    0.1,
+    Math.min(
+      0.95,
+      node.olderVisits >= 3 ? edge.olderCount / node.olderVisits : edge.count / Math.max(1, node.visits)
+    )
+  );
+  // Under unchanged mistake rate `p`, P(k consecutive clean visits) = (1 - p)^k <= 0.04.
+  const requiredStreak = Math.min(
+    18,
+    Math.max(5, Math.ceil(Math.log(0.04) / Math.log(1 - historicalShare)))
+  );
+
+  // 1. Chronological recovery streak at this exact FEN (works inside the 180-day window too!)
+  if (edge.consecutiveCleanVisits >= requiredStreak) {
     return true;
   }
-  //    Or >= 4 consecutive clean visits AND at most 1 slip in the last 10 visits
-  //    (for habits that used to be played regularly).
-  if (node.visits >= 8 && edge.consecutiveCleanVisits >= 4 && edge.last10Count <= 1) {
+  //    Or near-complete streak with <= 1 slip in the last 10 visits for a frequent habit (>= 40%)
+  if (
+    historicalShare >= 0.4 &&
+    node.visits >= 8 &&
+    edge.consecutiveCleanVisits >= Math.max(4, requiredStreak - 1) &&
+    edge.last10Count <= 1
+  ) {
     return true;
   }
-  // 2. Cross-window disappearance: >= 4 recent visits with 0 recent plays
-  if (node.recentVisits >= 4 && edge.recentCount === 0) {
+  // 2. Cross-window disappearance: >= requiredStreak (min 4) recent visits with 0 recent plays
+  if (node.recentVisits >= Math.max(4, Math.min(requiredStreak, 8)) && edge.recentCount === 0) {
     return true;
   }
   // 3. Sharp cross-window drop: <= 1 slip in >= 7 recent visits (<= 15%) from >= 35% historically
   if (node.recentVisits >= 7 && edge.recentCount <= 1) {
     const recentShare = edge.recentCount / node.recentVisits;
-    const historicalShare =
-      node.olderVisits > 0 ? edge.olderCount / node.olderVisits : edge.count / node.visits;
     if (recentShare <= 0.15 && historicalShare >= 0.35) {
       return true;
     }

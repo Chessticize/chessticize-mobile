@@ -1656,6 +1656,7 @@ export function GamesHubScreen({
               blackAnalysis={openingSnapshot.analysis.black}
               blackTree={openingSnapshot.trees.black}
               cachedEvalCount={openingSnapshot.cachedEvalCount}
+              canBackfillMaia={openingNodeAnalysis.hasPolicyModel}
               canRunPhase2={Boolean(analysisEngine)}
               {...(openingColor !== undefined ? { color: openingColor } : {})}
               evalCoverage={openingSnapshot.evalCoverage}

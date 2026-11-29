@@ -18,6 +18,7 @@ export interface OpeningNodeAnalysisState {
 
 export interface OpeningNodeAnalysisController {
   state: OpeningNodeAnalysisState;
+  hasPolicyModel: boolean;
   start: (targets: readonly RepertoireEvalTarget[], userRating?: number) => void;
   pause: () => void;
   resume: () => void;
@@ -79,6 +80,8 @@ export function useOpeningNodeAnalysis({
   const pendingRestartRef = useRef(false);
   const suspendedRef = useRef(suspended);
   suspendedRef.current = suspended;
+  const engineRef = useRef(engine);
+  engineRef.current = engine;
   const abortRef = useRef<AbortController | null>(null);
   const onNodeEvaluatedRef = useRef(onNodeEvaluated);
   onNodeEvaluatedRef.current = onNodeEvaluated;
@@ -112,7 +115,7 @@ export function useOpeningNodeAnalysis({
   }, []);
 
   const runLoop = useCallback(async () => {
-    if (!engine) return;
+    if (!engineRef.current) return;
     if (runningRef.current) {
       // Remember that a restart/resume was requested while an aborted iteration is unwinding.
       pendingRestartRef.current = true;
@@ -138,7 +141,7 @@ export function useOpeningNodeAnalysis({
       const targetBand = clampMaiaRatingBand(ratingRef.current);
 
       while (cursorRef.current < queueRef.current.length) {
-        if (pausedRef.current || suspendedRef.current) {
+        if (pausedRef.current || suspendedRef.current || !engineRef.current) {
           flushRefresh(true);
           setState((prev) =>
             prev.status === "running" ? { ...prev, status: "paused" } : prev
@@ -171,10 +174,16 @@ export function useOpeningNodeAnalysis({
 
         let lines: RepertoireEngineLine[] = hasFreshStockfish && cached ? [...cached.lines] : [];
         if (!hasFreshStockfish) {
+          const activeEngine = engineRef.current;
+          if (!activeEngine) {
+            flushRefresh(true);
+            setState((prev) => ({ ...prev, status: "paused" }));
+            return;
+          }
           const controller = new AbortController();
           abortRef.current = controller;
 
-          const analyzedLines = await engine.analyze({
+          const analyzedLines = await activeEngine.analyze({
             fen: target.fullFen,
             depth,
             multiPv,
@@ -183,7 +192,12 @@ export function useOpeningNodeAnalysis({
           });
           abortRef.current = null;
 
-          if (controller.signal.aborted || pausedRef.current || suspendedRef.current) {
+          if (
+            controller.signal.aborted ||
+            pausedRef.current ||
+            suspendedRef.current ||
+            !engineRef.current
+          ) {
             flushRefresh(true);
             setState((prev) => ({ ...prev, status: "paused" }));
             return;
@@ -254,7 +268,7 @@ export function useOpeningNodeAnalysis({
       }
     } catch (error) {
       flushRefresh(true);
-      if (pausedRef.current || suspendedRef.current) {
+      if (pausedRef.current || suspendedRef.current || !engineRef.current) {
         setState((prev) => ({ ...prev, status: "paused" }));
       } else {
         setState((prev) => ({
@@ -270,13 +284,14 @@ export function useOpeningNodeAnalysis({
         pendingRestartRef.current &&
         !pausedRef.current &&
         !suspendedRef.current &&
+        engineRef.current &&
         cursorRef.current < queueRef.current.length
       ) {
         pendingRestartRef.current = false;
         void runLoop();
       }
     }
-  }, [depth, engine, multiPv, refreshThrottleMs, resolvePolicyModel, service]);
+  }, [depth, multiPv, refreshThrottleMs, resolvePolicyModel, service]);
 
   useEffect(() => {
     if ((suspended || !engine) && runningRef.current) {
@@ -382,5 +397,12 @@ export function useOpeningNodeAnalysis({
     void runLoop();
   }, [runLoop]);
 
-  return { state, start, pause, resume, retry };
+  return {
+    state,
+    hasPolicyModel: Boolean(resolvePolicyModel()),
+    start,
+    pause,
+    resume,
+    retry
+  };
 }

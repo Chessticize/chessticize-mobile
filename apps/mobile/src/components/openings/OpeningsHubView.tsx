@@ -42,6 +42,7 @@ export interface OpeningsHubViewProps {
   adaptiveLayout?: AdaptiveLayout;
   analysisState?: OpeningNodeAnalysisState;
   canRunPhase2?: boolean;
+  canBackfillMaia?: boolean;
   onStartPhase2?: (targets: readonly RepertoireEvalTarget[]) => void;
   onPausePhase2?: () => void;
   onResumePhase2?: () => void;
@@ -88,6 +89,7 @@ export function OpeningsHubView({
   adaptiveLayout,
   analysisState,
   canRunPhase2 = false,
+  canBackfillMaia = false,
   onStartPhase2,
   onPausePhase2,
   onResumePhase2,
@@ -164,7 +166,8 @@ export function OpeningsHubView({
   }, [activeCoverage, analysis.evalTargets, otherCoverage]);
 
   const activeColorPendingCount = activeCoverage
-    ? activeCoverage.pendingTargets.length + activeCoverage.missingMaiaTargets.length
+    ? activeCoverage.pendingTargets.length +
+      (canBackfillMaia ? activeCoverage.missingMaiaTargets.length : 0)
     : Math.max(0, analysis.evalTargets.length - cachedEvalCount);
 
   const colorLabel =

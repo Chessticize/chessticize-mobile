@@ -1185,16 +1185,18 @@ export function PracticePocScreen({
       setOpeningRevision((r) => r + 1);
     }
   });
+  const openingInspectorOpen = activeOpeningNode !== null;
   const openingSnapshot = useMemo(() => {
     void aggregateRevision;
     void openingRevision;
     // Lazy-compute only when the Openings sub-tab or Node Inspector is active so opening
-    // the ordinary Games list never pays a cold PGN-parse cost.
-    if (tab !== "games" || (gamesHubView !== "openings" && activeOpeningNode === null)) {
+    // the ordinary Games list never pays a cold PGN-parse cost, and browsing nodes inside
+    // the Inspector never invalidates the snapshot.
+    if (tab !== "games" || (gamesHubView !== "openings" && !openingInspectorOpen)) {
       return null;
     }
     return service.getOpeningRepertoireSnapshot(openingCohortFilter);
-  }, [activeOpeningNode, aggregateRevision, gamesHubView, openingCohortFilter, openingRevision, service, tab]);
+  }, [aggregateRevision, gamesHubView, openingCohortFilter, openingInspectorOpen, openingRevision, service, tab]);
   const openingCachedEvals = useMemo(() => {
     void openingRevision;
     if (activeOpeningNode === null) {
