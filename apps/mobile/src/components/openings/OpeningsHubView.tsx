@@ -627,213 +627,222 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
       </Section>
     ) : null;
 
-  const leftColumn = (
-    <View style={styles.column}>
-      {needsAnalysisCard}
-
-      {analysis.activeLeaks.length > 0 ? (
-        <Section
-          header={t("openings.section.activeLeaks")}
-          headerAccessory={
-            <View style={styles.accessoryRow}>
-              <Badge
-                label={String(analysis.activeLeaks.length)}
-                testID="openings-active-leaks-count"
-                tone="negative"
-              />
-              {renderStudyGuideToggle("activeLeaks", t("openings.section.activeLeaks"))}
-            </View>
-          }
-          rows
-          testID="openings-active-leaks-section"
-        >
-          {renderStudyGuideBanner("activeLeaks")}
-          {renderColumnHeader(
-            t("openings.column.findingLine"),
-            activeLeaksRightHeader,
-            "openings-active-leaks-column-header"
-          )}
-          {displayedLeaks.map((leak) => renderFindingRow(leak, "negative"))}
-          {!showAllLeaks && analysis.activeLeaks.length > 6 ? (
-            <Pressable
-              accessibilityRole="button"
-              style={styles.expandRow}
-              testID="openings-active-leaks-show-all"
-              onPress={() => setShowAllLeaks(true)}
-            >
-              <AppText style={styles.expandText} variant="caption">
-                {t("openings.action.showAll", { count: analysis.activeLeaks.length })}
-              </AppText>
-            </Pressable>
-          ) : null}
-        </Section>
-      ) : null}
-
-      {tacticalBlindSpots.length > 0 ? (
-        <Section
-          header={t("openings.section.tacticalBlindSpots")}
-          headerAccessory={
-            <View style={styles.accessoryRow}>
-              <Badge
-                label={String(tacticalBlindSpots.length)}
-                testID="openings-tactical-blind-spots-count"
-                tone="warning"
-              />
-              {renderStudyGuideToggle(
-                "tacticalBlindSpots",
-                t("openings.section.tacticalBlindSpots")
-              )}
-            </View>
-          }
-          rows
-          testID="openings-tactical-blind-spots-section"
-        >
-          {renderStudyGuideBanner("tacticalBlindSpots")}
-          {renderColumnHeader(
-            t("openings.column.findingLine"),
-            t("openings.column.score"),
-            "openings-tactical-blind-spots-column-header"
-          )}
-          {displayedTacticalBlindSpots.map((spot) => renderFindingRow(spot, "warning"))}
-          {!showAllTacticalBlindSpots && tacticalBlindSpots.length > 6 ? (
-            <Pressable
-              accessibilityRole="button"
-              style={styles.expandRow}
-              testID="openings-tactical-blind-spots-show-all"
-              onPress={() => setShowAllTacticalBlindSpots(true)}
-            >
-              <AppText style={styles.expandText} variant="caption">
-                {t("openings.action.showAll", { count: tacticalBlindSpots.length })}
-              </AppText>
-            </Pressable>
-          ) : null}
-        </Section>
-      ) : null}
-
-      {positionalBlindSpots.length > 0 ? (
-        <Section
-          header={t("openings.section.positionalBlindSpots")}
-          headerAccessory={
-            <View style={styles.accessoryRow}>
-              <Badge
-                label={String(positionalBlindSpots.length)}
-                testID="openings-positional-blind-spots-count"
-                tone="neutral"
-              />
-              {renderStudyGuideToggle(
-                "positionalBlindSpots",
-                t("openings.section.positionalBlindSpots")
-              )}
-            </View>
-          }
-          rows
-          testID="openings-positional-blind-spots-section"
-        >
-          {renderStudyGuideBanner("positionalBlindSpots")}
-          {renderColumnHeader(
-            t("openings.column.findingLine"),
-            t("openings.column.score"),
-            "openings-positional-blind-spots-column-header"
-          )}
-          {displayedPositionalBlindSpots.map((spot) => renderFindingRow(spot, "warning"))}
-          {!showAllPositionalBlindSpots && positionalBlindSpots.length > 6 ? (
-            <Pressable
-              accessibilityRole="button"
-              style={styles.expandRow}
-              testID="openings-positional-blind-spots-show-all"
-              onPress={() => setShowAllPositionalBlindSpots(true)}
-            >
-              <AppText style={styles.expandText} variant="caption">
-                {t("openings.action.showAll", { count: positionalBlindSpots.length })}
-              </AppText>
-            </Pressable>
-          ) : null}
-        </Section>
-      ) : null}
-    </View>
-  );
-
-  const rightColumn = (
-    <View style={styles.column}>
-      {analysis.coreStrengths.length > 0 ? (
-        <Section
-          header={t("openings.section.strengths")}
-          headerAccessory={
-            <View style={styles.accessoryRow}>
-              <Badge label={String(analysis.coreStrengths.length)} tone="positive" />
-              {renderStudyGuideToggle("strengths", t("openings.section.strengths"))}
-            </View>
-          }
-          rows
-          testID="openings-strengths-section"
-        >
-          {renderStudyGuideBanner("strengths")}
-          {renderColumnHeader(
-            t("openings.column.findingLine"),
-            t("openings.column.score"),
-            "openings-strengths-column-header"
-          )}
-          {analysis.coreStrengths.slice(0, 4).map((strength) => renderFindingRow(strength, "positive"))}
-        </Section>
-      ) : null}
-
-      {analysis.workingTraps.length > 0 ? (
-        <Section rows testID="openings-watchlist-section">
-          <View style={styles.watchlistHeaderRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: watchlistOpen }}
-              style={styles.watchlistHeaderPressable}
-              testID="openings-watchlist-toggle"
-              onPress={() => setWatchlistOpen((prev) => !prev)}
-            >
-              <AppText variant="headline">
-                {t("openings.section.workingTraps", { count: analysis.workingTraps.length })}
-              </AppText>
-              <Icon
-                color={theme.colors.text.tertiary}
-                name={watchlistOpen ? "chevronUp" : "chevronDown"}
-                size={16}
-              />
-            </Pressable>
-            {renderStudyGuideToggle("watchlist", t("openings.help.label.watchlist"))}
+  const activeLeaksSection =
+    analysis.activeLeaks.length > 0 ? (
+      <Section
+        header={t("openings.section.activeLeaks")}
+        headerAccessory={
+          <View style={styles.accessoryRow}>
+            <Badge
+              label={String(analysis.activeLeaks.length)}
+              testID="openings-active-leaks-count"
+              tone="negative"
+            />
+            {renderStudyGuideToggle("activeLeaks", t("openings.section.activeLeaks"))}
           </View>
-          {renderStudyGuideBanner("watchlist")}
-          <CollapsibleRegion contentTestID="openings-watchlist-content" expanded={watchlistOpen}>
-            {analysis.workingTraps.slice(0, 5).map((trap) => renderFindingRow(trap, "neutral"))}
-          </CollapsibleRegion>
-        </Section>
-      ) : null}
+        }
+        rows
+        testID="openings-active-leaks-section"
+      >
+        {renderStudyGuideBanner("activeLeaks")}
+        {renderColumnHeader(
+          t("openings.column.findingLine"),
+          activeLeaksRightHeader,
+          "openings-active-leaks-column-header"
+        )}
+        {displayedLeaks.map((leak) => renderFindingRow(leak, "negative"))}
+        {!showAllLeaks && analysis.activeLeaks.length > 6 ? (
+          <Pressable
+            accessibilityRole="button"
+            style={styles.expandRow}
+            testID="openings-active-leaks-show-all"
+            onPress={() => setShowAllLeaks(true)}
+          >
+            <AppText style={styles.expandText} variant="caption">
+              {t("openings.action.showAll", { count: analysis.activeLeaks.length })}
+            </AppText>
+          </Pressable>
+        ) : null}
+      </Section>
+    ) : null;
 
-      {resolvedHabits.length > 0 ? (
-        <Section rows testID="openings-resolved-section">
-          <View style={styles.watchlistHeaderRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: resolvedOpen }}
-              style={styles.watchlistHeaderPressable}
-              testID="openings-resolved-toggle"
-              onPress={() => setResolvedOpen((prev) => !prev)}
-            >
-              <AppText variant="headline">
-                {t("openings.section.resolvedHabits", { count: resolvedHabits.length })}
-              </AppText>
-              <Icon
-                color={theme.colors.text.tertiary}
-                name={resolvedOpen ? "chevronUp" : "chevronDown"}
-                size={16}
-              />
-            </Pressable>
-            {renderStudyGuideToggle("fixedHabits", t("openings.help.label.fixedHabits"))}
+  const tacticalBlindSpotsSection =
+    tacticalBlindSpots.length > 0 ? (
+      <Section
+        header={t("openings.section.tacticalBlindSpots")}
+        headerAccessory={
+          <View style={styles.accessoryRow}>
+            <Badge
+              label={String(tacticalBlindSpots.length)}
+              testID="openings-tactical-blind-spots-count"
+              tone="warning"
+            />
+            {renderStudyGuideToggle(
+              "tacticalBlindSpots",
+              t("openings.section.tacticalBlindSpots")
+            )}
           </View>
-          {renderStudyGuideBanner("fixedHabits")}
-          <CollapsibleRegion contentTestID="openings-resolved-content" expanded={resolvedOpen}>
-            {resolvedHabits.slice(0, 5).map((habit) => renderFindingRow(habit, "positive"))}
-          </CollapsibleRegion>
-        </Section>
-      ) : null}
-    </View>
+        }
+        rows
+        testID="openings-tactical-blind-spots-section"
+      >
+        {renderStudyGuideBanner("tacticalBlindSpots")}
+        {renderColumnHeader(
+          t("openings.column.findingLine"),
+          t("openings.column.score"),
+          "openings-tactical-blind-spots-column-header"
+        )}
+        {displayedTacticalBlindSpots.map((spot) => renderFindingRow(spot, "warning"))}
+        {!showAllTacticalBlindSpots && tacticalBlindSpots.length > 6 ? (
+          <Pressable
+            accessibilityRole="button"
+            style={styles.expandRow}
+            testID="openings-tactical-blind-spots-show-all"
+            onPress={() => setShowAllTacticalBlindSpots(true)}
+          >
+            <AppText style={styles.expandText} variant="caption">
+              {t("openings.action.showAll", { count: tacticalBlindSpots.length })}
+            </AppText>
+          </Pressable>
+        ) : null}
+      </Section>
+    ) : null;
+
+  const positionalBlindSpotsSection =
+    positionalBlindSpots.length > 0 ? (
+      <Section
+        header={t("openings.section.positionalBlindSpots")}
+        headerAccessory={
+          <View style={styles.accessoryRow}>
+            <Badge
+              label={String(positionalBlindSpots.length)}
+              testID="openings-positional-blind-spots-count"
+              tone="neutral"
+            />
+            {renderStudyGuideToggle(
+              "positionalBlindSpots",
+              t("openings.section.positionalBlindSpots")
+            )}
+          </View>
+        }
+        rows
+        testID="openings-positional-blind-spots-section"
+      >
+        {renderStudyGuideBanner("positionalBlindSpots")}
+        {renderColumnHeader(
+          t("openings.column.findingLine"),
+          t("openings.column.score"),
+          "openings-positional-blind-spots-column-header"
+        )}
+        {displayedPositionalBlindSpots.map((spot) => renderFindingRow(spot, "warning"))}
+        {!showAllPositionalBlindSpots && positionalBlindSpots.length > 6 ? (
+          <Pressable
+            accessibilityRole="button"
+            style={styles.expandRow}
+            testID="openings-positional-blind-spots-show-all"
+            onPress={() => setShowAllPositionalBlindSpots(true)}
+          >
+            <AppText style={styles.expandText} variant="caption">
+              {t("openings.action.showAll", { count: positionalBlindSpots.length })}
+            </AppText>
+          </Pressable>
+        ) : null}
+      </Section>
+    ) : null;
+
+  const strengthsSection =
+    analysis.coreStrengths.length > 0 ? (
+      <Section
+        header={t("openings.section.strengths")}
+        headerAccessory={
+          <View style={styles.accessoryRow}>
+            <Badge label={String(analysis.coreStrengths.length)} tone="positive" />
+            {renderStudyGuideToggle("strengths", t("openings.section.strengths"))}
+          </View>
+        }
+        rows
+        testID="openings-strengths-section"
+      >
+        {renderStudyGuideBanner("strengths")}
+        {renderColumnHeader(
+          t("openings.column.findingLine"),
+          t("openings.column.score"),
+          "openings-strengths-column-header"
+        )}
+        {analysis.coreStrengths.slice(0, 4).map((strength) => renderFindingRow(strength, "positive"))}
+      </Section>
+    ) : null;
+
+  const watchlistSection =
+    analysis.workingTraps.length > 0 ? (
+      <Section rows testID="openings-watchlist-section">
+        <View style={styles.watchlistHeaderRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: watchlistOpen }}
+            style={styles.watchlistHeaderPressable}
+            testID="openings-watchlist-toggle"
+            onPress={() => setWatchlistOpen((prev) => !prev)}
+          >
+            <AppText variant="headline">
+              {t("openings.section.workingTraps", { count: analysis.workingTraps.length })}
+            </AppText>
+            <Icon
+              color={theme.colors.text.tertiary}
+              name={watchlistOpen ? "chevronUp" : "chevronDown"}
+              size={16}
+            />
+          </Pressable>
+          {renderStudyGuideToggle("watchlist", t("openings.help.label.watchlist"))}
+        </View>
+        {renderStudyGuideBanner("watchlist")}
+        <CollapsibleRegion contentTestID="openings-watchlist-content" expanded={watchlistOpen}>
+          {analysis.workingTraps.slice(0, 5).map((trap) => renderFindingRow(trap, "neutral"))}
+        </CollapsibleRegion>
+      </Section>
+    ) : null;
+
+  const resolvedHabitsSection =
+    resolvedHabits.length > 0 ? (
+      <Section rows testID="openings-resolved-section">
+        <View style={styles.watchlistHeaderRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: resolvedOpen }}
+            style={styles.watchlistHeaderPressable}
+            testID="openings-resolved-toggle"
+            onPress={() => setResolvedOpen((prev) => !prev)}
+          >
+            <AppText variant="headline">
+              {t("openings.section.resolvedHabits", { count: resolvedHabits.length })}
+            </AppText>
+            <Icon
+              color={theme.colors.text.tertiary}
+              name={resolvedOpen ? "chevronUp" : "chevronDown"}
+              size={16}
+            />
+          </Pressable>
+          {renderStudyGuideToggle("fixedHabits", t("openings.help.label.fixedHabits"))}
+        </View>
+        {renderStudyGuideBanner("fixedHabits")}
+        <CollapsibleRegion contentTestID="openings-resolved-content" expanded={resolvedOpen}>
+          {resolvedHabits.slice(0, 5).map((habit) => renderFindingRow(habit, "positive"))}
+        </CollapsibleRegion>
+      </Section>
+    ) : null;
+
+  const hasBlindSpots = tacticalBlindSpots.length > 0 || positionalBlindSpots.length > 0;
+  const leftColumnHasContent = Boolean(
+    needsAnalysisCard ||
+      activeLeaksSection ||
+      (hasBlindSpots && (strengthsSection || resolvedHabitsSection))
   );
+  const rightColumnHasContent = Boolean(
+    hasBlindSpots
+      ? tacticalBlindSpotsSection || positionalBlindSpotsSection || watchlistSection
+      : strengthsSection || watchlistSection || resolvedHabitsSection
+  );
+  const showTwoColumns = useTwoColumns && leftColumnHasContent && rightColumnHasContent;
 
   return (
     <View style={styles.root} testID="openings-hub-view">
@@ -1092,10 +1101,44 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
         {openingPuzzlesCard}
       </View>
 
-      <View style={useTwoColumns ? styles.twoColumnGrid : styles.singleColumn}>
-        {leftColumn}
-        {rightColumn}
-      </View>
+      {showTwoColumns ? (
+        <View style={styles.twoColumnGrid} testID="openings-two-column-grid">
+          <View style={styles.column} testID="openings-left-column">
+            {needsAnalysisCard}
+            {activeLeaksSection}
+            {hasBlindSpots ? strengthsSection : null}
+            {hasBlindSpots ? resolvedHabitsSection : null}
+          </View>
+          <View style={styles.column} testID="openings-right-column">
+            {hasBlindSpots ? (
+              <>
+                {tacticalBlindSpotsSection}
+                {positionalBlindSpotsSection}
+                {watchlistSection}
+              </>
+            ) : (
+              <>
+                {strengthsSection}
+                {watchlistSection}
+                {resolvedHabitsSection}
+              </>
+            )}
+          </View>
+        </View>
+      ) : (
+        <View
+          style={useTwoColumns ? styles.singleColumnFull : styles.singleColumn}
+          testID="openings-single-column"
+        >
+          {needsAnalysisCard}
+          {activeLeaksSection}
+          {tacticalBlindSpotsSection}
+          {positionalBlindSpotsSection}
+          {strengthsSection}
+          {watchlistSection}
+          {resolvedHabitsSection}
+        </View>
+      )}
     </View>
   );
 });
@@ -1121,9 +1164,11 @@ const useStyles = makeStyles((theme) => ({
     borderColor: theme.colors.border.default,
     borderRadius: theme.shape.capsule,
     borderWidth: 1,
-    height: 28,
+    flexShrink: 0,
     justifyContent: "center",
-    width: 28
+    minHeight: 28,
+    minWidth: 28,
+    paddingHorizontal: 6
   },
   infoButtonActive: {
     backgroundColor: theme.colors.accent.fill,
@@ -1181,12 +1226,14 @@ const useStyles = makeStyles((theme) => ({
   },
   progressRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12
   },
   progressBody: {
     flex: 1,
+    minWidth: 180,
     gap: 6
   },
   progressTrack: {
@@ -1207,6 +1254,10 @@ const useStyles = makeStyles((theme) => ({
     alignSelf: "center",
     gap: 16,
     maxWidth: 760,
+    width: "100%"
+  },
+  singleColumnFull: {
+    gap: 16,
     width: "100%"
   },
   twoColumnGrid: {
