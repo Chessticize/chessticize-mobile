@@ -28,6 +28,7 @@ export function TestPuzzleSourceControl({
   onClearSimulation,
   onShowWhatsNew,
   onSimulateWhatsNewUpdate,
+  onSimulateWhatsNewMajorUpdate,
   onShowWelcomeOnboarding,
   onSimulateFreshInstall
 }: {
@@ -41,6 +42,7 @@ export function TestPuzzleSourceControl({
   onClearSimulation?: () => void;
   onShowWhatsNew?: () => void;
   onSimulateWhatsNewUpdate?: () => void;
+  onSimulateWhatsNewMajorUpdate?: () => void;
   onShowWelcomeOnboarding?: () => void;
   onSimulateFreshInstall?: () => void;
 }): React.JSX.Element {
@@ -108,7 +110,7 @@ export function TestPuzzleSourceControl({
           </View>
         </>
       ) : null}
-      {onShowWhatsNew || onSimulateWhatsNewUpdate || onShowWelcomeOnboarding || onSimulateFreshInstall ? (
+      {onShowWhatsNew || onSimulateWhatsNewUpdate || onSimulateWhatsNewMajorUpdate || onShowWelcomeOnboarding || onSimulateFreshInstall ? (
         <>
           <Text style={styles.helperText}>What’s New & Onboarding (Dev only)</Text>
           <View style={styles.optionRow}>
@@ -123,9 +125,17 @@ export function TestPuzzleSourceControl({
             {onSimulateWhatsNewUpdate ? (
               <OptionButton
                 active={false}
-                label="Simulate update to 2.0.0"
+                label="Simulate 2.0 → 2.1 update"
                 testID="test-whats-new-simulate-update"
                 onPress={onSimulateWhatsNewUpdate}
+              />
+            ) : null}
+            {onSimulateWhatsNewMajorUpdate ? (
+              <OptionButton
+                active={false}
+                label="Simulate 1.7 → 2.1 update"
+                testID="test-whats-new-simulate-major-update"
+                onPress={onSimulateWhatsNewMajorUpdate}
               />
             ) : null}
             {onShowWelcomeOnboarding ? (
@@ -139,7 +149,7 @@ export function TestPuzzleSourceControl({
             {onSimulateFreshInstall ? (
               <OptionButton
                 active={false}
-                label="Simulate fresh 2.0 install"
+                label="Simulate fresh 2.1 install"
                 testID="test-onboarding-simulate-fresh"
                 onPress={onSimulateFreshInstall}
               />

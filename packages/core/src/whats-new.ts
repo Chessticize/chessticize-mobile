@@ -144,11 +144,55 @@ export function resetContextualOnboardingGuides(
 
 export type LaunchGuideSurface = "none" | "whats_new" | "welcome_onboarding";
 
+/**
+ * Selects which What's New content an upgrading user sees:
+ * - `"incremental"`: the user already saw a release at or after the major catch-up
+ *   threshold (for example upgrading 2.0 -> 2.1), so show only the latest release's highlights.
+ * - `"major_catchup"`: the user skipped the major milestone release (for example jumping
+ *   directly from 1.7 -> 2.1), so show a single combined catch-up sheet instead of stacking modals.
+ */
+export type WhatsNewVariant = "incremental" | "major_catchup";
+
+export interface WhatsNewVariantInput {
+  /** The version whose What's New notes were last seen, or absent when never recorded. */
+  lastSeenVersion?: string | undefined;
+  /**
+   * Optional major milestone version (for example `2.0.0`). Users upgrading from
+   * before this milestone receive `"major_catchup"` rather than `"incremental"`.
+   */
+  majorCatchupThresholdVersion?: string | undefined;
+  /** Whether the user already completed or skipped the 2.0+ Welcome Onboarding on this device. */
+  welcomeSeen?: boolean | undefined;
+}
+
+/**
+ * Determines whether an upgrading user needs the incremental notes for the
+ * latest minor release or a combined catch-up sheet spanning the skipped major release.
+ */
+export function decideWhatsNewVariant(input: WhatsNewVariantInput): WhatsNewVariant {
+  const threshold = parseReleaseVersion(input.majorCatchupThresholdVersion);
+  if (!threshold) {
+    return "incremental";
+  }
+  const lastSeen = parseReleaseVersion(input.lastSeenVersion);
+  if (!lastSeen) {
+    return input.welcomeSeen === true ? "incremental" : "major_catchup";
+  }
+  return compareReleaseVersions(lastSeen, threshold) < 0
+    ? "major_catchup"
+    : "incremental";
+}
+
 export interface LaunchGuideInput {
-  /** The release the What's New notes describe (for example `2.0.0`). */
+  /** The release the What's New notes describe (for example `2.1.0`). */
   releaseVersion: string;
   /** The first release version that offers the Welcome Onboarding flow (for example `2.0.0`). */
   onboardingMinVersion: string;
+  /**
+   * Optional major milestone version (for example `2.0.0`). Upgrading users who
+   * have not seen at least this version receive `"major_catchup"` What's New notes.
+   */
+  majorCatchupThresholdVersion?: string | undefined;
   /** The running app version. */
   appVersion: string;
   /** The version whose What's New notes were last seen, or absent when never recorded. */
@@ -163,6 +207,8 @@ export interface LaunchGuideInput {
 
 export interface LaunchGuideDecision {
   surface: LaunchGuideSurface;
+  /** Present when `surface === "whats_new"`: distinguishes a 2.0->2.1 update from a 1.x->2.1 jump. */
+  whatsNewVariant?: WhatsNewVariant;
   /**
    * Store this as the last-seen What's New version right away when no modal is
    * shown, so future updates can still distinguish an update from a fresh install.
@@ -189,7 +235,14 @@ export function decideLaunchGuideOnLaunch(input: LaunchGuideInput): LaunchGuideD
     hasExistingProgress: hasHistory
   });
   if (whatsNew.show) {
-    return { surface: "whats_new" };
+    return {
+      surface: "whats_new",
+      whatsNewVariant: decideWhatsNewVariant({
+        lastSeenVersion: input.lastSeenVersion,
+        majorCatchupThresholdVersion: input.majorCatchupThresholdVersion,
+        welcomeSeen: input.welcomeSeen
+      })
+    };
   }
   const onboardingMin = parseReleaseVersion(input.onboardingMinVersion);
   if (

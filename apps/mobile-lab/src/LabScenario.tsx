@@ -448,6 +448,7 @@ function isRunManagementScenario(scenarioId: LabScenarioId): boolean {
     "practice-runs-empty",
     "release-notes-ios",
     "release-notes-android",
+    "release-notes-catchup-ios",
     "welcome-onboarding-overview"
   ].includes(scenarioId);
 }
@@ -1767,24 +1768,29 @@ function createScenarioRuntime(scenarioId: LabScenarioId): ScenarioRuntime {
     };
   }
   if (isWhatsNewScenario(scenarioId)) {
-    // The first launch of 2.0.0 after an update from 1.7.0, or a launch where the notes were
-    // already seen and only the Settings row reopens them.
+    // The first launch of 2.1.0 after an update from 2.0.0 (incremental) or 1.7.0 (catch-up),
+    // or a launch where 2.1.0 was already seen and only the Settings row reopens it.
     capabilityOverrides.applicationMetadata = {
-      versionName: "2.0.0",
+      versionName: "2.1.0",
       buildNumber: "1"
     };
     service.saveSettings({
       ...service.getSettings(),
-      whatsNewSeenVersion: scenarioId === "settings-whats-new" ? "2.0.0" : "1.7.0"
+      whatsNewSeenVersion:
+        scenarioId === "settings-whats-new"
+          ? "2.1.0"
+          : scenarioId === "release-notes-catchup-ios"
+            ? "1.7.0"
+            : "2.0.0"
     });
   }
   if (isWelcomeOnboardingScenario(scenarioId)) {
-    // Fresh 2.0.0 install: empty history and no recorded What's New version triggers Welcome Onboarding.
+    // Fresh 2.1.0 install: empty history and no recorded What's New version triggers Welcome Onboarding.
     service = new PracticeService(new MemoryStore());
     configureMobilePracticePuzzleSource(service, "familiar15");
     capabilityOverrides.practiceService = service;
     capabilityOverrides.applicationMetadata = {
-      versionName: "2.0.0",
+      versionName: "2.1.0",
       buildNumber: "1"
     };
   }
@@ -1805,6 +1811,7 @@ function createScenarioRuntime(scenarioId: LabScenarioId): ScenarioRuntime {
 function isWhatsNewScenario(scenarioId: LabScenarioId): boolean {
   return scenarioId === "release-notes-ios"
     || scenarioId === "release-notes-android"
+    || scenarioId === "release-notes-catchup-ios"
     || scenarioId === "settings-whats-new";
 }
 
