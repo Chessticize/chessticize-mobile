@@ -574,19 +574,23 @@ Build 28 (`android-v2.0.0-build-28`, commit `cecd662fc2653f383f5af52d027a762d08e
 
 Android 2.0.0 build 29 raises Gradle's JVM budget (`-Xmx4096m -XX:MaxMetaspaceSize=1024m`) on top of `onnxruntime-android:1.22.0` (16 KB ELF LOAD alignment on both `arm64-v8a` and `x86_64`, `minSdkVersion=24`) and ships Games Hub, offline Stockfish Game Review with "Why?" refutations, personal My Game Puzzles extraction, Play with Maia (Early preview) backed by bundled ONNX Maia-2 INT8 inference, Core Pack v6 Arrow Duel ratings, SQLite migrations through schema v36, Android foreground-service background batch analysis with localized notification channels, optional Chess.com/Lichess public game imports (`android.permission.INTERNET`, audited by `mobile-data-egress-audit`), calibrated Beta-Binomial in-game blindspot detection, and configurable premoves. Verify the protected production-signed AAB, R8 optimization, 16 KB alignment, packaged GPL/third-party notices, and exact source identity on this candidate before Play submission.
 
+## Android 2.1.0 candidate preparation
+
+Android 2.1.0 build 30 upgrades on-device Stockfish analysis to multi-core threads (auto-tuned per device), adds paginated Games browsing for 1,000+ imported games, tightens personal puzzle extraction while removing the 2-per-game cap, adds quick Opening Puzzles filtering and a clearer Analysis pill with default engine arrows in Game Review, introduces Opening Repertoire (Early preview) in Games, and includes full-app responsive layout and 9-language localization fixes. Verify the protected production-signed AAB, R8 optimization, 16 KB alignment, packaged GPL/third-party notices, and exact source identity on this candidate before Play submission.
+
 ## Canonical identity
 
 - Application ID: `com.chessticize.mobile`
-- Public version: `apps/mobile/release-version.json` (`2.0.0`)
-- Android version code: `apps/mobile/release-version.json` (`29`)
+- Public version: `apps/mobile/release-version.json` (`2.1.0`)
+- Android version code: `apps/mobile/release-version.json` (`30`)
 - iOS build number: `apps/mobile/release-version.json` (`1`, independent from Android)
 - Open-development target: `apps/mobile/development-version.json`
   (Debug/E2E only, independent of the Android store identity)
 - Supported ABIs: `arm64-v8a`, `x86_64`
 - Target SDK: API 36
-- Required source tag before any Play track upload: `android-v2.0.0-build-29`
+- Required source tag before any Play track upload: `android-v2.1.0-build-30`
 
-Android `versionCode` must increase for every later Play upload. This coordinated release also allocates iOS 2.0.0 build 1. Settings reads `versionName`
+Android `versionCode` must increase for every later Play upload. This coordinated release also allocates iOS 2.1.0 build 1. Settings reads `versionName`
 and `versionCode` from the installed Android artifact and the corresponding bundle
 keys on iOS; no user-visible version fallback is hardcoded in JavaScript.
 Prepare candidate identities only on the coordinated release branch and advance

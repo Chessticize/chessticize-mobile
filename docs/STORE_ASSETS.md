@@ -118,9 +118,7 @@ model-derived improvement.
 
 ### What's New
 
-For the current released iOS 2.0.0 identity (`ios-v2.0.0-build-1`), `currentVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json` matches `docs/releases/ios-v2.0.0-build-1.md`.
-
-For the upcoming iOS 2.1.0 release (`nextVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json`, with localized copy across all 9 locales in `config/app-store-metadata-localizations-v1.json` and `docs/releases/ios-v2.1.0-build-1.md`), use the ready-to-paste draft below when cutting `ios-v2.1.0-build-1`:
+For iOS 2.1.0, use the ready-to-paste copy (matching `currentVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json` and `docs/releases/ios-v2.1.0-build-1.md`):
 
 ```text
 • Faster multi-core Stockfish analysis and smoother browsing, even with 1,000+ games.
@@ -128,10 +126,16 @@ For the upcoming iOS 2.1.0 release (`nextVersionWhatsNew` in `config/app-store-m
 • Early preview: explore your Opening Repertoire and recurring opening mistakes in Games.
 ```
 
-This 2.1.0 draft copy is 261 / 300 Unicode characters, including line breaks.
+This copy is 261 / 300 Unicode characters, including line breaks.
 Use the reusable template in
 [`docs/releases/RELEASE_NOTES_TEMPLATE.md`](releases/RELEASE_NOTES_TEMPLATE.md):
 lead with user benefits, use two or three short bullets, and omit raw URLs.
+
+It is stored as `currentVersionWhatsNew` for the canonical 2.1.0 release
+metadata (`ios-v2.1.0-build-1`), with localized What's New copy for all 9
+locales in `config/app-store-metadata-localizations-v1.json` and
+`docs/releases/ios-v2.1.0-build-1.md`. The release PR retains the exact
+submitted text after owner approval.
 
 ## Accessibility Metadata
 
