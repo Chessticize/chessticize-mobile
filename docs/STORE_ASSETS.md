@@ -87,6 +87,7 @@ BUILT-IN OFFLINE EXTRAS
 
 • Offline Game Review: analyze your imported games locally with embedded Stockfish with no daily limits, jump to Key Moments, and tap "Why?" to play out refutations on the board.
 • Play with Maia (Early preview): play full offline games against human-like on-device Maia-2 opponents across Blitz, Rapid, and Classical time controls, then review any finished game right away.
+• Opening Repertoire (Early preview): explore opening trees built from your imported games to spot recurring mistakes and practice them offline.
 
 PRIVATE BY DESIGN
 
@@ -109,29 +110,31 @@ ALSO INCLUDED
 • Native iPhone and iPad layouts
 ```
 
-The description is 3,159 / 4,000 Unicode characters, including line breaks.
+The description is 3,296 / 4,000 Unicode characters, including line breaks.
 It deliberately presents user-controlled Custom Runs, offline Game Review,
-personal game puzzles, and Play with Maia (Early preview). It does not market
-Tactical Profile, inferred weaknesses, or model-derived improvement.
+personal game puzzles, Play with Maia (Early preview), and Opening Repertoire
+(Early preview). It does not market Tactical Profile, inferred weaknesses, or
+model-derived improvement.
 
 ### What's New
 
-For iOS 2.0.0, use the approved ready-to-paste copy (matching `currentVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json` and `docs/releases/ios-v2.0.0-build-1.md`):
+For iOS 2.1.0, use the approved ready-to-paste copy (matching `currentVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json` and `docs/releases/ios-v2.1.0-build-1.md`):
 
 ```text
-• Turn mistakes from your own games into puzzles: import Chess.com, Lichess, or PGN games to build personal Standard & Arrow Duel puzzles.
-• Offline Stockfish Game Review with "Why?" refutations, plus early-preview offline Play with Maia.
+• Faster multi-core Stockfish analysis and smoother browsing, even with 1,000+ games.
+• Sharper personal puzzles with no 2-per-game cap and faster incremental iCloud Sync.
+• Early preview: explore your Opening Repertoire and recurring opening mistakes in Games.
 ```
 
-This copy is 238 / 300 Unicode characters, including line breaks.
+This copy is 261 / 300 Unicode characters, including line breaks.
 Use the reusable template in
 [`docs/releases/RELEASE_NOTES_TEMPLATE.md`](releases/RELEASE_NOTES_TEMPLATE.md):
 lead with user benefits, use two or three short bullets, and omit raw URLs.
 
-It is stored as `currentVersionWhatsNew` for the canonical 2.0.0 release
-metadata (`ios-v2.0.0-build-1`), with localized What's New copy for all 9
+It is stored as `currentVersionWhatsNew` for the canonical 2.1.0 release
+metadata (`ios-v2.1.0-build-1`), with localized What's New copy for all 9
 locales in `config/app-store-metadata-localizations-v1.json` and
-`docs/releases/ios-v2.0.0-build-1.md`. The release PR retains the exact
+`docs/releases/ios-v2.1.0-build-1.md`. The release PR retains the exact
 submitted text after owner approval.
 
 ## Accessibility Metadata

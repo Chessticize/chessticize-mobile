@@ -5,11 +5,11 @@
   "sources": [
     {
       "collection": "mobile-2.0/app-store-raw-en",
-      "appSourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd"
+      "appSourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591"
     },
     {
       "collection": "mobile-2.0/localized-site-captures",
-      "appSourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd"
+      "appSourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591"
     },
     {
       "collection": "mobile-2.0/duo-inner",
@@ -19,7 +19,7 @@
   "assets": [
     {
       "source": "mobile-2.0/app-store-raw-en/iphone-6.9-inch-portrait/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "1ac81b42b98e01232786652fe9daa7e3906bb62cd55ffcc4335f65cddbd71bd5",
       "output": "site/assets/screenshots/phone-practice-home.webp",
       "outputSha256": "2fd4059b12c3cb101632afda6b16abe68e982e3947003809470e709d1b922b81",
@@ -29,7 +29,7 @@
     },
     {
       "source": "mobile-2.0/app-store-raw-en/iphone-6.9-inch-portrait/dark-arrow-duel.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "b01ca403c6d51dea33531ec70a5ea232e946d5f50abcc6cd4d52c7742d7fe795",
       "output": "site/assets/screenshots/phone-dark-arrow-duel.webp",
       "outputSha256": "9ed54d82fe7a7e523ff994c964873682667083f3b9c7bd9024eef3cab259399f",
@@ -39,7 +39,7 @@
     },
     {
       "source": "mobile-2.0/app-store-raw-en/iphone-6.9-inch-portrait/review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "9c0f8764441e3a853c7cff627588e56c566962db489d3c1ca0855aa83a2e0f7e",
       "output": "site/assets/screenshots/phone-review.webp",
       "outputSha256": "4dae5c1228448a284f3c1640526980c69b60ed77db43329fee171c20d76d66db",
@@ -49,93 +49,93 @@
     },
     {
       "source": "mobile-2.0/app-store-raw-en/iphone-6.9-inch-portrait/games-hub.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "718b306e9dcb637c99e47ca3f309b1c22321263dfc5360719491549548cce29a",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "6aeb84252386c9a20bfeb5d2f46ac521e040deb967262ace8ef9e2b8e965fac2",
       "output": "site/assets/screenshots/phone-games-hub.webp",
-      "outputSha256": "d3ef2feda79e5cff7707589cfadac2fb292dd73e491e941b868ebdfd7ffe7351",
+      "outputSha256": "1b27bffa85dd52acfd06fd91465eb2e2b6dfe0c346177d5b53e0d0a189e9370a",
       "width": 660,
       "height": 1434,
-      "bytes": 55652
+      "bytes": 54176
     },
     {
       "source": "mobile-2.0/app-store-raw-en/iphone-6.9-inch-portrait/game-review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "3945c5ee0f863bf80ba21ed5536823a50fbebd46fa67fb86598457d763873346",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "cde534562a0be655e87e86ee7652a9f66677af3dcf7f4a633618eb68c548fa24",
       "output": "site/assets/screenshots/phone-game-review.webp",
-      "outputSha256": "fb5184dd0eca50c8bb3183fd60c6a38f2ce343ec2cdffc5f90be5f57b3e3a979",
+      "outputSha256": "e5466c79d49899551689edd3b1900d77eb2e58987bf33eac68e5c47f9349a52f",
       "width": 660,
       "height": 1434,
-      "bytes": 50130
+      "bytes": 48984
     },
     {
       "source": "mobile-2.0/app-store-raw-en/iphone-6.9-inch-portrait/maia-play.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "84adea7b816be177c4ec5aafba3c4732574e7d377987dc85084b7fb903da7890",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "cb961a2b707270554cf2df919d6845edde6603fc78bd31ee8d48891cef1a93d8",
       "output": "site/assets/screenshots/phone-maia-play.webp",
-      "outputSha256": "e8727f2c5851864739a74b812b4c8f475a4d7bf903f652a6e1404f0812b73fe7",
+      "outputSha256": "575e110b19bcf07067b79eb2617d980cf58f59a6689513b606580a8f98141cf2",
       "width": 660,
       "height": 1434,
-      "bytes": 34602
+      "bytes": 34626
     },
     {
       "source": "mobile-2.0/app-store-raw-en/ipad-13-inch-landscape/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "79f264adbcdad9f919227a130d26de6bf44d04e88cb27f9c47afbf6580b4f5f1",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "e7dec675e241ee2bb8c93a0784eca4afa75aa3b84b3c4ccdaefeee261d7888ca",
       "output": "site/assets/screenshots/ipad-practice-home.webp",
-      "outputSha256": "24cf1c1f02f72bd938cbc0c970ea592e4ebd12aa41caad52be8798b27ca20b59",
+      "outputSha256": "ff9ab2a1621f5dd5b4a51d9fe84853b32187246258bbb7f00474ee0cead9c15f",
       "width": 1440,
       "height": 1080,
-      "bytes": 44922
+      "bytes": 44876
     },
     {
       "source": "mobile-2.0/app-store-raw-en/ipad-13-inch-landscape/dark-arrow-duel.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "9cee5bac4ea189825dda523502ed4134ffbe8d487130a4d2ad5a9194edf10a3d",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "20e924033199fc6cd3c00a760bce138cc895adaec0881823c4fb7aa3f0b4f1af",
       "output": "site/assets/screenshots/ipad-dark-arrow-duel.webp",
-      "outputSha256": "7ca47f9537cc3d006183a415fe592e2919890c7b2b26050047f53cd7092aaaa5",
+      "outputSha256": "6b2b96e44d60d24ce816bf43dd6cc87cb1a1229745e4b806bdf26dfffbac6eed",
       "width": 1440,
       "height": 1080,
-      "bytes": 24888
+      "bytes": 24884
     },
     {
       "source": "mobile-2.0/app-store-raw-en/ipad-13-inch-landscape/review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "5386ede2209e3026358a37cafa800c1390f1e964c2ad97f198f7885b42a1be0a",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "7478fea466921d6beb455685d4afa084b3f0f6da31f7b0def3e2c2210fad77f9",
       "output": "site/assets/screenshots/ipad-review.webp",
-      "outputSha256": "763d96ff862e1743fba0fa6a2ef2dabafcf318f11184bbfded47e55f0f155c55",
+      "outputSha256": "f7461222ea974c6cecf9d5e8143e5a50dbed57c43a604fa9be597ca84591f4e2",
       "width": 1440,
       "height": 1080,
-      "bytes": 25704
+      "bytes": 25660
     },
     {
       "source": "mobile-2.0/app-store-raw-en/ipad-13-inch-landscape/games-hub.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "2c20271a7e55cded161f5b6229358b86d902b0fa6142e4bdee9c9f1d18851c18",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "7812d503d224b1afeb37ade313ab59fab490b9cd46a44708ce50c11eb80428a9",
       "output": "site/assets/screenshots/ipad-games-hub.webp",
-      "outputSha256": "8bc415df19b3421bfc80bb908ff615a20240f5c6b4774332d30e5db385249104",
+      "outputSha256": "58ea92c6e070c901b8655904797cd974006699a216175950fec6e66a4a6682b9",
       "width": 1440,
       "height": 1080,
-      "bytes": 39100
+      "bytes": 38340
     },
     {
       "source": "mobile-2.0/app-store-raw-en/ipad-13-inch-landscape/game-review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "f74118f36d41f932bf9e67ad0a57a6921b94ab4cc5a7cb81c1f872e06361fc2b",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "3e4f040c91e5733caaf28108f0c0675a153bc8c7a24e5861ddaddff9e72e8612",
       "output": "site/assets/screenshots/ipad-game-review.webp",
-      "outputSha256": "e0acb3d7a59d31f00c72879844f205e9dcef1bc91135dd201ec8aeb80e9c4aa9",
+      "outputSha256": "1333e6f1ddee5df0778a7756d44d38fd4f61bd7e381b3d53a20d3a96773e585d",
       "width": 1440,
       "height": 1080,
-      "bytes": 62838
+      "bytes": 62760
     },
     {
       "source": "mobile-2.0/app-store-raw-en/ipad-13-inch-landscape/maia-play.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "8b4216634b8698e0defaacbaffc1744f7314837ae0b3ec187db2d19febd8508e",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "2cf24d2eb77cb8784ef7925fefc9c3b076fbdc6fc334e72892bc3db74101f04d",
       "output": "site/assets/screenshots/ipad-maia-play.webp",
-      "outputSha256": "a4e55ae5769cde1ead5e0885afc670e8d47fdd383b09f22b4dfe988600cfa7f3",
+      "outputSha256": "e16e6da2613709d5834c22862233eb6b0918aabf566c1887a0cee1512dfd24fe",
       "width": 1440,
       "height": 1080,
-      "bytes": 34736
+      "bytes": 34570
     },
     {
       "source": "mobile-2.0/duo-inner/iphone-duo-inner-landscape/dark-arrow-duel.png",
@@ -150,7 +150,7 @@
     {
       "locale": "zh-Hans",
       "source": "mobile-2.0/localized-site-captures/zh-Hans/iphone-6.9-inch-portrait/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "4857352106d5ca4b3007d7d7f3edd2cfc2c84a8477e3ad7ade3de4f9f1d04dc5",
       "output": "site/assets/screenshots/zh-Hans/phone-practice-home.webp",
       "outputSha256": "bf2b4d35c765013ced779b85a720838cf16cca8c069b0f63d282ebf7d1f617d1",
@@ -161,7 +161,7 @@
     {
       "locale": "zh-Hans",
       "source": "mobile-2.0/localized-site-captures/zh-Hans/iphone-6.9-inch-portrait/dark-arrow-duel.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "ab8715f293b533b6c988499e1f0572a2943b0b87018509fc8beb46d59b9c29ca",
       "output": "site/assets/screenshots/zh-Hans/phone-dark-arrow-duel.webp",
       "outputSha256": "5446078c9f67623266fc515eddd237fcecdff599f728ce271da2cfda22654376",
@@ -172,7 +172,7 @@
     {
       "locale": "zh-Hans",
       "source": "mobile-2.0/localized-site-captures/zh-Hans/iphone-6.9-inch-portrait/review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "1346831684a2e174643ab0b6a86b2e68a905bfbf9646577ce92b1c1de4838838",
       "output": "site/assets/screenshots/zh-Hans/phone-review.webp",
       "outputSha256": "e1fdc91bc05f80c5c83d57e2b97a31004652d8e930422e19fe78b7b8fa3e148a",
@@ -183,18 +183,18 @@
     {
       "locale": "zh-Hans",
       "source": "mobile-2.0/localized-site-captures/zh-Hans/iphone-6.9-inch-portrait/games-hub.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "bbb472258868dfb5c35cf126413ac143d101ab2068fde0bb1bf1c5aecdec78e6",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "6d44a027c471d47f2938731ffdc25965fc614e49eabdd1ae6111b6b30e4f67ee",
       "output": "site/assets/screenshots/zh-Hans/phone-games-hub.webp",
-      "outputSha256": "1533998e1fcce717efd4b09cb61128ef219f8962b4f98b3075d1883631202d16",
+      "outputSha256": "376be8c78065ab517afc0f583eb624320537bb0b3b4ab8b89cfb754b2735e162",
       "width": 660,
       "height": 1434,
-      "bytes": 49130
+      "bytes": 46678
     },
     {
       "locale": "zh-Hans",
       "source": "mobile-2.0/localized-site-captures/zh-Hans/iphone-6.9-inch-portrait/game-review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "2ac1be2e25fb588019b588709b7a86c00f07a6432621eec1b11a0f85c54f09b5",
       "output": "site/assets/screenshots/zh-Hans/phone-game-review.webp",
       "outputSha256": "2c83bd9f03f41608b1018eb37521b434f322bd2651ffc36d8a5877612d8a3ee0",
@@ -205,29 +205,29 @@
     {
       "locale": "zh-Hans",
       "source": "mobile-2.0/localized-site-captures/zh-Hans/iphone-6.9-inch-portrait/maia-play.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "224affcb612cab5e1f0f60e7c9e2e36f2980fff29e5c09d0b3b39504e0de8c99",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "6df169f61619408b0e108b062ed3b1161bacbb2710eb774912d49e6f9412b780",
       "output": "site/assets/screenshots/zh-Hans/phone-maia-play.webp",
-      "outputSha256": "48323c678fbb3ae644ab7a040cca9da51204942a48b660e13cd92d224a6864d6",
+      "outputSha256": "a24dc1d1c8d0930a16b9ec6d6c5669ce8890db764a663f1973e3fba105ae79ae",
       "width": 660,
       "height": 1434,
-      "bytes": 32010
+      "bytes": 31936
     },
     {
       "locale": "zh-Hans",
       "source": "mobile-2.0/localized-site-captures/zh-Hans/ipad-13-inch-landscape/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "37ce188ecc9d720b93c5b2d0623027e8df9dbd9abd9f0be724178f0a16eecf9b",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "9e2c3bd6629b69bc02723fde90a0d5cebf9c15affa66d6eb55b47205b5cc0097",
       "output": "site/assets/screenshots/zh-Hans/ipad-practice-home.webp",
-      "outputSha256": "ac79d4af07abecc46b992d64c258efb598003c7f358450dfbf46043390a23838",
+      "outputSha256": "889916ef4e643cc211b0feb8531aaf64216b23397c21a5b5ea896f573a2a24d9",
       "width": 1440,
       "height": 1080,
-      "bytes": 37118
+      "bytes": 37034
     },
     {
       "locale": "zh-Hant",
       "source": "mobile-2.0/localized-site-captures/zh-Hant/iphone-6.9-inch-portrait/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "0a6ae0e0dbe425125d801f659e095b379c9480ae3a601a4656d2bf0fb106bbd0",
       "output": "site/assets/screenshots/zh-Hant/phone-practice-home.webp",
       "outputSha256": "2f0ad8d978092c73574e3062993f84a776bad11d75e6fe7932d29a0d11e4fceb",
@@ -238,7 +238,7 @@
     {
       "locale": "zh-Hant",
       "source": "mobile-2.0/localized-site-captures/zh-Hant/iphone-6.9-inch-portrait/dark-arrow-duel.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "7ee9218b48eb6269d1b1f27e4bda24767f3a9591e70ac259776f598d17d35c36",
       "output": "site/assets/screenshots/zh-Hant/phone-dark-arrow-duel.webp",
       "outputSha256": "5217b96048f657bd5d06323936ca3d7fd2f618665f5db4d529413c9be68e856c",
@@ -249,7 +249,7 @@
     {
       "locale": "zh-Hant",
       "source": "mobile-2.0/localized-site-captures/zh-Hant/iphone-6.9-inch-portrait/review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "76a15abdd5efd94acf8021642ab85adcc996db66d269c37782aaae9ad14dd9b4",
       "output": "site/assets/screenshots/zh-Hant/phone-review.webp",
       "outputSha256": "a68154d056dc7d2687316d8fde57d8077bdcba376ba34639222407f8b2c2d6ee",
@@ -260,18 +260,18 @@
     {
       "locale": "zh-Hant",
       "source": "mobile-2.0/localized-site-captures/zh-Hant/iphone-6.9-inch-portrait/games-hub.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "cfaa365b84ab90af13a8907c10984e9d2907c0bff966582a10e90f465be2bea3",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "d0a1802e4535709f07c789d31682f658d71819f1345408b40548c48529b0856d",
       "output": "site/assets/screenshots/zh-Hant/phone-games-hub.webp",
-      "outputSha256": "68c52a0546981233357b646e231733bc818b6b231aaa421031ce4be3f58f70d0",
+      "outputSha256": "fe751ce5f7eef8789c9a12b1644baf0e666fdd7fa41a8b760053fee50357f409",
       "width": 660,
       "height": 1434,
-      "bytes": 49750
+      "bytes": 47490
     },
     {
       "locale": "zh-Hant",
       "source": "mobile-2.0/localized-site-captures/zh-Hant/iphone-6.9-inch-portrait/game-review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "ef408fb482675eeb9133ca4d40bbfe347568cdb663730df2699560ca921aa46d",
       "output": "site/assets/screenshots/zh-Hant/phone-game-review.webp",
       "outputSha256": "df784752f6080174d4f0fddf172add65547d9c9293a68b06aba0dedcdc79995b",
@@ -282,7 +282,7 @@
     {
       "locale": "zh-Hant",
       "source": "mobile-2.0/localized-site-captures/zh-Hant/iphone-6.9-inch-portrait/maia-play.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "afd0d2cb0dedc28faffa40e6144372302284082f7540855511ca90472fcdc365",
       "output": "site/assets/screenshots/zh-Hant/phone-maia-play.webp",
       "outputSha256": "9c22098f9cb16ddb4dcbfe04fc076a776c4a35941e2febf389dbe74025b6ebe7",
@@ -293,18 +293,18 @@
     {
       "locale": "zh-Hant",
       "source": "mobile-2.0/localized-site-captures/zh-Hant/ipad-13-inch-landscape/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "59f4c6a60474881aa5beac84fbe8acbab5788bfcbe38c97c24cdf995e5ed4a48",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "3e413f105a20af562118ad2d1505d9f55a6c3d572f6da9c5ab6f904b4a74b3d2",
       "output": "site/assets/screenshots/zh-Hant/ipad-practice-home.webp",
-      "outputSha256": "21bd3b8d81d96b04c165a97667c93f7cc3058339d1865b8b3379c41226dcecf1",
+      "outputSha256": "55556b26b7379a4ce1b70772404dcf4bf005e33e3444f7dd5db27b74a4cba145",
       "width": 1440,
       "height": 1080,
-      "bytes": 37950
+      "bytes": 37906
     },
     {
       "locale": "ja",
       "source": "mobile-2.0/localized-site-captures/ja/iphone-6.9-inch-portrait/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "3319191f0318ef7c52a7e21daccfdd58c75a4f9888935bc50e0a95519ef67f2e",
       "output": "site/assets/screenshots/ja/phone-practice-home.webp",
       "outputSha256": "acf93c5d02963cc951027a82391c46b9cf53bac1b445f118fc522c826c7cd845",
@@ -315,7 +315,7 @@
     {
       "locale": "ja",
       "source": "mobile-2.0/localized-site-captures/ja/iphone-6.9-inch-portrait/dark-arrow-duel.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "fd1a3d0e85733c36d19007a0f0745e1a93037ebda6276bf99a87b4ba91edbb57",
       "output": "site/assets/screenshots/ja/phone-dark-arrow-duel.webp",
       "outputSha256": "7c78a25fc10b3a5689e5abde0d094444131f54685fa2825508c6ba19cf49d451",
@@ -326,7 +326,7 @@
     {
       "locale": "ja",
       "source": "mobile-2.0/localized-site-captures/ja/iphone-6.9-inch-portrait/review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "51323a4175a2ad9d9464a74fa2f4d37d238fe409a440870e15caca6588306a97",
       "output": "site/assets/screenshots/ja/phone-review.webp",
       "outputSha256": "c0c1aa7aee00de417d7c8f909cb2dc9c10e8c192dad2984591e3cb5ef9e02f9a",
@@ -337,18 +337,18 @@
     {
       "locale": "ja",
       "source": "mobile-2.0/localized-site-captures/ja/iphone-6.9-inch-portrait/games-hub.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "d9e39cff5d04a87cc4e62cc62c1150223dd949bfcc007f8a1f75f2c050eec73f",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "d1f3e3c2bf71135f156fca7d637eddeba7605171dda8e9362f09026e70e55dfb",
       "output": "site/assets/screenshots/ja/phone-games-hub.webp",
-      "outputSha256": "579920d31c59c8e2af5f0781f46a06152349d2a301b88481be312f7f48d7c8fc",
+      "outputSha256": "101021e5c5ee2f46ca5d95a3e10f2634e9987ee34845bb243bedc37785bb6304",
       "width": 660,
       "height": 1434,
-      "bytes": 49812
+      "bytes": 48164
     },
     {
       "locale": "ja",
       "source": "mobile-2.0/localized-site-captures/ja/iphone-6.9-inch-portrait/game-review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "c4cc94b90b83b2f34188923cb11be705f35a2a4c852d7b89e7e7a09b0747dc68",
       "output": "site/assets/screenshots/ja/phone-game-review.webp",
       "outputSha256": "cf62831a6dce8c58ba546a113d2aa55dc9c99619030a0eb8f9f4448ac369915b",
@@ -359,29 +359,29 @@
     {
       "locale": "ja",
       "source": "mobile-2.0/localized-site-captures/ja/iphone-6.9-inch-portrait/maia-play.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "9d6f8876f670943a77e356bbb940277915fb250d450d8d308b1d8f561ec9e2c9",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "47848baf1ab825c0db4e46edd0240bcf8509cb7f58dbe5afd9184ee1ee37ee49",
       "output": "site/assets/screenshots/ja/phone-maia-play.webp",
-      "outputSha256": "996be7f0c4cef206ea2375cd48d775a0aee51a7cb2a9576c6d79cbc015453fff",
+      "outputSha256": "9af635def509c0933ff346585966d77e2888cfa2ef1c19f9c7b5ad732c21c0d9",
       "width": 660,
       "height": 1434,
-      "bytes": 32588
+      "bytes": 32524
     },
     {
       "locale": "ja",
       "source": "mobile-2.0/localized-site-captures/ja/ipad-13-inch-landscape/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "25dac8206291e2e7dab69bef383e09081c51f97e7e2739ef5bc5e6298a455efe",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "14e25886bd8a140ec1bfb593ea70788b9ad4cb530783732a46ea5e1c06c4cc14",
       "output": "site/assets/screenshots/ja/ipad-practice-home.webp",
-      "outputSha256": "b853e814fd705bfbc232df6937a754bfb47b496cc607a05759c7ae743f8f34cc",
+      "outputSha256": "88454d64f348f08f1794992a35dbc608733ccf3e6ba89257b7a8626cffb7f9b7",
       "width": 1440,
       "height": 1080,
-      "bytes": 36494
+      "bytes": 36456
     },
     {
       "locale": "ko",
       "source": "mobile-2.0/localized-site-captures/ko/iphone-6.9-inch-portrait/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "38fddff6020025ed662bdae2b8cdaa20e93d92a8b596705c4e3a97e5f98b069e",
       "output": "site/assets/screenshots/ko/phone-practice-home.webp",
       "outputSha256": "a6b4d7c77cae947ec593032e5ff0ba97927bc6d530d052d3fe4e60ad5ce720a1",
@@ -392,7 +392,7 @@
     {
       "locale": "ko",
       "source": "mobile-2.0/localized-site-captures/ko/iphone-6.9-inch-portrait/dark-arrow-duel.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "62883d550772e795f17d59ca42b960b286e6834a37dcef7deaaff59563575100",
       "output": "site/assets/screenshots/ko/phone-dark-arrow-duel.webp",
       "outputSha256": "66ae8659fc1f6bfe72baea0298931a74bc45672a579115689444c1152135a301",
@@ -403,7 +403,7 @@
     {
       "locale": "ko",
       "source": "mobile-2.0/localized-site-captures/ko/iphone-6.9-inch-portrait/review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "271c777bb94ce49c3f4d62a3e1ec437153a8edf741a1bbc4155fd01efe0f676d",
       "output": "site/assets/screenshots/ko/phone-review.webp",
       "outputSha256": "4c7e8dc9ad53538cf6158481858929a6d4527e4ac656492c09d906c7969a3132",
@@ -414,18 +414,18 @@
     {
       "locale": "ko",
       "source": "mobile-2.0/localized-site-captures/ko/iphone-6.9-inch-portrait/games-hub.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "62530d070d9e012bc59d17ace87e0a4bb7d928614c1d95c796ec53f4e6243f85",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "32cc67809b0a2de815c674670d5abaf1653f5d36edba5e94a69f34a9c8f84ba1",
       "output": "site/assets/screenshots/ko/phone-games-hub.webp",
-      "outputSha256": "e935c64748847c4ec230658f697e812a8bb07223259dcb1108f12483b2293137",
+      "outputSha256": "2ef68640020587f3489231551c5d10baa2929ecd2643391a400218737ded5c37",
       "width": 660,
       "height": 1434,
-      "bytes": 46352
+      "bytes": 44630
     },
     {
       "locale": "ko",
       "source": "mobile-2.0/localized-site-captures/ko/iphone-6.9-inch-portrait/game-review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "0c808421317037ee44345d57b1cbd28c23b852bce4e81e37be7b6d0c99ba13ec",
       "output": "site/assets/screenshots/ko/phone-game-review.webp",
       "outputSha256": "51124d449dd56ee8d4b44bfdc60292ad64f694d7b052ba9a23348e2ff39e9aa4",
@@ -436,21 +436,21 @@
     {
       "locale": "ko",
       "source": "mobile-2.0/localized-site-captures/ko/iphone-6.9-inch-portrait/maia-play.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "be7d7c8ddc433cb71f9e802f9a609f9c290ddcb607fb719e6f26d9347f9a615e",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "671463a38662adb1aaaa6c3e0b95de3b963e0dac0db51ee9aef466d108dc3bd5",
       "output": "site/assets/screenshots/ko/phone-maia-play.webp",
-      "outputSha256": "4f7b7d2dddb90ee36efddd3b718084f2a65708116db7f136b5e33400314a3db9",
+      "outputSha256": "99b7787489635475cad8048329057a4e861657c1d053cd0703ad6ed6fa511253",
       "width": 660,
       "height": 1434,
-      "bytes": 31458
+      "bytes": 31428
     },
     {
       "locale": "ko",
       "source": "mobile-2.0/localized-site-captures/ko/ipad-13-inch-landscape/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "b0915ae5a729fb8e0e2bcb206bd88c4d700863713a51d1525932755dad1a7f02",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "5becd8b12feb48dbc47259a22ff3cb451dba31f3c47ae8a181ea98b40c512117",
       "output": "site/assets/screenshots/ko/ipad-practice-home.webp",
-      "outputSha256": "f438e9692cf530cf2d34475abf557d8f94cfa1e5c4711e993e9204c935b26465",
+      "outputSha256": "7277406031b5c451c39d3011871ac2a93014731caff1a39bc931ec0afaae0b5b",
       "width": 1440,
       "height": 1080,
       "bytes": 33820
@@ -458,7 +458,7 @@
     {
       "locale": "es",
       "source": "mobile-2.0/localized-site-captures/es/iphone-6.9-inch-portrait/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "407ceb73fba3057653eea5dc07ad06a95b85d33012052c885834e2b194dce27a",
       "output": "site/assets/screenshots/es/phone-practice-home.webp",
       "outputSha256": "9bc30b449efae429f87c3bfeec41d2155035bd6886cc789f890f6e8e101b9607",
@@ -469,7 +469,7 @@
     {
       "locale": "es",
       "source": "mobile-2.0/localized-site-captures/es/iphone-6.9-inch-portrait/dark-arrow-duel.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "7ace2d6c7a3c910ec6d414f8010790e01897cfcf7d6289abae72fea5dee6e55f",
       "output": "site/assets/screenshots/es/phone-dark-arrow-duel.webp",
       "outputSha256": "6a9f341b17a18b426015546ac413b7f8930c091742669b239e554fb28d1623d4",
@@ -480,7 +480,7 @@
     {
       "locale": "es",
       "source": "mobile-2.0/localized-site-captures/es/iphone-6.9-inch-portrait/review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "85ad5b039a51236efbade908bd5786bcb8dea3f8ab1cf9df29dde0ff56f73123",
       "output": "site/assets/screenshots/es/phone-review.webp",
       "outputSha256": "867b90ad1ca38e0fdcb5686a6680d159073de6d91f62f65231261b26a14b5c10",
@@ -491,18 +491,18 @@
     {
       "locale": "es",
       "source": "mobile-2.0/localized-site-captures/es/iphone-6.9-inch-portrait/games-hub.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "8b11c30ee6d1a83851c645eb1dfe8ed7d24c41b37d9d9967a9925ce9843588d7",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "e68c0ae50c1abfb19228f002fe5440636a47b5d7372041ec91e3e0052c95838d",
       "output": "site/assets/screenshots/es/phone-games-hub.webp",
-      "outputSha256": "21484076369609f651ca4afb96a52030e573dfcdaad7ecf59ef7ac021d662384",
+      "outputSha256": "67e61d186003c764c719bbdb23a513f21c28d9579f7ce0eb2a9773fac1310f72",
       "width": 660,
       "height": 1434,
-      "bytes": 57328
+      "bytes": 56138
     },
     {
       "locale": "es",
       "source": "mobile-2.0/localized-site-captures/es/iphone-6.9-inch-portrait/game-review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "fd3b1e639eaabe36f4b674ad62de26abcbc4818cd767798dbaacc6e717275d2a",
       "output": "site/assets/screenshots/es/phone-game-review.webp",
       "outputSha256": "fcf5b8f964af30159b88f0734dc80415c8635d4c4a2be019dcc4facb7b274513",
@@ -513,29 +513,29 @@
     {
       "locale": "es",
       "source": "mobile-2.0/localized-site-captures/es/iphone-6.9-inch-portrait/maia-play.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "48f001cbaa707ed697ed96b507f060b13f8fbd8dedcdc994f6dc819f70ef3920",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "1b36724a9375b2fbb8eb3bc9542d03bac27178dda22f6a4216262614daa1bff6",
       "output": "site/assets/screenshots/es/phone-maia-play.webp",
-      "outputSha256": "2a13f5f5335ac8d624c405f3966d2af19ed892ca3323bde443f83ee3a93fcbf1",
+      "outputSha256": "1b324ef4948e4fb4738dc6db308e016ea32e2cb60f2e0d85f1ce9e723a3c2f8e",
       "width": 660,
       "height": 1434,
-      "bytes": 33248
+      "bytes": 33168
     },
     {
       "locale": "es",
       "source": "mobile-2.0/localized-site-captures/es/ipad-13-inch-landscape/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "75a9adeec700c1674e51b5dc92eae4cf53ba2f47dffdb3808656515d438be31d",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "302a35bc2d45dc9bb55209c54ca15a1c95e6d4bc60f10f25dca841842b79751f",
       "output": "site/assets/screenshots/es/ipad-practice-home.webp",
-      "outputSha256": "15c44dbcd40bd1a32ccef3c7d58aecd77f6cbe6e1569ac3d6fd030e2fb92db2a",
+      "outputSha256": "861451b2dfd079e755aab3faad1a41ca73079569916adb3c4166bd19cacf245b",
       "width": 1440,
       "height": 1080,
-      "bytes": 46272
+      "bytes": 46284
     },
     {
       "locale": "de",
       "source": "mobile-2.0/localized-site-captures/de/iphone-6.9-inch-portrait/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "fdb2af944f0ed02727bd3cb075b502b31206aa1c513d4b3272922e36414e1806",
       "output": "site/assets/screenshots/de/phone-practice-home.webp",
       "outputSha256": "226f44682d37715015555fc52313a2e8afdcb8faf33f9f3f6f80a27b0773d56c",
@@ -546,7 +546,7 @@
     {
       "locale": "de",
       "source": "mobile-2.0/localized-site-captures/de/iphone-6.9-inch-portrait/dark-arrow-duel.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "9544451554f7d3bd701a4287c3a5f9f48526cfcb18e849171c0bce99e45f9ca5",
       "output": "site/assets/screenshots/de/phone-dark-arrow-duel.webp",
       "outputSha256": "1f752ec6886a3f78d374eea04e321bde49d9f3faab9d97f7943a07286074c467",
@@ -557,7 +557,7 @@
     {
       "locale": "de",
       "source": "mobile-2.0/localized-site-captures/de/iphone-6.9-inch-portrait/review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "0cc5f3f0d0bdfea34cd9012ad5a76fc17dc7b9cbcf009a33f03ef0a2da2d1308",
       "output": "site/assets/screenshots/de/phone-review.webp",
       "outputSha256": "8e2aabe37947e08cd2ab6c9045629cc6741b0d31ca2d8bde1edafbaa9fa84aec",
@@ -568,18 +568,18 @@
     {
       "locale": "de",
       "source": "mobile-2.0/localized-site-captures/de/iphone-6.9-inch-portrait/games-hub.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "b30951141fa9e57775ca576a88b7a610fd5bfa780757de2a9d0e3867c5d0d26f",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "2513cd0d22556b81ed525963c4227daadf1e59c28228682709fab9c0ccf098c6",
       "output": "site/assets/screenshots/de/phone-games-hub.webp",
-      "outputSha256": "876d915928dbd289fc601d19f1fb05dd93b8f2f64e39d1194dc2df79f3d9c59e",
+      "outputSha256": "a063c996827f499ee2643f79c4b33cf9b07b109b650bc443a72d1aaa90d67761",
       "width": 660,
       "height": 1434,
-      "bytes": 57590
+      "bytes": 55652
     },
     {
       "locale": "de",
       "source": "mobile-2.0/localized-site-captures/de/iphone-6.9-inch-portrait/game-review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "c50f8394ddaeeb9eb7a8fcb909e82ba537624f0f800d5d83bcb534423e5234d2",
       "output": "site/assets/screenshots/de/phone-game-review.webp",
       "outputSha256": "a1e4fd3c52cf6aad9645ce240c2d38fe401d8396b1eb6e8fab15232889fc1af3",
@@ -590,29 +590,29 @@
     {
       "locale": "de",
       "source": "mobile-2.0/localized-site-captures/de/iphone-6.9-inch-portrait/maia-play.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "d82bce13ddd73a00222fbda086a32931acb08986da90bbacd05236745793c3de",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "5c583db16b99c1bdf6c5a7f07d7b3dcc2466db9f25a8d189cf74f2e280e9dbcd",
       "output": "site/assets/screenshots/de/phone-maia-play.webp",
-      "outputSha256": "31fbf67a854687ceade07bb122dc69454f8902508d66ce7fde0d87f5516b3bc7",
+      "outputSha256": "3a4c676be3b94119d298068b884350ff2bdcebb9b83e55b667b11e27b515b970",
       "width": 660,
       "height": 1434,
-      "bytes": 33514
+      "bytes": 33466
     },
     {
       "locale": "de",
       "source": "mobile-2.0/localized-site-captures/de/ipad-13-inch-landscape/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "f89f9669eef4f7e710eee03309c887898b9e78a87b7d934fc57ba2e3a941fe9c",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "32c024324c671b2c192e41aa5c3bfac6bcd11ce51d3c715da80a54e0234ede9b",
       "output": "site/assets/screenshots/de/ipad-practice-home.webp",
-      "outputSha256": "3649d7985dd9e8bc48d0dcb9d4b9608e589f8e4c6f4777522e09c48f2b5882a9",
+      "outputSha256": "fa1ec8617221e63df43c6c6a8343a65766f4675b7dfbd17c3024074ae4b8fd27",
       "width": 1440,
       "height": 1080,
-      "bytes": 45838
+      "bytes": 45818
     },
     {
       "locale": "fr",
       "source": "mobile-2.0/localized-site-captures/fr/iphone-6.9-inch-portrait/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "d7f0c1f1b71e070cac3f3d4d805065baf36484d0077e6abeb8dc3896542acf80",
       "output": "site/assets/screenshots/fr/phone-practice-home.webp",
       "outputSha256": "c777cddf0177710ed470b838c1434db86e14f958504b8ee336ecab73ca66797d",
@@ -623,7 +623,7 @@
     {
       "locale": "fr",
       "source": "mobile-2.0/localized-site-captures/fr/iphone-6.9-inch-portrait/dark-arrow-duel.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "9900593d4e5d8c0cb11af85deeaa8b78f734aa77c70b57c40b87362398a131a5",
       "output": "site/assets/screenshots/fr/phone-dark-arrow-duel.webp",
       "outputSha256": "d244802c76fd02144ec13f943d170904fe62a751fed1fb743d7a1d3d8bf7c551",
@@ -634,7 +634,7 @@
     {
       "locale": "fr",
       "source": "mobile-2.0/localized-site-captures/fr/iphone-6.9-inch-portrait/review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "fe660b8d0b4890146f7724a0bd27fd362feaec425b16514041ab301ed7d61719",
       "output": "site/assets/screenshots/fr/phone-review.webp",
       "outputSha256": "1f92fcd1e96ff02de8ed984a47c4734442977c285357136205bdce9469deb0a7",
@@ -645,18 +645,18 @@
     {
       "locale": "fr",
       "source": "mobile-2.0/localized-site-captures/fr/iphone-6.9-inch-portrait/games-hub.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "de947675a3778303ac713841393af6ea612ffec0e4604df3152eabf118352f56",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "85485b7dee74defe7a7988b99e76a536356bc839511bffc4469a76db285ab7cc",
       "output": "site/assets/screenshots/fr/phone-games-hub.webp",
-      "outputSha256": "2fe5a205cf65c98992b0862a1da19bd4000834c2300cbda02259b778d85c11f0",
+      "outputSha256": "2e24bb5d17434a598fb9c56d175e95b0e66a2005613df28421c4bbcdc7033853",
       "width": 660,
       "height": 1434,
-      "bytes": 56528
+      "bytes": 55058
     },
     {
       "locale": "fr",
       "source": "mobile-2.0/localized-site-captures/fr/iphone-6.9-inch-portrait/game-review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "4d7d803a13dd01b59f1c26fafd938a84befc46f4af6c7923042b27461e32cf47",
       "output": "site/assets/screenshots/fr/phone-game-review.webp",
       "outputSha256": "7993c0b941ad2c5bbfb221ff42a0b7e849c496c1fd4c92d09c2a341a0a8567c7",
@@ -667,29 +667,29 @@
     {
       "locale": "fr",
       "source": "mobile-2.0/localized-site-captures/fr/iphone-6.9-inch-portrait/maia-play.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "969615d8c922850af4b1784620f2fec1e8a8ea6882d198f586420b01720821d7",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "6da823992c00f972d8cb5b9a3746a1a4227396e86fa9739e5a7e7bc807192bbd",
       "output": "site/assets/screenshots/fr/phone-maia-play.webp",
-      "outputSha256": "d585c2fd349a786648f23b14804f23b04e9569ceb963a3ae95c8e76c28575e28",
+      "outputSha256": "ee3032ebf2f8462910bd8a9f4fcc34bac46638214859cb5b0e3e0959d42dde7b",
       "width": 660,
       "height": 1434,
-      "bytes": 33636
+      "bytes": 33492
     },
     {
       "locale": "fr",
       "source": "mobile-2.0/localized-site-captures/fr/ipad-13-inch-landscape/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "515a3dd7e8cace45dc15a661ff859e0de06aef1b733d713cd9fab8564c8c15e5",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "361e20b8bbb227e1b301b1ca263285a568efcf68e4acae63ed76cafceb3c9c72",
       "output": "site/assets/screenshots/fr/ipad-practice-home.webp",
-      "outputSha256": "efef5578d9a34785905487099ee968d64eeb514f50c854c6f46a09edbb5cb7c2",
+      "outputSha256": "d7b081d29688cdcf8ec7d7a69f85d4499399b1b4e43b56275dba7d258e4dc854",
       "width": 1440,
       "height": 1080,
-      "bytes": 44714
+      "bytes": 44682
     },
     {
       "locale": "pt-BR",
       "source": "mobile-2.0/localized-site-captures/pt-BR/iphone-6.9-inch-portrait/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "0976000b4033ea4b433453719063b6e2f55ff377b7b47155d9533e26631e97bd",
       "output": "site/assets/screenshots/pt-BR/phone-practice-home.webp",
       "outputSha256": "11f4a1279c5532357dacae09dedfd748e9f2372549979737be041f2a14d4cda7",
@@ -700,7 +700,7 @@
     {
       "locale": "pt-BR",
       "source": "mobile-2.0/localized-site-captures/pt-BR/iphone-6.9-inch-portrait/dark-arrow-duel.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "d2162aba50ee28bd42e5c2f79b9367a0c540f4416ab30eb1526b3e8cfc300c01",
       "output": "site/assets/screenshots/pt-BR/phone-dark-arrow-duel.webp",
       "outputSha256": "952adc9b1aa8ba1a8ab1a20272e32c61d0609d3eec1404f5c2d601bf4ccf2258",
@@ -711,7 +711,7 @@
     {
       "locale": "pt-BR",
       "source": "mobile-2.0/localized-site-captures/pt-BR/iphone-6.9-inch-portrait/review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "9464085b201a3ee61fb4ea36cd28045d43d488c8f8e0bf5b4561bea8f6177895",
       "output": "site/assets/screenshots/pt-BR/phone-review.webp",
       "outputSha256": "20279fc894d204dc51bbf172c49e58cc9ff81966a25195ae92f872fbbac1afa9",
@@ -722,18 +722,18 @@
     {
       "locale": "pt-BR",
       "source": "mobile-2.0/localized-site-captures/pt-BR/iphone-6.9-inch-portrait/games-hub.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "2356fc4814ac57ca9dd774edd40dc9ba8f23439b8d35aeaa6007a935bb106807",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "25700ed3c4faf8bf517f58dcf470a8e20ce5921a61e65ebd586052aed8edf12b",
       "output": "site/assets/screenshots/pt-BR/phone-games-hub.webp",
-      "outputSha256": "057e9cf048444c756defdbc17211a8cc61a27769001c1fda4c6d7242c3347d60",
+      "outputSha256": "aa6c9b9f300c42e7d8f543d7829f2382cce59d1b95e746279967eb839537f5cf",
       "width": 660,
       "height": 1434,
-      "bytes": 57436
+      "bytes": 56096
     },
     {
       "locale": "pt-BR",
       "source": "mobile-2.0/localized-site-captures/pt-BR/iphone-6.9-inch-portrait/game-review.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "de0333ade57f6e3c3b2a8a43f891f62462c29f3430c2a19829016866ebdda6c9",
       "output": "site/assets/screenshots/pt-BR/phone-game-review.webp",
       "outputSha256": "b4bdc2aa06f7e319a098c2d00a37db384f146688c6dd66dd102d5c7be7586d75",
@@ -744,7 +744,7 @@
     {
       "locale": "pt-BR",
       "source": "mobile-2.0/localized-site-captures/pt-BR/iphone-6.9-inch-portrait/maia-play.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
       "sourceSha256": "15b5c8005fdf073cf15272dccd6b6a4b94e30c5d96d9df6ae2f9d9e2669b9b68",
       "output": "site/assets/screenshots/pt-BR/phone-maia-play.webp",
       "outputSha256": "dcac64c7c10fbe66be8ea8229372790880bc45a5818c009ca1c436ed8e7e2539",
@@ -755,23 +755,23 @@
     {
       "locale": "pt-BR",
       "source": "mobile-2.0/localized-site-captures/pt-BR/ipad-13-inch-landscape/practice-home.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "91fdf32750163fa40188cacad0c6c513835b0a2b1da611722e2b80781c25890e",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "c272bec41bac9ffa07bb766f81519bb257f727a9596e300cc064827c4a7613b1",
       "output": "site/assets/screenshots/pt-BR/ipad-practice-home.webp",
-      "outputSha256": "d9a5b6dc06649b6e2bffea41ac20fef4353f92d4627e5c33443230d15c0d7165",
+      "outputSha256": "b430c9421c04e81bba5493e04670f4d71d75a43001718691150e41c1329956e9",
       "width": 1440,
       "height": 1080,
-      "bytes": 44114
+      "bytes": 44166
     },
     {
       "source": "mobile-1.7/app-store-raw-en/iphone-6.9-inch-portrait/{practice-home,dark-arrow-duel,tactical-profile,focused-run,survival,review}.png",
-      "sourceCommit": "86cfced9f025944f0709ed08876096e9a70817cd",
-      "sourceSha256": "a5991ec90c3d1f4c7525b6e2d338e194144b62d33252149342fdbaa88d8a87ab",
+      "sourceCommit": "eb174b2f70e2b8d00999940a7129455a29338591",
+      "sourceSha256": "b0c6817c482aa63dca91dc759c532c63d6fc3259055b46791705c6bbc464ad8b",
       "output": "site/assets/screenshots/contact-sheet.webp",
-      "outputSha256": "f0f4721d12747d062791c0833ab985a319e954534e02e9e9c0567b4aefbab5cb",
+      "outputSha256": "136174b7e3e2fd65eb63840356452cbc23c0d05dd841e127865fb0d5a6d94201",
       "width": 660,
       "height": 956,
-      "bytes": 60950
+      "bytes": 60462
     },
     {
       "source": "apps/mobile/store-assets/android/play-icon-512.png",
