@@ -2030,4 +2030,195 @@ describe("Openings Repertoire UI (#807)", () => {
       jest.useRealTimers();
     }
   });
+
+  test("OpeningsHubView places Blind Spots in the right column on tablet viewports while preserving single-column phone order", async () => {
+    const service = buildSeededService();
+    const makeBatch = (
+      prefix: string,
+      movesStr: string,
+      losses: number,
+      opening: string
+    ): ImportedGameDraft[] =>
+      Array.from({ length: losses }, (_, i) => ({
+        id: `${prefix}-${i}`,
+        platform: "lichess" as const,
+        username: "tester",
+        userColor: "w" as const,
+        playedAt: NOW_ISO,
+        timeControl: "300+0",
+        timeClass: "blitz" as const,
+        rated: true,
+        white: { username: "tester", rating: 1450, isAi: false },
+        black: { username: "opp", rating: 1450, isAi: false },
+        winner: "b" as const,
+        termination: "resign" as const,
+        opening,
+        pgn: `[Result "0-1"]\n\n${movesStr} 0-1\n`
+      }));
+
+    // Add both Tactical and Positional Blind Spots
+    service.upsertImportedGames(
+      [
+        ...makeBatch("col-englund-a", "1. d4 e5 2. dxe5 d6 3. exd6 Bxd6", 4, "Englund Gambit"),
+        ...makeBatch("col-englund-b", "1. d4 e5 2. dxe5 d6 3. Nc3 dxe5", 4, "Englund Gambit"),
+        ...makeBatch("col-dutch-bg2", "1. d4 f5 2. g3 Nf6 3. Bg2 e6 4. Nf3 Be7", 4, "Dutch Defense"),
+        ...makeBatch("col-dutch-nf3", "1. d4 f5 2. g3 Nf6 3. Nf3 e6 4. Bg2 d5", 4, "Dutch Defense")
+      ],
+      NOW_ISO
+    );
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "e5", "dxe5", "d6"]),
+      depth: 14,
+      lines: [
+        { move: "g1f3", score: createRepertoireCpScore(310, "w"), pv: ["g1f3", "b8c6"] },
+        { move: "e5d6", score: createRepertoireCpScore(20, "w"), pv: ["e5d6", "f8d6"] }
+      ],
+      updatedAt: NOW_ISO
+    });
+    service.saveOpeningNodeEval({
+      fenKey: fenKeyAfter(["d4", "f5", "g3", "Nf6"]),
+      depth: 14,
+      lines: [
+        { move: "f1g2", score: createRepertoireCpScore(42, "w"), pv: ["f1g2", "e7e6"] },
+        { move: "g1f3", score: createRepertoireCpScore(35, "w"), pv: ["g1f3", "e7e6"] }
+      ],
+      updatedAt: NOW_ISO
+    });
+    const fullSnapshot = service.getOpeningRepertoireSnapshot();
+
+    const sectionIdsIn = (container: ReactTestInstance): string[] =>
+      container
+        .findAll(
+          (node) =>
+            typeof node.type === "string" &&
+            typeof node.props.testID === "string" &&
+            [
+              "openings-active-leaks-section",
+              "openings-tactical-blind-spots-section",
+              "openings-positional-blind-spots-section",
+              "openings-strengths-section",
+              "openings-watchlist-section",
+              "openings-resolved-section"
+            ].includes(node.props.testID)
+        )
+        .map((node) => node.props.testID as string);
+
+    // 1. iPad two-column with blind spots: Active Leaks + Strengths on left, Blind Spots + Watchlist on right
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <PracticeViewportProvider value={{ width: 1180, height: 820, fontScale: 1 }}>
+          <OpeningsHubView
+            blackAnalysis={fullSnapshot.analysis.black}
+            blackTree={fullSnapshot.trees.black}
+            cachedEvalCount={fullSnapshot.cachedEvalCount}
+            initialColor="w"
+            whiteAnalysis={fullSnapshot.analysis.white}
+            whiteTree={fullSnapshot.trees.white}
+            onSelectNode={jest.fn()}
+          />
+        </PracticeViewportProvider>
+      );
+    });
+    expect(sectionIdsIn(findByTestId(renderer.root, "openings-left-column"))).toEqual([
+      "openings-active-leaks-section",
+      "openings-strengths-section"
+    ]);
+    expect(sectionIdsIn(findByTestId(renderer.root, "openings-right-column"))).toEqual([
+      "openings-tactical-blind-spots-section",
+      "openings-positional-blind-spots-section",
+      "openings-watchlist-section"
+    ]);
+    await act(async () => {
+      renderer.unmount();
+    });
+
+    // 2. iPad two-column without blind spots: Strengths remains in right column to avoid an empty right side
+    const withoutBlindSpotsAnalysis = {
+      ...fullSnapshot.analysis.white,
+      practicalBlindSpots: []
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <PracticeViewportProvider value={{ width: 1180, height: 820, fontScale: 1 }}>
+          <OpeningsHubView
+            blackAnalysis={fullSnapshot.analysis.black}
+            blackTree={fullSnapshot.trees.black}
+            cachedEvalCount={fullSnapshot.cachedEvalCount}
+            initialColor="w"
+            whiteAnalysis={withoutBlindSpotsAnalysis}
+            whiteTree={fullSnapshot.trees.white}
+            onSelectNode={jest.fn()}
+          />
+        </PracticeViewportProvider>
+      );
+    });
+    expect(sectionIdsIn(findByTestId(renderer.root, "openings-left-column"))).toEqual([
+      "openings-active-leaks-section"
+    ]);
+    expect(sectionIdsIn(findByTestId(renderer.root, "openings-right-column"))).toEqual([
+      "openings-strengths-section",
+      "openings-watchlist-section"
+    ]);
+    await act(async () => {
+      renderer.unmount();
+    });
+
+    // 3. iPhone single-column keeps weakness-first vertical reading order
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+          <OpeningsHubView
+            blackAnalysis={fullSnapshot.analysis.black}
+            blackTree={fullSnapshot.trees.black}
+            cachedEvalCount={fullSnapshot.cachedEvalCount}
+            initialColor="w"
+            whiteAnalysis={fullSnapshot.analysis.white}
+            whiteTree={fullSnapshot.trees.white}
+            onSelectNode={jest.fn()}
+          />
+        </PracticeViewportProvider>
+      );
+    });
+    expect(sectionIdsIn(findByTestId(renderer.root, "openings-single-column"))).toEqual([
+      "openings-active-leaks-section",
+      "openings-tactical-blind-spots-section",
+      "openings-positional-blind-spots-section",
+      "openings-strengths-section",
+      "openings-watchlist-section"
+    ]);
+    await act(async () => {
+      renderer.unmount();
+    });
+
+    // 4. iPad viewport when only one column has content (e.g. Phase-1 Core Strengths only) falls back to full-width single column
+    const strengthsOnlyAnalysis = {
+      ...fullSnapshot.analysis.white,
+      activeLeaks: [],
+      practicalBlindSpots: [],
+      workingTraps: []
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <PracticeViewportProvider value={{ width: 1180, height: 820, fontScale: 1 }}>
+          <OpeningsHubView
+            blackAnalysis={fullSnapshot.analysis.black}
+            blackTree={fullSnapshot.trees.black}
+            cachedEvalCount={fullSnapshot.cachedEvalCount}
+            initialColor="w"
+            whiteAnalysis={strengthsOnlyAnalysis}
+            whiteTree={fullSnapshot.trees.white}
+            onSelectNode={jest.fn()}
+          />
+        </PracticeViewportProvider>
+      );
+    });
+    expect(queryByTestId(renderer.root, "openings-two-column-grid")).toBeNull();
+    expect(sectionIdsIn(findByTestId(renderer.root, "openings-single-column"))).toEqual([
+      "openings-strengths-section"
+    ]);
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
 });
