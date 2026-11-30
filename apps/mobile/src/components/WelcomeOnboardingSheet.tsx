@@ -1,5 +1,5 @@
-import React, { useRef } from "react";
-import { ScrollView, View } from "react-native";
+import React, { useRef, useState } from "react";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { makeStyles } from "../theme/index.ts";
 import { useTranslation } from "../i18n/index.ts";
@@ -9,10 +9,11 @@ import { SafeAreaModalBackdrop } from "./SafeAreaModalBackdrop.tsx";
 import { AppModal } from "./AppModal.tsx";
 import { AppText, Button, IconTile } from "./ui/index.tsx";
 
-// Lightweight Welcome Onboarding sheet for brand-new 2.0 installs:
-// introduces the new Games tab (link Chess.com / Lichess, offline Game Review,
-// and personal puzzles), offline tactics, and Maia early preview, then lets the
-// user jump straight into Games or start practicing on Home.
+// Lightweight Welcome Onboarding sheet for brand-new installs:
+// introduces Games (account linking, offline Game Review, Openings, personal
+// puzzles), offline tactics, and Maia early preview, then lets the user jump
+// straight into Games or start practicing on Home. At accessibility text sizes
+// (AX3+) topBar and footer scroll inside the sheet so content stays readable.
 
 const REGULAR_WIDTH = 600;
 const SHORT_HEIGHT = 500;
@@ -21,6 +22,7 @@ const WINDOW_MARGIN = 8;
 const CENTERED_MARGIN = 24;
 const SHORT_MARGIN = 12;
 const TITLE_MAX_FONT_MULTIPLIER = 1.35;
+const ACCESSIBILITY_SCROLL_CHROME_FONT_SCALE = 1.8;
 const HEADLINE_LINE_HEIGHT = 21;
 const TILE_SIZE = 30;
 
@@ -43,16 +45,70 @@ export function WelcomeOnboardingSheet({
   const { fontScale, height, width } = usePracticeViewport();
   const scrollRef = useRef<ScrollView | null>(null);
   const scrollViewHeight = useRef(0);
+  const scrollContentHeight = useRef(0);
+  const [isScrollable, setIsScrollable] = useState(false);
 
   if (!visible) {
     return null;
   }
 
+  const resolvedFontScale = fontScale ?? 1;
   const centered = width >= REGULAR_WIDTH;
   const short = height < SHORT_HEIGHT;
+  const accessibilityScale = resolvedFontScale >= ACCESSIBILITY_SCROLL_CHROME_FONT_SCALE;
   const margin = short ? SHORT_MARGIN : centered ? CENTERED_MARGIN : WINDOW_MARGIN;
   const maxHeight = Math.max(240, height - insets.top - insets.bottom - margin * 2);
-  const tileOffset = Math.max(0, Math.round((HEADLINE_LINE_HEIGHT * (fontScale ?? 1) - TILE_SIZE) / 2));
+  const tileOffset = Math.max(0, Math.round((HEADLINE_LINE_HEIGHT * resolvedFontScale - TILE_SIZE) / 2));
+
+  const updateScrollability = () => {
+    const nextScrollable =
+      scrollViewHeight.current > 0 &&
+      scrollContentHeight.current > scrollViewHeight.current + 1;
+    setIsScrollable((previous) => (previous === nextScrollable ? previous : nextScrollable));
+  };
+
+  const skipBar = (
+    <View
+      style={[
+        styles.topBar,
+        accessibilityScale ? styles.topBarInline : null,
+        short && !accessibilityScale ? styles.topBarShort : null
+      ]}
+    >
+      <Button
+        label={t("onboarding.skip")}
+        size="compact"
+        testID="welcome-onboarding-skip"
+        variant="plain"
+        onPress={onComplete}
+      />
+    </View>
+  );
+
+  const footerActions = (
+    <View
+      style={[
+        styles.footer,
+        accessibilityScale ? styles.footerInline : null,
+        short && !accessibilityScale ? styles.footerShort : null,
+        !accessibilityScale && isScrollable ? styles.footerSeparated : null
+      ]}
+    >
+      <Button
+        label={content.openGamesActionLabel}
+        stretch
+        testID="welcome-onboarding-open-games"
+        onPress={onOpenGames}
+      />
+      <Button
+        label={content.startPracticingLabel}
+        stretch
+        testID="welcome-onboarding-start-practicing"
+        variant="plain"
+        onPress={onComplete}
+      />
+    </View>
+  );
 
   return (
     <AppModal
@@ -72,30 +128,30 @@ export function WelcomeOnboardingSheet({
           style={[styles.sheet, { maxHeight, maxWidth: SHEET_MAX_WIDTH }]}
           testID="welcome-onboarding-sheet"
         >
-          <View style={[styles.topBar, short ? styles.topBarShort : null]}>
-            <Button
-              label={t("onboarding.skip")}
-              size="compact"
-              testID="welcome-onboarding-skip"
-              variant="plain"
-              onPress={onComplete}
-            />
-          </View>
+          {accessibilityScale ? null : skipBar}
 
           <ScrollView
             ref={scrollRef}
             onContentSizeChange={(_, contentHeight) => {
+              scrollContentHeight.current = contentHeight;
+              updateScrollability();
               if (contentHeight > scrollViewHeight.current + 1 && scrollViewHeight.current > 0) {
                 scrollRef.current?.flashScrollIndicators?.();
               }
             }}
             onLayout={(event) => {
               scrollViewHeight.current = event.nativeEvent.layout.height;
+              updateScrollability();
             }}
-            contentContainerStyle={[styles.scrollContent, short ? styles.scrollContentShort : null]}
+            contentContainerStyle={[
+              styles.scrollContent,
+              accessibilityScale ? styles.scrollContentAccessible : null,
+              short ? styles.scrollContentShort : null
+            ]}
             style={styles.scroll}
             testID="welcome-onboarding-scroll"
           >
+            {accessibilityScale ? skipBar : null}
             <AppText
               accessibilityRole="header"
               maxFontSizeMultiplier={TITLE_MAX_FONT_MULTIPLIER}
@@ -134,23 +190,10 @@ export function WelcomeOnboardingSheet({
             >
               {content.feedbackNote}
             </AppText>
+            {accessibilityScale ? footerActions : null}
           </ScrollView>
 
-          <View style={[styles.footer, short ? styles.footerShort : null]}>
-            <Button
-              label={content.openGamesActionLabel}
-              stretch
-              testID="welcome-onboarding-open-games"
-              onPress={onOpenGames}
-            />
-            <Button
-              label={content.startPracticingLabel}
-              stretch
-              testID="welcome-onboarding-start-practicing"
-              variant="plain"
-              onPress={onComplete}
-            />
-          </View>
+          {accessibilityScale ? null : footerActions}
         </View>
       </SafeAreaModalBackdrop>
     </AppModal>
@@ -175,6 +218,10 @@ const useStyles = makeStyles((theme) => ({
     paddingHorizontal: 16,
     paddingTop: 12
   },
+  topBarInline: {
+    paddingHorizontal: 0,
+    paddingTop: 0
+  },
   topBarShort: {
     paddingTop: 6
   },
@@ -184,9 +231,14 @@ const useStyles = makeStyles((theme) => ({
   },
   scrollContent: {
     gap: 18,
-    paddingBottom: 8,
+    paddingBottom: 12,
     paddingHorizontal: 28,
     paddingTop: 6
+  },
+  scrollContentAccessible: {
+    paddingBottom: 18,
+    paddingHorizontal: 20,
+    paddingTop: 12
   },
   scrollContentShort: {
     gap: 12,
@@ -220,6 +272,15 @@ const useStyles = makeStyles((theme) => ({
     paddingBottom: 18,
     paddingHorizontal: 28,
     paddingTop: 12
+  },
+  footerInline: {
+    paddingBottom: 0,
+    paddingHorizontal: 0,
+    paddingTop: 6
+  },
+  footerSeparated: {
+    borderTopColor: theme.colors.border.default,
+    borderTopWidth: StyleSheet.hairlineWidth
   },
   footerShort: {
     gap: 4,

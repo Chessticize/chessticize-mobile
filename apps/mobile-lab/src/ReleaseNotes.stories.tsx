@@ -4,10 +4,10 @@ import { LabScenario, type LabStoryPresentation } from "./LabScenario.tsx";
 import type { LabScenarioId } from "./scenarioRegistry.ts";
 import { clickTestId, waitForAbsentTestId, waitForTestId, waitForText } from "./storyPlay.ts";
 
-// What’s New & Welcome Onboarding for 2.0.0.
+// What’s New & Welcome Onboarding for 2.1.0.
 // Shown on a phone in portrait and landscape and on an iPad or tablet in
-// portrait and landscape, in light and dark, plus large text. The real app
-// wires the same sheets to the stored last-seen version and onboarding state.
+// portrait and landscape, in light and dark, plus large text. Covers both
+// the 2.0 -> 2.1 incremental sheet and the 1.7 -> 2.1 combined catch-up sheet.
 
 const meta = {
   title: "Release Notes",
@@ -44,24 +44,33 @@ function sheetStory({
   viewport: Viewport;
 }): Story {
   const storyPresentation: LabStoryPresentation = { storyId, title };
+  // Keep canonical light phonePortrait stories unlocked so toolbar controls and
+  // automated multi-viewport/theme/locale UI review captures can override globals.
+  const pinGlobals = theme !== "light" || viewport !== "phonePortrait";
   return {
     args: { scenarioId: PLATFORM_SCENARIO[platform], storyPresentation },
-    globals: { theme, viewport: { value: viewport, isRotated: false } },
+    ...(pinGlobals ? { globals: { theme, viewport: { value: viewport, isRotated: false } } } : {}),
     ...(textScale === undefined ? {} : { parameters: { labTextScale: textScale } }),
     play: async ({ canvasElement }) => {
       await waitForTestId(canvasElement, "whats-new-sheet");
-      await waitForText(canvasElement, "What’s New in Chessticize 2.0");
-      await waitForText(canvasElement, "New Games tab");
-      await waitForText(canvasElement, "Free offline Game Review");
-      await waitForText(canvasElement, "Generate puzzles from your games");
-      await waitForText(canvasElement, "Play offline against Maia");
+      await waitForText(canvasElement, "What’s New in Chessticize 2.1");
+      await waitForText(canvasElement, "Opening Repertoire & Blind Spots");
+      await waitForText(canvasElement, "Faster analysis & smoother large libraries");
+      await waitForText(
+        canvasElement,
+        platform === "ios"
+          ? "Sharper personal puzzles & iCloud sync"
+          : "Sharper personal & opening puzzles"
+      );
       await expectSheetFitsWindow(canvasElement, ["whats-new-sheet", "whats-new-open-games", "whats-new-continue"]);
     }
   };
 }
 
-// The sheet and its footer actions stay inside the window, including under large text
-// and in landscape, where the highlights scroll instead of pushing actions away.
+// The sheet stays inside the window across all viewports and text scales. Pinned
+// footer actions stay inside the window; at AX3+ accessibility scales the footer
+// scrolls inside the sheet so highlights remain readable, and must stay within
+// the sheet's horizontal width.
 async function expectSheetFitsWindow(
   canvasElement: HTMLElement,
   testIds: readonly string[] = ["whats-new-sheet", "whats-new-continue"]
@@ -70,8 +79,12 @@ async function expectSheetFitsWindow(
   const view = canvasElement.ownerDocument.defaultView!;
   await waitFor(() => {
     for (const testID of testIds) {
-      const rect = body.getByTestId(testID).getBoundingClientRect();
-      if (rect.top < -0.5 || rect.bottom > view.innerHeight + 0.5) {
+      const element = body.getByTestId(testID);
+      const rect = element.getBoundingClientRect();
+      const insideScroll = Boolean(
+        element.closest('[data-testid="whats-new-scroll"], [data-testid="welcome-onboarding-scroll"]')
+      );
+      if (!insideScroll && (rect.top < -0.5 || rect.bottom > view.innerHeight + 0.5)) {
         throw new Error(`${testID} must stay inside the window (${rect.top} to ${rect.bottom} of ${view.innerHeight})`);
       }
       if (rect.left < -0.5 || rect.right > view.innerWidth + 0.5) {
@@ -330,6 +343,26 @@ export const IosOpenGames: Story = {
   }
 };
 
+export const IosCatchupLight: Story = {
+  name: "iOS · 1.7 → 2.1 catch-up · light",
+  args: {
+    scenarioId: "release-notes-catchup-ios",
+    storyPresentation: {
+      storyId: "release-notes--ios-catchup-light",
+      title: "iOS · 1.7 → 2.1 catch-up · light"
+    }
+  },
+  play: async ({ canvasElement }) => {
+    await waitForTestId(canvasElement, "whats-new-sheet");
+    await waitForText(canvasElement, "What’s New in Chessticize 2.1");
+    await waitForText(canvasElement, "Games tab & offline Game Review");
+    await waitForText(canvasElement, "Opening Repertoire & Blind Spots");
+    await waitForText(canvasElement, "Puzzles from your own games");
+    await waitForText(canvasElement, "Play Maia offline & faster engine");
+    await expectSheetFitsWindow(canvasElement, ["whats-new-sheet", "whats-new-open-games", "whats-new-continue"]);
+  }
+};
+
 export const WelcomeOnboardingOverview: Story = {
   name: "Welcome Onboarding · Overview",
   args: {
@@ -339,11 +372,10 @@ export const WelcomeOnboardingOverview: Story = {
       title: "Welcome Onboarding · Overview"
     }
   },
-  globals: { theme: "light", viewport: { value: "phonePortrait", isRotated: false } },
   play: async ({ canvasElement }) => {
     await waitForTestId(canvasElement, "welcome-onboarding-sheet");
     await waitForText(canvasElement, "Welcome to Chessticize");
-    await waitForText(canvasElement, "New Games tab");
+    await waitForText(canvasElement, "Games, Review & Openings");
     await expectSheetFitsWindow(canvasElement, [
       "welcome-onboarding-sheet",
       "welcome-onboarding-open-games",

@@ -2601,6 +2601,7 @@ export function PracticePocScreen({
                     seededHistoryStatus={seededHistoryStatus}
                     onShowWhatsNew={whatsNew.open}
                     onSimulateWhatsNewUpdate={whatsNew.simulateUpdate}
+                    onSimulateWhatsNewMajorUpdate={whatsNew.simulateMajorUpdate}
                     onShowWelcomeOnboarding={whatsNew.openOnboarding}
                     onSimulateFreshInstall={whatsNew.simulateFreshInstall}
                     {...(simulationProfile
@@ -3035,7 +3036,13 @@ export function PracticePocScreen({
         visible={whatsNew.visible}
         onContinue={whatsNew.dismiss}
         onOpenGames={() => {
+          const target = whatsNew.content.primaryActionTarget;
           whatsNew.dismiss();
+          if (target === "openings") {
+            clearGamesActiveSurface();
+            gamesHubViewRef.current = "openings";
+            setGamesHubView("openings");
+          }
           setTab("games");
         }}
       />

@@ -5,6 +5,7 @@ import {
   compareReleaseVersions,
   decideLaunchGuideOnLaunch,
   decideWhatsNewOnLaunch,
+  decideWhatsNewVariant,
   defaultOnboardingGuideProgress,
   parseReleaseVersion,
   resetContextualOnboardingGuides,
@@ -124,9 +125,10 @@ test("the notes wait while another tab or a first-run surface owns the screen", 
 
 function launchGuide(overrides: Partial<LaunchGuideInput> = {}): ReturnType<typeof decideLaunchGuideOnLaunch> {
   return decideLaunchGuideOnLaunch({
-    releaseVersion: "2.0.0",
+    releaseVersion: "2.1.0",
     onboardingMinVersion: "2.0.0",
-    appVersion: "2.0.0",
+    majorCatchupThresholdVersion: "2.0.0",
+    appVersion: "2.1.0",
     hasExistingProgress: false,
     hasLinkedOrImportedGames: false,
     welcomeSeen: false,
@@ -134,49 +136,84 @@ function launchGuide(overrides: Partial<LaunchGuideInput> = {}): ReturnType<type
   });
 }
 
-test("fresh 2.0 install routes to Welcome Onboarding without prematurely recording What's New", () => {
+test("fresh 2.1 install routes to Welcome Onboarding without prematurely recording What's New", () => {
   assert.deepEqual(launchGuide(), { surface: "welcome_onboarding" });
-  assert.deepEqual(launchGuide({ appVersion: "2.0.0-dev" }), { surface: "welcome_onboarding" });
-  assert.deepEqual(launchGuide({ appVersion: "2.1.0" }), { surface: "welcome_onboarding" });
+  assert.deepEqual(launchGuide({ appVersion: "2.1.0-dev" }), { surface: "welcome_onboarding" });
+  assert.deepEqual(launchGuide({ appVersion: "2.2.0" }), { surface: "welcome_onboarding" });
 });
 
-test("upgrading user from 1.x routes to What's New and never Welcome Onboarding", () => {
+test("upgrading user from 2.0.x routes to incremental 2.1 What's New", () => {
+  assert.deepEqual(
+    launchGuide({ lastSeenVersion: "2.0.0", hasExistingProgress: true }),
+    { surface: "whats_new", whatsNewVariant: "incremental" }
+  );
+  assert.deepEqual(
+    launchGuide({ lastSeenVersion: "2.0.0", hasExistingProgress: false, welcomeSeen: true }),
+    { surface: "whats_new", whatsNewVariant: "incremental" }
+  );
+  assert.deepEqual(
+    launchGuide({ lastSeenVersion: "2.0.1", hasLinkedOrImportedGames: true }),
+    { surface: "whats_new", whatsNewVariant: "incremental" }
+  );
+});
+
+test("upgrading user jumping directly from 1.x to 2.1 routes to major_catchup What's New", () => {
   assert.deepEqual(
     launchGuide({ lastSeenVersion: "1.7.0", hasExistingProgress: true }),
-    { surface: "whats_new" }
+    { surface: "whats_new", whatsNewVariant: "major_catchup" }
   );
   assert.deepEqual(
     launchGuide({ lastSeenVersion: "1.7.0", hasExistingProgress: false }),
-    { surface: "whats_new" }
+    { surface: "whats_new", whatsNewVariant: "major_catchup" }
   );
   assert.deepEqual(
     launchGuide({ lastSeenVersion: undefined, hasExistingProgress: true }),
-    { surface: "whats_new" }
+    { surface: "whats_new", whatsNewVariant: "major_catchup" }
   );
   assert.deepEqual(
     launchGuide({ lastSeenVersion: undefined, hasLinkedOrImportedGames: true }),
-    { surface: "whats_new" }
+    { surface: "whats_new", whatsNewVariant: "major_catchup" }
+  );
+  // If welcome onboarding was already completed on 2.0+ without a stored version, do not re-show 2.0 catch-up.
+  assert.deepEqual(
+    launchGuide({ lastSeenVersion: undefined, hasExistingProgress: true, welcomeSeen: true }),
+    { surface: "whats_new", whatsNewVariant: "incremental" }
   );
 });
 
-test("once Welcome Onboarding or What's New is completed, subsequent launches show nothing", () => {
+test("decideWhatsNewVariant defaults to incremental when no major catch-up threshold is configured", () => {
+  assert.equal(decideWhatsNewVariant({ lastSeenVersion: "1.7.0" }), "incremental");
+  assert.equal(
+    decideWhatsNewVariant({ lastSeenVersion: "1.7.0", majorCatchupThresholdVersion: "2.0.0" }),
+    "major_catchup"
+  );
+  assert.equal(
+    decideWhatsNewVariant({ lastSeenVersion: "2.0.0", majorCatchupThresholdVersion: "2.0.0" }),
+    "incremental"
+  );
+});
+
+test("once Welcome Onboarding or What's New 2.1 is completed, subsequent launches show nothing", () => {
   assert.deepEqual(
-    launchGuide({ lastSeenVersion: "2.0.0", welcomeSeen: true }),
+    launchGuide({ lastSeenVersion: "2.1.0", welcomeSeen: true }),
     { surface: "none" }
   );
   assert.deepEqual(
-    launchGuide({ lastSeenVersion: "2.0.0", hasExistingProgress: true, welcomeSeen: false }),
+    launchGuide({ lastSeenVersion: "2.1.0", hasExistingProgress: true, welcomeSeen: false }),
     { surface: "none" }
   );
   // If welcome was already seen without recording a version, record the running version silently.
   assert.deepEqual(
     launchGuide({ lastSeenVersion: undefined, welcomeSeen: true }),
-    { surface: "none", recordSeenVersion: "2.0.0" }
+    { surface: "none", recordSeenVersion: "2.1.0" }
   );
 });
 
-test("older or unreadable versions never trigger 2.0 launch guides", () => {
+test("older or unreadable versions never trigger 2.1 What's New", () => {
   assert.deepEqual(launchGuide({ appVersion: "1.7.1" }), { surface: "none" });
+  assert.deepEqual(launchGuide({ appVersion: "2.0.0", lastSeenVersion: "1.7.0", hasExistingProgress: true }), {
+    surface: "none"
+  });
   assert.deepEqual(launchGuide({ appVersion: "test-version" }), { surface: "none" });
 });
 
