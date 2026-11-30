@@ -185,6 +185,60 @@ function createPopulatedOpeningsService(includePhase2Evals: boolean): PracticeSe
 
   service.upsertImportedGames(games, STORY_NOW_ISO);
 
+  // Seed 2 White opening-phase puzzles so the Opening Puzzles card renders in Storybook
+  if (games[0]) {
+    service.replaceGameUserPuzzles(
+      games[0].id,
+      [
+        {
+          idSeed: "story_open_arrow_1",
+          ply: 9,
+          moveNumber: 5,
+          puzzleKind: "arrow_duel",
+          momentKind: "own_blunder_punished",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: "rn1qkbnr/ppp2ppp/4p3/3p1b2/3P1B2/2N2P2/PPP1P1PP/R2QKBNR w KQkq - 1 5",
+          solutionMoves: ["e2e4", "f5g6"],
+          prevCp: 65,
+          cp: -220,
+          winChanceSwing: 28,
+          themes: ["opening"],
+          lengthTag: "oneMove",
+          phaseTag: "opening",
+          caliberScore: 84
+        }
+      ],
+      { opponentName: "club_rival_1", timeClass: "rapid" }
+    );
+  }
+  if (games[1]) {
+    service.replaceGameUserPuzzles(
+      games[1].id,
+      [
+        {
+          idSeed: "story_open_line_1",
+          ply: 7,
+          moveNumber: 4,
+          puzzleKind: "line",
+          momentKind: "opponent_blunder_missed",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: "rnbqkb1r/ppp2ppp/4pn2/3p1b2/3P1B2/2N5/PPP1PPPP/R2QKBNR w KQkq - 2 4",
+          solutionMoves: ["c3b5", "b8a6", "e2e3"],
+          prevCp: 40,
+          cp: 280,
+          winChanceSwing: 24,
+          themes: ["opening", "fork"],
+          lengthTag: "short",
+          phaseTag: "opening",
+          caliberScore: 82
+        }
+      ],
+      { opponentName: "club_rival_2", timeClass: "rapid" }
+    );
+  }
+
   if (includePhase2Evals) {
     // Verified winning sibling: 5.g4 is objectively sound when Black has ...Nf6
     service.saveOpeningNodeEval({

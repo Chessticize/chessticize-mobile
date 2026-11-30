@@ -290,10 +290,28 @@ export function GamesHubScreen({
     },
     [controlledHubView, onHubViewChange]
   );
-  const [filtersExpanded, setFiltersExpanded] = useState(false);
-  const [accountFilter, setAccountFilter] = useState<string>("all");
+  const [filtersExpandedByView, setFiltersExpandedByView] = useState<
+    Record<GamesHubView, boolean>
+  >({
+    games: false,
+    openings: false,
+    puzzles: false
+  });
+  const [accountFilterByView, setAccountFilterByView] = useState<
+    Record<GamesHubView, string>
+  >({
+    games: "all",
+    openings: "all",
+    puzzles: "all"
+  });
   const [statusFilter, setStatusFilter] = useState<GamesStatusFilter>("all");
-  const [timeClassFilter, setTimeClassFilter] = useState<GamesTimeClassFilter>("all");
+  const [timeClassFilterByView, setTimeClassFilterByView] = useState<
+    Record<GamesHubView, GamesTimeClassFilter>
+  >({
+    games: "all",
+    openings: "all",
+    puzzles: "all"
+  });
   const [puzzlePhaseFilter, setPuzzlePhaseFilter] = useState<"all" | "opening">("all");
   const [puzzleColorFilter, setPuzzleColorFilter] = useState<"all" | RepertoireColor>("all");
   const [puzzleKindFilter, setPuzzleKindFilter] = useState<"all" | "arrow_duel" | "line">("all");
@@ -426,6 +444,41 @@ export function GamesHubScreen({
         ? "games"
         : hubView;
 
+  const filtersExpanded = filtersExpandedByView[effectiveHubView];
+  const setFiltersExpanded = useCallback(
+    (updater: boolean | ((prev: boolean) => boolean)): void => {
+      setFiltersExpandedByView((current) => {
+        const prev = current[effectiveHubView];
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        if (next === prev) {
+          return current;
+        }
+        return { ...current, [effectiveHubView]: next };
+      });
+    },
+    [effectiveHubView]
+  );
+  const setAccountFilter = useCallback(
+    (next: string): void => {
+      setAccountFilterByView((current) =>
+        current[effectiveHubView] === next
+          ? current
+          : { ...current, [effectiveHubView]: next }
+      );
+    },
+    [effectiveHubView]
+  );
+  const setTimeClassFilter = useCallback(
+    (next: GamesTimeClassFilter): void => {
+      setTimeClassFilterByView((current) =>
+        current[effectiveHubView] === next
+          ? current
+          : { ...current, [effectiveHubView]: next }
+      );
+    },
+    [effectiveHubView]
+  );
+
   const snapshot = useMemo(() => {
     void revision;
     void gamesBatchTick;
@@ -521,10 +574,18 @@ export function GamesHubScreen({
     return [...byKey.values()];
   }, [locale, snapshot.gamesSummary.distinctAccounts, snapshot.linkedAccounts]);
 
-  const effectiveAccountFilter =
-    accountFilter === "all" || availableAccountFilters.some((item) => item.key === accountFilter)
-      ? accountFilter
-      : "all";
+  const resolveAccountFilter = useCallback(
+    (raw: string): string =>
+      raw === "all" || availableAccountFilters.some((item) => item.key === raw)
+        ? raw
+        : "all",
+    [availableAccountFilters]
+  );
+
+  const effectiveGamesAccountFilter = resolveAccountFilter(accountFilterByView.games);
+  const effectiveOpeningsAccountFilter = resolveAccountFilter(accountFilterByView.openings);
+  const effectivePuzzlesAccountFilter = resolveAccountFilter(accountFilterByView.puzzles);
+  const effectiveAccountFilter = resolveAccountFilter(accountFilterByView[effectiveHubView]);
 
   const availableTimeClassFilters = useMemo(() => {
     const present = new Set(snapshot.gamesSummary.distinctTimeClasses);
@@ -544,58 +605,74 @@ export function GamesHubScreen({
     });
   }, [snapshot.gamesSummary.distinctTimeClasses]);
 
-  const effectiveTimeClassFilter: GamesTimeClassFilter = availableTimeClassFilters.includes(
-    timeClassFilter
-  )
-    ? timeClassFilter
-    : "all";
+  const resolveTimeClassFilter = useCallback(
+    (raw: GamesTimeClassFilter): GamesTimeClassFilter =>
+      availableTimeClassFilters.includes(raw) ? raw : "all",
+    [availableTimeClassFilters]
+  );
 
-  const matchesAccountFilter = useCallback(
+  const effectiveGamesTimeClassFilter = resolveTimeClassFilter(timeClassFilterByView.games);
+  const effectiveOpeningsTimeClassFilter = resolveTimeClassFilter(timeClassFilterByView.openings);
+  const effectivePuzzlesTimeClassFilter = resolveTimeClassFilter(timeClassFilterByView.puzzles);
+  const effectiveTimeClassFilter = resolveTimeClassFilter(timeClassFilterByView[effectiveHubView]);
+
+  const matchesPuzzleAccountFilter = useCallback(
     (game: StoredImportedGame | undefined): boolean => {
-      if (effectiveAccountFilter === "all") {
+      if (effectivePuzzlesAccountFilter === "all") {
         return true;
       }
       if (!game) {
         return false;
       }
-      if (effectiveAccountFilter === "pgn") {
+      if (effectivePuzzlesAccountFilter === "pgn") {
         return game.platform === "pgn";
       }
-      if (effectiveAccountFilter === "maia") {
+      if (effectivePuzzlesAccountFilter === "maia") {
         return game.platform === "maia";
       }
       const key = `${game.platform}:${(game.username ?? "").toLowerCase()}`;
-      return key === effectiveAccountFilter;
+      return key === effectivePuzzlesAccountFilter;
     },
-    [effectiveAccountFilter]
+    [effectivePuzzlesAccountFilter]
   );
 
   const activeGamesSqlFilter = useMemo(
-    () => buildGamesSqlFilter(effectiveAccountFilter, effectiveTimeClassFilter, statusFilter),
-    [effectiveAccountFilter, effectiveTimeClassFilter, statusFilter]
+    () =>
+      buildGamesSqlFilter(
+        effectiveGamesAccountFilter,
+        effectiveGamesTimeClassFilter,
+        statusFilter
+      ),
+    [effectiveGamesAccountFilter, effectiveGamesTimeClassFilter, statusFilter]
   );
 
   const puzzlesInGameScope = useMemo(
     () =>
       snapshot.orderedUserPuzzles.filter((puzzle) => {
         if (isOpeningPuzzleId(puzzle.id)) {
-          if (effectiveTimeClassFilter !== "all") {
+          if (effectivePuzzlesTimeClassFilter !== "all") {
             return false;
           }
-          if (effectiveAccountFilter === "all") {
+          if (effectivePuzzlesAccountFilter === "all") {
             return true;
           }
           const sourceGame = snapshot.gameById.get(puzzle.gameId);
-          return sourceGame ? matchesAccountFilter(sourceGame) : false;
+          return sourceGame ? matchesPuzzleAccountFilter(sourceGame) : false;
         }
         const sourceGame = snapshot.gameById.get(puzzle.gameId);
-        if (!matchesAccountFilter(sourceGame)) {
+        if (!matchesPuzzleAccountFilter(sourceGame)) {
           return false;
         }
         const puzzleTimeClass = puzzle.timeClass ?? sourceGame?.timeClass ?? "other";
-        return matchesGamesTimeClassFilter(puzzleTimeClass, effectiveTimeClassFilter);
+        return matchesGamesTimeClassFilter(puzzleTimeClass, effectivePuzzlesTimeClassFilter);
       }),
-    [effectiveAccountFilter, effectiveTimeClassFilter, matchesAccountFilter, snapshot.gameById, snapshot.orderedUserPuzzles]
+    [
+      effectivePuzzlesAccountFilter,
+      effectivePuzzlesTimeClassFilter,
+      matchesPuzzleAccountFilter,
+      snapshot.gameById,
+      snapshot.orderedUserPuzzles
+    ]
   );
 
   const hasOpeningPuzzlesInScope = useMemo(() => {
@@ -866,8 +943,8 @@ export function GamesHubScreen({
     const timer = setTimeout(() => {
       if (cancelled) return;
       const scopedFilter = buildGamesSqlFilter(
-        effectiveAccountFilter,
-        effectiveTimeClassFilter,
+        effectiveGamesAccountFilter,
+        effectiveGamesTimeClassFilter,
         "analyzed"
       );
       const gamesInScope = service.listImportedGames({
@@ -899,9 +976,9 @@ export function GamesHubScreen({
       clearTimeout(timer);
     };
   }, [
-    effectiveAccountFilter,
+    effectiveGamesAccountFilter,
+    effectiveGamesTimeClassFilter,
     effectiveHubView,
-    effectiveTimeClassFilter,
     gamesBatchCompletedTick,
     gamesBatchTick,
     hubSummary.gamesSummary.totalCount,
@@ -951,23 +1028,28 @@ export function GamesHubScreen({
 
   const prevGamesFilterKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    const key = `${effectiveAccountFilter}|${effectiveTimeClassFilter}|${statusFilter}`;
+    const key = `${effectiveGamesAccountFilter}|${effectiveGamesTimeClassFilter}|${statusFilter}`;
     if (prevGamesFilterKeyRef.current !== null && prevGamesFilterKeyRef.current !== key) {
       setVisibleGamesLimit(GAMES_PAGE_SIZE);
     }
     prevGamesFilterKeyRef.current = key;
-  }, [effectiveAccountFilter, effectiveTimeClassFilter, setVisibleGamesLimit, statusFilter]);
+  }, [
+    effectiveGamesAccountFilter,
+    effectiveGamesTimeClassFilter,
+    setVisibleGamesLimit,
+    statusFilter
+  ]);
 
   useEffect(() => {
     setVisiblePuzzlesLimit(PUZZLES_PAGE_SIZE);
   }, [
-    effectiveAccountFilter,
+    effectivePuzzlesAccountFilter,
     effectivePuzzleColorFilter,
     effectivePuzzleDifficultyFilter,
     effectivePuzzleKindFilter,
     effectivePuzzlePhaseFilter,
     effectivePuzzleThemeFilter,
-    effectiveTimeClassFilter
+    effectivePuzzlesTimeClassFilter
   ]);
 
   const hasActiveFilters =
@@ -981,47 +1063,53 @@ export function GamesHubScreen({
         effectivePuzzleDifficultyFilter !== "all" ||
         effectivePuzzleThemeFilter !== "all"));
 
-  const activeFilterSummaryLabel = useMemo(() => {
+  const activeFilterPills = useMemo(() => {
     if (!hasActiveFilters) {
-      return null;
+      return [] as Array<{ key: string; label: string }>;
     }
-    const parts: string[] = [];
+    const pills: Array<{ key: string; label: string }> = [];
     if (effectiveAccountFilter !== "all") {
       const match = availableAccountFilters.find((item) => item.key === effectiveAccountFilter);
       if (match) {
-        parts.push(match.label);
+        pills.push({ key: `account:${match.key}`, label: match.label });
       }
     }
     if (effectiveHubView === "games" && statusFilter !== "all") {
-      parts.push(t(`games.filter.${statusFilter}`));
+      pills.push({ key: `status:${statusFilter}`, label: t(`games.filter.${statusFilter}`) });
     }
     if (effectiveTimeClassFilter !== "all") {
-      parts.push(gameTimeClassLabel(effectiveTimeClassFilter, locale));
+      pills.push({
+        key: `time:${effectiveTimeClassFilter}`,
+        label: gameTimeClassLabel(effectiveTimeClassFilter, locale)
+      });
     }
     if (effectiveHubView === "puzzles") {
       if (effectivePuzzlePhaseFilter === "opening") {
-        parts.push(customThemeLabel("opening", locale));
+        pills.push({ key: "phase:opening", label: customThemeLabel("opening", locale) });
       }
       if (effectivePuzzleColorFilter === "w") {
-        parts.push(t("common.white"));
+        pills.push({ key: "color:w", label: t("common.white") });
       } else if (effectivePuzzleColorFilter === "b") {
-        parts.push(t("common.black"));
+        pills.push({ key: "color:b", label: t("common.black") });
       }
       if (effectivePuzzleKindFilter === "arrow_duel") {
-        parts.push(t("common.arrowDuel"));
+        pills.push({ key: "kind:arrow_duel", label: t("common.arrowDuel") });
       } else if (effectivePuzzleKindFilter === "line") {
-        parts.push(t("common.standard"));
+        pills.push({ key: "kind:line", label: t("common.standard") });
       }
       if (effectivePuzzleDifficultyFilter === "at_level") {
-        parts.push(t("games.filter.atMyLevel"));
+        pills.push({ key: "difficulty:at_level", label: t("games.filter.atMyLevel") });
       } else if (effectivePuzzleDifficultyFilter === "stretch") {
-        parts.push(t("games.filter.stretch"));
+        pills.push({ key: "difficulty:stretch", label: t("games.filter.stretch") });
       }
       if (effectivePuzzleThemeFilter !== "all") {
-        parts.push(customThemeLabel(effectivePuzzleThemeFilter, locale));
+        pills.push({
+          key: `theme:${effectivePuzzleThemeFilter}`,
+          label: customThemeLabel(effectivePuzzleThemeFilter, locale)
+        });
       }
     }
-    return parts.length > 0 ? parts.join(" · ") : null;
+    return pills;
   }, [
     availableAccountFilters,
     effectiveAccountFilter,
@@ -1039,17 +1127,28 @@ export function GamesHubScreen({
   ]);
 
   const resetAllFilters = useCallback((): void => {
-    setAccountFilter("all");
-    setStatusFilter("all");
-    setTimeClassFilter("all");
-    setPuzzlePhaseFilter("all");
-    setPuzzleColorFilter("all");
-    setPuzzleKindFilter("all");
-    setPuzzleDifficultyFilter("all");
-    setPuzzleThemeFilter("all");
-    setVisibleGamesLimit(GAMES_PAGE_SIZE);
-    setVisiblePuzzlesLimit(PUZZLES_PAGE_SIZE);
-  }, [setVisibleGamesLimit]);
+    setAccountFilterByView((current) =>
+      current[effectiveHubView] === "all"
+        ? current
+        : { ...current, [effectiveHubView]: "all" }
+    );
+    setTimeClassFilterByView((current) =>
+      current[effectiveHubView] === "all"
+        ? current
+        : { ...current, [effectiveHubView]: "all" }
+    );
+    if (effectiveHubView === "games") {
+      setStatusFilter("all");
+      setVisibleGamesLimit(GAMES_PAGE_SIZE);
+    } else if (effectiveHubView === "puzzles") {
+      setPuzzlePhaseFilter("all");
+      setPuzzleColorFilter("all");
+      setPuzzleKindFilter("all");
+      setPuzzleDifficultyFilter("all");
+      setPuzzleThemeFilter("all");
+      setVisiblePuzzlesLimit(PUZZLES_PAGE_SIZE);
+    }
+  }, [effectiveHubView, setVisibleGamesLimit]);
 
   const unanalyzedCount = snapshot.gamesSummary.unanalyzedCount;
   const loadUnanalyzedGames = useCallback((): StoredImportedGame[] => {
@@ -1462,27 +1561,27 @@ export function GamesHubScreen({
 
   const openingCohortFilter = useMemo<OpeningRepertoireCohortFilter>(() => {
     const filter: OpeningRepertoireCohortFilter = { excludeBotGames: true };
-    if (effectiveAccountFilter === "pgn") {
+    if (effectiveOpeningsAccountFilter === "pgn") {
       filter.platform = "pgn";
-    } else if (effectiveAccountFilter === "maia") {
+    } else if (effectiveOpeningsAccountFilter === "maia") {
       filter.platform = "maia";
       filter.excludeBotGames = false;
-    } else if (effectiveAccountFilter !== "all") {
-      const colonIdx = effectiveAccountFilter.indexOf(":");
+    } else if (effectiveOpeningsAccountFilter !== "all") {
+      const colonIdx = effectiveOpeningsAccountFilter.indexOf(":");
       if (colonIdx > 0) {
-        filter.platform = effectiveAccountFilter.slice(0, colonIdx) as GamePlatform;
-        filter.username = effectiveAccountFilter.slice(colonIdx + 1);
+        filter.platform = effectiveOpeningsAccountFilter.slice(0, colonIdx) as GamePlatform;
+        filter.username = effectiveOpeningsAccountFilter.slice(colonIdx + 1);
       }
     }
-    if (effectiveTimeClassFilter === "bullet") {
+    if (effectiveOpeningsTimeClassFilter === "bullet") {
       filter.timeClasses = ["bullet", "ultraBullet"];
-    } else if (effectiveTimeClassFilter === "classical") {
+    } else if (effectiveOpeningsTimeClassFilter === "classical") {
       filter.timeClasses = ["classical", "daily", "correspondence"];
-    } else if (effectiveTimeClassFilter !== "all") {
-      filter.timeClasses = [effectiveTimeClassFilter];
+    } else if (effectiveOpeningsTimeClassFilter !== "all") {
+      filter.timeClasses = [effectiveOpeningsTimeClassFilter];
     }
     return filter;
-  }, [effectiveAccountFilter, effectiveTimeClassFilter]);
+  }, [effectiveOpeningsAccountFilter, effectiveOpeningsTimeClassFilter]);
 
   useEffect(() => {
     onOpeningCohortFilterChange?.(openingCohortFilter);
@@ -1588,12 +1687,23 @@ export function GamesHubScreen({
 
   const handleBrowseOpeningPuzzles = useCallback(
     (color: RepertoireColor) => {
+      setAccountFilterByView((current) => ({
+        ...current,
+        puzzles: current.openings
+      }));
+      setTimeClassFilterByView((current) => ({
+        ...current,
+        puzzles: current.openings
+      }));
       setPuzzlePhaseFilter("opening");
       setPuzzleColorFilter(color);
       setPuzzleKindFilter("all");
       setPuzzleDifficultyFilter("all");
       setPuzzleThemeFilter("all");
-      setFiltersExpanded(false);
+      setFiltersExpandedByView((current) => ({
+        ...current,
+        puzzles: false
+      }));
       setHubView("puzzles");
     },
     [setHubView]
@@ -1947,6 +2057,36 @@ export function GamesHubScreen({
         </Section>
       ) : (
         <>
+          {snapshot.gamesSummary.totalCount > 0 ? (
+            <SegmentedControl
+              accessibilityLabel={t("games.view.a11y")}
+              onChange={setHubView}
+              options={[
+                {
+                  label: t("tabs.games"),
+                  testID: "games-hub-view-games",
+                  value: "games"
+                },
+                {
+                  label: t("games.view.openingsTab"),
+                  testID: "games-hub-view-openings",
+                  value: "openings"
+                },
+                ...(snapshot.userPuzzleCount > 0
+                  ? [
+                      {
+                        label: t("games.view.puzzlesTab", { count: snapshot.userPuzzleCount }),
+                        testID: "games-hub-view-puzzles",
+                        value: "puzzles" as const
+                      }
+                    ]
+                  : [])
+              ]}
+              testID="games-hub-view-toggle"
+              value={effectiveHubView}
+            />
+          ) : null}
+
           <CollapsibleRegion
             contentStyle={styles.filtersDrawer}
             contentTestID="games-filters"
@@ -2160,6 +2300,7 @@ export function GamesHubScreen({
           {hasActiveFilters && !filtersExpanded ? (
             <View style={styles.collapsedFilterBar} testID="games-filter-collapsed-bar">
               <Pressable
+                accessibilityLabel={activeFilterPills.map((pill) => pill.label).join(" · ")}
                 accessibilityRole="button"
                 style={({ pressed }) => [
                   styles.collapsedFilterSummary,
@@ -2168,9 +2309,9 @@ export function GamesHubScreen({
                 testID="games-filter-collapsed-summary"
                 onPress={() => setFiltersExpanded(true)}
               >
-                <AppText numberOfLines={1} tone="secondary" variant="footnote">
-                  {activeFilterSummaryLabel ?? ""}
-                </AppText>
+                {activeFilterPills.map((pill) => (
+                  <Badge key={pill.key} label={pill.label} tone="accent" />
+                ))}
               </Pressable>
               <Button
                 label={t("games.action.resetFilters")}
@@ -2203,36 +2344,6 @@ export function GamesHubScreen({
                 });
                 setRevision((current) => current + 1);
               }}
-            />
-          ) : null}
-
-          {snapshot.gamesSummary.totalCount > 0 ? (
-            <SegmentedControl
-              accessibilityLabel={t("games.view.a11y")}
-              onChange={setHubView}
-              options={[
-                {
-                  label: t("tabs.games"),
-                  testID: "games-hub-view-games",
-                  value: "games"
-                },
-                {
-                  label: t("games.view.openingsTab"),
-                  testID: "games-hub-view-openings",
-                  value: "openings"
-                },
-                ...(snapshot.userPuzzleCount > 0
-                  ? [
-                      {
-                        label: t("games.view.puzzlesTab", { count: snapshot.userPuzzleCount }),
-                        testID: "games-hub-view-puzzles",
-                        value: "puzzles" as const
-                      }
-                    ]
-                  : [])
-              ]}
-              testID="games-hub-view-toggle"
-              value={effectiveHubView}
             />
           ) : null}
 
@@ -2349,9 +2460,16 @@ export function GamesHubScreen({
                   {onPracticeMyGamePuzzles ? (
                     <Button
                       icon="play"
-                      label={t("games.action.practicePuzzles", {
-                        count: filteredOrderedUserPuzzles.length
-                      })}
+                      label={t(
+                        effectivePuzzlePhaseFilter === "opening"
+                          ? "games.action.practiceOpeningPuzzles"
+                          : hasActiveFilters
+                            ? "games.action.practiceFilteredPuzzles"
+                            : "games.action.practicePuzzles",
+                        {
+                          count: filteredOrderedUserPuzzles.length
+                        }
+                      )}
                       stretch
                       testID="games-practice-puzzles-cta"
                       onPress={() => {
@@ -3328,8 +3446,11 @@ const useStyles = makeStyles((theme) => ({
     minHeight: 32
   },
   collapsedFilterSummary: {
+    alignItems: "center",
     flex: 1,
-    justifyContent: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
     minHeight: 32
   },
   puzzlesTabSection: {

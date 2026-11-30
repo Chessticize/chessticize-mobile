@@ -558,13 +558,15 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
                   testID="openings-puzzles-count"
                   tone="accent"
                 />
-                <Icon color={theme.colors.text.tertiary} name="chevronRight" size={14} />
               </View>
               {openingPuzzleBreakdown ? (
                 <AppText numberOfLines={2} tone="secondary" variant="caption">
                   {openingPuzzleBreakdown}
                 </AppText>
               ) : null}
+              <AppText style={styles.browseTreeHint} variant="caption">
+                {t("openings.puzzles.viewPuzzles")}
+              </AppText>
             </Pressable>
           ) : (
             <View style={styles.puzzlesCardBody}>
