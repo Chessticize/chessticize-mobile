@@ -144,7 +144,7 @@ export function useGameReviewController({
   const [freeAnalysisLoading, setFreeAnalysisLoading] = useState<boolean>(false);
   const [freeAnalysisLines, setFreeAnalysisLines] = useState<EngineAnalysisLine[]>([]);
   const [freeAnalysisError, setFreeAnalysisError] = useState<string | null>(null);
-  const [showEngineArrows, setShowEngineArrows] = useState<boolean>(false);
+  const [showEngineArrows, setShowEngineArrows] = useState<boolean>(true);
 
   // "Why?" opponent refutation playback on suboptimal moves (never spoils user's own best move)
   const [whyOpen, setWhyOpen] = useState<boolean>(false);
@@ -1240,7 +1240,13 @@ export function useGameReviewController({
   }, [practiceService, userPuzzles]);
 
   const toggleFreeAnalysis = useCallback(() => {
-    setFreeAnalysisOpen((value) => !value);
+    setFreeAnalysisOpen((value) => {
+      const next = !value;
+      if (next) {
+        setShowEngineArrows(true);
+      }
+      return next;
+    });
   }, []);
 
   const toggleShowEngineArrows = useCallback(() => {

@@ -511,11 +511,68 @@ export function GameReviewScreen({
     black: resolvedBlackName
   });
 
+  const headerTitleNode = (
+    <AppText
+      numberOfLines={layout.isLargeText ? 2 : 1}
+      style={[
+        styles.headerTitle,
+        layout.isLargeText ? styles.headerTitleLargeText : null
+      ]}
+      variant="headline"
+    >
+      {headerTitle}
+    </AppText>
+  );
+
+  const analysisToggleNode = (
+    <Pressable
+      accessibilityLabel={
+        controller.freeAnalysisOpen
+          ? t("gameReview.header.engineActive")
+          : t("gameReview.header.engineToggle")
+      }
+      accessibilityRole="button"
+      accessibilityState={{ selected: controller.freeAnalysisOpen }}
+      onPress={controller.toggleFreeAnalysis}
+      style={({ pressed }) => [
+        styles.analysisToggleButton,
+        layout.isCompactLandscape ? styles.analysisToggleButtonCompact : null,
+        controller.freeAnalysisOpen ? styles.analysisToggleButtonActive : null,
+        pressed ? styles.pressed : null
+      ]}
+      testID="game-review-engine-toggle"
+    >
+      <Icon
+        color={
+          controller.freeAnalysisOpen
+            ? theme.colors.text.onAccent
+            : theme.colors.accent.s600
+        }
+        name="search"
+        size={15}
+        weight="semibold"
+      />
+      <AppText
+        maxFontSizeMultiplier={1.35}
+        numberOfLines={1}
+        style={
+          controller.freeAnalysisOpen
+            ? styles.analysisToggleLabelActive
+            : styles.analysisToggleLabel
+        }
+        variant="footnote"
+      >
+        {t("common.analysis")}
+      </AppText>
+    </Pressable>
+  );
+
   const headerBar = (
     <View style={layout.usesSessionRail ? styles.railHeader : styles.header}>
       <View
         style={[
           styles.headerTopRow,
+          layout.isLargeText ? styles.headerTopRowWrap : null,
           !layout.usesSessionRail && layout.isRegularWidth ? styles.portraitColumnWide : null
         ]}
       >
@@ -529,37 +586,16 @@ export function GameReviewScreen({
             variant="plain"
           />
         ) : null}
-        <AppText numberOfLines={1} style={styles.headerTitle} variant="headline">
-          {headerTitle}
-        </AppText>
-        <Pressable
-          accessibilityLabel={
-            controller.freeAnalysisOpen
-              ? t("gameReview.header.engineActive")
-              : t("gameReview.header.engineToggle")
-          }
-          accessibilityRole="button"
-          accessibilityState={{ selected: controller.freeAnalysisOpen }}
-          onPress={controller.toggleFreeAnalysis}
-          style={({ pressed }) => [
-            styles.analysisIconButton,
-            controller.freeAnalysisOpen ? styles.analysisIconButtonActive : null,
-            pressed ? styles.pressed : null
-          ]}
-          testID="game-review-engine-toggle"
-        >
-          <Icon
-            color={
-              controller.freeAnalysisOpen
-                ? theme.colors.text.onAccent
-                : theme.colors.text.primary
-            }
-            name="search"
-            size={18}
-            weight="semibold"
-          />
-        </Pressable>
+        {!layout.isLargeText ? headerTitleNode : null}
+        {analysisToggleNode}
       </View>
+      {layout.isLargeText ? (
+        <View
+          style={!layout.usesSessionRail && layout.isRegularWidth ? styles.portraitColumnWide : null}
+        >
+          {headerTitleNode}
+        </View>
+      ) : null}
     </View>
   );
 
@@ -1164,9 +1200,18 @@ const useStyles = makeStyles((theme) => ({
     gap: 8,
     justifyContent: "space-between"
   },
+  headerTopRowWrap: {
+    flexWrap: "wrap",
+    rowGap: 6
+  },
   headerTitle: {
     flex: 1,
+    minWidth: 0,
     textAlign: "center"
+  },
+  headerTitleLargeText: {
+    flex: 0,
+    textAlign: "left"
   },
   scanProgressWrap: {
     backgroundColor: theme.colors.surface,
@@ -1334,6 +1379,7 @@ const useStyles = makeStyles((theme) => ({
   criticalNavRow: {
     alignItems: "center",
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: 4
   },
   criticalNavButton: {
@@ -1356,19 +1402,34 @@ const useStyles = makeStyles((theme) => ({
     color: theme.colors.accent.s600,
     fontWeight: theme.fontWeight.bold
   },
-  analysisIconButton: {
+  analysisToggleButton: {
     alignItems: "center",
-    backgroundColor: theme.colors.surfaceSunken,
-    borderColor: theme.colors.border.default,
-    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.accent.s100,
+    borderColor: theme.colors.accent.s300,
+    borderRadius: theme.shape.capsule,
     borderWidth: 1,
-    height: 36,
+    flexDirection: "row",
+    flexShrink: 0,
+    gap: 5,
     justifyContent: "center",
-    width: 36
+    minHeight: 36,
+    paddingHorizontal: 12,
+    paddingVertical: 6
   },
-  analysisIconButtonActive: {
+  analysisToggleButtonCompact: {
+    paddingHorizontal: 9
+  },
+  analysisToggleButtonActive: {
     backgroundColor: theme.colors.accent.fill,
     borderColor: theme.colors.accent.fill
+  },
+  analysisToggleLabel: {
+    color: theme.colors.accent.s600,
+    fontWeight: theme.fontWeight.semibold
+  },
+  analysisToggleLabelActive: {
+    color: theme.colors.text.onAccent,
+    fontWeight: theme.fontWeight.semibold
   },
   whyButton: {
     alignItems: "center",
