@@ -2412,7 +2412,7 @@ EXTERNAL SOURCES:
     :path: "../node_modules/react-native/ReactCommon/yoga"
 
 SPEC CHECKSUMS:
-  ChessticizeStockfish: 8e5c5579ae4b778fe24bc19d0531ef533a8b60c1
+  ChessticizeStockfish: 36f558132ba58890b658ea63d24e0603697968e6
   FBLazyVector: b3e7ad108f0d882e30445c5527d774e3fd432f3d
   hermes-engine: 4749bc1144addfa799bc34648e721fc85989901d
   op-sqlite: 245e3f31cdb38aab00a8385dbd75b471132e3ac6
