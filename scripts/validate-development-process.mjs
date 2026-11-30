@@ -618,7 +618,7 @@ assert.equal(releaseVersion.publicVersion, "2.0.0");
 assert.equal(releaseVersion.androidVersionCode, 29);
 assert.deepEqual(developmentVersion, {
   schemaVersion: 1,
-  plannedPublicVersion: "2.1.0"
+  plannedPublicVersion: "2.1.1"
 });
 assert.match(releaseVersioning, /development-version\.json` is the public version/);
 assert.match(releaseVersioning, /release-version\.json` is the exact cross-platform candidate/);
