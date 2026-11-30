@@ -48,8 +48,13 @@
     ]
   },
   "currentVersionWhatsNew": {
-    "sourceTag": "ios-v2.1.0-build-1",
+    "sourceTag": "ios-v2.0.0-build-1",
     "status": "release-candidate",
+    "storeCopy": "• Turn mistakes from your own games into puzzles: import Chess.com, Lichess, or PGN games to build personal Standard & Arrow Duel puzzles.\n• Offline Stockfish Game Review with \"Why?\" refutations, plus early-preview offline Play with Maia."
+  },
+  "nextVersionWhatsNew": {
+    "targetVersion": "2.1.0",
+    "status": "draft",
     "storeCopy": "• Faster multi-core Stockfish analysis and smoother browsing, even with 1,000+ games.\n• Sharper personal puzzles with no 2-per-game cap and faster incremental iCloud Sync.\n• Early preview: explore your Opening Repertoire and recurring opening mistakes in Games."
   }
 }
