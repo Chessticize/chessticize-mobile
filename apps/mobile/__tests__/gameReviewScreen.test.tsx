@@ -531,7 +531,13 @@ describe("GameReviewScreen (#767)", () => {
     );
     expect(findByTestId(renderer, "game-review-engine-line-1")).toBeTruthy();
     expect(findByTestId(renderer, "game-review-engine-line-3")).toBeTruthy();
-    // Engine arrows stay hidden until the user toggles Show Arrows on.
+    // Engine arrows are shown by default upon entering analysis mode.
+    expect(findByTestId(renderer, "game-review-arrow-engine-g1f3")).toBeTruthy();
+    expect(findByTestId(renderer, "game-review-arrow-engine-f1c4")).toBeTruthy();
+    // Toggling Show Arrows hides them, and toggling again restores them.
+    act(() => {
+      findByTestId(renderer, "game-review-show-arrows-toggle").props.onPress();
+    });
     expect(queryByTestId(renderer, "game-review-arrow-engine-g1f3")).toBeNull();
     act(() => {
       findByTestId(renderer, "game-review-show-arrows-toggle").props.onPress();
