@@ -2243,7 +2243,7 @@ export function PracticePocScreen({
                     + CONTENT_BOTTOM_PADDING
                 }
                 : null,
-              sessionLayoutUsesRail ? styles.contentSessionRail : null,
+              sessionLayoutUsesRail || reviewUsesRail ? styles.contentSessionRail : null,
               sessionLayoutUsesRail && adaptiveLayout.sessionCentersRow
                 ? styles.contentSessionRailCentered
                 : null,
@@ -3263,7 +3263,8 @@ const useStyles = makeStyles((theme) => ({
   },
   contentSessionRail: {
     flexGrow: 1,
-    justifyContent: "flex-start"
+    justifyContent: "flex-start",
+    paddingBottom: UI_PADDING
   },
   // The board lane holds only the board in rail layouts, so centring the row
   // centres the board; equal top and bottom padding keeps it exact.

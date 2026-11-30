@@ -137,9 +137,6 @@ ${hreflangs}
             <a class="store-badge-link" href="${GOOGLE_PLAY_URL}" aria-label="${esc(p.googlePlayAria)}"
               ><img class="store-badge store-badge-google" src="../assets/get-it-on-google-play.png" width="155" height="60" alt=""
             /></a>
-            <a class="button button-light button-store-peer" href="${WEB_APP_URL}"
-              ><strong>${esc(n.playOnline)}</strong></a
-            >
           </div>
         </div>
         <div class="hero-phones" aria-label="${esc(p.heroPhonesAria)}">

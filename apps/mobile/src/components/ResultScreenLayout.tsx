@@ -235,7 +235,7 @@ export function ResultScreenLayout({
             { paddingBottom: insets.bottom + theme.spacing.group }
           ]}
         >
-          {actionButtons}
+          <View style={styles.column}>{actionButtons}</View>
         </View>
       ) : null}
       </React.Fragment>
@@ -471,12 +471,12 @@ export function ResultStatsCard({
             style={styles.statVertical}
             testID={testIDs[column.key]}
           >
-            <AppText tone="secondary" variant="subheadline">{column.label}</AppText>
+            <AppText maxFontSizeMultiplier={1.35} tone="secondary" variant="subheadline">{column.label}</AppText>
             <AppText maxFontSizeMultiplier={NUMERAL_MAX_SCALE} tone={column.valueTone} variant="numeral">
               {column.value}
             </AppText>
             {column.detail ? (
-              <AppText style={styles.tabular} testID={detailTestIDs[column.key]} tone="secondary" variant="footnote">
+              <AppText maxFontSizeMultiplier={1.35} style={styles.tabular} testID={detailTestIDs[column.key]} tone="secondary" variant="footnote">
                 {column.detail}
               </AppText>
             ) : null}
@@ -755,6 +755,7 @@ const useStyles = makeStyles((theme) => ({
     gap: theme.spacing.row
   },
   pinnedActions: {
+    alignItems: "center",
     backgroundColor: theme.colors.surfaceRaised,
     paddingTop: theme.spacing.row
   }

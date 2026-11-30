@@ -21,6 +21,7 @@ import {
   MaiaPlayScreen,
   type MaiaOpeningSeed
 } from "../../mobile/src/components/maiaPlay/index.tsx";
+import { usePracticeViewport } from "../../mobile/src/components/PracticeViewport.tsx";
 import { useTheme } from "../../mobile/src/theme/index.ts";
 import BoardPlaceholder from "./BoardPlaceholder.tsx";
 
@@ -393,6 +394,7 @@ function OpeningsHubStoryShell({
 }): React.JSX.Element {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const viewport = usePracticeViewport();
   const service = useMemo(() => {
     if (lowSample) {
       const s = new PracticeService(new MemoryStore());
@@ -408,11 +410,12 @@ function OpeningsHubStoryShell({
   return (
     <ScrollView
       contentContainerStyle={{
-        paddingHorizontal: 16,
+        paddingLeft: insets.left + 16,
+        paddingRight: insets.right + 16,
         paddingTop: Math.max(insets.top, 16),
         paddingBottom: Math.max(insets.bottom, 40)
       }}
-      style={{ flex: 1, backgroundColor: theme.colors.surface }}
+      style={{ flex: 1, height: viewport.height, backgroundColor: theme.colors.surfaceRaised }}
     >
       <GamesHubScreen
         hubView="openings"
@@ -434,6 +437,7 @@ function OpeningNodeInspectorStoryShell({
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
+  const viewport = usePracticeViewport();
   const service = useMemo(() => createPopulatedOpeningsService(true), []);
   const snapshot = useMemo(() => service.getOpeningRepertoireSnapshot(), [service]);
   const evalByFen = useMemo(
@@ -457,6 +461,7 @@ function OpeningNodeInspectorStoryShell({
     <View
       style={{
         flex: 1,
+        height: viewport.height,
         backgroundColor: theme.colors.surface,
         paddingTop: insets.top,
         paddingBottom: insets.bottom,
@@ -478,7 +483,7 @@ function OpeningNodeInspectorStoryShell({
           if (!g) return undefined;
           const opp = g.userColor === "w" ? g.black.username : g.white.username;
           const res = g.winner === "none" ? "Draw" : g.winner === g.userColor ? "Win" : "Loss";
-          return { label: `vs ${opp} · ${g.playedAt.slice(0, 10)}`, result: res };
+          return { label: `${opp} · ${g.playedAt.slice(0, 10)}`, result: res };
         }}
         tree={snapshot.trees.white}
         onBack={() => undefined}
@@ -493,6 +498,9 @@ function OpeningNodeInspectorStoryShell({
 }
 
 function SeededMaiaSparStoryShell(): React.JSX.Element {
+  const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  const viewport = usePracticeViewport();
   const service = useMemo(() => createPopulatedOpeningsService(true), []);
   const seed: MaiaOpeningSeed = useMemo(
     () => ({
@@ -503,7 +511,17 @@ function SeededMaiaSparStoryShell(): React.JSX.Element {
     []
   );
   return (
-    <View style={{ flex: 1 }}>
+    <View
+      style={{
+        flex: 1,
+        height: viewport.height,
+        backgroundColor: theme.colors.surfaceRaised,
+        paddingTop: insets.top,
+        paddingBottom: insets.bottom,
+        paddingLeft: insets.left,
+        paddingRight: insets.right
+      }}
+    >
       <MaiaPlayScreen
         BoardComponent={({ boardSize, fen, flipped }) => (
           <BoardPlaceholder boardSize={boardSize} fen={fen} flipped={Boolean(flipped)} />

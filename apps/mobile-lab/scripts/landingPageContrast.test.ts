@@ -80,20 +80,20 @@ test("landing notice action and focused skip links have readable rendered contra
     const page = await browser.newPage();
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto(`${server.url}/index.html`, { waitUntil: "networkidle" });
-    const action = page.locator(".install-actions a.button-store-peer");
     assert.equal(
-      await action.isVisible(),
-      true,
-      "Play online hero button is visible without the retired move notice"
+      await page.locator(".install-actions a.button-store-peer").count(),
+      0,
+      "Play online button must stay removed from the offline-no-account hero"
     );
-    const colors = await action
+    const closeSource = page.locator(".close-actions a.button-light");
+    const colors = await closeSource
       .evaluate((element) => {
         const style = getComputedStyle(element);
         return { color: style.color, background: style.backgroundColor };
       });
     assert.ok(
       contrastRatio(colors.color, colors.background) >= 4.5,
-      "dark Play online button must meet 4.5:1 contrast"
+      "dark light-variant action button must meet 4.5:1 contrast"
     );
     await page.close();
   } finally {
@@ -123,9 +123,9 @@ test("landing visuals, anchors, and locale menu reflow in a real browser", async
         "retired web app move notice must stay removed"
       );
       assert.equal(
-        await page.locator(".install-actions a.button-store-peer").isVisible(),
-        true,
-        "Play online button must remain visible in the hero"
+        await page.locator(".install-actions a.button-store-peer").count(),
+        0,
+        "Play online button must stay removed from the hero"
       );
       if (viewport.width >= 1024) {
         const header = await page.locator("header.site-header").boundingBox();

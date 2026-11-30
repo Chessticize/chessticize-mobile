@@ -4,6 +4,7 @@ import type { PracticeRunManagementPresentation, PracticeRunPresentation } from 
 import { AppText, Button, ListRow, Section, useListRowStyle } from "../../ui/index.tsx";
 import type { ThemeCatalogPresentation } from "../shared/themeCatalog.ts";
 import { makeStyles, useTheme } from "../../../theme/index.ts";
+import { usePracticeViewport } from "../../PracticeViewport.tsx";
 import {
   buildSprintConfig,
   DEFAULT_OPPONENT_REPLY_SECONDS,
@@ -120,8 +121,9 @@ export function PracticeRunEditor({
   const appTheme = useTheme();
   const rowStyle = useListRowStyle();
   const editorLayout = useEditorRowLayout();
+  const { width: viewportWidth } = usePracticeViewport();
   const { locale, t } = useTranslation();
-  const stackNameField = editorLayout.stacked;
+  const stackNameField = editorLayout.stacked || viewportWidth < 360;
   const draft = presentation.draft;
   if (!draft) {
     return null;
@@ -169,6 +171,7 @@ export function PracticeRunEditor({
             accessibilityLabel={t("runEditor.nameInputA11y")}
             autoCapitalize="words"
             autoCorrect={false}
+            maxFontSizeMultiplier={1.6}
             maxLength={PRACTICE_RUN_NAME_MAX_LENGTH}
             placeholder={t("runEditor.namePlaceholder")}
             placeholderTextColor={appTheme.colors.text.faint}
@@ -893,7 +896,9 @@ const useStyles = makeStyles((theme) => ({
     gap: theme.spacing.inline
   },
   runNameInputStacked: {
-    flex: 0,
+    flexBasis: "auto",
+    flexGrow: 0,
+    flexShrink: 0,
     marginLeft: 0,
     maxWidth: "100%",
     minWidth: 0

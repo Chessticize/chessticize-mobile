@@ -3313,12 +3313,13 @@ const useStyles = makeStyles((theme) => ({
   headerRow: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 12,
+    flexWrap: "wrap",
+    columnGap: 12,
+    rowGap: 8,
     justifyContent: "space-between",
     minHeight: theme.metrics.minTarget
   },
   headerTitle: {
-    flex: 1,
     flexShrink: 1
   },
   emptySection: {

@@ -218,6 +218,9 @@ export const frMessages = {
   "themes.pawnEndgame": "Finale de pions",
   "themes.promotion": "Promotion",
   "themes.zugzwang": "Zugzwang",
+  "themes.opening": "Ouverture",
+  "themes.middlegame": "Milieu de jeu",
+  "themes.endgame": "Finale",
 
   // Chess piece names, side to move & accessible moves (SAN remains international K/Q/R/B/N)
   "chess.piece.king": "roi",
@@ -1820,7 +1823,7 @@ export const frMessages = {
   "openings.action.retry": "Réessayer",
   "openings.progress.needsAnalysis": "Analysez {{count}} positions clés pour trouver vos failles.",
   "openings.progress.error": "Analyse des ouvertures en pause suite à une erreur moteur.",
-  "openings.quadrant.activeLeak": "Faille active",
+  "openings.quadrant.activeLeak": "Fuite active",
   "openings.quadrant.workingTrap": "Piège efficace",
   "openings.quadrant.blindSpot": "Angle mort",
   "openings.quadrant.coreStrength": "Point fort",

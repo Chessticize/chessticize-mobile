@@ -206,6 +206,9 @@ export const zhHantMessages = {
   "themes.pawnEndgame": "兵殘局",
   "themes.promotion": "升變",
   "themes.zugzwang": "逼著",
+  "themes.opening": "開局",
+  "themes.middlegame": "中局",
+  "themes.endgame": "殘局",
 
   // Chess piece names, side to move & accessible moves (SAN remains international K/Q/R/B/N)
   "chess.piece.king": "王",
@@ -266,7 +269,7 @@ export const zhHantMessages = {
   "onboarding.welcome.maiaPlayHeadline": "與擬人 Maia 離線切磋",
   "onboarding.welcome.maiaPlayDetail": "搶先體驗：隨時與貼合你等級分的 Maia 對局，下完即可覆盤。",
   "onboarding.gamesTip.title": "覆盤對局並建立個人題庫",
-  "onboarding.gamesTip.body": "點選任一對局即可免費離線使用 Stockfish 覆盤，或點擊「全部解析」從失誤中產生個人習題。",
+  "onboarding.gamesTip.body": "點選任一對局即可免費離線使用 Stockfish 覆盤，或點擊「全部分析」從失誤中產生個人習題。",
   "onboarding.gameReviewTip.title": "對局覆盤使用方式",
   "onboarding.gameReviewTip.body": "使用「下一關鍵步」跳至轉折點，點「為什麼？」查看反擊線路，並將重要錯題加入複習。",
 
@@ -1789,7 +1792,7 @@ export const zhHantMessages = {
   "openings.action.retry": "重試",
   "openings.progress.needsAnalysis": "分析 {{count}} 個關鍵局面以識別活躍漏洞與盲點。",
   "openings.progress.error": "引擎出錯，開局分析已暫停。",
-  "openings.quadrant.activeLeak": "活躍漏洞",
+  "openings.quadrant.activeLeak": "高頻漏著",
   "openings.quadrant.workingTrap": "有效陷阱",
   "openings.quadrant.blindSpot": "實戰盲點",
   "openings.quadrant.coreStrength": "核心強項",
@@ -1828,7 +1831,7 @@ export const zhHantMessages = {
   "openings.help.desc.positionalBlindSpots": "多種著法都成立的開局，但後續中局計畫容易失分。",
   "openings.studyGuide.label": "學習方法",
   "openings.studyGuide.toggleA11y": "如何學習{{category}}",
-  "openings.studyGuide.activeLeaks": "先做二選一改掉習慣錯著，在棋盤上重播反擊變化，再與 Maia 演練好棋後續。",
+  "openings.studyGuide.activeLeaks": "先做箭頭對決改掉習慣錯著，在棋盤上重播反擊變化，再與 Maia 演練好棋後續。",
   "openings.studyGuide.tacticalBlindSpots": "先用招法練習記住關鍵著法，再加入複習鞏固。",
   "openings.studyGuide.positionalBlindSpots": "從此處與 Maia 實戰對練，並覆盤近期對局來掌握中局計畫。",
   "openings.studyGuide.strengths": "你的高勝率主力變化——繼續引導對手進入，偶爾瀏覽後續保持手感。",

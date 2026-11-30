@@ -949,7 +949,7 @@ function loadMarketing20Fixture(
     lightBoardTheme: "slate",
     darkBoardTheme: "graphite",
     pieceSet: "default",
-    whatsNewSeenVersion: "2.0.0",
+    whatsNewSeenVersion: "2.1.0",
     onboarding: {
       welcomeSeen: true,
       gamesGuideSeen: true,

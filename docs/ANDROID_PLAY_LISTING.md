@@ -1,6 +1,6 @@
 # Android Play Listing and Declarations
 
-Status date: 2026-11-28
+Status date: 2026-11-29
 
 This is the English source of truth for the Android Play listing. The
 machine-readable contract is
@@ -45,6 +45,7 @@ Built-in offline extras: Game Review & Maia play
 
 • Offline Game Review: embedded Stockfish analyzes your imported games locally with no daily limits—jump between Key Moments and tap "Why?" to play out refutations on the board.
 • Play with Maia (Early preview): play full offline games against human-like on-device Maia-2 opponents across Blitz, Rapid, and Classical time controls, then review finished games right away.
+• Opening Repertoire (Early preview): explore opening trees built from your imported games to spot recurring mistakes and practice them offline.
 
 Completely free & private
 

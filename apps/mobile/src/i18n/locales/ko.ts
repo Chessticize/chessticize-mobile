@@ -206,6 +206,9 @@ export const koMessages = {
   "themes.pawnEndgame": "폰 엔드게임",
   "themes.promotion": "프로모션",
   "themes.zugzwang": "추크츠방",
+  "themes.opening": "오프닝",
+  "themes.middlegame": "미들게임",
+  "themes.endgame": "엔드게임",
 
   // Chess piece names, side to move & accessible moves (SAN remains international K/Q/R/B/N)
   "chess.piece.king": "킹",
@@ -1789,7 +1792,7 @@ export const koMessages = {
   "openings.action.retry": "다시 시도",
   "openings.progress.needsAnalysis": "핵심 국면 {{count}}개를 분석해 약점과 사각지대를 찾습니다.",
   "openings.progress.error": "엔진 오류로 오프닝 분석이 일시 중지되었습니다.",
-  "openings.quadrant.activeLeak": "활성 약점",
+  "openings.quadrant.activeLeak": "반복 실수",
   "openings.quadrant.workingTrap": "효과적 함정",
   "openings.quadrant.blindSpot": "실전 사각지대",
   "openings.quadrant.coreStrength": "핵심 강점",
@@ -1828,7 +1831,7 @@ export const koMessages = {
   "openings.help.desc.positionalBlindSpots": "여러 좋은 수가 가능한 오프닝이지만 중반 계획에서 승률이 떨어집니다.",
   "openings.studyGuide.label": "학습 방법",
   "openings.studyGuide.toggleA11y": "{{category}} 학습 방법",
-  "openings.studyGuide.activeLeaks": "애로우 듀얼로 습관 실수를 고치고 보드에서 반격 수순을 확인한 뒤 Maia와 후속 국면을 연습하세요.",
+  "openings.studyGuide.activeLeaks": "화살표 대결로 습관 실수를 고치고 보드에서 반격 수순을 확인한 뒤 Maia와 후속 국면을 연습하세요.",
   "openings.studyGuide.tacticalBlindSpots": "라인 드릴로 핵심 수를 익히고 복습에 추가하세요.",
   "openings.studyGuide.positionalBlindSpots": "여기서 Maia와 스파링하고 최근 대국을 복기하며 중반 계획을 익히세요.",
   "openings.studyGuide.strengths": "승률이 높은 주력 라인입니다. 계속 유도하면서 분기를 확인해 감각을 유지하세요.",

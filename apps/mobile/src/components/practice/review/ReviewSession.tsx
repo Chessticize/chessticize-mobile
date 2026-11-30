@@ -1800,14 +1800,30 @@ export function ReviewSession({
         stackedBoardLaneTestID="review-board-lane"
         stackedLayoutStyle={styles.historyPanel}
         stackedLayoutTestID="review-session-stacked-layout"
-        stackedSiblingAfterBoardLane={reviewAnalysisColumnNode}
+        stackedSiblingAfterBoardLane={
+          adaptiveLayout.isRegularWidth && reviewAnalysisColumnNode ? (
+            <View style={{ alignSelf: "center", maxWidth: "100%", width: boardSize }}>
+              {reviewAnalysisColumnNode}
+            </View>
+          ) : (
+            reviewAnalysisColumnNode
+          )
+        }
         usesRail={adaptiveLayout.usesSessionRail}
       />
       {!adaptiveLayout.usesSessionRail && hasReviewContextActions ? (
-        <Section rows testID="review-context-actions-bottom">
-          {reviewScheduleControlNode}
-          {historyUnclearActionNode}
-        </Section>
+        <View
+          style={
+            adaptiveLayout.isRegularWidth
+              ? { alignSelf: "center", maxWidth: "100%", width: boardSize }
+              : undefined
+          }
+        >
+          <Section rows testID="review-context-actions-bottom">
+            {reviewScheduleControlNode}
+            {historyUnclearActionNode}
+          </Section>
+        </View>
       ) : null}
     </View>
   );
@@ -1865,6 +1881,21 @@ function AnalysisLineContent({
   score: string;
 }): React.JSX.Element {
   const styles = useStyles();
+  const { fontScale } = usePracticeViewport();
+  const stacked = (fontScale ?? 1) >= 1.5;
+  if (stacked) {
+    return (
+      <View style={styles.analysisLineStacked}>
+        <View style={styles.analysisLineStackedPrimary}>
+          <AppText style={[styles.analysisEvalTextStacked, styles.tabularText]} variant="headline">{score}</AppText>
+          <AppText style={styles.analysisMoveTextStacked} variant="headline">{move}</AppText>
+        </View>
+        {label === move ? null : (
+          <AppText tone="secondary" variant="footnote">{label}</AppText>
+        )}
+      </View>
+    );
+  }
   return (
     <>
       <AppText numberOfLines={1} style={[styles.analysisEvalText, styles.tabularText]} variant="headline">{score}</AppText>
@@ -2528,6 +2559,24 @@ const useStyles = makeStyles((theme) => ({
     minWidth: 52
   },
   analysisMoveText: {
+    flexShrink: 1
+  },
+  analysisLineStacked: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0
+  },
+  analysisLineStackedPrimary: {
+    alignItems: "baseline",
+    columnGap: theme.spacing.row,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    rowGap: 2
+  },
+  analysisEvalTextStacked: {
+    flexShrink: 0
+  },
+  analysisMoveTextStacked: {
     flexShrink: 1
   },
   actionRowContent: {

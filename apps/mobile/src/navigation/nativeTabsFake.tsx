@@ -197,10 +197,13 @@ function insetsForPlacement(
       return { ...insets, bottom: insets.bottom + FAKE_TAB_CHROME.bottomBarHeight };
     case "topBar":
       return { ...insets, top: insets.top + FAKE_TAB_CHROME.topBarHeight };
-    // The Duo column shares the status bar column, which the window insets
-    // already reserve.
+    // The Duo column shares the hardware column when window insets already
+    // reserve it; fallback windows (e.g. Stage Manager short) still need
+    // clearance equal to the floating rail width so content never slides under.
     case "trailingColumn":
+      return { ...insets, right: Math.max(insets.right, FAKE_TAB_CHROME.columnWidth) };
     case "leadingColumn":
+      return { ...insets, left: Math.max(insets.left, FAKE_TAB_CHROME.columnWidth) };
     case "bottomNavigation":
     case "navigationRail":
       return insets;
@@ -360,7 +363,9 @@ const useStyles = makeStyles((theme) => ({
   itemTop: { borderRadius: 999, flexDirection: "row", gap: 4, minHeight: 36, paddingHorizontal: 14 },
   badgeInline: { position: "relative", right: 0, top: -6 },
   itemAndroid: { flex: 1, gap: 4, paddingVertical: 12 },
-  itemActive: { backgroundColor: theme.colors.fillMuted },
+  itemActive: {
+    backgroundColor: theme.name === "dark" ? theme.colors.surfaceSunken : theme.colors.fillMuted
+  },
   iconSlot: { alignItems: "center", height: 28, justifyContent: "center", width: 40 },
   androidIndicator: { backgroundColor: theme.colors.accent.s100, borderRadius: 999, width: 64 },
   androidBarOverlay: { bottom: 0, left: 0, position: "absolute", right: 0 },
@@ -373,7 +378,7 @@ const useStyles = makeStyles((theme) => ({
   labelTop: { fontSize: 15 },
   labelActive: { fontWeight: "600" },
   badge: {
-    backgroundColor: theme.colors.danger.s600,
+    backgroundColor: theme.name === "dark" ? "#C82820" : theme.colors.danger.s600,
     borderRadius: 999,
     color: theme.colors.text.onAccent,
     fontSize: 11,

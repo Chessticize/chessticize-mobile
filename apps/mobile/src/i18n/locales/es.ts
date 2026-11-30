@@ -218,6 +218,9 @@ export const esMessages = {
   "themes.pawnEndgame": "Final de peones",
   "themes.promotion": "Coronación",
   "themes.zugzwang": "Zugzwang",
+  "themes.opening": "Apertura",
+  "themes.middlegame": "Medio juego",
+  "themes.endgame": "Final",
 
   // Chess piece names, side to move & accessible moves (SAN remains international K/Q/R/B/N)
   "chess.piece.king": "rey",
@@ -1820,7 +1823,7 @@ export const esMessages = {
   "openings.action.retry": "Reintentar",
   "openings.progress.needsAnalysis": "Analiza {{count}} posiciones clave para detectar fugas y puntos ciegos.",
   "openings.progress.error": "El análisis de aperturas se pausó por un error del motor.",
-  "openings.quadrant.activeLeak": "Fuga activa",
+  "openings.quadrant.activeLeak": "Error activo",
   "openings.quadrant.workingTrap": "Trampa útil",
   "openings.quadrant.blindSpot": "Punto ciego",
   "openings.quadrant.coreStrength": "Fortaleza",
