@@ -4,7 +4,7 @@ This stage adds the first GUI-independent backend core for puzzle practice. It i
 
 ## Package Layout
 
-- `packages/core`: pure domain rules. It owns sprint configuration, multi-step puzzle state, Arrow Duel validation, ELO updates, and spaced repetition scheduling. It does not import React, React Native, SQLite, native engines, navigation, or UI code.
+- `packages/core`: pure domain rules. It owns sprint configuration, multi-step puzzle state, Arrow Duel validation, ELO updates, and spaced repetition scheduling. It does not import React, React Native, SQLite, native engines, navigation, or UI code. It is also published as `@chessticize/core` for server-side consumers; see [Core Package](CORE_PACKAGE.md).
 - `packages/storage`: SQLite-backed local backend services. It owns migrations, puzzle fixture storage, sprint sessions, attempts, ratings, history filters, and review queue persistence.
 - `apps/cli`: machine-readable stdio driver for the backend. It does not contain puzzle rules; it only parses JSON commands, calls the storage-backed practice service, and writes JSON responses.
 - `fixtures/puzzles`: tiny presolved Lichess-derived puzzle fixtures used by unit, integration, and CLI E2E tests.

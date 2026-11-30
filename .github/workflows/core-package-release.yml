@@ -1,0 +1,63 @@
+name: Core Package Release
+
+# Publishes @chessticize/core for server-side consumers (chessticize-worker).
+# Push a `core-v<version>` tag whose version matches packages/core/package.json.
+on:
+  push:
+    tags:
+      - "core-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: core-package-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, test and publish core package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.20.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26.x
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Core unit tests
+        run: pnpm test:unit
+
+      - name: Package smoke test
+        run: node --test scripts/core-package.test.mjs
+
+      - name: Pack
+        id: pack
+        run: |
+          version="${GITHUB_REF_NAME#core-v}"
+          node scripts/core-package.mjs pack --out release-assets --expect-version "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.pack.outputs.version }}
+        run: |
+          sha="$(cut -d' ' -f1 "release-assets/chessticize-core-${VERSION}.tgz.sha256")"
+          gh release create "$GITHUB_REF_NAME" \
+            "release-assets/chessticize-core-${VERSION}.tgz" \
+            "release-assets/chessticize-core-${VERSION}.tgz.sha256" \
+            --title "Chessticize Core ${VERSION}" \
+            --notes "Server-side package of \`packages/core\` built from ${GITHUB_SHA}. SHA-256: \`${sha}\`. See docs/CORE_PACKAGE.md." \
+            --latest=false

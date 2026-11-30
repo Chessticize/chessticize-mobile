@@ -116,6 +116,7 @@ const workflowSources = workflowFiles.map((fileName) =>
 );
 
 assert.deepEqual(workflowFiles, [
+  "core-package-release.yml",
   "core.yml",
   "mobile-android-github-release.yml",
   "mobile-android-release-candidate.yml",
@@ -127,7 +128,7 @@ assert.deepEqual(workflowFiles, [
   "process.yml"
 ]);
 assert.equal(rootPackage.packageManager, "pnpm@11.20.0");
-assert.equal(count(workflowSources.join("\n"), "version: 11.20.0"), 7);
+assert.equal(count(workflowSources.join("\n"), "version: 11.20.0"), 8);
 assert.doesNotMatch(workflowSources.join("\n"), /version: 11\.1\.2/);
 assert.match(pnpmWorkspace, /^minimumReleaseAge: 10080$/m);
 assert.match(pnpmWorkspace, /^minimumReleaseAgeStrict: true$/m);
@@ -170,6 +171,16 @@ assert.equal(count(coreWorkflow, "run: pnpm test:e2e"), 1);
 assert.equal(count(coreWorkflow, "run: pnpm test\n"), 0);
 assert.equal(count(coreWorkflow, "pnpm mobile:test"), 0);
 assert.equal(count(coreWorkflow, "pnpm mobile:typecheck"), 0);
+
+// The core package release publishes only from `core-v*` tags, after core tests
+// and the package smoke test.
+const corePackageReleaseWorkflow = read(".github/workflows/core-package-release.yml");
+assert.match(corePackageReleaseWorkflow, /tags:\n\s+- "core-v\*"/);
+assert.equal(count(corePackageReleaseWorkflow, "pull_request:"), 0);
+assert.equal(count(corePackageReleaseWorkflow, "branches:"), 0);
+assert.equal(count(corePackageReleaseWorkflow, "run: pnpm test:unit"), 1);
+assert.equal(count(corePackageReleaseWorkflow, "node --test scripts/core-package.test.mjs"), 1);
+assert.match(corePackageReleaseWorkflow, /--expect-version "\$version"/);
 
 assert.match(mobileWorkflow, /pull_request:/);
 assert.match(mobileWorkflow, /name: Mobile JS checks/);
