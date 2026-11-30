@@ -1982,10 +1982,13 @@ describe("GamesHubScreen", () => {
       />
     );
 
-    // Switch to Openings subtab -> Opening Puzzles card shows 1 White opening puzzle with browse link
+    // Switch to Openings subtab -> Opening Puzzles card shows 1 White opening puzzle with "View puzzles" link
     press(renderer, "games-hub-view-openings");
     expect(hasTestID(renderer, "openings-puzzles-card")).toBe(true);
     expect(hasTestID(renderer, "openings-puzzles-browse")).toBe(true);
+    expect(textContent(findByTestID(renderer, "openings-puzzles-browse"))).toContain(
+      "View puzzles"
+    );
 
     // Tap Opening Puzzles card body -> jumps to Puzzles subtab pre-filtered to Opening + White, drawer collapsed
     press(renderer, "openings-puzzles-browse");
@@ -1993,23 +1996,117 @@ describe("GamesHubScreen", () => {
     expect(hasTestID(renderer, `games-puzzle-row-${openingPuzzle!.id}`)).toBe(true);
     expect(hasTestID(renderer, `games-puzzle-row-${middlegamePuzzle!.id}`)).toBe(false);
 
-    // Collapsed filter bar shows active filter summary + Reset filters button while drawer is collapsed
+    // Collapsed filter bar shows active filter pills + Reset filters button while drawer is collapsed
     expect(hasTestID(renderer, "games-filter-collapsed-bar")).toBe(true);
     expect(textContent(findByTestID(renderer, "games-filter-collapsed-summary"))).toContain("Opening");
     expect(textContent(findByTestID(renderer, "games-filter-collapsed-summary"))).toContain("White");
     expect(hasTestID(renderer, "games-filter-collapsed-reset")).toBe(true);
 
-    // Practice CTA respects the active Opening + White filter
+    // Practice CTA label dynamically reflects Opening Puzzles and runs the filtered subset
+    expect(textContent(findByTestID(renderer, "games-practice-puzzles-cta"))).toContain(
+      "Practice Opening Puzzles (1)"
+    );
     press(renderer, "games-practice-puzzles-cta");
     expect(onPractice).toHaveBeenCalledWith({
       puzzleIds: [openingPuzzle!.id],
       initialIndex: 0
     });
 
-    // Tapping collapsed Reset filters immediately restores all puzzles and hides the collapsed bar
+    // Tapping collapsed Reset filters immediately restores all puzzles, default CTA, and hides the bar
     press(renderer, "games-filter-collapsed-reset");
     expect(hasTestID(renderer, "games-filter-collapsed-bar")).toBe(false);
+    expect(textContent(findByTestID(renderer, "games-practice-puzzles-cta"))).toContain(
+      "Practice My Game Puzzles (2)"
+    );
     expect(hasTestID(renderer, `games-puzzle-row-${openingPuzzle!.id}`)).toBe(true);
     expect(hasTestID(renderer, `games-puzzle-row-${middlegamePuzzle!.id}`)).toBe(true);
+
+    // Applying a non-opening filter switches CTA to "Practice Filtered Puzzles (1)"
+    press(renderer, "games-filter-toggle");
+    press(renderer, "games-filter-puzzle-color-b");
+    expect(textContent(findByTestID(renderer, "games-practice-puzzles-cta"))).toContain(
+      "Practice Filtered Puzzles (1)"
+    );
+  });
+
+  it("keeps filters scoped per subtab between Games, Openings, and Puzzles", () => {
+    const service = createMobilePracticeService();
+    service.upsertImportedGames(
+      [
+        makeDraft({
+          id: "g-scope-blitz-1",
+          timeClass: "blitz",
+          userColor: "w",
+          pgn: `[Result "1-0"]\n\n1. d4 d5 2. Nc3 Nf6 3. Bf4 Bf5 1-0\n`
+        }),
+        makeDraft({
+          id: "g-scope-rapid-1",
+          timeClass: "rapid",
+          userColor: "w",
+          pgn: `[Result "0-1"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 0-1\n`
+        })
+      ],
+      "2026-11-29T10:00:00.000Z"
+    );
+    service.replaceGameUserPuzzles(
+      "g-scope-rapid-1",
+      [
+        {
+          idSeed: "ug_scope_rapid",
+          ply: 5,
+          moveNumber: 3,
+          puzzleKind: "arrow_duel",
+          momentKind: "own_blunder_punished",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3",
+          solutionMoves: ["a7a6", "b5a4"],
+          prevCp: 30,
+          cp: -210,
+          winChanceSwing: 26,
+          themes: ["opening"],
+          lengthTag: "oneMove",
+          phaseTag: "opening",
+          caliberScore: 80
+        }
+      ],
+      { opponentName: "rapid_opp", timeClass: "rapid" }
+    );
+
+    const onCohortChange = jest.fn();
+    const renderer = render(
+      <GamesHubScreen
+        nowMs={NOW_MS}
+        service={service}
+        onOpenGameReview={jest.fn()}
+        onOpeningCohortFilterChange={onCohortChange}
+        onPracticeMyGamePuzzles={jest.fn()}
+      />
+    );
+
+    // Select Blitz filter on Games subtab and collapse drawer
+    press(renderer, "games-filter-toggle");
+    press(renderer, "games-filter-time-blitz");
+    press(renderer, "games-filter-toggle");
+    expect(hasTestID(renderer, "games-filter-collapsed-bar")).toBe(true);
+    expect(textContent(findByTestID(renderer, "games-filter-collapsed-summary"))).toContain("Blitz");
+    // Openings cohort must remain unfiltered (timeClasses undefined)
+    expect(onCohortChange).toHaveBeenLastCalledWith({ excludeBotGames: true });
+
+    // Switching to Openings does NOT carry over Games's Blitz filter
+    press(renderer, "games-hub-view-openings");
+    expect(hasTestID(renderer, "games-filter-collapsed-bar")).toBe(false);
+
+    // Switching to Puzzles does NOT carry over Games's Blitz filter (rapid puzzle remains visible)
+    press(renderer, "games-hub-view-puzzles");
+    expect(hasTestID(renderer, "games-filter-collapsed-bar")).toBe(false);
+    expect(textContent(findByTestID(renderer, "games-practice-puzzles-cta"))).toContain(
+      "Practice My Game Puzzles (1)"
+    );
+
+    // Switching back to Games preserves Games's Blitz filter
+    press(renderer, "games-hub-view-games");
+    expect(hasTestID(renderer, "games-filter-collapsed-bar")).toBe(true);
+    expect(textContent(findByTestID(renderer, "games-filter-collapsed-summary"))).toContain("Blitz");
   });
 });
