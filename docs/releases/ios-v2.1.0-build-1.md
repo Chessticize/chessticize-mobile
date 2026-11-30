@@ -11,7 +11,7 @@
 ## Customer-facing changes
 
 - Faster multi-core Stockfish analysis (auto-tuned per device) and smoother Games browsing with paginated rendering, even with 1,000+ imported games.
-- Sharper personal puzzles extracted from your own games with higher tactical-clarity filtering and no 2-per-game cap, plus faster incremental iCloud Sync and UI/localization polish across iPhone, iPad, and iPhone Duo.
+- Sharper personal puzzles extracted from your own games with higher tactical-clarity filtering and no 2-per-game cap, faster incremental iCloud Sync, a clearer Analysis pill with engine arrows enabled by default in Game Review, and UI/localization polish across iPhone, iPad, and iPhone Duo.
 - Added Opening Repertoire (Early preview) in Games: explore White and Black opening trees built from your imported games, spot recurring opening mistakes, and turn them into personal puzzles or offline Maia sparring positions.
 
 ## Store copy (`en-US`)

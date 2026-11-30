@@ -677,7 +677,7 @@ function signedAabFixture({ appendUnsigned = false, addUnexpectedSigner = false 
 }
 
 describe('Android Play release contract', () => {
-  it('pins the Android release to public version 2.0.0 build 29', () => {
+  it('pins the Android release to public version 2.1.0 build 30', () => {
     const sourceTag = canonicalAndroidSourceTag(
       releaseVersion.publicVersion,
       releaseVersion.androidVersionCode,
@@ -707,11 +707,11 @@ describe('Android Play release contract', () => {
 
     expect(releaseVersion).toEqual(
       expect.objectContaining({
-        publicVersion: '2.0.0',
-        androidVersionCode: 29,
+        publicVersion: '2.1.0',
+        androidVersionCode: 30,
       }),
     );
-    expect(sourceTag).toBe('android-v2.0.0-build-29');
+    expect(sourceTag).toBe('android-v2.1.0-build-30');
     expect(ownerEvidenceExample.candidate).toEqual(
       expect.objectContaining(expectedIdentityBinding),
     );
@@ -724,10 +724,10 @@ describe('Android Play release contract', () => {
       ownerEvidenceExample.sourceRelease.reference.endsWith(sourceTag),
     ).toBe(true);
     expect(runbook).toContain(
-      'Android version code: `apps/mobile/release-version.json` (`29`)',
+      'Android version code: `apps/mobile/release-version.json` (`30`)',
     );
-    expect(releaseNote).toContain('Public version: `2.0.0`');
-    expect(releaseNote).toContain('Build or version code: `29`');
+    expect(releaseNote).toContain('Public version: `2.1.0`');
+    expect(releaseNote).toContain('Build or version code: `30`');
     expect(releaseNote).toContain(`Source tag: \`${sourceTag}\``);
     const storeCopy = releaseNote.match(
       /## Store copy \(`en-US`\)\n\n```text\n([\s\S]+?)\n```/,
@@ -735,9 +735,10 @@ describe('Android Play release contract', () => {
     expect(storeCopy).toBeDefined();
     expect(Array.from(storeCopy).length).toBeLessThanOrEqual(300);
     expect(storeCopy).not.toMatch(/https?:\/\//u);
-    expect(storeCopy).toContain('Turn mistakes from your own games into puzzles: import Chess.com, Lichess, or PGN games to build personal Standard & Arrow Duel puzzles.');
-    expect(storeCopy).toContain('Offline Stockfish Game Review with "Why?" refutations, plus early-preview offline Play with Maia.');
-    expect(storeCopy.split('\n').filter(line => line.startsWith('• '))).toHaveLength(2);
+    expect(storeCopy).toContain('Faster multi-core Stockfish analysis and smoother browsing, even with 1,000+ games.');
+    expect(storeCopy).toContain('Sharper personal puzzles with no 2-per-game cap and quick Opening Puzzles filtering.');
+    expect(storeCopy).toContain('Early preview: explore your Opening Repertoire and recurring opening mistakes in Games.');
+    expect(storeCopy.split('\n').filter(line => line.startsWith('• '))).toHaveLength(3);
     expect(storeCopy).not.toContain('Progress Backup');
     expect(releaseNote).not.toMatch(/Rating history/i);
     expect(storeCopy).not.toMatch(/across devices|cross-platform sync/i);
