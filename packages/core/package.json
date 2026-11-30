@@ -1,0 +1,27 @@
+{
+  "name": "@chessticize/core",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chessticize puzzle-practice and game-analysis rules, independent of UI, storage and engines.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./maia2-parity-vectors.json": "./test/fixtures/maia2-parity-vectors.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "test/fixtures/maia2-parity-vectors.json",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "chess.js": "^1.4.0"
+  }
+}
