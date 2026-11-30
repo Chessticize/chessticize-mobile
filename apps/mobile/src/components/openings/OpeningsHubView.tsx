@@ -147,6 +147,8 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
       }),
     [adaptiveLayout, insets.bottom, insets.left, insets.right, insets.top, viewport.fontScale, viewport.height, viewport.width]
   );
+  const isLargeText = resolvedLayout.isLargeText;
+  const isCompactPhone = resolvedLayout.contentWidth < 360;
 
   const [internalColor, setInternalColor] = useState<RepertoireColor>(initialColor);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -323,7 +325,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
             <AppText numberOfLines={1} style={styles.metaText} variant="caption">
               {subtitleParts.join(" · ")}
             </AppText>
-            {hasBar ? (
+            {hasBar && !isCompactPhone ? (
               <OpeningWinRateBar draws={barDraws} losses={barLosses} wins={barWins} />
             ) : null}
           </View>
@@ -441,6 +443,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
         onPress={() => setOpenStudyGuide((prev) => (prev === key ? null : key))}
       >
         <AppText
+          maxFontSizeMultiplier={1.1}
           style={active ? styles.infoButtonTextActive : styles.infoButtonText}
           variant="caption"
         >
@@ -471,7 +474,11 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     <Section rows testID="openings-repertoire-section">
       <Pressable
         accessibilityRole="button"
-        style={({ pressed }) => [styles.row, pressed ? styles.rowPressed : null]}
+        style={({ pressed }) => [
+          styles.row,
+          isLargeText ? styles.rowStacked : null,
+          pressed ? styles.rowPressed : null
+        ]}
         testID="openings-browse-tree"
         onPress={() =>
           onSelectNode({
@@ -481,14 +488,14 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
         }
       >
         <View style={styles.rowBody}>
-          <AppText numberOfLines={1} style={styles.rowTitle} variant="headline">
+          <AppText numberOfLines={isLargeText ? 2 : 1} style={styles.rowTitle} variant="headline">
             {t("openings.summary.overall", { color: colorLabel })}
           </AppText>
           <View style={styles.rowMeta}>
             <AppText style={styles.metaText} variant="caption">
               {t("openings.metric.games", { count: analysis.totalGames })}
             </AppText>
-            {rootNode ? (
+            {rootNode && !isLargeText ? (
               <OpeningWinRateBar
                 draws={rootNode.draws}
                 losses={rootNode.losses}
@@ -502,7 +509,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
         </View>
         <View style={styles.overallTrailing}>
           <View style={styles.overallWinRateGroup}>
-            <AppText style={styles.overallWinRateLabel} variant="caption">
+            <AppText maxFontSizeMultiplier={1.35} style={styles.overallWinRateLabel} variant="caption">
               {t("openings.column.score")}
             </AppText>
             <Badge label={overallWinRateText} tone="neutral" />
@@ -830,7 +837,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
 
   return (
     <View style={styles.root} testID="openings-hub-view">
-      <View style={styles.topControls}>
+      <View style={[styles.topControls, !useTwoColumns ? styles.singleColumn : null]}>
         <View style={styles.colorToggleRow}>
           <View style={styles.colorToggleFlex}>
             <SegmentedControl
@@ -1197,7 +1204,10 @@ const useStyles = makeStyles((theme) => ({
     color: theme.colors.danger.s600
   },
   singleColumn: {
-    gap: 16
+    alignSelf: "center",
+    gap: 16,
+    maxWidth: 760,
+    width: "100%"
   },
   twoColumnGrid: {
     flexDirection: "row",
@@ -1216,6 +1226,10 @@ const useStyles = makeStyles((theme) => ({
     paddingVertical: 12,
     minHeight: 56,
     gap: 12
+  },
+  rowStacked: {
+    flexDirection: "column",
+    alignItems: "flex-start"
   },
   columnHeaderRow: {
     flexDirection: "row",

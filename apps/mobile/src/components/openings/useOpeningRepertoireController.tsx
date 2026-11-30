@@ -343,7 +343,7 @@ export function useOpeningRepertoireController({
             ? t("games.result.win")
             : t("games.result.loss");
       return {
-        label: `vs ${opp || "?"} · ${dateStr}`,
+        label: `${opp || "?"} · ${dateStr}`,
         result
       };
     },

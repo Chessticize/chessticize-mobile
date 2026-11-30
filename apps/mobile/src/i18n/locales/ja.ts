@@ -207,6 +207,9 @@ export const jaMessages = {
   "themes.pawnEndgame": "ポーン終盤",
   "themes.promotion": "昇格",
   "themes.zugzwang": "ツークツワンク",
+  "themes.opening": "序盤",
+  "themes.middlegame": "中盤",
+  "themes.endgame": "終盤",
 
   // Chess piece names, side to move & accessible moves (SAN remains international K/Q/R/B/N)
   "chess.piece.king": "キング",

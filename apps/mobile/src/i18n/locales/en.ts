@@ -218,6 +218,9 @@ export const enMessages = {
   "themes.pawnEndgame": "Pawn Endgame",
   "themes.promotion": "Promotion",
   "themes.zugzwang": "Zugzwang",
+  "themes.opening": "Opening",
+  "themes.middlegame": "Middlegame",
+  "themes.endgame": "Endgame",
 
   // Chess piece names, side to move & accessible moves (SAN remains international K/Q/R/B/N)
   "chess.piece.king": "king",

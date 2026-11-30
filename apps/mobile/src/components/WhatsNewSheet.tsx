@@ -216,7 +216,7 @@ const useStyles = makeStyles((theme) => ({
   },
   scrollContentDense: {
     gap: 13,
-    paddingBottom: 8,
+    paddingBottom: 16,
     paddingTop: 20
   },
   scrollContentAccessible: {

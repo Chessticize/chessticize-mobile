@@ -118,7 +118,7 @@ export function OpeningNodeDiagnosticPanel({
     : null;
   const studyTipText = resolvedNodeFinding ? t(studyTipKeyForFinding(resolvedNodeFinding)) : null;
   const hasPrimaryDrill = canArrowDuel || canLineDrill;
-  const renderPrimaryDrillButton = () => {
+  const renderPrimaryDrillButton = (fillHeight = false) => {
     if (canArrowDuel) {
       return (
         <Button
@@ -126,6 +126,7 @@ export function OpeningNodeDiagnosticPanel({
           label={t("openings.action.arrowDuel")}
           size="compact"
           stretch
+          style={fillHeight ? styles.actionButtonFill : undefined}
           testID="opening-action-arrow-duel"
           variant="primary"
           onPress={() => onLaunchArrowDuel!(resolvedNodeFinding!)}
@@ -139,6 +140,7 @@ export function OpeningNodeDiagnosticPanel({
           label={t("openings.action.lineDrill")}
           size="compact"
           stretch
+          style={fillHeight ? styles.actionButtonFill : undefined}
           testID="opening-action-line-drill"
           variant="primary"
           onPress={() => onLaunchLineDrill!(resolvedNodeFinding!)}
@@ -294,6 +296,7 @@ export function OpeningNodeDiagnosticPanel({
                     label={currentInReview ? t("openings.action.inReview") : t("openings.action.addToReview")}
                     size="compact"
                     stretch
+                    style={styles.actionButtonFill}
                     testID="opening-action-review"
                     variant={currentInReview ? "plain" : "secondary"}
                     onPress={() => onToggleReview!(resolvedNodeFinding!)}
@@ -307,6 +310,7 @@ export function OpeningNodeDiagnosticPanel({
                     label={sparButtonLabel}
                     size="compact"
                     stretch
+                    style={styles.actionButtonFill}
                     testID="opening-action-spar-maia"
                     variant={sparPrimary ? "primary" : "secondary"}
                     onPress={onSparWithMaiaPress}
@@ -319,7 +323,7 @@ export function OpeningNodeDiagnosticPanel({
           <View style={styles.actionBarRow} testID="opening-reinforcement-bar">
             {hasPrimaryDrill ? (
               <View style={styles.actionFlex}>
-                {renderPrimaryDrillButton()}
+                {renderPrimaryDrillButton(true)}
               </View>
             ) : null}
             {canToggleReview ? (
@@ -329,6 +333,7 @@ export function OpeningNodeDiagnosticPanel({
                   label={currentInReview ? t("openings.action.inReview") : t("openings.action.addToReview")}
                   size="compact"
                   stretch
+                  style={styles.actionButtonFill}
                   testID="opening-action-review"
                   variant={currentInReview ? "plain" : "secondary"}
                   onPress={() => onToggleReview!(resolvedNodeFinding!)}
@@ -342,6 +347,7 @@ export function OpeningNodeDiagnosticPanel({
                   label={sparButtonLabel}
                   size="compact"
                   stretch
+                  style={styles.actionButtonFill}
                   testID="opening-action-spar-maia"
                   variant={sparPrimary ? "primary" : "secondary"}
                   onPress={onSparWithMaiaPress}
@@ -385,13 +391,16 @@ const useStyles = makeStyles((theme) => ({
   },
   actionBarRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "stretch",
     gap: 8
   },
   actionBarStacked: {
     gap: 8
   },
   actionFlex: {
+    flex: 1
+  },
+  actionButtonFill: {
     flex: 1
   }
 }));

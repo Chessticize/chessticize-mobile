@@ -218,6 +218,9 @@ export const ptBRMessages = {
   "themes.pawnEndgame": "Final de peões",
   "themes.promotion": "Promoção",
   "themes.zugzwang": "Zugzwang",
+  "themes.opening": "Abertura",
+  "themes.middlegame": "Meio-jogo",
+  "themes.endgame": "Final",
 
   // Chess piece names, side to move & accessible moves (SAN remains international K/Q/R/B/N)
   "chess.piece.king": "rei",

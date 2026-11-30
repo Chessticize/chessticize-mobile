@@ -889,16 +889,16 @@ export function SettingsPanel({
           <View style={styles.settingsColumn} testID="settings-column-left">
             {languageSection}
             {appearanceSection}
+            {premoveSection}
+            {arrowDuelSection}
+            {gameReviewSection}
+            {profileSection}
             {feedbackSection}
           </View>
           <View style={styles.settingsColumn} testID="settings-column-right">
             {moveFeedbackSection}
-            {premoveSection}
             {notificationsSection}
-            {arrowDuelSection}
-            {gameReviewSection}
             {syncSection}
-            {profileSection}
             {guidanceSection}
             {aboutSection}
           </View>

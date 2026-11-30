@@ -49,7 +49,7 @@ describe('public landing page', () => {
     expect(homepage).not.toMatch(/confident weakness|guaranteed weakness/i);
   });
 
-  it('keeps web play in navigation and the hero without the retired move notice', () => {
+  it('keeps web play out of the offline-no-account hero while retaining header/footer access without the retired move notice', () => {
     const config = JSON.parse(read('config/site-localizations-v1.json'));
     for (const locale of Object.keys(config.locales)) {
       const page = read(
@@ -60,9 +60,8 @@ describe('public landing page', () => {
         /<section id="puzzle-story"[\s\S]*?<\/section>/,
       )?.[0];
       expect(header).toContain('href="https://app.chessticize.com"');
-      expect(hero).toMatch(
-        /class="button button-light button-store-peer"\s+href="https:\/\/app\.chessticize\.com"/,
-      );
+      expect(hero).not.toContain('app.chessticize.com');
+      expect(hero).not.toContain('button-store-peer');
       expect(page).not.toContain('online-notice');
     }
     expect(homepage).not.toContain('Read the update');
@@ -142,11 +141,11 @@ describe('public landing page', () => {
       expect.arrayContaining([
         {
           collection: 'mobile-2.0/app-store-raw-en',
-          appSourceCommit: '86cfced9f025944f0709ed08876096e9a70817cd',
+          appSourceCommit: 'eb174b2f70e2b8d00999940a7129455a29338591',
         },
         {
           collection: 'mobile-2.0/localized-site-captures',
-          appSourceCommit: '86cfced9f025944f0709ed08876096e9a70817cd',
+          appSourceCommit: 'eb174b2f70e2b8d00999940a7129455a29338591',
         },
         {
           collection: 'mobile-2.0/duo-inner',
@@ -171,9 +170,13 @@ describe('public landing page', () => {
       expect(asset.height).toBeGreaterThan(0);
       expect(asset.source).not.toMatch(/^\//);
       expect(asset.source).not.toMatch(/Users\/|scratch\//);
-      if (asset.source.startsWith('mobile-2.0/')) {
+      if (asset.source.startsWith('mobile-2.0/duo-inner/')) {
         expect(asset.sourceCommit).toBe(
           '86cfced9f025944f0709ed08876096e9a70817cd',
+        );
+      } else if (asset.source.startsWith('mobile-2.0/')) {
+        expect(asset.sourceCommit).toBe(
+          'eb174b2f70e2b8d00999940a7129455a29338591',
         );
       }
       if (asset.output.endsWith('.webp')) {

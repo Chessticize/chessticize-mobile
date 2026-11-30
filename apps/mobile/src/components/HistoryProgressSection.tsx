@@ -7,6 +7,7 @@ import {
   View
 } from "react-native";
 import { makeStyles, useTheme } from "../theme/index.ts";
+import { usePracticeViewport } from "./PracticeViewport.tsx";
 import { AppText, Badge, Button, Icon, IconTile, SegmentedControl } from "./ui/index.tsx";
 import type {
   TacticalFocusReason,
@@ -263,10 +264,15 @@ function ProgressMetricSelector({
 }): React.JSX.Element {
   const styles = useStyles();
   const { locale, t } = useTranslation();
+  const { fontScale } = usePracticeViewport();
+  const stacked = (fontScale ?? 1) >= 1.5;
   return (
     <View
       accessibilityLabel={t("history.progress.metricA11y")}
-      style={styles.progressMetricSelector}
+      style={[
+        styles.progressMetricSelector,
+        stacked ? styles.progressMetricSelectorStacked : null
+      ]}
       testID="history-progress-metric-selector"
     >
       {series.map((candidate) => {
@@ -285,15 +291,16 @@ function ProgressMetricSelector({
             onPress={() => onSelect(candidate.id)}
             style={({ pressed }) => [
               styles.progressMetricCard,
+              stacked ? styles.progressMetricCardStacked : null,
               selected ? styles.progressMetricCardSelected : null,
               pressed ? styles.pressed : null
             ]}
             testID={`history-progress-metric-${candidate.kind}`}
           >
-            <AppText tone={selected ? "accent" : "secondary"} variant="footnote">
+            <AppText maxFontSizeMultiplier={1.35} tone={selected ? "accent" : "secondary"} variant="footnote">
               {metricLabel}
             </AppText>
-            <AppText tone={selected ? "accent" : "primary"} variant="numeral">
+            <AppText maxFontSizeMultiplier={1.8} tone={selected ? "accent" : "primary"} variant="numeral">
               {latest?.valueLabel ?? "—"}
             </AppText>
           </Pressable>
@@ -312,20 +319,75 @@ function StrengthTrendChart({
 }): React.JSX.Element {
   const styles = useStyles();
   const { t } = useTranslation();
+  const { fontScale } = usePracticeViewport();
+  const useAccessibleRows = (fontScale ?? 1) >= 1.5;
+  const chartAccessibilityLabel = `${series.label} ${series.metricLabel}. ${series.points
+    .map((point) =>
+      point.unavailable
+        ? t("history.progress.pointUnavailable", { label: point.label })
+        : t("history.progress.pointValue", {
+            label: point.label,
+            value: point.valueLabel,
+            sampleSize: point.sampleSize,
+            sampleUnit: sampleUnitLabel
+          })
+    )
+    .join(". ")}`;
+
+  if (useAccessibleRows) {
+    return (
+      <View
+        accessibilityLabel={chartAccessibilityLabel}
+        style={styles.chartAccessibleList}
+        testID="history-strength-chart"
+      >
+        {series.points.map((point, index) => {
+          const fillPercent = `${Math.max(
+            8,
+            Math.min(100, (point.value / series.scaleMax) * 100)
+          )}%` as `${number}%`;
+          return (
+            <View key={`${point.label}-${index}`} style={styles.chartAccessibleRow}>
+              <View style={styles.chartAccessibleHeader}>
+                <AppText style={styles.chartAccessibleLabel} tone="secondary" variant="footnote">
+                  {point.label}
+                </AppText>
+                <AppText style={styles.chartAccessibleValue} variant="headline">
+                  {point.valueLabel}
+                </AppText>
+              </View>
+              <View style={styles.chartAccessibleTrack}>
+                <View
+                  style={[
+                    styles.chartAccessibleBar,
+                    point.unavailable ? styles.chartBarUnavailable : null,
+                    { width: fillPercent }
+                  ]}
+                  testID={`history-strength-bar-${index}`}
+                />
+              </View>
+              <AppText
+                accessibilityLabel={
+                  point.unavailable
+                    ? t("history.progress.unavailable")
+                    : `${point.sampleSize} ${sampleUnitLabel}`
+                }
+                tone="secondary"
+                variant="caption"
+                testID={`history-strength-sample-${index}`}
+              >
+                {point.unavailable ? "n=—" : `n=${point.sampleSize}`}
+              </AppText>
+            </View>
+          );
+        })}
+      </View>
+    );
+  }
+
   return (
     <View
-      accessibilityLabel={`${series.label} ${series.metricLabel}. ${series.points
-        .map((point) =>
-          point.unavailable
-            ? t("history.progress.pointUnavailable", { label: point.label })
-            : t("history.progress.pointValue", {
-                label: point.label,
-                value: point.valueLabel,
-                sampleSize: point.sampleSize,
-                sampleUnit: sampleUnitLabel
-              })
-        )
-        .join(". ")}`}
+      accessibilityLabel={chartAccessibilityLabel}
       style={styles.chart}
       testID="history-strength-chart"
     >
@@ -334,7 +396,7 @@ function StrengthTrendChart({
       <View style={styles.chartColumns}>
         {series.points.map((point, index) => (
           <View key={`${point.label}-${index}`} style={styles.chartColumn}>
-            <Text style={styles.chartValue}>{point.valueLabel}</Text>
+            <Text adjustsFontSizeToFit maxFontSizeMultiplier={1.15} minimumFontScale={0.75} numberOfLines={1} style={styles.chartValue}>{point.valueLabel}</Text>
             <View style={styles.chartBarTrack}>
               <View
                 style={[
@@ -350,7 +412,7 @@ function StrengthTrendChart({
                 testID={`history-strength-bar-${index}`}
               />
             </View>
-            <Text numberOfLines={1} style={styles.chartLabel}>
+            <Text maxFontSizeMultiplier={1.15} numberOfLines={1} style={styles.chartLabel}>
               {point.label}
             </Text>
             <Text
@@ -359,6 +421,7 @@ function StrengthTrendChart({
                   ? t("history.progress.unavailable")
                   : `${point.sampleSize} ${sampleUnitLabel}`
               }
+              maxFontSizeMultiplier={1.15}
               numberOfLines={1}
               style={styles.chartSample}
               testID={`history-strength-sample-${index}`}
@@ -532,6 +595,9 @@ const useStyles = makeStyles((theme) => ({
     flexDirection: "row",
     gap: theme.spacing.group
   },
+  progressMetricSelectorStacked: {
+    flexDirection: "column"
+  },
   progressMetricCard: {
     backgroundColor: theme.colors.surfaceStrong,
     borderRadius: theme.shape.control,
@@ -540,6 +606,11 @@ const useStyles = makeStyles((theme) => ({
     minHeight: theme.metrics.minTarget,
     paddingHorizontal: 12,
     paddingVertical: 10
+  },
+  progressMetricCardStacked: {
+    flexBasis: "auto",
+    flexGrow: 0,
+    flexShrink: 0
   },
   progressMetricCardSelected: {
     backgroundColor: theme.colors.accent.s100
@@ -557,6 +628,37 @@ const useStyles = makeStyles((theme) => ({
   chart: {
     height: 176,
     position: "relative"
+  },
+  chartAccessibleList: {
+    gap: 12
+  },
+  chartAccessibleRow: {
+    gap: 4
+  },
+  chartAccessibleHeader: {
+    alignItems: "baseline",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    justifyContent: "space-between"
+  },
+  chartAccessibleLabel: {
+    flexShrink: 1
+  },
+  chartAccessibleValue: {
+    fontVariant: ["tabular-nums"]
+  },
+  chartAccessibleTrack: {
+    backgroundColor: theme.colors.surfaceStrong,
+    borderRadius: 6,
+    height: 12,
+    overflow: "hidden",
+    width: "100%"
+  },
+  chartAccessibleBar: {
+    backgroundColor: theme.colors.accent.s500,
+    borderRadius: 6,
+    height: "100%"
   },
   chartGuideTop: {
     backgroundColor: theme.colors.border.default,

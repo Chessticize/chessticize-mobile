@@ -101,6 +101,14 @@ describe("i18n runtime & locale catalogs", () => {
 
     for (const locale of SUPPORTED_LOCALES) {
       expect(customThemeLabel("fork", locale).length).toBeGreaterThan(0);
+      expect(customThemeLabel("opening", locale).length).toBeGreaterThan(0);
+      expect(customThemeLabel("middlegame", locale).length).toBeGreaterThan(0);
+      expect(customThemeLabel("endgame", locale).length).toBeGreaterThan(0);
+      if (locale !== "en") {
+        expect(customThemeLabel("opening", locale)).not.toBe("Opening");
+        expect(customThemeLabel("middlegame", locale)).not.toBe("Middlegame");
+        expect(customThemeLabel("endgame", locale)).not.toBe("Endgame");
+      }
       expect(whatsNewContentFor("ios", locale).title.length).toBeGreaterThan(0);
       expect(sessionGuideStepCopy("session_progress", { focusedRun: false, mode: "standard" }, locale).title.length)
         .toBeGreaterThan(0);

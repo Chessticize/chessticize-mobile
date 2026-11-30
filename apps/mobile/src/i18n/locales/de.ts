@@ -218,6 +218,9 @@ export const deMessages = {
   "themes.pawnEndgame": "Bauernendspiel",
   "themes.promotion": "Umwandlung",
   "themes.zugzwang": "Zugzwang",
+  "themes.opening": "Eröffnung",
+  "themes.middlegame": "Mittelspiel",
+  "themes.endgame": "Endspiel",
 
   // Chess piece names, side to move & accessible moves (SAN remains international K/Q/R/B/N)
   "chess.piece.king": "König",
@@ -1820,7 +1823,7 @@ export const deMessages = {
   "openings.action.retry": "Erneut",
   "openings.progress.needsAnalysis": "{{count}} Schlüsselstellungen analysieren, um Schwächen zu finden.",
   "openings.progress.error": "Eröffnungsanalyse wegen Engine-Fehler pausiert.",
-  "openings.quadrant.activeLeak": "Aktives Leck",
+  "openings.quadrant.activeLeak": "Aktive Schwäche",
   "openings.quadrant.workingTrap": "Falle",
   "openings.quadrant.blindSpot": "Blinder Fleck",
   "openings.quadrant.coreStrength": "Stärke",
@@ -1859,7 +1862,7 @@ export const deMessages = {
   "openings.help.desc.positionalBlindSpots": "Solide Stellungen mit mehreren guten Zügen, in denen deine Quote im Mittelspiel abfällt.",
   "openings.studyGuide.label": "So trainierst du",
   "openings.studyGuide.toggleA11y": "So trainierst du {{category}}",
-  "openings.studyGuide.activeLeaks": "Spiele das Pfeil-Duell, schau dir die Widerlegung am Brett an und übe die Fortsetzung gegen Maia.",
+  "openings.studyGuide.activeLeaks": "Spiele das Pfeilduell, schau dir die Widerlegung am Brett an und übe die Fortsetzung gegen Maia.",
   "openings.studyGuide.tacticalBlindSpots": "Starte die Variantenübung für den kritischen Zug und füge sie der Wiederholung hinzu.",
   "openings.studyGuide.positionalBlindSpots": "Spiele ab hier gegen Maia und sieh dir deine letzten Partien an, um den Mittelspielplan zu lernen.",
   "openings.studyGuide.strengths": "Deine punktstärksten Varianten – steuere Gegner weiter hierhin und prüfe Fortsetzungen.",

@@ -52,7 +52,10 @@ const THEME_LABEL_KEYS: Readonly<Record<string, MessageKey>> = {
   advancedPawn: "themes.advancedPawn",
   pawnEndgame: "themes.pawnEndgame",
   promotion: "themes.promotion",
-  zugzwang: "themes.zugzwang"
+  zugzwang: "themes.zugzwang",
+  opening: "themes.opening",
+  middlegame: "themes.middlegame",
+  endgame: "themes.endgame"
 };
 
 const THEME_GROUP_LABEL_KEYS: Readonly<Record<ThemeCatalogGroupId, MessageKey>> = {

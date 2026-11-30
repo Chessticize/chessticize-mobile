@@ -82,7 +82,7 @@ export function SegmentedControl<T extends string>({
             key={option.value}
             style={[
               styles.segment,
-              stacked ? styles.segmentStacked : null,
+              stacked ? styles.segmentStacked : styles.segmentRow,
               selected ? styles.segmentSelected : null
             ]}
             testID={option.testID}
@@ -117,16 +117,20 @@ const useStyles = makeStyles((theme) => ({
   segment: {
     alignItems: "center",
     borderRadius: theme.shape.capsule,
-    flex: 1,
     justifyContent: "center",
     minHeight: theme.metrics.minTarget - 6,
     paddingHorizontal: 10,
     paddingVertical: 6
   },
+  segmentRow: {
+    flex: 1
+  },
   segmentStacked: {
     alignSelf: "stretch",
     borderRadius: theme.shape.card - TRACK_PADDING,
-    flex: 0
+    flexBasis: "auto",
+    flexGrow: 0,
+    flexShrink: 0
   },
   segmentSelected: {
     backgroundColor: theme.name === "dark" ? theme.colors.fillMuted : theme.colors.surface,

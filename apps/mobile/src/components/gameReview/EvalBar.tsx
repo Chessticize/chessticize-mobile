@@ -68,7 +68,7 @@ export function EvalBar({
         </View>
         <View style={styles.scorePill}>
           <AppText
-            maxFontSizeMultiplier={1.4}
+            maxFontSizeMultiplier={1.25}
             numberOfLines={1}
             style={styles.scorePillText}
             testID={`${testID}-label`}
@@ -175,8 +175,10 @@ const useStyles = makeStyles((theme) => ({
   },
   horizontalWrap: {
     alignItems: "center",
+    alignSelf: "stretch",
     flexDirection: "row",
-    gap: 8
+    gap: 8,
+    width: "100%"
   },
   horizontalTrack: {
     borderColor: theme.colors.border.strong,
@@ -185,6 +187,7 @@ const useStyles = makeStyles((theme) => ({
     flex: 1,
     flexDirection: "row",
     height: 12,
+    minWidth: 0,
     overflow: "hidden",
     position: "relative"
   },
@@ -200,16 +203,19 @@ const useStyles = makeStyles((theme) => ({
     width: 1
   },
   scorePill: {
+    alignItems: "center",
     backgroundColor: theme.colors.surface,
     borderColor: theme.colors.border.default,
     borderRadius: theme.shape.capsule,
     borderWidth: 1,
-    minWidth: 46,
-    paddingHorizontal: 8,
+    flexShrink: 0,
+    justifyContent: "center",
+    minWidth: 48,
+    overflow: "hidden",
+    paddingHorizontal: 10,
     paddingVertical: 2
   },
   scorePillText: {
-    backgroundColor: theme.colors.surface,
     color: theme.colors.text.primary,
     fontVariant: ["tabular-nums"],
     fontWeight: theme.fontWeight.bold,

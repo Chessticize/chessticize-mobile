@@ -875,7 +875,7 @@ function MoveVerdictStrip({
             {meta.glyph}
           </AppText>
         </View>
-        <AppText numberOfLines={1} style={styles.verdictText} variant="footnote">
+        <AppText numberOfLines={2} style={styles.verdictText} variant="footnote">
           {`${moveTag} · ${classificationLabel} (${evalLabel})`}
         </AppText>
       </View>
@@ -1295,15 +1295,18 @@ const useStyles = makeStyles((theme) => ({
     borderRadius: theme.shape.control,
     borderWidth: 1,
     flexDirection: "row",
-    gap: 8,
+    flexWrap: "wrap",
+    columnGap: 8,
+    rowGap: 6,
     justifyContent: "space-between",
     minHeight: 38,
     paddingHorizontal: 10,
     paddingVertical: 6
   },
   verdictMain: {
-    flex: 1,
-    minWidth: 0
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 160
   },
   verdictLeft: {
     alignItems: "center",

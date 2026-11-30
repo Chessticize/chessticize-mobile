@@ -17,12 +17,14 @@ domain is set in the repository's Pages settings, the old
 `https://chessticize.github.io/chessticize-mobile/...` URLs redirect
 automatically to the same path on `chessticize.com`, so existing app, store, and
 shared links keep working. The web app (`app.chessticize.com`) is live and
-linked as "Play online" from the homepage header, hero actions, and footer, and
-from `site/404.html`.
+linked as "Play online" from the homepage header and footer, and from
+`site/404.html`. The homepage hero install row keeps only App Store and Google
+Play so it stays consistent with the "No ads or account" claim above it (the web
+app requires an account).
 
 A compact notice above the homepage hero links directly to the web app. Its
 "Read the update" disclosure keeps the complete owner-written migration message
-available but collapsed by default. The header, hero, and footer "Play online"
+available but collapsed by default. The header and footer "Play online"
 actions remain available independently of the disclosure.
 The "Open the web app" button is also visible before expanding the message.
 

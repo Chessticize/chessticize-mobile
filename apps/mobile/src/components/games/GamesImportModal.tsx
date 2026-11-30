@@ -152,7 +152,7 @@ export function GamesImportModal({
     <AppModal
       animationType="slide"
       presentationStyle="fullScreen"
-      transparent={false}
+      transparent
       visible
       onRequestClose={onClose}
     >

@@ -330,7 +330,7 @@ assert.ok(
   landingPageAssetManifest.sources.some(
     ({ collection, appSourceCommit }) =>
       collection === "mobile-2.0/app-store-raw-en" &&
-      appSourceCommit === "86cfced9f025944f0709ed08876096e9a70817cd"
+      appSourceCommit === "eb174b2f70e2b8d00999940a7129455a29338591"
   )
 );
 assert.ok(

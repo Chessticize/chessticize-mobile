@@ -301,19 +301,31 @@ export function OpeningNodeScreen({
   );
 
   // Reserve a stable EvalBar gutter whenever evals or live engine can appear so board size never jumps!
-  const useHorizontalEvalBar = layout.isLargeText || viewport.width < 360;
+  const availableWidth = Math.max(0, viewport.width - insets.left - insets.right);
+  const availableHeight = Math.max(240, viewport.height - insets.top - insets.bottom);
+  const landscapeBodyHeight = Math.max(240, availableHeight - 58);
+  const useHorizontalEvalBar = layout.isLargeText || availableWidth < 360;
   const hasAnyEvalSurface = Boolean(topScore || engine || (evalByFen && evalByFen.size > 0));
-  const evalBarGutter = hasAnyEvalSurface && !useHorizontalEvalBar ? 34 : 0;
+  const evalBarGutter = hasAnyEvalSurface && !useHorizontalEvalBar ? 46 : 0;
   const boardSize = layout.usesSessionRail
     ? Math.max(
-        240,
+        220,
         Math.min(
-          540,
-          Math.floor(viewport.width * 0.48) - evalBarGutter,
-          viewport.height - insets.top - insets.bottom - 96
+          640,
+          Math.floor(availableWidth * 0.48) - evalBarGutter,
+          landscapeBodyHeight - 24
         )
       )
-    : Math.max(240, Math.min(520, Math.floor(viewport.width - 32 - evalBarGutter)));
+    : layout.isRegularWidth
+      ? Math.max(
+          240,
+          Math.min(
+            720,
+            Math.floor(availableWidth - 32 - evalBarGutter),
+            Math.floor(availableHeight * 0.56)
+          )
+        )
+      : Math.max(240, Math.min(520, Math.floor(availableWidth - 32 - evalBarGutter)));
   const squareSize = boardSize / 8;
 
   // Contrastive board arrows: habitual mistake (red) vs recommended move (green),
@@ -656,13 +668,14 @@ export function OpeningNodeScreen({
 
   const boardStage = (
     <View style={styles.boardStage}>
-      {topScore && useHorizontalEvalBar ? (
+      {hasAnyEvalSurface && useHorizontalEvalBar ? (
         <View style={{ width: boardSize }}>
           <EvalBar
             flipped={flipped}
+            hidden={!topScore}
             length={boardSize}
             orientation="horizontal"
-            score={topScore}
+            score={topScore ?? { kind: "cp", whiteCentipawns: 0, sideToMoveCentipawns: 0 }}
             testID="opening-node-eval-bar"
             whiteWinPercent={whiteWinPct}
           />
@@ -996,12 +1009,20 @@ export function OpeningNodeScreen({
           portrait and landscape/iPad rail layouts so Skia Chessboard never remounts on rotation. */}
       <ScrollView
         contentContainerStyle={
-          layout.usesSessionRail ? styles.landscapeScrollContent : styles.portraitContent
+          layout.usesSessionRail
+            ? [styles.landscapeScrollContent, { height: landscapeBodyHeight }]
+            : styles.portraitContent
         }
         scrollEnabled={!layout.usesSessionRail}
         style={styles.bodyScroll}
       >
-        <View style={layout.usesSessionRail ? styles.landscapeBody : styles.portraitBody}>
+        <View
+          style={
+            layout.usesSessionRail
+              ? [styles.landscapeBody, { height: landscapeBodyHeight }]
+              : styles.portraitBody
+          }
+        >
           <View style={layout.usesSessionRail ? styles.landscapeBoardPane : undefined}>
             {boardStage}
           </View>
@@ -1072,12 +1093,13 @@ const useStyles = makeStyles((theme) => ({
     alignItems: "center"
   },
   landscapeScrollContent: {
-    flexGrow: 1,
-    height: "100%"
+    flexGrow: 0,
+    overflow: "hidden"
   },
   landscapeBody: {
     flex: 1,
     flexDirection: "row",
+    overflow: "hidden",
     paddingHorizontal: 16,
     gap: 20
   },
@@ -1086,7 +1108,8 @@ const useStyles = makeStyles((theme) => ({
     alignItems: "center"
   },
   landscapeRail: {
-    flex: 1
+    flex: 1,
+    minHeight: 0
   },
   landscapeRailContent: {
     paddingBottom: 32
