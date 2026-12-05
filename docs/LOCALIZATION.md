@@ -55,7 +55,7 @@ Chessticize ships in **9 languages**:
 
 ## Store Metadata, Marketing Screenshots, and Static Website
 
-- **App Store metadata (`config/app-store-metadata-localizations-v1.json`):** Paste-ready localized listings for all 9 App Store Connect locales (`en-US`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es-ES`, `de-DE`, `fr-FR`, `pt-BR`) respecting Apple character and 100-byte UTF-8 keyword limits.
+- **App Store metadata (`config/app-store-metadata-localizations-v1.json`):** Paste-ready localized listings for 14 App Store Connect locales — the 9 core app locales (`en-US`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es-ES`, `de-DE`, `fr-FR`, `pt-BR`) plus 5 metadata-only regional ASO locales (`en-GB`, `en-AU`, `en-CA`, `es-MX`, `fr-CA`) that reuse the existing in-app language (`en`, `es`, `fr`) and screenshots — respecting Apple character limits, 100-byte UTF-8 keyword limits, and non-overlapping cross-localized keyword pairs (`en-GB` ↔ `en-AU`, `en-US` ↔ `es-MX`, `en-CA` ↔ `fr-CA`).
 - **Google Play metadata (`config/google-play-metadata-localizations-v1.json`):** Paste-ready localized listings for all 9 Google Play locales (`en-US`, `zh-CN`, `zh-TW`, `ja-JP`, `ko-KR`, `es-ES`, `de-DE`, `fr-FR`, `pt-BR`) enforcing Google character limits and Android prohibited-claim rules (no `iCloud` claims on Android).
 - **Localized marketing screenshot copy (`config/marketing-screenshots-localizations-v1.json`):** Localized headlines, supporting lines, and Play alt texts for every frame in the `mobile-1.6` and `v1-core` screenshot stories across all 9 locales.
 - **Static localized website (`config/site-localizations-v1.json` → `site/<locale>/`):** Regenerate all zero-JS localized static pages and `hreflang` / footer language switcher links with:
