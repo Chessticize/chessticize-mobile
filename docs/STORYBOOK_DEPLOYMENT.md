@@ -38,9 +38,11 @@ Storybook deployment is public and must not require authentication.
   dispatch when a new exact-commit deployment is required despite unchanged inputs.
 - Same-repository pull requests run only the base-sensitive marker check; the
   head commit's push run supplies full build evidence. Fork pull requests still
-  validate/build without publishing. Deployment uses only push/manual events;
-  untrusted fork pull requests never receive Vercel credentials. Distinct check
-  names keep skipped fork jobs from masking the real push build result.
+  validate/build without publishing. Dependabot branch pushes likewise validate
+  without publishing because GitHub Actions withholds repository secrets from
+  Dependabot runs. Deployment uses only push/manual events; untrusted fork pull
+  requests never receive Vercel credentials. Distinct check names keep skipped
+  fork jobs from masking the real push build result.
 - Concurrency is scoped by Git ref. A newer push cancels an older in-flight run
   for the same branch without canceling deployments for other branches.
 - Deleting a branch does not start a replacement deployment. Its historical
