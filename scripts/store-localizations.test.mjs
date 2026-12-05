@@ -22,15 +22,48 @@ const EXPECTED_APP_LOCALES = [
   "pt-BR"
 ];
 
-test("App Store localized metadata covers all 9 locales within Apple character and UTF-8 byte limits", () => {
+const EXPECTED_APP_STORE_LOCALES = [
+  "en-US",
+  "en-GB",
+  "en-AU",
+  "en-CA",
+  "zh-Hans",
+  "zh-Hant",
+  "ja",
+  "ko",
+  "es-ES",
+  "es-MX",
+  "de-DE",
+  "fr-FR",
+  "fr-CA",
+  "pt-BR"
+];
+
+const CROSS_LOCALIZED_APP_STORE_PAIRS = [
+  ["en-GB", "en-AU"],
+  ["en-US", "es-MX"],
+  ["en-CA", "fr-CA"]
+];
+
+const parseKeywordTokens = (keywords) =>
+  keywords
+    .split(",")
+    .map((token) => token.trim().toLowerCase())
+    .filter(Boolean);
+
+test("App Store localized metadata covers all 14 ASC locales within Apple character and UTF-8 byte limits", () => {
   const data = readJson("config/app-store-metadata-localizations-v1.json");
   const entries = Object.entries(data.locales);
-  assert.equal(entries.length, 9);
+  assert.deepEqual(
+    entries.map(([storeLocale]) => storeLocale).sort(),
+    [...EXPECTED_APP_STORE_LOCALES].sort()
+  );
 
-  const appLocales = entries.map(([, entry]) => entry.appLocale).sort();
-  assert.deepEqual(appLocales, [...EXPECTED_APP_LOCALES].sort());
+  const uniqueAppLocales = [...new Set(entries.map(([, entry]) => entry.appLocale))].sort();
+  assert.deepEqual(uniqueAppLocales, [...EXPECTED_APP_LOCALES].sort());
 
   for (const [storeLocale, entry] of entries) {
+    assert.ok(EXPECTED_APP_LOCALES.includes(entry.appLocale), `${storeLocale} references unknown appLocale ${entry.appLocale}`);
     assert.ok(charCount(entry.appName) > 0 && charCount(entry.appName) <= data.limits.appNameCharacters, `${storeLocale} appName exceeds ${data.limits.appNameCharacters} chars (${charCount(entry.appName)})`);
     assert.ok(charCount(entry.subtitle) > 0 && charCount(entry.subtitle) <= data.limits.subtitleCharacters, `${storeLocale} subtitle exceeds ${data.limits.subtitleCharacters} chars (${charCount(entry.subtitle)})`);
     assert.ok(charCount(entry.promotionalText) > 0 && charCount(entry.promotionalText) <= data.limits.promotionalTextCharacters, `${storeLocale} promotionalText exceeds ${data.limits.promotionalTextCharacters} chars (${charCount(entry.promotionalText)})`);
@@ -38,6 +71,18 @@ test("App Store localized metadata covers all 9 locales within Apple character a
     assert.ok(charCount(entry.description) > 0 && charCount(entry.description) <= data.limits.descriptionCharacters, `${storeLocale} description exceeds ${data.limits.descriptionCharacters} chars`);
     assert.ok(charCount(entry.currentVersionWhatsNew) > 0 && charCount(entry.currentVersionWhatsNew) <= data.limits.chessticizeWhatsNewCharacters, `${storeLocale} whatsNew exceeds ${data.limits.chessticizeWhatsNewCharacters} chars (${charCount(entry.currentVersionWhatsNew)})`);
     assert.ok(!/https?:\/\//u.test(entry.currentVersionWhatsNew), `${storeLocale} whatsNew must not contain raw URLs`);
+  }
+
+  for (const [localeA, localeB] of CROSS_LOCALIZED_APP_STORE_PAIRS) {
+    const tokensA = new Set(parseKeywordTokens(data.locales[localeA].keywords));
+    const duplicates = parseKeywordTokens(data.locales[localeB].keywords).filter((token) =>
+      tokensA.has(token)
+    );
+    assert.deepEqual(
+      duplicates,
+      [],
+      `Cross-localized ASC pair ${localeA} <-> ${localeB} must not duplicate keywords: ${duplicates.join(", ")}`
+    );
   }
 });
 
