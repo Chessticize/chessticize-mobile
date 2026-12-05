@@ -452,6 +452,41 @@ export const zhHantMessages = {
   "settings.sync.statusRestricted": "iCloud 同步受限",
   "settings.sync.statusCouldNotDetermine": "無法取得 iCloud 狀態",
   "settings.sync.statusUnavailableAccount": "iCloud 同步無法使用",
+  "settings.sync.pendingUploads": {
+    other: "{{count}} 項待上傳"
+  },
+  "settings.sync.lastSyncedAt": "上次同步：{{time}}",
+  "settings.sync.justNow": "剛剛",
+  "settings.sync.minutesAgo": {
+    other: "{{count}} 分鐘前"
+  },
+  "settings.sync.hoursAgo": {
+    other: "{{count}} 小時前"
+  },
+  "settings.sync.daysAgo": {
+    other: "{{count}} 天前"
+  },
+  "sync.banner.syncing": "正在同步 iCloud…",
+  "sync.banner.downloading": "正在從 iCloud 下載 · {{count}}",
+  "sync.banner.applying": "正在套用 iCloud 更新 · {{applied}}/{{total}}",
+  "sync.banner.uploading": "正在上傳至 iCloud · 剩餘 {{count}} 項",
+  "sync.banner.syncedSummary": "iCloud 已同步 · {{summary}}",
+  "sync.banner.uploaded": "已上傳至 iCloud",
+  "sync.banner.uploadedCount": {
+    other: "已上傳 {{count}} 項更新至 iCloud"
+  },
+  "sync.banner.failed": "iCloud 同步失敗",
+  "sync.banner.failedPending": "iCloud 同步失敗 · {{count}} 項待上傳",
+  "sync.banner.analyzedGamesCount": {
+    other: "{{count}} 局已分析對局"
+  },
+  "sync.banner.gamesWithAnalyzed": "{{games}}（{{analyzed}} 局已分析）",
+  "sync.banner.openingAnalysis": "開局分析",
+  "sync.banner.progressUpdates": {
+    other: "{{count}} 項進度更新"
+  },
+  "games.empty.checkingICloud": "正在檢查 iCloud 中的對局…",
+  "games.action.syncWithICloud": "同步 iCloud",
   "settings.androidBackup.section": "Android 進度備份",
   "settings.androidBackup.label": "備份與裝置轉移",
   "settings.androidBackup.value": "由 Android 管理",

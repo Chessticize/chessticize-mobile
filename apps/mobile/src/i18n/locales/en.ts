@@ -465,6 +465,48 @@ export const enMessages = {
   "settings.sync.statusRestricted": "iCloud sync is restricted",
   "settings.sync.statusCouldNotDetermine": "Cannot determine iCloud status",
   "settings.sync.statusUnavailableAccount": "iCloud sync is unavailable",
+  "settings.sync.pendingUploads": {
+    one: "{{count}} pending to upload",
+    other: "{{count}} pending to upload"
+  },
+  "settings.sync.lastSyncedAt": "Last synced {{time}}",
+  "settings.sync.justNow": "just now",
+  "settings.sync.minutesAgo": {
+    one: "{{count}}m ago",
+    other: "{{count}}m ago"
+  },
+  "settings.sync.hoursAgo": {
+    one: "{{count}}h ago",
+    other: "{{count}}h ago"
+  },
+  "settings.sync.daysAgo": {
+    one: "{{count}}d ago",
+    other: "{{count}}d ago"
+  },
+  "sync.banner.syncing": "Syncing with iCloud…",
+  "sync.banner.downloading": "Downloading from iCloud · {{count}}",
+  "sync.banner.applying": "Updating from iCloud · {{applied}}/{{total}}",
+  "sync.banner.uploading": "Uploading to iCloud · {{count}} left",
+  "sync.banner.syncedSummary": "iCloud synced · {{summary}}",
+  "sync.banner.uploaded": "Uploaded to iCloud",
+  "sync.banner.uploadedCount": {
+    one: "Uploaded {{count}} update to iCloud",
+    other: "Uploaded {{count}} updates to iCloud"
+  },
+  "sync.banner.failed": "iCloud sync failed",
+  "sync.banner.failedPending": "iCloud sync failed · {{count}} pending",
+  "sync.banner.analyzedGamesCount": {
+    one: "{{count}} analyzed game",
+    other: "{{count}} analyzed games"
+  },
+  "sync.banner.gamesWithAnalyzed": "{{games}} ({{analyzed}} analyzed)",
+  "sync.banner.openingAnalysis": "opening analysis",
+  "sync.banner.progressUpdates": {
+    one: "{{count}} update",
+    other: "{{count}} updates"
+  },
+  "games.empty.checkingICloud": "Checking iCloud for your games…",
+  "games.action.syncWithICloud": "Sync with iCloud",
   "settings.androidBackup.section": "Android Progress Backup",
   "settings.androidBackup.label": "Backup & device transfer",
   "settings.androidBackup.value": "Managed by Android",

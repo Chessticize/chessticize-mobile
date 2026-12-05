@@ -213,14 +213,39 @@ export interface GamesV1Persistence {
 export interface GamesV1ApplyResult {
   linkedAccounts: number;
   importedGames: number;
+  /** Newly created games that did not exist locally before this sync. */
+  newGames: number;
+  /** Games whose analysisStatus newly became "complete" during this sync. */
+  analyzedGames: number;
   userPuzzles: number;
+  /** Newly added non-archived user-game puzzles that did not exist locally. */
+  newUserPuzzles: number;
   openingPuzzles: number;
+  /** Newly added opening puzzles that did not exist locally. */
+  newOpeningPuzzles: number;
   openingNodeEvals: number;
   ugAttempts: number;
   ugReviewQueue: number;
   maiaRatedGames: number;
   tombstonesApplied: number;
 }
+
+export type GamesV1SyncProgress =
+  | {
+      phase: "pulling";
+      pulledRecords: number;
+    }
+  | {
+      phase: "applying";
+      appliedItems: number;
+      totalItems: number;
+    }
+  | {
+      phase: "pushing";
+      pushedRecords: number;
+      remainingRecords: number;
+      totalRecords: number;
+    };
 
 export interface GamesV1SyncStore {
   getSettings(): PracticeSettings;
@@ -256,6 +281,11 @@ export interface GamesV1SyncOptions {
    * Phase-2 CloudKit pushes) so the UI can refresh counts and game lists in real time.
    */
   onRemoteApplied?: (applied: GamesV1ApplyResult) => void;
+  /**
+   * Optional progress callback invoked across pull pages, chunked local apply, and
+   * batched outbox pushes so UI surfaces can display non-intrusive transfer progress.
+   */
+  onProgress?: (progress: GamesV1SyncProgress) => void;
 }
 
 export function hasGamesV1RemoteChanges(applied: GamesV1ApplyResult): boolean {
@@ -310,8 +340,12 @@ type GamesV1Payload = GamesV1PresentPayload | GamesV1DeletedPayload;
 const EMPTY_APPLY_RESULT: GamesV1ApplyResult = {
   linkedAccounts: 0,
   importedGames: 0,
+  newGames: 0,
+  analyzedGames: 0,
   userPuzzles: 0,
+  newUserPuzzles: 0,
   openingPuzzles: 0,
+  newOpeningPuzzles: 0,
   openingNodeEvals: 0,
   ugAttempts: 0,
   ugReviewQueue: 0,
@@ -974,8 +1008,36 @@ async function applyGamesV1RemoteBatchChunked(params: {
 }): Promise<GamesV1ApplyResult> {
   const { persistence, batch, finalStatePatch, hashUpdates, options } = params;
 
+  const totalApplyItems =
+    batch.tombstones.length +
+    batch.linkedAccounts.length +
+    batch.importedGames.length +
+    batch.userPuzzles.length +
+    batch.openingPuzzles.length +
+    batch.openingEvalShards.length +
+    batch.ugAttempts.length +
+    batch.ugReviewQueue.length +
+    batch.ugReviewRemovals.length +
+    batch.ugRatings.length +
+    batch.maiaRatingAnchors.length +
+    batch.maiaRatedGames.length;
+
   if (isSmallRemoteMergeBatch(batch) && hashUpdates.size <= HASH_WRITE_CHUNK_SIZE) {
+    if (totalApplyItems > 0) {
+      options.onProgress?.({
+        phase: "applying",
+        appliedItems: 0,
+        totalItems: totalApplyItems
+      });
+    }
     const applied = persistence.applyGamesV1RemoteBatch(batch, finalStatePatch, hashUpdates);
+    if (totalApplyItems > 0) {
+      options.onProgress?.({
+        phase: "applying",
+        appliedItems: totalApplyItems,
+        totalItems: totalApplyItems
+      });
+    }
     if (hasGamesV1RemoteChanges(applied)) {
       options.onRemoteApplied?.({ ...applied });
     }
@@ -989,6 +1051,28 @@ async function applyGamesV1RemoteBatchChunked(params: {
     ...(finalStatePatch.lastPullAt !== undefined ? { lastPullAt: finalStatePatch.lastPullAt } : {})
   };
   let chunksExecuted = 0;
+  let appliedItems = 0;
+  if (totalApplyItems > 0) {
+    options.onProgress?.({
+      phase: "applying",
+      appliedItems: 0,
+      totalItems: totalApplyItems
+    });
+  }
+
+  const chunkItemCount = (chunk: GamesV1RemoteMergeBatch): number =>
+    chunk.tombstones.length +
+    chunk.linkedAccounts.length +
+    chunk.importedGames.length +
+    chunk.userPuzzles.length +
+    chunk.openingPuzzles.length +
+    chunk.openingEvalShards.length +
+    chunk.ugAttempts.length +
+    chunk.ugReviewQueue.length +
+    chunk.ugReviewRemovals.length +
+    chunk.ugRatings.length +
+    chunk.maiaRatingAnchors.length +
+    chunk.maiaRatedGames.length;
 
   const applyChunk = async (chunk: GamesV1RemoteMergeBatch): Promise<void> => {
     if (chunksExecuted > 0) {
@@ -997,6 +1081,14 @@ async function applyGamesV1RemoteBatchChunked(params: {
     chunksExecuted += 1;
     const delta = persistence.applyGamesV1RemoteBatch(chunk, intermediatePatch, emptyHashes);
     addApplyResult(totalApplied, delta);
+    appliedItems = Math.min(totalApplyItems, appliedItems + chunkItemCount(chunk));
+    if (totalApplyItems > 0) {
+      options.onProgress?.({
+        phase: "applying",
+        appliedItems,
+        totalItems: totalApplyItems
+      });
+    }
     if (hasGamesV1RemoteChanges(delta)) {
       options.onRemoteApplied?.({ ...delta });
     }
@@ -1167,6 +1259,7 @@ export async function syncGamesV1(
   const pulledDeletedRecords: ProgressV2DeletedRecord[] = [];
   let pulledAnyPage = false;
 
+  options.onProgress?.({ phase: "pulling", pulledRecords: 0 });
   while (moreComing) {
     let page: ProgressV2ChangePage;
     try {
@@ -1193,6 +1286,10 @@ export async function syncGamesV1(
     pulledDeletedRecords.push(...page.deletedRecords);
     token = page.nextToken;
     moreComing = page.moreComing;
+    options.onProgress?.({
+      phase: "pulling",
+      pulledRecords: pulledRecords.length + pulledDeletedRecords.length
+    });
   }
 
   if (pulledAnyPage && token !== undefined) {
@@ -1619,12 +1716,29 @@ async function pushGamesV1Changes(
   const maxRecords = options.maxBatchRecords ?? GAMES_V1_MAX_BATCH_RECORDS;
   const maxBytes = options.maxBatchBytes ?? GAMES_V1_MAX_BATCH_BYTES;
   let pushed = 0;
+  let totalPushRecords = persistence.getOutboxStats().pendingCount;
+  if (totalPushRecords > 0) {
+    options.onProgress?.({
+      phase: "pushing",
+      pushedRecords: 0,
+      remainingRecords: totalPushRecords,
+      totalRecords: totalPushRecords
+    });
+  }
 
   let pageIterations = 0;
   while (true) {
     assertCurrent(options);
     const outbox = persistence.listOutbox(OUTBOX_FETCH_PAGE_SIZE);
     if (outbox.length === 0) {
+      if (pushed > 0 || totalPushRecords > 0) {
+        options.onProgress?.({
+          phase: "pushing",
+          pushedRecords: pushed,
+          remainingRecords: 0,
+          totalRecords: Math.max(totalPushRecords, pushed)
+        });
+      }
       return pushed;
     }
     if (pageIterations > 0) {
@@ -1685,13 +1799,23 @@ async function pushGamesV1Changes(
     const batches = packGamesV1ModifyBatches(toPush, maxRecords, maxBytes);
     let pagePushed = 0;
     for (const slice of batches) {
-      pagePushed += await sendGamesV1BatchWithLimitRetry(
+      const slicePushed = await sendGamesV1BatchWithLimitRetry(
         slice,
         persistence,
         transport,
         options,
         now
       );
+      pagePushed += slicePushed;
+      const remainingRecords = persistence.getOutboxStats().pendingCount;
+      const cumulativePushed = pushed + pagePushed;
+      totalPushRecords = Math.max(totalPushRecords, cumulativePushed + remainingRecords);
+      options.onProgress?.({
+        phase: "pushing",
+        pushedRecords: cumulativePushed,
+        remainingRecords,
+        totalRecords: totalPushRecords
+      });
     }
     pushed += pagePushed;
 
@@ -1993,8 +2117,12 @@ function assertCurrent(options: GamesV1SyncOptions): void {
 function addApplyResult(target: GamesV1ApplyResult, delta: GamesV1ApplyResult): void {
   target.linkedAccounts += delta.linkedAccounts;
   target.importedGames += delta.importedGames;
+  target.newGames += delta.newGames;
+  target.analyzedGames += delta.analyzedGames;
   target.userPuzzles += delta.userPuzzles;
+  target.newUserPuzzles += delta.newUserPuzzles;
   target.openingPuzzles += delta.openingPuzzles;
+  target.newOpeningPuzzles += delta.newOpeningPuzzles;
   target.openingNodeEvals += delta.openingNodeEvals;
   target.ugAttempts += delta.ugAttempts;
   target.ugReviewQueue += delta.ugReviewQueue;
@@ -2195,6 +2323,15 @@ export function applyGamesV1BatchToTarget(
       addRestage({ kind: "imported_game", entityKey: incoming.game.id });
     }
     result.importedGames += 1;
+    if (!localGame) {
+      result.newGames += 1;
+    }
+    if (
+      merged.game.analysisStatus === "complete" &&
+      localGame?.analysisStatus !== "complete"
+    ) {
+      result.analyzedGames += 1;
+    }
   }
 
   // 4) Merge user puzzles deterministically (preferring newer contentRevision and higher ratingSource),
@@ -2224,6 +2361,9 @@ export function applyGamesV1BatchToTarget(
       addRestage({ kind: "user_puzzle", entityKey: merged.id });
     }
     result.userPuzzles += 1;
+    if (!localPuzzle && !merged.archived) {
+      result.newUserPuzzles += 1;
+    }
 
     if (!merged.archived) {
       const mergedDecisionKey = userPuzzleDecisionKey(merged);
@@ -2276,6 +2416,9 @@ export function applyGamesV1BatchToTarget(
       addRestage({ kind: "opening_puzzle", entityKey: merged.id });
     }
     result.openingPuzzles += 1;
+    if (!localPuzzle) {
+      result.newOpeningPuzzles += 1;
+    }
   }
 
   for (const shard of batch.openingEvalShards) {

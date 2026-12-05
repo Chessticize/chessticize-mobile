@@ -452,6 +452,41 @@ export const koMessages = {
   "settings.sync.statusRestricted": "iCloud 동기화가 제한됨",
   "settings.sync.statusCouldNotDetermine": "iCloud 상태를 확인할 수 없음",
   "settings.sync.statusUnavailableAccount": "iCloud 동기화 사용 불가",
+  "settings.sync.pendingUploads": {
+    other: "업로드 대기 {{count}}개"
+  },
+  "settings.sync.lastSyncedAt": "마지막 동기화 {{time}}",
+  "settings.sync.justNow": "방금 전",
+  "settings.sync.minutesAgo": {
+    other: "{{count}}분 전"
+  },
+  "settings.sync.hoursAgo": {
+    other: "{{count}}시간 전"
+  },
+  "settings.sync.daysAgo": {
+    other: "{{count}}일 전"
+  },
+  "sync.banner.syncing": "iCloud와 동기화 중…",
+  "sync.banner.downloading": "iCloud에서 다운로드 중 · {{count}}",
+  "sync.banner.applying": "iCloud 업데이트 적용 중 · {{applied}}/{{total}}",
+  "sync.banner.uploading": "iCloud에 업로드 중 · {{count}}개 남음",
+  "sync.banner.syncedSummary": "iCloud 동기화 완료 · {{summary}}",
+  "sync.banner.uploaded": "iCloud에 업로드 완료",
+  "sync.banner.uploadedCount": {
+    other: "iCloud에 {{count}}개 업데이트 업로드 완료"
+  },
+  "sync.banner.failed": "iCloud 동기화 실패",
+  "sync.banner.failedPending": "iCloud 동기화 실패 · 대기 {{count}}개",
+  "sync.banner.analyzedGamesCount": {
+    other: "분석된 대국 {{count}}개"
+  },
+  "sync.banner.gamesWithAnalyzed": "{{games}} (분석 {{analyzed}})",
+  "sync.banner.openingAnalysis": "오프닝 분석",
+  "sync.banner.progressUpdates": {
+    other: "업데이트 {{count}}개"
+  },
+  "games.empty.checkingICloud": "iCloud에서 대국 확인 중…",
+  "games.action.syncWithICloud": "iCloud 동기화",
   "settings.androidBackup.section": "Android 진행 백업",
   "settings.androidBackup.label": "백업 및 기기 이전",
   "settings.androidBackup.value": "Android에서 관리",

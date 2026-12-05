@@ -453,6 +453,41 @@ export const jaMessages = {
   "settings.sync.statusRestricted": "iCloud 同期が制限されています",
   "settings.sync.statusCouldNotDetermine": "iCloud 状態を確認できませんでした",
   "settings.sync.statusUnavailableAccount": "iCloud 同期を利用できません",
+  "settings.sync.pendingUploads": {
+    other: "未アップロード {{count}} 件"
+  },
+  "settings.sync.lastSyncedAt": "最終同期 {{time}}",
+  "settings.sync.justNow": "たった今",
+  "settings.sync.minutesAgo": {
+    other: "{{count}}分前"
+  },
+  "settings.sync.hoursAgo": {
+    other: "{{count}}時間前"
+  },
+  "settings.sync.daysAgo": {
+    other: "{{count}}日前"
+  },
+  "sync.banner.syncing": "iCloud と同期中…",
+  "sync.banner.downloading": "iCloud から受信中 · {{count}}",
+  "sync.banner.applying": "iCloud 更新を反映中 · {{applied}}/{{total}}",
+  "sync.banner.uploading": "iCloud へアップロード中 · 残り {{count}} 件",
+  "sync.banner.syncedSummary": "iCloud 同期完了 · {{summary}}",
+  "sync.banner.uploaded": "iCloud にアップロード完了",
+  "sync.banner.uploadedCount": {
+    other: "iCloud に {{count}} 件アップロードしました"
+  },
+  "sync.banner.failed": "iCloud 同期に失敗しました",
+  "sync.banner.failedPending": "iCloud 同期失敗 · 未送信 {{count}} 件",
+  "sync.banner.analyzedGamesCount": {
+    other: "解析済み {{count}} 局"
+  },
+  "sync.banner.gamesWithAnalyzed": "{{games}}（解析済み {{analyzed}}）",
+  "sync.banner.openingAnalysis": "定跡解析",
+  "sync.banner.progressUpdates": {
+    other: "更新 {{count}} 件"
+  },
+  "games.empty.checkingICloud": "iCloud の対局を確認中…",
+  "games.action.syncWithICloud": "iCloud と同期",
   "settings.androidBackup.section": "Android 進捗バックアップ",
   "settings.androidBackup.label": "バックアップと端末移行",
   "settings.androidBackup.value": "Android が管理",

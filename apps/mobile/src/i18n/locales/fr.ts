@@ -465,6 +465,48 @@ export const frMessages = {
   "settings.sync.statusRestricted": "Synchro iCloud restreinte",
   "settings.sync.statusCouldNotDetermine": "État iCloud introuvable",
   "settings.sync.statusUnavailableAccount": "Synchro iCloud indisponible",
+  "settings.sync.pendingUploads": {
+    one: "{{count}} envoi en attente",
+    other: "{{count}} envois en attente"
+  },
+  "settings.sync.lastSyncedAt": "Dernière synchro {{time}}",
+  "settings.sync.justNow": "à l’instant",
+  "settings.sync.minutesAgo": {
+    one: "il y a {{count}} min",
+    other: "il y a {{count}} min"
+  },
+  "settings.sync.hoursAgo": {
+    one: "il y a {{count}} h",
+    other: "il y a {{count}} h"
+  },
+  "settings.sync.daysAgo": {
+    one: "il y a {{count}} j",
+    other: "il y a {{count}} j"
+  },
+  "sync.banner.syncing": "Synchronisation iCloud…",
+  "sync.banner.downloading": "Téléchargement iCloud · {{count}}",
+  "sync.banner.applying": "Mise à jour iCloud · {{applied}}/{{total}}",
+  "sync.banner.uploading": "Envoi vers iCloud · {{count}} restants",
+  "sync.banner.syncedSummary": "iCloud synchronisé · {{summary}}",
+  "sync.banner.uploaded": "Envoyé vers iCloud",
+  "sync.banner.uploadedCount": {
+    one: "{{count}} mise à jour envoyée sur iCloud",
+    other: "{{count}} mises à jour envoyées sur iCloud"
+  },
+  "sync.banner.failed": "Échec de synchro iCloud",
+  "sync.banner.failedPending": "Échec iCloud · {{count}} en attente",
+  "sync.banner.analyzedGamesCount": {
+    one: "{{count}} partie analysée",
+    other: "{{count}} parties analysées"
+  },
+  "sync.banner.gamesWithAnalyzed": "{{games}} ({{analyzed}} analysées)",
+  "sync.banner.openingAnalysis": "analyse d’ouvertures",
+  "sync.banner.progressUpdates": {
+    one: "{{count}} mise à jour",
+    other: "{{count}} mises à jour"
+  },
+  "games.empty.checkingICloud": "Recherche de vos parties sur iCloud…",
+  "games.action.syncWithICloud": "Synchroniser avec iCloud",
   "settings.androidBackup.section": "Sauvegarde Android",
   "settings.androidBackup.label": "Sauvegarde et transfert",
   "settings.androidBackup.value": "Géré par Android",

@@ -22,6 +22,7 @@ import {
 } from "../../../../../../packages/storage/src/practice-store.ts";
 import type { ProgressV2SyncResult } from "../../../../../../packages/storage/src/progress-sync-v2.ts";
 import type { ICloudAccountStatus } from "../../../platform/iCloudProgressSync.ts";
+import { formatSettingsSyncDetail } from "../../sync/iCloudSyncActivity.ts";
 import type { AdaptiveLayout } from "../../adaptivePracticeLayout.ts";
 import type {
   MobileApplicationMetadata,
@@ -192,6 +193,8 @@ export function SettingsPanel({
   onSaveICloudSyncEnabled,
   onSaveReviewReminderPreference,
   onSyncICloudNow,
+  iCloudLastSyncedAtMs,
+  iCloudPendingUploadCount,
   iCloudSyncEnabled,
   iCloudSyncErrorDetails,
   iCloudSyncInProgress,
@@ -201,6 +204,7 @@ export function SettingsPanel({
   moveFeedbackPreferences,
   moveFeedbackPreviewer,
   notificationPermissionStatus,
+  nowMs,
   onAppearanceChange,
   onLanguageChange,
   onMoveFeedbackPreferencesChange,
@@ -244,6 +248,8 @@ export function SettingsPanel({
   onSaveICloudSyncEnabled: (enabled: boolean) => void;
   onSaveReviewReminderPreference: (preference: ReviewReminderPreference) => void;
   onSyncICloudNow: () => Promise<string>;
+  iCloudLastSyncedAtMs?: number | null;
+  iCloudPendingUploadCount?: number;
   iCloudSyncEnabled: boolean;
   iCloudSyncErrorDetails?: ICloudSyncErrorDetailsPresentation;
   iCloudSyncInProgress: boolean;
@@ -256,6 +262,7 @@ export function SettingsPanel({
   moveFeedbackPreferences: MoveFeedbackPreferences;
   moveFeedbackPreviewer?: MoveFeedbackPreviewer;
   notificationPermissionStatus: ReviewReminderPermissionStatus;
+  nowMs?: number;
   onAppearanceChange: (appearance: AppearancePreference) => void;
   onDarkBoardThemeChange: (boardTheme: BoardThemeId) => void;
   onLanguageChange?: (language: LanguagePreference) => void;
@@ -641,12 +648,22 @@ export function SettingsPanel({
     </SettingsSection>
   ) : null;
 
+  const syncDetailText = iCloudSyncEnabled
+    ? formatSettingsSyncDetail({
+        status: iCloudSyncStatus,
+        lastSyncedAtMs: iCloudLastSyncedAtMs ?? null,
+        pendingUploadCount: iCloudPendingUploadCount ?? 0,
+        nowMs: nowMs ?? Date.now(),
+        locale
+      })
+    : iCloudSyncStatus;
+
   const syncSection = progressProtection.kind === "icloud_sync" ? (
     <SettingsSection title={t("settings.sync.section")} testID="settings-sync-section" wide={false}>
       <SettingsRow
         label={t("settings.sync.progressSync")}
         value={iCloudSyncEnabled ? t("common.on") : t("common.off")}
-        detail={iCloudSyncStatus}
+        detail={syncDetailText}
         testID="settings-sync-status"
       />
       <SettingsSegmentedRow

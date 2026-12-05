@@ -26,6 +26,7 @@ import {
   SQLiteStore,
   syncGamesV1,
   syncPracticeProgressV2,
+  type GamesV1SyncProgress,
   type GamesV1ZoneTransport,
   type PracticeStore,
   type StoredGamePlyEval,
@@ -1960,5 +1961,97 @@ test("1,000-game GamesV1 pull stays time-sliced with bounded per-slice latency o
   } finally {
     await devA.cleanup();
     await devB.cleanup();
+  }
+});
+
+test("GamesV1 distinguishes newGames vs analyzedGames vs newUserPuzzles and emits pull/apply/push progress", async () => {
+  for (const harness of HARNESSES) {
+    const devA = await harness.create();
+    const devB = await harness.create();
+    const zone = new FakeGamesV1ZoneTransport(GAMES_V1_ZONE_NAME);
+    try {
+      // 1) Device A imports 3 unanalyzed games and pushes in multiple small batches (maxBatchRecords: 2).
+      devA.service.upsertImportedGames(
+        [
+          sampleGameDraft("lichess:prog-1"),
+          sampleGameDraft("lichess:prog-2"),
+          sampleGameDraft("lichess:prog-3")
+        ],
+        "2026-12-01T10:00:00.000Z"
+      );
+
+      const pushEvents: GamesV1SyncProgress[] = [];
+      const push1 = await syncGamesV1(devA.service, zone, {
+        now: () => "2026-12-01T10:01:00.000Z",
+        maxBatchRecords: 2,
+        onProgress: (event) => pushEvents.push(event)
+      });
+      assert.ok(push1.pushedRecordCount >= 3);
+      const pushPhases = pushEvents.filter(
+        (event): event is Extract<GamesV1SyncProgress, { phase: "pushing" }> =>
+          event.phase === "pushing"
+      );
+      assert.ok(pushPhases.length >= 2, `${harness.label}: expected multi-batch push progress`);
+      assert.equal(pushPhases[pushPhases.length - 1]?.remainingRecords, 0);
+      assert.ok(
+        pushPhases[0]!.remainingRecords >= pushPhases[pushPhases.length - 1]!.remainingRecords,
+        `${harness.label}: remaining push count should decrease`
+      );
+
+      // 2) Device B pulls the 3 unanalyzed games -> newGames=3, analyzedGames=0, newUserPuzzles=0.
+      const pullEvents: GamesV1SyncProgress[] = [];
+      const pull1 = await syncGamesV1(devB.service, zone, {
+        now: () => "2026-12-01T10:02:00.000Z",
+        onProgress: (event) => pullEvents.push(event)
+      });
+      assert.equal(pull1.applied.newGames, 3, `${harness.label}: 3 brand new games`);
+      assert.equal(pull1.applied.analyzedGames, 0, `${harness.label}: 0 analyzed games initially`);
+      assert.equal(pull1.applied.newUserPuzzles, 0);
+      assert.ok(pullEvents.some((event) => event.phase === "pulling"));
+      assert.ok(pullEvents.some((event) => event.phase === "applying" && event.totalItems >= 3));
+
+      // 3) Device A analyzes 2 of those games and extracts 1 puzzle, then pushes.
+      for (const gameId of ["lichess:prog-1", "lichess:prog-2"]) {
+        devA.service.saveGamePlyEvaluations(gameId, samplePlyEvals(gameId, true), {
+          analysisStatus: "complete",
+          analysisCheckpointPly: 2,
+          whiteAccuracy: 86,
+          blackAccuracy: 81,
+          updatedAt: "2026-12-01T10:03:00.000Z"
+        });
+      }
+      devA.service.replaceGameUserPuzzles(
+        "lichess:prog-1",
+        [sampleExtractedPuzzle("prog1:p1", { estimatedRating: 1450, ratingSource: "sf_heuristic_v1" })],
+        {
+          opponentName: "bob",
+          playedAt: "2026-11-25T12:00:00.000Z",
+          timeClass: "rapid",
+          nowIso: "2026-12-01T10:03:00.000Z"
+        }
+      );
+      await syncGamesV1(devA.service, zone, { now: () => "2026-12-01T10:04:00.000Z" });
+
+      // 4) Device B pulls the analysis updates -> newGames=0, analyzedGames=2, newUserPuzzles=1.
+      const pull2 = await syncGamesV1(devB.service, zone, {
+        now: () => "2026-12-01T10:05:00.000Z"
+      });
+      assert.equal(pull2.applied.newGames, 0, `${harness.label}: existing games should not recount as newGames`);
+      assert.equal(pull2.applied.analyzedGames, 2, `${harness.label}: 2 games newly completed analysis`);
+      assert.equal(pull2.applied.newUserPuzzles, 1, `${harness.label}: 1 new puzzle arrived`);
+
+      // 5) Re-pulling with expired token (already-analyzed locally) should report 0 new/analyzed delta.
+      devB.service.gamesV1.writeState({ serverChangeToken: null, serverChangeTokenFingerprint: null });
+      const pull3 = await syncGamesV1(devB.service, zone, {
+        now: () => "2026-12-01T10:06:00.000Z"
+      });
+      assert.equal(pull3.applied.importedGames, 3);
+      assert.equal(pull3.applied.newGames, 0, `${harness.label}: token rebuild must not double-count newGames`);
+      assert.equal(pull3.applied.analyzedGames, 0, `${harness.label}: token rebuild must not double-count analyzedGames`);
+      assert.equal(pull3.applied.newUserPuzzles, 0, `${harness.label}: token rebuild must not double-count newUserPuzzles`);
+    } finally {
+      await devA.cleanup();
+      await devB.cleanup();
+    }
   }
 });

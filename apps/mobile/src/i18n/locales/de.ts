@@ -465,6 +465,48 @@ export const deMessages = {
   "settings.sync.statusRestricted": "iCloud-Sync eingeschränkt",
   "settings.sync.statusCouldNotDetermine": "iCloud-Status unbekannt",
   "settings.sync.statusUnavailableAccount": "iCloud-Sync nicht verfügbar",
+  "settings.sync.pendingUploads": {
+    one: "{{count}} ausstehender Upload",
+    other: "{{count}} ausstehende Uploads"
+  },
+  "settings.sync.lastSyncedAt": "Zuletzt synchronisiert {{time}}",
+  "settings.sync.justNow": "gerade eben",
+  "settings.sync.minutesAgo": {
+    one: "vor {{count}} Min.",
+    other: "vor {{count}} Min."
+  },
+  "settings.sync.hoursAgo": {
+    one: "vor {{count}} Std.",
+    other: "vor {{count}} Std."
+  },
+  "settings.sync.daysAgo": {
+    one: "vor {{count}} T.",
+    other: "vor {{count}} T."
+  },
+  "sync.banner.syncing": "iCloud wird synchronisiert…",
+  "sync.banner.downloading": "Lade aus iCloud · {{count}}",
+  "sync.banner.applying": "iCloud-Updates anwenden · {{applied}}/{{total}}",
+  "sync.banner.uploading": "Upload in iCloud · noch {{count}}",
+  "sync.banner.syncedSummary": "iCloud synchronisiert · {{summary}}",
+  "sync.banner.uploaded": "In iCloud hochgeladen",
+  "sync.banner.uploadedCount": {
+    one: "{{count}} Update in iCloud hochgeladen",
+    other: "{{count}} Updates in iCloud hochgeladen"
+  },
+  "sync.banner.failed": "iCloud-Sync fehlgeschlagen",
+  "sync.banner.failedPending": "iCloud-Sync fehlgeschlagen · {{count}} offen",
+  "sync.banner.analyzedGamesCount": {
+    one: "{{count}} analysierte Partie",
+    other: "{{count}} analysierte Partien"
+  },
+  "sync.banner.gamesWithAnalyzed": "{{games}} ({{analyzed}} analysiert)",
+  "sync.banner.openingAnalysis": "Eröffnungsanalyse",
+  "sync.banner.progressUpdates": {
+    one: "{{count}} Update",
+    other: "{{count}} Updates"
+  },
+  "games.empty.checkingICloud": "iCloud wird nach deinen Partien durchsucht…",
+  "games.action.syncWithICloud": "Mit iCloud synchronisieren",
   "settings.androidBackup.section": "Android-Datensicherung",
   "settings.androidBackup.label": "Backup & Gerätewechsel",
   "settings.androidBackup.value": "Von Android verwaltet",

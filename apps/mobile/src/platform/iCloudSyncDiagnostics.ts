@@ -241,6 +241,7 @@ export function iCloudSyncAttemptLabel(reason: string): ICloudSyncAttempt {
     case "app-background":
       return "App Background";
     case "app-active":
+    case "tab-games":
       return "App Foreground";
     case "settings-enabled":
       return "Enabled in Settings";
