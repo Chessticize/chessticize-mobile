@@ -135,7 +135,7 @@ jobs:
   deploy:
     name: Deploy branch Storybook to Vercel
     if: >-
-      (github.event_name == 'push' && github.event.deleted == false) ||
+      (github.event_name == 'push' && github.event.deleted == false && github.actor != 'dependabot[bot]') ||
       github.event_name == 'workflow_dispatch'
     needs: validate
     runs-on: ubuntu-latest
