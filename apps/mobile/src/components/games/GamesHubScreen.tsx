@@ -989,12 +989,18 @@ export function GamesHubScreen({
       }
       const scopedGameIdSet = new Set(gamesInScope.map((game) => game.id));
       const puzzlesInScope = allUserPuzzles.filter((puzzle) => scopedGameIdSet.has(puzzle.gameId));
+      const clockTimingAggregates = service.summarizeGamePlyClockErrors?.(
+        gamesInScope.map((game) => game.id)
+      );
       const benchmarkRating = service.getEffectiveReviewBenchmarkRating();
       if (cancelled) return;
       setFilteredDiagnosis(
         diagnoseInGameWeaknesses({
           games: gamesInScope,
           puzzles: puzzlesInScope,
+          ...(clockTimingAggregates && clockTimingAggregates.length > 0
+            ? { clockTimingAggregates }
+            : {}),
           ...(benchmarkRating !== undefined ? { userRating: benchmarkRating } : {})
         })
       );

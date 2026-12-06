@@ -359,16 +359,16 @@ test("excludes time_trouble, impulsive, and stretch (>userRating+300) noise from
     analyzedGame(`g${idx + 1}`, { timeClass: "rapid" })
   );
 
-  // 8 pin mistakes that are all time_trouble, impulsive, or stretch (> 1800 for a 1500 player)
+  // 8 pin mistakes that are all time_trouble, impulsive, or calibrated stretch (filterRating > 1800 for a 1500 player)
   const puzzles: DiagnosisUserPuzzleInput[] = [
     userPuzzle("g1", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 10, timeSpentSec: 5 }),
     userPuzzle("g2", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 8, timeSpentSec: 4 }),
     userPuzzle("g3", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 300, timeSpentSec: 1.5 }),
     userPuzzle("g4", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 280, timeSpentSec: 1.0 }),
-    userPuzzle("g5", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 250, timeSpentSec: 15, estimatedRating: 1950, ratingSource: "maia2_sf_v2" }),
-    userPuzzle("g6", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 240, timeSpentSec: 18, rating: 2050, ratingSource: "sf_heuristic_v2" }),
-    // Only 2 clean deliberate at-level puzzles
-    userPuzzle("g7", { themes: ["fork"], timeClass: "rapid", clockRemainingSec: 200, timeSpentSec: 14, rating: 1520, ratingSource: "maia2_sf_v2" }),
+    userPuzzle("g5", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 250, timeSpentSec: 15, estimatedRating: 2250, ratingSource: "maia2_sf_v2" }),
+    userPuzzle("g6", { themes: ["pin"], timeClass: "rapid", clockRemainingSec: 240, timeSpentSec: 18, rating: 2350, ratingSource: "sf_heuristic_v2" }),
+    // Only 2 clean deliberate at-level puzzles (including a 1950 maia2_sf_v2 puzzle whose calibrated filterRating <= 1800)
+    userPuzzle("g7", { themes: ["fork"], timeClass: "rapid", clockRemainingSec: 200, timeSpentSec: 14, rating: 1950, ratingSource: "maia2_sf_v2" }),
     userPuzzle("g8", { themes: ["skewer"], timeClass: "rapid", clockRemainingSec: 190, timeSpentSec: 16, rating: 1480, ratingSource: "maia2_sf_v2" })
   ];
 
@@ -706,4 +706,43 @@ test("sorts non-significant observing blindspot themes by observed count so a 1-
       "observing themes must be ordered descending by totalCount"
     );
   }
+});
+
+test("uses clockTimingAggregates from all-ply SQL summaries to eliminate puzzle-selection clock bias (#873)", () => {
+  const games = [
+    analyzedGame("g1", { timeClass: "blitz" }),
+    analyzedGame("g2", { timeClass: "blitz" }),
+    analyzedGame("g3", { timeClass: "blitz" })
+  ];
+
+  // Extracted puzzles are biased toward deliberate mistakes (caliberScore penalizes time_trouble by -50),
+  // whereas the all-ply SQL aggregates capture true time_trouble errors across g1/g2 and 0 errors in g3.
+  const puzzles: DiagnosisUserPuzzleInput[] = [
+    userPuzzle("g1", { themes: ["fork"], clockRemainingSec: 150, timeSpentSec: 14 }),
+    userPuzzle("g2", { themes: ["pin"], clockRemainingSec: 140, timeSpentSec: 15 }),
+    userPuzzle("g3", { themes: ["skewer"], clockRemainingSec: 130, timeSpentSec: 12 })
+  ];
+
+  const biasedResult = diagnoseInGameWeaknesses({ games, puzzles });
+  assert.equal(biasedResult.clockTimingBreakdown.source, "puzzles");
+  assert.equal(biasedResult.clockTimingBreakdown.counts.deliberate, 3);
+  assert.equal(biasedResult.clockTimingBreakdown.counts.time_trouble, 0);
+
+  const unbiasedResult = diagnoseInGameWeaknesses({
+    games,
+    puzzles,
+    clockTimingAggregates: [
+      { gameId: "g1", counts: { time_trouble: 4, impulsive: 1, deliberate: 1, unknown: 0 } },
+      { gameId: "g2", counts: { time_trouble: 3, impulsive: 0, deliberate: 1, unknown: 0 } },
+      // Zero-mistake aggregate for g3 must still prevent puzzle fallback for g3:
+      { gameId: "g3", counts: { time_trouble: 0, impulsive: 0, deliberate: 0, unknown: 0 } }
+    ]
+  });
+
+  assert.equal(unbiasedResult.clockTimingBreakdown.source, "ply_evaluations");
+  assert.equal(unbiasedResult.clockTimingBreakdown.counts.time_trouble, 7);
+  assert.equal(unbiasedResult.clockTimingBreakdown.counts.impulsive, 1);
+  assert.equal(unbiasedResult.clockTimingBreakdown.counts.deliberate, 2);
+  assert.equal(unbiasedResult.clockTimingBreakdown.totalOwnMistakes, 10);
+  assert.equal(unbiasedResult.headlineKind, "time_trouble");
 });

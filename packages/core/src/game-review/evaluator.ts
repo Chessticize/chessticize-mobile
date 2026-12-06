@@ -114,12 +114,29 @@ export interface FenEvalCache {
 }
 
 /**
- * Strip halfmove clock and fullmove number so transpositions / repeated opening
- * positions share Pass-1 engine evaluations across games in a batch.
+ * Halfmove-clock threshold from which 50-move draw proximity can materially affect
+ * Stockfish's evaluation. Below this threshold we omit the halfmove clock so
+ * opening/middlegame transpositions across games retain full cache reuse; at or
+ * above it we include the exact halfmove clock so endgame 50-move positions never collide.
+ */
+const HALFMOVE_CACHE_BUCKET_THRESHOLD = 40;
+
+export const DEFAULT_BOOK_MAX_PLY = 8;
+
+/**
+ * Normalize a FEN into a Pass-1 cross-game evaluation cache key.
+ * Strips fullmove number (and low halfmove clocks < 40) so opening transpositions
+ * share Pass-1 engine evaluations, while preserving the 50-move halfmove clock
+ * once halfmove >= 40 so endgame draw-claim positions never collide.
  */
 export function normalizeEvalFenKey(fen: string): string {
   const parts = fen.trim().split(/\s+/);
-  return parts.slice(0, 4).join(" ");
+  const base = parts.slice(0, 4).join(" ");
+  const halfmove = Number.parseInt(parts[4] ?? "0", 10);
+  if (Number.isFinite(halfmove) && halfmove >= HALFMOVE_CACHE_BUCKET_THRESHOLD) {
+    return `${base} ${halfmove}`;
+  }
+  return base;
 }
 
 export interface EvaluateGamePass1Options {
@@ -129,6 +146,8 @@ export interface EvaluateGamePass1Options {
   multiPv?: number;
   priority?: "interactive" | "batch";
   usePreExistingEvals?: boolean;
+  /** Optional root position evaluation before ply 1 (e.g. non-standard [FEN] setup). */
+  initialEval?: AnalysisScore;
   initialEvaluations?: readonly GamePlyEvaluation[];
   /** Optional cross-game FEN evaluation cache (e.g. shared opening positions across a batch). */
   fenEvalCache?: FenEvalCache;
@@ -357,12 +376,19 @@ export async function evaluateGamePass1({
   }
 
   // Fast path: hydrate from complete pre-existing PGN [%eval] annotations with zero engine calls.
+  // Preserves any explicit `options.initialEval` or leading root `{ [%eval ...] }` comment on
+  // non-standard `[FEN]` setup games while keeping the zero-engine fast-path contract intact.
   if (hasCompletePreExistingEvals) {
     const startIndex = evaluatedPlies.length;
+    const initialScore: AnalysisScore =
+      options.initialEval ??
+      parsedGame.initialEval ??
+      (startIndex > 0 ? inferInitialScore(parsedGame, evaluatedPlies) : EVEN_SCORE);
+
     let prevScore: AnalysisScore =
       startIndex > 0
-        ? (evaluatedPlies[startIndex - 1]?.scoreAfter ?? EVEN_SCORE)
-        : EVEN_SCORE;
+        ? (evaluatedPlies[startIndex - 1]?.scoreAfter ?? initialScore)
+        : initialScore;
 
     for (let index = startIndex; index < totalPlies; index += 1) {
       if (signal?.aborted) {
@@ -370,7 +396,7 @@ export async function evaluateGamePass1({
           parsedGame,
           ...(userColor !== undefined ? { userColor } : {}),
           plies: evaluatedPlies,
-          initialScore: EVEN_SCORE,
+          initialScore,
           isComplete: false
         });
       }
@@ -407,7 +433,7 @@ export async function evaluateGamePass1({
       parsedGame,
       ...(userColor !== undefined ? { userColor } : {}),
       plies: evaluatedPlies,
-      initialScore: EVEN_SCORE,
+      initialScore,
       isComplete: evaluatedPlies.length === totalPlies
     });
   }

@@ -33,6 +33,7 @@ import type {
   AppReviewRequestAttempt,
   AttemptEvent,
   AttemptResult,
+  ClockBucket,
   CustomSprintConfigRecord,
   ExtractedGamePuzzle,
   HistoryAttemptView,
@@ -87,6 +88,7 @@ import {
   storedUserPuzzleToPuzzle,
   USER_PUZZLE_CONTENT_REVISION,
   type CompleteGameAnalysisInput,
+  type GameClockErrorAggregate,
   type GameListFilter,
   type ImportedGamesSummary,
   type LinkedGameAccount,
@@ -1542,6 +1544,49 @@ export class MemoryStore implements PracticeStore {
     return [...gameEvals.values()]
       .sort((left, right) => left.ply - right.ply)
       .map((item) => ({ ...item }));
+  }
+
+  summarizeGamePlyClockErrors(gameIds?: readonly string[]): GameClockErrorAggregate[] {
+    const allowedIds = gameIds !== undefined ? new Set(gameIds) : undefined;
+    if (allowedIds && allowedIds.size === 0) {
+      return [];
+    }
+    const results: GameClockErrorAggregate[] = [];
+    for (const [gameId, evalMap] of this.gamePlyEvals.entries()) {
+      if (evalMap.size === 0) {
+        continue;
+      }
+      if (allowedIds && !allowedIds.has(gameId)) {
+        continue;
+      }
+      const game = this.importedGames.get(gameId);
+      if (
+        !game ||
+        (game.analysisStatus !== "pass1_done" && game.analysisStatus !== "complete")
+      ) {
+        continue;
+      }
+      const counts: Record<ClockBucket, number> = {
+        time_trouble: 0,
+        impulsive: 0,
+        deliberate: 0,
+        unknown: 0
+      };
+      for (const ply of evalMap.values()) {
+        if (ply.color !== game.userColor) {
+          continue;
+        }
+        if (
+          ply.classification === "mistake" ||
+          ply.classification === "blunder" ||
+          ply.classification === "missed_win"
+        ) {
+          counts[ply.clockBucket] += 1;
+        }
+      }
+      results.push({ gameId, counts });
+    }
+    return results;
   }
 
   replaceGameUserPuzzles(

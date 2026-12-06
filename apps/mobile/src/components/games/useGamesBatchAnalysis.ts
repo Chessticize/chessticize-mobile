@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import {
+  DEFAULT_BOOK_MAX_PLY,
   EngineSearchAbortedError,
   normalizeGameRatingToPuzzleScale,
   runFullGameReviewPipeline,
@@ -598,6 +599,7 @@ export function useGamesBatchAnalysis({
               priority: "batch",
               depth: DEFAULT_MOBILE_BATCH_PASS1_LIMIT.depth,
               nodes: DEFAULT_MOBILE_BATCH_PASS1_LIMIT.nodes,
+              bookMaxPly: DEFAULT_BOOK_MAX_PLY,
               ...pass1OptionsRef.current,
               fenEvalCache: sharedFenEvalCache,
               initialEvaluations,
@@ -691,15 +693,20 @@ export function useGamesBatchAnalysis({
             return;
           }
 
-          const puzzlePlySet = new Set(result.puzzles.map((puzzle) => puzzle.ply));
-          // Pass 1 already persisted all plies with `deepVerified = false`; only upsert the
-          // 0-3 puzzle plies whose `deepVerified` flag flipped to true when finalizing.
+          const deepVerifiedSet = new Set(result.deepVerifiedPlies);
+          // Pass 1 already persisted all plies with `deepVerified = false`; upsert only the
+          // Pass-2 verified plies (puzzles + caught-tactic `great` upgrades + missed replies)
+          // when Pass 1 already persisted.
           const finalPliesToUpsert = pass1Persisted
             ? result.report.plies
-                .filter((item) => puzzlePlySet.has(item.ply))
+                .filter((item) => deepVerifiedSet.has(item.ply))
                 .map((item) => storedGamePlyEvalFromEvaluation(latestGame.id, item, true))
             : result.report.plies.map((item) =>
-                storedGamePlyEvalFromEvaluation(latestGame.id, item, puzzlePlySet.has(item.ply))
+                storedGamePlyEvalFromEvaluation(
+                  latestGame.id,
+                  item,
+                  deepVerifiedSet.has(item.ply)
+                )
               );
           const storedPuzzles = store.completeGameAnalysis(latestGame.id, {
             plyEvals: finalPliesToUpsert,

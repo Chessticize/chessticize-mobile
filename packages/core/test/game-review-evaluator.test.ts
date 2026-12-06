@@ -7,8 +7,10 @@ import {
   classifyMove,
   computeMoveAccuracy,
   computeSideAccuracy,
+  DEFAULT_BOOK_MAX_PLY,
   evaluateGamePass1,
   isKeyMomentCandidatePly,
+  normalizeEvalFenKey,
   normalizeTimeClass,
   parseClockComment,
   parseEvalComment,
@@ -771,4 +773,116 @@ test("reuses shared fenEvalCache across games for repeated opening positions", a
   assert.equal(report2.isComplete, true);
   // startpos + first 4 plies (1. e4 e5 2. Nf3 Nc6) hit cache; only 3. Bc4 and 3... Bc5 call engine!
   assert.equal(run2.requests.length, 2);
+});
+
+test("computeSideAccuracy avoids harmonic-mean cliff to 0 on a single catastrophic blunder (#874)", () => {
+  // 30-move game: 29 near-perfect moves plus 1 catastrophic blunder (90 -> 0 win%).
+  const winPercents: number[] = [90];
+  for (let i = 0; i < 29; i += 1) {
+    winPercents.push(90);
+  }
+  winPercents.push(0); // single huge 90% win-drop blunder
+  const accWithBlunder = computeSideAccuracy(winPercents);
+  // With Lichess harmonic floor (Math.max(1, v)), accuracy degrades smoothly (~39%) instead of
+  // collapsing off a cliff to ~27% (which happened when harmonicMean returned 0).
+  assert.ok(
+    accWithBlunder > 35 && accWithBlunder < 50,
+    `expected smooth accuracy in (35, 50), got ${accWithBlunder}`
+  );
+
+  // Adjacent drops around the old 80% cliff must be smooth (no abrupt jump):
+  const buildGame = (drop: number): number[] => [
+    ...Array.from({ length: 20 }, () => 90),
+    90 - drop
+  ];
+  const accAt79 = computeSideAccuracy(buildGame(79));
+  const accAt85 = computeSideAccuracy(buildGame(85));
+  const accAt90 = computeSideAccuracy(buildGame(90));
+  assert.ok(accAt79 >= accAt85 && accAt85 >= accAt90);
+  assert.ok(
+    accAt79 - accAt90 < 6,
+    `expected smooth transition across 79..90 drop, got ${accAt79} -> ${accAt90}`
+  );
+});
+
+test("normalizeEvalFenKey shares opening transpositions but separates 50-move endgame halfmove clocks (#874)", () => {
+  // Opening transposition with different low halfmove clocks (0 vs 2) and fullmove numbers (3 vs 4)
+  const openingA = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+  const openingB = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 4";
+  assert.equal(normalizeEvalFenKey(openingA), normalizeEvalFenKey(openingB));
+
+  // Endgame approaching 50-move rule: halfmove 0 vs halfmove 98 must NOT collide!
+  const endgameFresh = "8/8/8/4k3/8/4K3/4P3/8 w - - 0 50";
+  const endgameHalf98 = "8/8/8/4k3/8/4K3/4P3/8 w - - 98 99";
+  const endgameHalf99 = "8/8/8/4k3/8/4K3/4P3/8 w - - 99 100";
+  assert.notEqual(normalizeEvalFenKey(endgameFresh), normalizeEvalFenKey(endgameHalf98));
+  assert.notEqual(normalizeEvalFenKey(endgameHalf98), normalizeEvalFenKey(endgameHalf99));
+});
+
+test("non-standard [FEN] preserves root initialEval in both pre-evaluated PGN and engine paths (#874)", async () => {
+  // White is up a full queen (+900 cp) in the setup FEN, then blunders Qxe2? giving away the queen (0.0).
+  const setupFen = "4k3/8/8/8/8/8/4r3/3QK3 w - - 0 1";
+  const preEvalPgn = [
+    '[SetUp "1"]',
+    `[FEN "${setupFen}"]`,
+    '[Result "1/2-1/2"]',
+    "",
+    "{ [%eval +9.00] } 1. Qxe2+ { [%eval 0.00] } 1... Kf8 { [%eval 0.00] } 1/2-1/2"
+  ].join("\n");
+
+  const preEvalRun = createFakeEngine(new Map());
+  const preEvalReport = await evaluateGamePass1({ pgn: preEvalPgn, engine: preEvalRun.engine });
+
+  // Zero engine calls on pre-evaluated PGN while preserving leading root [%eval +9.00]:
+  assert.equal(preEvalRun.requests.length, 0);
+  assert.equal(preEvalReport.evalGraph[0]?.score.kind, "cp");
+  if (preEvalReport.evalGraph[0]?.score.kind === "cp") {
+    assert.equal(preEvalReport.evalGraph[0].score.whiteCentipawns, 900);
+  }
+  assert.equal(preEvalReport.plies[0]?.classification, "missed_win");
+  assert.ok((preEvalReport.plies[0]?.winPercentLoss ?? 0) > 40);
+
+  // Engine path (no [%eval] tags) evaluates setupFen directly and preserves initialScore:
+  const rawPgn = [
+    '[SetUp "1"]',
+    `[FEN "${setupFen}"]`,
+    '[Result "1/2-1/2"]',
+    "",
+    "1. Qxe2+ Kf8 1/2-1/2"
+  ].join("\n");
+  const engineRun = createFakeEngine(
+    new Map([[setupFen, { score: cpScore(900, "w"), bestMove: "d1d8" }]])
+  );
+  const engineReport = await evaluateGamePass1({ pgn: rawPgn, engine: engineRun.engine });
+  assert.equal(engineReport.evalGraph[0]?.score.kind, "cp");
+  if (engineReport.evalGraph[0]?.score.kind === "cp") {
+    assert.equal(engineReport.evalGraph[0].score.whiteCentipawns, 900);
+  }
+  assert.equal(engineReport.plies[0]?.classification, "missed_win");
+});
+
+test("bookMaxPly: DEFAULT_BOOK_MAX_PLY (8) activates book moves for equal ECO openings without hiding early blunders (#877)", async () => {
+  const pgn = [
+    '[ECO "C50"]',
+    '[Result "*"]',
+    "",
+    "1. e4 { [%eval 0.20] } e5 { [%eval 0.20] }",
+    "2. Nf3 { [%eval 0.25] } Nc6 { [%eval 0.20] }",
+    "3. Bc4 { [%eval 0.20] } f6 { [%eval 2.80] } *"
+  ].join("\n");
+
+  const { engine } = createFakeEngine(new Map());
+  const report = await evaluateGamePass1({
+    pgn,
+    engine,
+    options: { bookMaxPly: DEFAULT_BOOK_MAX_PLY }
+  });
+
+  assert.equal(report.plies[0]?.classification, "book");
+  assert.equal(report.plies[1]?.classification, "book");
+  assert.equal(report.plies[4]?.classification, "book");
+  // 3... f6?? drops sharply -> MUST NOT be marked book!
+  assert.equal(report.plies[5]?.classification, "blunder");
+  assert.equal(report.summaryBySide.w.classifications.book, 3);
+  assert.equal(report.summaryBySide.b.classifications.book, 2);
 });

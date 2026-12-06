@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   UciEngineArbiter,
+  applyPass2ReviewUpdates,
   importPgnBatch,
   runFullGameReviewPipeline,
+  type ExtractGamePuzzlesResult,
+  type GameReviewReport,
   type UciEngineTransport
 } from "../src/index.ts";
 
@@ -136,4 +139,147 @@ test("Wave 1 end-to-end pipeline: importPgnBatch -> UciEngineArbiter -> Pass-1 -
   assert.equal(puzzle.arrowDuel?.blunderMove, "g2g4");
   assert.deepEqual(puzzle.arrowDuel?.punishmentLine, ["d8h4"]);
   assert.ok(puzzle.themes.includes("mateIn1"));
+  assert.ok(result.deepVerifiedPlies.includes(3));
+  // Default bookMaxPly: 8 classifies equal early ECO moves as book without masking the 2. g4?? blunder
+  assert.equal(result.report.plies[0]?.classification, "book");
+  assert.equal(result.report.plies[1]?.classification, "book");
+});
+
+test("applyPass2ReviewUpdates promotes opponent_mistake_caught to great (!) and aligns Arrow Duel bestMove (#874, #877)", () => {
+  const report = {
+    parsedGame: { headers: {}, timeClass: "blitz", plies: [] },
+    whiteAccuracy: 85,
+    blackAccuracy: 70,
+    evalGraph: [],
+    keyMomentPlies: [2, 3],
+    isComplete: true,
+    checkpointPly: 4,
+    summaryBySide: {
+      w: {
+        accuracy: 85,
+        totalMoves: 2,
+        averageWinPercentLoss: 5,
+        classifications: { book: 0, best: 1, great: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 1, missed_win: 0 },
+        clockBuckets: { time_trouble: 0, impulsive: 0, deliberate: 0, unknown: 2 }
+      },
+      b: {
+        accuracy: 70,
+        totalMoves: 2,
+        averageWinPercentLoss: 10,
+        classifications: { book: 0, best: 1, great: 0, good: 0, inaccuracy: 0, mistake: 1, blunder: 0, missed_win: 0 },
+        clockBuckets: { time_trouble: 0, impulsive: 0, deliberate: 0, unknown: 2 }
+      }
+    },
+    plies: [
+      {
+        ply: 1,
+        moveNumber: 1,
+        color: "w",
+        uci: "g2g4",
+        san: "g4",
+        fenBefore: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        fenAfter: "rnbqkbnr/pppppppp/8/8/6P1/8/PPPPPP1P/RNBQKBNR b KQkq - 0 1",
+        scoreAfter: { kind: "cp", sideToMoveCentipawns: 250, whiteCentipawns: -250 },
+        whiteWinPercent: 28,
+        moverWinPercentBefore: 50,
+        moverWinPercentAfter: 28,
+        winPercentLoss: 22,
+        bestMove: "d2d4",
+        classification: "blunder",
+        clockBucket: "unknown",
+        isKeyMomentCandidate: true,
+        fromPreExistingEval: false
+      },
+      {
+        ply: 2,
+        moveNumber: 1,
+        color: "b",
+        uci: "e7e5",
+        san: "e5",
+        fenBefore: "rnbqkbnr/pppppppp/8/8/6P1/8/PPPPPP1P/RNBQKBNR b KQkq - 0 1",
+        fenAfter: "rnbqkbnr/pppp1ppp/8/4p3/6P1/8/PPPPPP1P/RNBQKBNR w KQkq - 0 2",
+        scoreAfter: { kind: "cp", sideToMoveCentipawns: 300, whiteCentipawns: 300 },
+        whiteWinPercent: 75,
+        moverWinPercentBefore: 72,
+        moverWinPercentAfter: 25,
+        winPercentLoss: 47,
+        bestMove: "d7d5",
+        classification: "mistake",
+        clockBucket: "unknown",
+        isKeyMomentCandidate: true,
+        fromPreExistingEval: false
+      },
+      {
+        ply: 3,
+        moveNumber: 2,
+        color: "w",
+        uci: "f2f4",
+        san: "f4",
+        fenBefore: "rnbqkbnr/pppp1ppp/8/4p3/6P1/8/PPPPPP1P/RNBQKBNR w KQkq - 0 2",
+        fenAfter: "rnbqkbnr/pppp1ppp/8/4p3/5PP1/8/PPPPP2P/RNBQKBNR b KQkq - 0 2",
+        scoreAfter: { kind: "cp", sideToMoveCentipawns: -300, whiteCentipawns: 300 },
+        whiteWinPercent: 75,
+        moverWinPercentBefore: 75,
+        moverWinPercentAfter: 75,
+        winPercentLoss: 0,
+        bestMove: "f2f4",
+        classification: "best",
+        clockBucket: "unknown",
+        isKeyMomentCandidate: false,
+        fromPreExistingEval: false
+      }
+    ]
+  } as unknown as GameReviewReport;
+
+  const extraction: Pick<ExtractGamePuzzlesResult, "puzzles" | "highlights"> = {
+    puzzles: [
+      {
+        idSeed: "g:1",
+        ply: 1,
+        moveNumber: 1,
+        puzzleKind: "arrow_duel",
+        momentKind: "own_blunder_punished",
+        userColor: "w",
+        puzzleColor: "w",
+        initialFen: report.plies[0]!.fenBefore,
+        solutionMoves: ["g2g4", "d7d5"],
+        prevCp: 20,
+        cp: 250,
+        winChanceSwing: 0.45,
+        arrowDuel: {
+          bestMove: "e2e4",
+          blunderMove: "g2g4",
+          bestEvalWhite: 20,
+          blunderEvalWhite: -250,
+          punishmentLine: ["d7d5"],
+          decisionFen: report.plies[0]!.fenBefore
+        },
+        themes: ["hangingPiece"],
+        lengthTag: "oneMove",
+        phaseTag: "opening",
+        caliberScore: 80
+      }
+    ],
+    highlights: [
+      {
+        ply: 3,
+        moveNumber: 2,
+        momentKind: "opponent_mistake_caught",
+        uci: "f2f4",
+        san: "f4",
+        winChanceGain: 0.5
+      }
+    ]
+  };
+
+  const reconciled = applyPass2ReviewUpdates(report, extraction);
+  // Ply 1 Arrow Duel gets deep-verified bestMove ("e2e4" replacing Pass-1 shallow "d2d4")
+  assert.equal(reconciled.report.plies[0]?.bestMove, "e2e4");
+  assert.equal(reconciled.report.plies[0]?.classification, "blunder");
+  // Ply 3 caught tactic is promoted from "best" to "great" (!) and summary count updates
+  assert.equal(reconciled.report.plies[2]?.classification, "great");
+  assert.equal(reconciled.report.summaryBySide.w.classifications.great, 1);
+  assert.equal(reconciled.report.summaryBySide.w.classifications.best, 0);
+  assert.equal(reconciled.deepVerifiedPlies.has(1), true);
+  assert.equal(reconciled.deepVerifiedPlies.has(3), true);
 });

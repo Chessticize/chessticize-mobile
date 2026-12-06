@@ -1727,6 +1727,97 @@ for (const factory of [
         });
         assert.equal(store.getImportedGame(g2.id)?.analysisStatus, "pass1_done");
       }
+
+      // #873: summarizeGamePlyClockErrors aggregates user-only error plies across analyzed games
+      const makeClockPly = (
+        gameId: string,
+        ply: number,
+        color: "w" | "b",
+        uci: string,
+        san: string,
+        classification: "best" | "mistake" | "blunder" | "missed_win",
+        clockBucket: "time_trouble" | "impulsive" | "deliberate" | "unknown"
+      ) =>
+        storedGamePlyEvalFromEvaluation(
+          gameId,
+          {
+            ply,
+            moveNumber: Math.ceil(ply / 2),
+            color,
+            uci,
+            san,
+            fenBefore: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            fenAfter: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+            scoreAfter: { kind: "cp", whiteCentipawns: 0, sideToMoveCentipawns: 0 },
+            whiteWinPercent: 50,
+            moverWinPercentBefore: 50,
+            moverWinPercentAfter: 50,
+            winPercentLoss: 0,
+            classification,
+            clockBucket,
+            isKeyMomentCandidate: false,
+            fromPreExistingEval: false
+          },
+          false
+        );
+      const gClock1 = makeImportedGame({
+        id: "chess_com:clock-agg-1",
+        userColor: "w",
+        timeClass: "blitz"
+      });
+      const gClock2 = makeImportedGame({
+        id: "chess_com:clock-agg-2",
+        userColor: "b",
+        timeClass: "blitz"
+      });
+      const gPartial = makeImportedGame({
+        id: "chess_com:clock-agg-partial",
+        userColor: "w",
+        timeClass: "blitz"
+      });
+      store.upsertImportedGames([gClock1, gClock2, gPartial], "2026-12-06T00:06:00.000Z");
+
+      store.saveGamePlyEvaluations(
+        gClock1.id,
+        [
+          makeClockPly(gClock1.id, 1, "w", "e2e4", "e4", "blunder", "time_trouble"),
+          makeClockPly(gClock1.id, 2, "b", "e7e5", "e5", "blunder", "impulsive"), // opponent move -> MUST be ignored
+          makeClockPly(gClock1.id, 3, "w", "g1f3", "Nf3", "best", "time_trouble"), // non-error move -> MUST be ignored
+          makeClockPly(gClock1.id, 5, "w", "f1c4", "Bc4", "missed_win", "impulsive")
+        ],
+        { analysisStatus: "complete", analysisCheckpointPly: 5 }
+      );
+      store.saveGamePlyEvaluations(
+        gClock2.id,
+        [makeClockPly(gClock2.id, 2, "b", "e7e5", "e5", "best", "deliberate")],
+        { analysisStatus: "pass1_done", analysisCheckpointPly: 2 }
+      );
+      store.saveGamePlyEvaluations(
+        gPartial.id,
+        [makeClockPly(gPartial.id, 1, "w", "e2e4", "e4", "blunder", "time_trouble")],
+        { analysisStatus: "partial", analysisCheckpointPly: 1 }
+      );
+
+      const aggregates = store.summarizeGamePlyClockErrors([gClock1.id, gClock2.id, gPartial.id]);
+      const agg1 = aggregates.find((item) => item.gameId === gClock1.id);
+      const agg2 = aggregates.find((item) => item.gameId === gClock2.id);
+      const aggPartial = aggregates.find((item) => item.gameId === gPartial.id);
+      assert.deepEqual(agg1?.counts, {
+        time_trouble: 1,
+        impulsive: 1,
+        deliberate: 0,
+        unknown: 0
+      });
+      // Analyzed game with 0 user mistakes still appears with zero counts so diagnosis skips puzzle fallback
+      assert.deepEqual(agg2?.counts, {
+        time_trouble: 0,
+        impulsive: 0,
+        deliberate: 0,
+        unknown: 0
+      });
+      // Unfinished partial game is excluded
+      assert.equal(aggPartial, undefined);
+      assert.deepEqual(store.summarizeGamePlyClockErrors([]), []);
     } finally {
       if (store instanceof SQLiteStore) {
         store.close();
