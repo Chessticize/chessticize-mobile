@@ -1894,6 +1894,7 @@ export const esMessages = {
   "openings.action.stepBack": "Retroceder una jugada",
   "openings.badge.transposed": "+{{count}} transposición",
   "openings.loading": "Preparando tu repertorio…",
+  "openings.loadError": "No se pudo cargar tu repertorio de aperturas.",
   "openings.puzzles.title": "Problemas de apertura",
   "openings.puzzles.practice": "Practicar",
   "openings.section.tacticalBlindSpots": "Puntos ciegos tácticos",

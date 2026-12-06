@@ -1857,6 +1857,7 @@ export const jaMessages = {
   "openings.action.stepBack": "1手戻る",
   "openings.badge.transposed": "+{{count}}局 手順前後",
   "openings.loading": "定跡レパートリーを読み込み中…",
+  "openings.loadError": "定跡レパートリーを読み込めませんでした。",
   "openings.puzzles.title": "序盤パズル",
   "openings.puzzles.practice": "練習",
   "openings.section.tacticalBlindSpots": "戦術的な盲点",

@@ -1894,6 +1894,7 @@ export const deMessages = {
   "openings.action.stepBack": "Einen Zug zurück",
   "openings.badge.transposed": "+{{count}} Zugumstellung",
   "openings.loading": "Eröffnungsrepertoire wird geladen…",
+  "openings.loadError": "Eröffnungsrepertoire konnte nicht geladen werden.",
   "openings.puzzles.title": "Eröffnungsaufgaben",
   "openings.puzzles.practice": "Üben",
   "openings.section.tacticalBlindSpots": "Taktische blinde Flecken",

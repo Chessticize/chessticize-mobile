@@ -530,24 +530,48 @@ function estimatePunishment(
   };
 }
 
+interface NegativeTransferMoveCandidate {
+  node: OpeningTreeNode;
+  edge: OpeningTreeMoveEdge;
+}
+
+function buildNegativeTransferMoveIndex(
+  tree: OpeningRepertoireTree
+): ReadonlyMap<string, readonly NegativeTransferMoveCandidate[]> {
+  const byUci = new Map<string, NegativeTransferMoveCandidate[]>();
+  for (const candidate of Object.values(tree.nodes)) {
+    if (!candidate.isUserTurn || candidate.visits < 3) continue;
+    for (const edge of candidate.moves) {
+      if (edge.count < 3) continue;
+      let list = byUci.get(edge.uci);
+      if (!list) {
+        list = [];
+        byUci.set(edge.uci, list);
+      }
+      list.push({ node: candidate, edge });
+    }
+  }
+  return byUci;
+}
+
 function findNegativeTransferSibling(
   tree: OpeningRepertoireTree,
   findingNode: OpeningTreeNode,
   playedEdge: OpeningTreeMoveEdge,
   baselineScorePct: number,
-  evalByFen: ReadonlyMap<string, RepertoireNodeEvalInput>
+  evalByFen: ReadonlyMap<string, RepertoireNodeEvalInput>,
+  candidatesByUci: ReadonlyMap<string, readonly NegativeTransferMoveCandidate[]>
 ): NegativeTransferSibling | undefined {
+  const candidates = candidatesByUci.get(playedEdge.uci);
+  if (!candidates || candidates.length === 0) {
+    return undefined;
+  }
   let bestSibling: NegativeTransferSibling | undefined;
   let bestScore = -1;
 
-  for (const candidate of Object.values(tree.nodes)) {
-    if (!candidate.isUserTurn) continue;
+  for (const { node: candidate, edge: matchingEdge } of candidates) {
     if (candidate.fenKey === findingNode.fenKey) continue;
-    if (candidate.visits < 3) continue;
     if (Math.abs(candidate.minPly - findingNode.minPly) > 4) continue;
-
-    const matchingEdge = candidate.moves.find((m) => m.uci === playedEdge.uci);
-    if (!matchingEdge || matchingEdge.count < 3) continue;
     if (matchingEdge.scorePct < playedEdge.scorePct + 12) continue;
     if (matchingEdge.scorePct < baselineScorePct - 2) continue;
 
@@ -1093,6 +1117,7 @@ export function analyzeColorRepertoire(
   }
 
   const abandonedKeys = computeAbandonedNodeKeys(tree);
+  const negativeTransferMoveIndex = buildNegativeTransferMoveIndex(tree);
   const baseline = tree.baselineScorePct;
 
   const rawActiveLeaks: RepertoireFinding[] = [];
@@ -1328,7 +1353,8 @@ export function analyzeColorRepertoire(
             node,
             edge,
             baseline,
-            evalByFen
+            evalByFen,
+            negativeTransferMoveIndex
           );
           const deficitBoost = 1 + Math.max(0, scoreDeficitPct) / 10;
           const punishBoost = 0.5 + (effectivePunish ?? 0.5);

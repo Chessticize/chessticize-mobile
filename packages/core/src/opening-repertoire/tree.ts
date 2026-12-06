@@ -245,7 +245,12 @@ export function repertoireGameFromPgn(
       if (!chess) {
         chess = new Chess(fenBefore);
       }
-      const mv = chess.move(san);
+      let mv: ReturnType<Chess["move"]> | null = null;
+      try {
+        mv = chess.move(san);
+      } catch {
+        break;
+      }
       if (!mv) break;
       const uci = `${mv.from}${mv.to}${mv.promotion ?? ""}`;
       const fenAfter = chess.fen();
@@ -308,7 +313,12 @@ export function repertoireGameFromSans(
   const moves: RepertoireMoveInput[] = [];
   for (const san of params.sans.slice(0, maxPly)) {
     const fenBefore = chess.fen();
-    const mv = chess.move(san);
+    let mv: ReturnType<Chess["move"]> | null = null;
+    try {
+      mv = chess.move(san);
+    } catch {
+      break;
+    }
     if (!mv) {
       break;
     }

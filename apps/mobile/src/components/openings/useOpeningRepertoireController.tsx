@@ -166,6 +166,8 @@ export function useOpeningRepertoireController({
   } | null>(null);
   const [openingLoadProgress, setOpeningLoadProgress] =
     useState<OpeningRepertoireBuildProgress | null>(null);
+  const [openingLoadError, setOpeningLoadError] = useState<string | null>(null);
+  const [openingLoadRetryToken, setOpeningLoadRetryToken] = useState(0);
 
   const openingInspectorOpen = activeOpeningNode !== null;
   const openingsActive = isGamesTab && (gamesHubView === "openings" || openingInspectorOpen);
@@ -196,6 +198,7 @@ export function useOpeningRepertoireController({
     : null;
   const openingSnapshotLoading =
     openingsActive &&
+    openingLoadError === null &&
     (openingSnapshot === null || (openingInspectorOpen && openingSnapshot.treesLoaded === false));
 
   // Warm the WeakMap subtree summary + eval map only when full trees are already hydrated in RAM.
@@ -222,8 +225,10 @@ export function useOpeningRepertoireController({
     if (!openingsActive) {
       setAsyncOpeningEntry(null);
       setOpeningLoadProgress(null);
+      setOpeningLoadError(null);
       return;
     }
+    setOpeningLoadError(null);
     const requireFullTrees = openingInspectorOpen;
     if (cachedOpeningSnapshot && (!requireFullTrees || cachedOpeningSnapshot.treesLoaded !== false)) {
       setAsyncOpeningEntry({
@@ -257,10 +262,15 @@ export function useOpeningRepertoireController({
             snapshot: built
           });
           setOpeningLoadProgress(null);
+          setOpeningLoadError(null);
         }
       })
-      .catch(() => {
-        // Aborted when leaving Openings or changing cohort filter mid-build.
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setOpeningLoadProgress(null);
+        setOpeningLoadError(error instanceof Error ? error.message : String(error));
       });
     return () => {
       controller.abort();
@@ -271,11 +281,17 @@ export function useOpeningRepertoireController({
     openingCohortFilter,
     openingCohortKey,
     openingInspectorOpen,
+    openingLoadRetryToken,
     openingRevision,
     openingSnapshotKey,
     openingsActive,
     service
   ]);
+
+  const retryOpeningLoad = useCallback(() => {
+    setOpeningLoadError(null);
+    setOpeningLoadRetryToken((n) => n + 1);
+  }, []);
 
   const openingCachedEvals = useMemo<ReadonlyMap<string, StoredOpeningNodeEval>>(() => {
     void openingRevision;
@@ -413,12 +429,14 @@ export function useOpeningRepertoireController({
     openingColor,
     openingsHubUiState,
     openingInspectorOpen,
+    openingLoadError,
     openingLoadProgress,
     openingSnapshot,
     openingSnapshotLoading,
     persistOpeningSnapshotNow,
     resolveGamePuzzleForFinding,
     resolveOpeningSourceGame,
+    retryOpeningLoad,
     savePuzzlesForActiveNode,
     setGamesHubView,
     setOpeningColor,

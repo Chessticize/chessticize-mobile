@@ -211,6 +211,12 @@ export interface PracticeRatingActivity {
   lastPlayedAt: string;
 }
 
+export interface GamesV1MutationVersions {
+  games: number;
+  openingEvals: number;
+  userPuzzles: number;
+}
+
 export interface PracticeStore
   extends ProgressV2PersistenceHost,
     GamesV1PersistenceHost,
@@ -264,6 +270,7 @@ export interface PracticeStore
   listSprintSessions(): ExportedSprintSession[];
   listSurvivalSessions(): ExportedSprintSession[];
   getTacticalProfileSourceRevision(): number;
+  getGamesV1MutationVersions?(): GamesV1MutationVersions | undefined;
   exportLocalData(): LocalDataExport;
   importLocalData(
     data: LocalDataImport,

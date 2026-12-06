@@ -1,3 +1,4 @@
+import { Chess } from "chess.js";
 import {
   acknowledgeArrowDuelReplyCue,
   analyzeColorRepertoire,
@@ -36,6 +37,7 @@ import {
   namedThemesForSelection,
   selectRepertoireEvalTargetsWithMeta,
   normalizeGameRatingToPuzzleScale,
+  normalizeRepertoireFenKey,
   normalizeThemeSelection,
   practiceRunSprintConfig,
   renamePracticeRun,
@@ -127,11 +129,17 @@ import {
   type UserPuzzleFilter
 } from "./game-review-store.ts";
 import {
+  DEFAULT_OPENING_EVAL_MULTIPV,
+  DEFAULT_OPENING_MAIA_BAND_TOLERANCE,
+  OPENING_PGN_PARSER_SIGNATURE_PREFIX,
   dedupePuzzlesByDecisionPosition,
+  evaluateOpeningTargetReadiness,
+  hasPendingOpeningParentInBatch,
   hydrateOpeningTreeFromCache,
   isOpeningPuzzleId,
   openingPgnSignatureFor,
   storedOpeningGameMovesToRepertoireInput,
+  storedOpeningNodeEvalContentEqual,
   storedOpeningPuzzleToUserPuzzle,
   stripOpeningTreeSummaryForCache,
   toRepertoireNodeEvalInput,
@@ -379,6 +387,10 @@ export class PracticeService {
   private repertoireSnapshotCache = new Map<string, OpeningRepertoireSnapshot>();
   private repertoireRamSnapshotCache = new Map<string, OpeningRepertoireSnapshot>();
   private openingNodeEvalsCache: Map<string, StoredOpeningNodeEval> | null = null;
+  private userPuzzlesByDecisionKeyCache: Map<string, StoredUserPuzzle[]> | null = null;
+  private seenGamesMutationVersion = 0;
+  private seenOpeningEvalsMutationVersion = 0;
+  private seenUserPuzzlesMutationVersion = 0;
   private readonly store: PracticeStore;
   private readonly tacticalProfile: TacticalProfileService | undefined;
   private readonly options: Required<PracticeServiceOptions>;
@@ -394,8 +406,79 @@ export class PracticeService {
       survivalPackVersion: options.survivalPackVersion ?? 0,
       survivalPackHash: options.survivalPackHash ?? "unversioned-local-pack"
     };
+    const initialVersions = this.store.getGamesV1MutationVersions?.();
+    if (initialVersions) {
+      this.seenGamesMutationVersion = initialVersions.games;
+      this.seenOpeningEvalsMutationVersion = initialVersions.openingEvals;
+      this.seenUserPuzzlesMutationVersion = initialVersions.userPuzzles;
+    }
     this.reconcilePersistedRatings();
     this.restoreInterruptedFocusedSprint();
+  }
+
+  private syncStoreMutationVersions(): void {
+    const versions = this.store.getGamesV1MutationVersions?.();
+    if (!versions) {
+      return;
+    }
+    if (versions.games !== this.seenGamesMutationVersion) {
+      this.seenGamesMutationVersion = versions.games;
+      this.repertoireGamesRevision += 1;
+      this.repertoireTreeCache.clear();
+      this.repertoireSnapshotCache.clear();
+      this.repertoireRamSnapshotCache.clear();
+    }
+    if (versions.openingEvals !== this.seenOpeningEvalsMutationVersion) {
+      this.seenOpeningEvalsMutationVersion = versions.openingEvals;
+      this.openingNodeEvalsCache = null;
+      this.repertoireEvalsRevision += 1;
+      this.repertoireSnapshotCache.clear();
+      this.repertoireRamSnapshotCache.clear();
+    }
+    if (versions.userPuzzles !== this.seenUserPuzzlesMutationVersion) {
+      this.seenUserPuzzlesMutationVersion = versions.userPuzzles;
+      this.userPuzzlesByDecisionKeyCache = null;
+    }
+  }
+
+  private acknowledgeOwnStoreMutations(scopes: {
+    games?: boolean;
+    openingEvals?: boolean;
+    userPuzzles?: boolean;
+  }): void {
+    const versions = this.store.getGamesV1MutationVersions?.();
+    if (!versions) {
+      return;
+    }
+    if (scopes.games) {
+      this.seenGamesMutationVersion = versions.games;
+    }
+    if (scopes.openingEvals) {
+      this.seenOpeningEvalsMutationVersion = versions.openingEvals;
+    }
+    if (scopes.userPuzzles) {
+      this.seenUserPuzzlesMutationVersion = versions.userPuzzles;
+    }
+  }
+
+  /**
+   * Explicitly invalidate opening RAM caches after remote GamesV1 sync apply.
+   * Stores exposing `getGamesV1MutationVersions()` auto-invalidate even before this runs;
+   * this also covers custom/mock stores without mutation counters.
+   */
+  notifyGamesV1RemoteApplied(): void {
+    const versions = this.store.getGamesV1MutationVersions?.();
+    if (versions) {
+      this.syncStoreMutationVersions();
+      return;
+    }
+    this.openingNodeEvalsCache = null;
+    this.userPuzzlesByDecisionKeyCache = null;
+    this.repertoireGamesRevision += 1;
+    this.repertoireEvalsRevision += 1;
+    this.repertoireTreeCache.clear();
+    this.repertoireSnapshotCache.clear();
+    this.repertoireRamSnapshotCache.clear();
   }
 
   private restoreInterruptedFocusedSprint(): void {
@@ -452,12 +535,14 @@ export class PracticeService {
     games: readonly ImportedGameDraft[],
     nowIso = new Date().toISOString()
   ): UpsertImportedGamesResult {
+    this.syncStoreMutationVersions();
     const result = this.store.upsertImportedGames(games, nowIso);
     if (result.inserted > 0 || result.updated > 0) {
       if (games.length <= 250) {
         this.indexOpeningMovesForImportedGames(games, nowIso);
       }
       this.invalidateOpeningRepertoireCache();
+      this.acknowledgeOwnStoreMutations({ games: true });
     }
     return result;
   }
@@ -479,9 +564,12 @@ export class PracticeService {
   }
 
   deleteImportedGame(gameId: string): void {
+    this.syncStoreMutationVersions();
     this.store.deleteImportedGame(gameId);
     this.parsedRepertoireGameCache.delete(gameId);
+    this.userPuzzlesByDecisionKeyCache = null;
     this.invalidateOpeningRepertoireCache();
+    this.acknowledgeOwnStoreMutations({ games: true, userPuzzles: true });
   }
 
   saveGamePlyEvaluations(
@@ -505,7 +593,11 @@ export class PracticeService {
     puzzles: readonly ExtractedGamePuzzle[],
     gameMeta: ReplaceGameUserPuzzlesMeta
   ): StoredUserPuzzle[] {
-    return this.store.replaceGameUserPuzzles(gameId, puzzles, gameMeta);
+    this.syncStoreMutationVersions();
+    const res = this.store.replaceGameUserPuzzles(gameId, puzzles, gameMeta);
+    this.userPuzzlesByDecisionKeyCache = null;
+    this.acknowledgeOwnStoreMutations({ userPuzzles: true });
+    return res;
   }
 
   listUserPuzzles(filter?: UserPuzzleFilter): StoredUserPuzzle[] {
@@ -525,11 +617,17 @@ export class PracticeService {
     rating: number,
     ratingSource: NonNullable<StoredUserPuzzle["ratingSource"]>
   ): void {
+    this.syncStoreMutationVersions();
     this.store.updateUserPuzzleRating(puzzleId, rating, ratingSource);
+    this.userPuzzlesByDecisionKeyCache = null;
+    this.acknowledgeOwnStoreMutations({ userPuzzles: true });
   }
 
   archiveUserPuzzle(puzzleId: string, archived?: boolean): void {
+    this.syncStoreMutationVersions();
     this.store.archiveUserPuzzle(puzzleId, archived);
+    this.userPuzzlesByDecisionKeyCache = null;
+    this.acknowledgeOwnStoreMutations({ userPuzzles: true });
   }
 
   /**
@@ -769,6 +867,7 @@ export class PracticeService {
   }
 
   getOpeningNodeEvalsMap(): ReadonlyMap<string, StoredOpeningNodeEval> {
+    this.syncStoreMutationVersions();
     if (!this.openingNodeEvalsCache) {
       const map = new Map<string, StoredOpeningNodeEval>();
       for (const record of this.store.listOpeningNodeEvals()) {
@@ -780,6 +879,7 @@ export class PracticeService {
   }
 
   getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined {
+    this.syncStoreMutationVersions();
     if (this.openingNodeEvalsCache) {
       return this.openingNodeEvalsCache.get(fenKey);
     }
@@ -787,6 +887,7 @@ export class PracticeService {
   }
 
   listOpeningNodeEvals(fenKeys?: readonly string[]): StoredOpeningNodeEval[] {
+    this.syncStoreMutationVersions();
     if (!fenKeys) {
       return [...this.getOpeningNodeEvalsMap().values()];
     }
@@ -809,6 +910,7 @@ export class PracticeService {
     if (records.length === 0) {
       return;
     }
+    this.syncStoreMutationVersions();
     this.store.upsertOpeningNodeEvals(records);
     if (this.openingNodeEvalsCache) {
       for (const record of records) {
@@ -818,46 +920,69 @@ export class PracticeService {
     this.repertoireEvalsRevision += 1;
     this.repertoireSnapshotCache.clear();
     this.repertoireRamSnapshotCache.clear();
+    this.acknowledgeOwnStoreMutations({ openingEvals: true });
   }
 
   /**
    * Field-level merge for concurrent Stockfish + independent Maia-2 lanes so a late
    * Maia write never clobbers a Stockfish eval (and vice versa), committed in a single
-   * SQLite transaction.
+   * SQLite transaction. True no-op patches skip writing, cache invalidation, and outbox staging.
    */
   mergeOpeningNodeEvalPatches(patches: readonly OpeningNodeEvalPatch[]): StoredOpeningNodeEval[] {
     if (patches.length === 0) {
       return [];
     }
+    this.syncStoreMutationVersions();
+    const initialByFen = new Map<string, StoredOpeningNodeEval | undefined>();
     const mergedByFen = new Map<string, StoredOpeningNodeEval>();
     for (const patch of patches) {
-      const existing = mergedByFen.get(patch.fenKey) ?? this.getOpeningNodeEval(patch.fenKey);
+      if (!initialByFen.has(patch.fenKey)) {
+        initialByFen.set(patch.fenKey, this.getOpeningNodeEval(patch.fenKey));
+      }
+      const existing = mergedByFen.get(patch.fenKey) ?? initialByFen.get(patch.fenKey);
       let depth = existing?.depth ?? 0;
       let requestedMultiPv = existing?.requestedMultiPv;
       let lines: readonly StoredOpeningNodeEval["lines"][number][] = existing?.lines ?? [];
       if (patch.stockfish) {
-        const prevWidth = existing?.requestedMultiPv ?? (existing && existing.lines.length > 0 ? 3 : 0);
-        const shouldReplaceSf =
-          !existing ||
-          existing.lines.length === 0 ||
-          patch.stockfish.depth > existing.depth ||
-          (patch.stockfish.depth === existing.depth &&
-            patch.stockfish.requestedMultiPv >= prevWidth);
-        if (shouldReplaceSf) {
-          depth = Math.max(depth, patch.stockfish.depth);
-          requestedMultiPv = patch.stockfish.requestedMultiPv;
-          lines = patch.stockfish.lines;
+        const existingHasLines = Boolean(existing && existing.lines.length > 0);
+        const patchHasLines = patch.stockfish.lines.length > 0;
+        // Reject the entire Stockfish lane if an empty patch tries to displace usable lines.
+        if (patchHasLines || !existingHasLines) {
+          const prevWidth =
+            existing?.requestedMultiPv ?? (existingHasLines ? DEFAULT_OPENING_EVAL_MULTIPV : 0);
+          const shouldReplaceSf =
+            !existing ||
+            !existingHasLines ||
+            patch.stockfish.depth > existing.depth ||
+            (patch.stockfish.depth === existing.depth &&
+              patch.stockfish.requestedMultiPv > prevWidth);
+          if (shouldReplaceSf) {
+            // When replacing an empty record with usable lines, record the actual search depth
+            // rather than inheriting a higher empty-record depth.
+            depth =
+              patchHasLines && !existingHasLines
+                ? patch.stockfish.depth
+                : Math.max(depth, patch.stockfish.depth);
+            requestedMultiPv = patch.stockfish.requestedMultiPv;
+            lines = patch.stockfish.lines;
+          }
         }
       }
+      const existingHasMaia = Boolean(
+        existing?.maiaMoveProbabilities && Object.keys(existing.maiaMoveProbabilities).length > 0
+      );
       let maiaRatingBand = existing?.maiaRatingBand;
       let maiaMoveProbabilities = existing?.maiaMoveProbabilities;
       let maiaFullLegal = existing?.maiaFullLegal;
+      let maiaUpdatedAt =
+        existing?.maiaUpdatedAt ?? (existingHasMaia ? existing!.updatedAt : undefined);
       if (patch.maia) {
         maiaRatingBand = patch.maia.ratingBand;
         maiaMoveProbabilities = patch.maia.moveProbabilities;
         maiaFullLegal = patch.maia.fullLegal ?? maiaFullLegal;
+        maiaUpdatedAt = patch.maia.updatedAt ?? patch.updatedAt;
       }
-      mergedByFen.set(patch.fenKey, {
+      const candidate: StoredOpeningNodeEval = {
         fenKey: patch.fenKey,
         depth,
         ...(requestedMultiPv !== undefined ? { requestedMultiPv } : {}),
@@ -865,20 +990,32 @@ export class PracticeService {
         ...(maiaRatingBand !== undefined ? { maiaRatingBand } : {}),
         ...(maiaMoveProbabilities !== undefined ? { maiaMoveProbabilities } : {}),
         ...(maiaFullLegal ? { maiaFullLegal: true } : {}),
+        ...(maiaUpdatedAt !== undefined ? { maiaUpdatedAt } : {}),
         updatedAt: patch.updatedAt
-      });
+      };
+      mergedByFen.set(patch.fenKey, candidate);
     }
-    const mergedRecords = [...mergedByFen.values()];
-    this.saveOpeningNodeEvals(mergedRecords);
-    return mergedRecords;
+    const changedRecords: StoredOpeningNodeEval[] = [];
+    for (const [fenKey, candidate] of mergedByFen.entries()) {
+      const initial = initialByFen.get(fenKey);
+      if (!storedOpeningNodeEvalContentEqual(initial, candidate)) {
+        changedRecords.push(candidate);
+      }
+    }
+    if (changedRecords.length > 0) {
+      this.saveOpeningNodeEvals(changedRecords);
+    }
+    return changedRecords;
   }
 
   clearOpeningNodeEvals(): void {
+    this.syncStoreMutationVersions();
     this.store.deleteOpeningNodeEvals();
     this.openingNodeEvalsCache = null;
     this.repertoireEvalsRevision += 1;
     this.repertoireSnapshotCache.clear();
     this.repertoireRamSnapshotCache.clear();
+    this.acknowledgeOwnStoreMutations({ openingEvals: true });
   }
 
   invalidateOpeningRepertoireCache(): void {
@@ -1014,9 +1151,29 @@ export class PracticeService {
     return { white, black };
   }
 
+  private getUserPuzzlesByDecisionKeyMap(): ReadonlyMap<string, readonly StoredUserPuzzle[]> {
+    this.syncStoreMutationVersions();
+    if (!this.userPuzzlesByDecisionKeyCache) {
+      const map = new Map<string, StoredUserPuzzle[]>();
+      for (const puzzle of this.store.listUserPuzzles({ includeArchived: false })) {
+        const key = puzzleDecisionPositionKey(puzzle);
+        let list = map.get(key);
+        if (!list) {
+          list = [];
+          map.set(key, list);
+        }
+        list.push(puzzle);
+      }
+      this.userPuzzlesByDecisionKeyCache = map;
+    }
+    return this.userPuzzlesByDecisionKeyCache;
+  }
+
   /**
    * Look up the highest-priority ordinary game-extracted puzzle (`ug_*`) whose decision
    * position matches an Opening Repertoire node `(color, fenKey)`.
+   * Uses a cached decision-key bucket map (auto-invalidated on puzzle writes) while checking
+   * Review enrollment live so enrollment toggles reflect immediately without full SQLite scans.
    */
   findGamePuzzleForOpeningNode(params: {
     color: RepertoireColor;
@@ -1024,14 +1181,15 @@ export class PracticeService {
     playedUci?: string;
   }): StoredUserPuzzle | undefined {
     const targetDecisionKey = `${params.color}|${params.fenKey}`;
+    const candidates = this.getUserPuzzlesByDecisionKeyMap().get(targetDecisionKey);
+    if (!candidates || candidates.length === 0) {
+      return undefined;
+    }
     const normalizedPlayedUci = params.playedUci?.trim().toLowerCase();
     let best: StoredUserPuzzle | undefined;
     let bestRank: readonly [number, number, number, string, string] | undefined;
 
-    for (const puzzle of this.store.listUserPuzzles({ includeArchived: false })) {
-      if (puzzleDecisionPositionKey(puzzle) !== targetDecisionKey) {
-        continue;
-      }
+    for (const puzzle of candidates) {
       const matchesPlayed =
         normalizedPlayedUci !== undefined &&
         puzzle.puzzleKind === "arrow_duel" &&
@@ -1065,6 +1223,68 @@ export class PracticeService {
     }
 
     return best;
+  }
+
+  /**
+   * Resolve the exact 0-based ply (Game Review `initialPly` convention: 0 = start board,
+   * k = board after k plies) where normalized `fenKey` occurred in `gameId`, preferring
+   * the occurrence where `playedUci` was played if provided.
+   */
+  findOpeningPlyInGame(
+    gameId: string,
+    fenKey: string,
+    playedUci?: string
+  ): number | undefined {
+    const stored = this.store.listOpeningGameMoves([gameId])[0];
+    let moves =
+      stored &&
+      (stored.moves.length > 0 ||
+        stored.pgnSignature.startsWith(OPENING_PGN_PARSER_SIGNATURE_PREFIX))
+        ? stored.moves
+        : undefined;
+    if (!moves) {
+      const fullGame = this.store.getImportedGame(gameId);
+      if (fullGame) {
+        const outcome: RepertoireGameOutcome =
+          fullGame.winner === "none"
+            ? "draw"
+            : fullGame.winner === fullGame.userColor
+              ? "win"
+              : "loss";
+        const parsed = repertoireGameFromPgn({
+          id: fullGame.id,
+          pgn: fullGame.pgn,
+          userColor: fullGame.userColor,
+          outcome,
+          playedAtMs: Date.parse(fullGame.playedAt) || 0
+        });
+        moves = parsed?.moves;
+      }
+    }
+    if (!moves || moves.length === 0) {
+      return undefined;
+    }
+    const normalizedUci = playedUci?.trim().toLowerCase();
+    let firstFenMatch: number | undefined;
+    for (let i = 0; i < moves.length; i += 1) {
+      const mv = moves[i]!;
+      if (normalizeRepertoireFenKey(mv.fenBefore) === fenKey) {
+        if (firstFenMatch === undefined) {
+          firstFenMatch = i;
+        }
+        if (normalizedUci && mv.uci.trim().toLowerCase() === normalizedUci) {
+          return i;
+        }
+      }
+    }
+    if (firstFenMatch !== undefined) {
+      return firstFenMatch;
+    }
+    const lastMove = moves[moves.length - 1];
+    if (lastMove && normalizeRepertoireFenKey(lastMove.fenAfter) === fenKey) {
+      return moves.length;
+    }
+    return undefined;
   }
 
   /**
@@ -1176,6 +1396,14 @@ export class PracticeService {
     return keys;
   }
 
+  private isTerminalOpeningFen(fullFen: string): boolean {
+    try {
+      return new Chess(fullFen).isGameOver();
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Select the next highest-priority uncovered candidate positions across an entire opening tree
    * (beyond the initial 200-node budget) for on-demand Deep Scan blindspot mining.
@@ -1183,20 +1411,71 @@ export class PracticeService {
   listUncoveredDeepOpeningTargets(
     tree: OpeningRepertoireTree,
     minEvalDepth = 13,
-    batchSize = 300
+    batchSize = 300,
+    multiPv = DEFAULT_OPENING_EVAL_MULTIPV
   ): RepertoireEvalTarget[] {
     const { targets } = selectRepertoireEvalTargetsWithMeta(tree, Number.MAX_SAFE_INTEGER);
     if (targets.length === 0) {
       return [];
     }
     const cachedByFen = this.getOpeningNodeEvalsMap();
+    const getEval = (fenKey: string) => cachedByFen.get(fenKey);
     const uncovered: RepertoireEvalTarget[] = [];
+    const uncoveredFenKeys = new Set<string>();
     for (const target of targets) {
+      if (uncovered.length >= batchSize) {
+        break;
+      }
       const cached = cachedByFen.get(target.fenKey);
-      if (!cached || cached.depth < minEvalDepth) {
+      const isTerminal =
+        cached && cached.lines.length === 0 ? this.isTerminalOpeningFen(target.fullFen) : false;
+      const readiness = evaluateOpeningTargetReadiness({
+        target,
+        getEval,
+        minDepth: minEvalDepth,
+        multiPv,
+        isTerminal
+      });
+      const includeForParent =
+        !readiness.needsStockfish &&
+        hasPendingOpeningParentInBatch({
+          target,
+          readiness,
+          getEval,
+          batchFenKeys: uncoveredFenKeys
+        });
+      if (readiness.needsStockfish || includeForParent) {
         uncovered.push(target);
+        uncoveredFenKeys.add(target.fenKey);
+      }
+    }
+    if (uncoveredFenKeys.size > 0 && uncovered.length < batchSize) {
+      for (const target of targets) {
         if (uncovered.length >= batchSize) {
           break;
+        }
+        if (uncoveredFenKeys.has(target.fenKey)) continue;
+        if (!target.parentFenKeys?.some((pk) => uncoveredFenKeys.has(pk))) continue;
+        const cached = cachedByFen.get(target.fenKey);
+        const isTerminal =
+          cached && cached.lines.length === 0 ? this.isTerminalOpeningFen(target.fullFen) : false;
+        const readiness = evaluateOpeningTargetReadiness({
+          target,
+          getEval,
+          minDepth: minEvalDepth,
+          multiPv,
+          isTerminal
+        });
+        if (
+          hasPendingOpeningParentInBatch({
+            target,
+            readiness,
+            getEval,
+            batchFenKeys: uncoveredFenKeys
+          })
+        ) {
+          uncovered.push(target);
+          uncoveredFenKeys.add(target.fenKey);
         }
       }
     }
@@ -1598,47 +1877,102 @@ export class PracticeService {
       targets: readonly RepertoireEvalTarget[],
       totalCandidates: number
     ): OpeningColorEvalCoverage => {
+      const getEval = (fenKey: string) => cachedByFen.get(fenKey);
       const pendingTargets: RepertoireEvalTarget[] = [];
+      const pendingFenKeys = new Set<string>();
       const missingMaiaTargets: RepertoireEvalTarget[] = [];
+      const coveredWithMissingParent: Array<{
+        target: RepertoireEvalTarget;
+        readiness: ReturnType<typeof evaluateOpeningTargetReadiness>;
+      }> = [];
       let covered = 0;
       for (const target of targets) {
         const cached = cachedByFen.get(target.fenKey);
-        if (!cached || cached.depth < minEvalDepth) {
+        const isTerminal =
+          cached && cached.lines.length === 0 ? this.isTerminalOpeningFen(target.fullFen) : false;
+        const readiness = evaluateOpeningTargetReadiness({
+          target,
+          getEval,
+          minDepth: minEvalDepth,
+          multiPv: DEFAULT_OPENING_EVAL_MULTIPV,
+          targetMaiaBand: targetBand,
+          maiaBandTolerance: DEFAULT_OPENING_MAIA_BAND_TOLERANCE,
+          isTerminal
+        });
+        if (readiness.needsStockfish) {
           pendingTargets.push(target);
+          pendingFenKeys.add(target.fenKey);
+        } else if (readiness.missingParentEval) {
+          coveredWithMissingParent.push({ target, readiness });
         } else {
           covered += 1;
-          if (
-            !target.isUserTurn &&
-            (!cached.maiaMoveProbabilities ||
-              Object.keys(cached.maiaMoveProbabilities).length === 0 ||
-              cached.maiaRatingBand !== targetBand)
-          ) {
+          if (readiness.needsMaia) {
             missingMaiaTargets.push(target);
           }
         }
       }
-      // Count coverage across ALL candidate nodes in the tree so Deep Scan knows exact progress.
-      const seenCandidateKeys = new Set<string>();
-      for (const node of Object.values(tree.nodes)) {
-        if (!node.isUserTurn || node.visits < 2 || node.minPly < 1 || node.minPly > 24) continue;
-        seenCandidateKeys.add(node.fenKey);
-        for (const edge of node.moves) {
-          if (edge.count >= 2) {
-            seenCandidateKeys.add(edge.toFenKey);
+      for (const { target, readiness } of coveredWithMissingParent) {
+        if (
+          hasPendingOpeningParentInBatch({
+            target,
+            readiness,
+            getEval,
+            batchFenKeys: pendingFenKeys
+          })
+        ) {
+          pendingTargets.push(target);
+          pendingFenKeys.add(target.fenKey);
+        } else {
+          covered += 1;
+          if (readiness.needsMaia) {
+            missingMaiaTargets.push(target);
           }
         }
       }
+      // Count coverage across ALL candidate nodes in the tree using the exact same readiness
+      // contract as `listUncoveredDeepOpeningTargets` so Deep Scan and coverage always agree.
+      const allSelection = selectRepertoireEvalTargetsWithMeta(tree, Number.MAX_SAFE_INTEGER);
+      const allPendingFenKeys = new Set<string>();
+      const allCoveredWithMissingParent: Array<{
+        target: RepertoireEvalTarget;
+        readiness: ReturnType<typeof evaluateOpeningTargetReadiness>;
+      }> = [];
       let coveredAllCandidates = 0;
-      for (const key of seenCandidateKeys) {
-        const cached = cachedByFen.get(key);
-        if (cached && cached.depth >= minEvalDepth) {
+      for (const target of allSelection.targets) {
+        const cached = cachedByFen.get(target.fenKey);
+        const isTerminal =
+          cached && cached.lines.length === 0 ? this.isTerminalOpeningFen(target.fullFen) : false;
+        const readiness = evaluateOpeningTargetReadiness({
+          target,
+          getEval,
+          minDepth: minEvalDepth,
+          multiPv: DEFAULT_OPENING_EVAL_MULTIPV,
+          isTerminal
+        });
+        if (readiness.needsStockfish) {
+          allPendingFenKeys.add(target.fenKey);
+        } else if (readiness.missingParentEval) {
+          allCoveredWithMissingParent.push({ target, readiness });
+        } else {
+          coveredAllCandidates += 1;
+        }
+      }
+      for (const { target, readiness } of allCoveredWithMissingParent) {
+        if (
+          !hasPendingOpeningParentInBatch({
+            target,
+            readiness,
+            getEval,
+            batchFenKeys: allPendingFenKeys
+          })
+        ) {
           coveredAllCandidates += 1;
         }
       }
       return {
         covered,
         total: targets.length,
-        totalCandidates,
+        totalCandidates: Math.max(totalCandidates, allSelection.targets.length),
         coveredAllCandidates,
         pendingTargets,
         missingMaiaTargets
@@ -1675,6 +2009,7 @@ export class PracticeService {
     options?: RepertoireAnalysisOptions,
     minEvalDepth = 13
   ): OpeningRepertoireSnapshot | null {
+    this.syncStoreMutationVersions();
     const ramKey = this.ramRepertoireCacheKey(filter, options, minEvalDepth);
     return this.repertoireRamSnapshotCache.get(ramKey) ?? null;
   }
@@ -1685,6 +2020,7 @@ export class PracticeService {
     options?: RepertoireAnalysisOptions,
     minEvalDepth = 13
   ): OpeningRepertoireSnapshot | null {
+    this.syncStoreMutationVersions();
     const treeKey = this.repertoireFilterCacheKey(filter, options);
     const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
     const mem = this.repertoireSnapshotCache.get(snapKey);
@@ -1699,6 +2035,7 @@ export class PracticeService {
     options?: RepertoireAnalysisOptions,
     minEvalDepth = 13
   ): OpeningRepertoireSnapshot {
+    this.syncStoreMutationVersions();
     const treeKey = this.repertoireFilterCacheKey(filter, options);
     const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
     const ramKey = this.ramRepertoireCacheKey(filter, options, minEvalDepth);
@@ -1722,8 +2059,13 @@ export class PracticeService {
       let referenceTimestampMs = options?.referenceTimestampMs ?? 0;
       for (const game of capped) {
         const stored = storedById.get(game.id);
+        const needsLegacyEmptyReindex = Boolean(
+          stored &&
+            stored.moves.length === 0 &&
+            !stored.pgnSignature.startsWith(OPENING_PGN_PARSER_SIGNATURE_PREFIX)
+        );
         let parsed: RepertoireGameInput | undefined;
-        if (stored) {
+        if (stored && !needsLegacyEmptyReindex) {
           parsed = storedOpeningGameMovesToRepertoireInput(stored);
         } else {
           const fullGame = this.store.getImportedGame(game.id);
@@ -1788,6 +2130,7 @@ export class PracticeService {
     options?: RepertoireAnalysisOptions,
     minEvalDepth = 13
   ): boolean {
+    this.syncStoreMutationVersions();
     const treeKey = this.repertoireFilterCacheKey(filter, options);
     const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
     const memSnap = this.repertoireSnapshotCache.get(snapKey);
@@ -1812,9 +2155,9 @@ export class PracticeService {
     persistSnapshot = true,
     extraOptions?: { requireFullTrees?: boolean }
   ): Promise<OpeningRepertoireSnapshot> {
+    this.syncStoreMutationVersions();
     const requireFullTrees = extraOptions?.requireFullTrees === true;
     const yieldFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-    const startEvalsRevision = this.repertoireEvalsRevision;
     const ramKey = this.ramRepertoireCacheKey(filter, options, minEvalDepth);
     const ramHit = this.repertoireRamSnapshotCache.get(ramKey);
     if (ramHit && (!requireFullTrees || ramHit.treesLoaded !== false)) {
@@ -1827,8 +2170,12 @@ export class PracticeService {
       throw new Error("aborted");
     }
 
+    this.syncStoreMutationVersions();
+    const startGamesRevision = this.repertoireGamesRevision;
+    const activeEvalsRevision = this.repertoireEvalsRevision;
     const treeKey = this.repertoireFilterCacheKey(filter, options);
-    const snapKey = `${treeKey}|${startEvalsRevision}|${minEvalDepth}`;
+    const snapKey = `${treeKey}|${activeEvalsRevision}|${minEvalDepth}`;
+    const activeRamKey = this.ramRepertoireCacheKey(filter, options, minEvalDepth);
     const cachedSnap =
       this.repertoireSnapshotCache.get(snapKey) ??
       this.loadPersistentRepertoireSnapshot(filter, options, minEvalDepth, snapKey);
@@ -1868,8 +2215,13 @@ export class PracticeService {
         }
         const game = capped[i]!;
         const stored = storedById.get(game.id);
+        const needsLegacyEmptyReindex = Boolean(
+          stored &&
+            stored.moves.length === 0 &&
+            !stored.pgnSignature.startsWith(OPENING_PGN_PARSER_SIGNATURE_PREFIX)
+        );
         let parsed: RepertoireGameInput | undefined;
-        if (stored) {
+        if (stored && !needsLegacyEmptyReindex) {
           parsed = storedOpeningGameMovesToRepertoireInput(stored);
         } else {
           const fullGame = this.store.getImportedGame(game.id);
@@ -1931,10 +2283,13 @@ export class PracticeService {
         truncatedGamesCount,
         estimatedUserRating
       };
-      if (this.repertoireTreeCache.size >= 6) {
-        this.repertoireTreeCache.clear();
+      this.syncStoreMutationVersions();
+      if (this.repertoireGamesRevision === startGamesRevision) {
+        if (this.repertoireTreeCache.size >= 6) {
+          this.repertoireTreeCache.clear();
+        }
+        this.repertoireTreeCache.set(treeKey, treeEntry);
       }
-      this.repertoireTreeCache.set(treeKey, treeEntry);
     }
 
     if (cachedSnap && cachedSnap.treesLoaded === false) {
@@ -1951,8 +2306,12 @@ export class PracticeService {
           trees: upgradedTrees
         }
       };
-      if (this.repertoireEvalsRevision === startEvalsRevision) {
-        this.setRepertoireSnapshotCaches(snapKey, ramKey, upgraded);
+      this.syncStoreMutationVersions();
+      if (
+        this.repertoireGamesRevision === startGamesRevision &&
+        this.repertoireEvalsRevision === activeEvalsRevision
+      ) {
+        this.setRepertoireSnapshotCaches(snapKey, activeRamKey, upgraded);
       }
       return upgraded;
     }
@@ -1995,8 +2354,12 @@ export class PracticeService {
       minEvalDepth,
       resolvedOptions.referenceTimestampMs ?? 0
     );
-    if (this.repertoireEvalsRevision === startEvalsRevision) {
-      this.setRepertoireSnapshotCaches(snapKey, ramKey, snapshot);
+    this.syncStoreMutationVersions();
+    if (
+      this.repertoireGamesRevision === startGamesRevision &&
+      this.repertoireEvalsRevision === activeEvalsRevision
+    ) {
+      this.setRepertoireSnapshotCaches(snapKey, activeRamKey, snapshot);
       if (persistSnapshot) {
         this.savePersistentRepertoireSnapshot(filter, options, minEvalDepth, snapshot);
       }

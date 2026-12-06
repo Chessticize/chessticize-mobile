@@ -1856,6 +1856,7 @@ export const zhHantMessages = {
   "openings.action.stepBack": "退回一步",
   "openings.badge.transposed": "+{{count}} 局易位轉入",
   "openings.loading": "正在整理開局庫…",
+  "openings.loadError": "無法載入開局庫。",
   "openings.puzzles.title": "開局習題",
   "openings.puzzles.practice": "練習",
   "openings.section.tacticalBlindSpots": "戰術盲區",

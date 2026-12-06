@@ -192,8 +192,10 @@ export interface GamesHubScreenProps {
   initialVisibleGamesLimit?: number;
   onVisibleGamesLimitChange?: (next: number) => void;
   openingController?: OpeningNodeAnalysisController;
+  openingLoadError?: string | null;
   openingLoadProgress?: OpeningRepertoireBuildProgress | null;
   openingSnapshot?: OpeningRepertoireSnapshot | null;
+  onRetryOpeningLoad?: () => void;
   onOpeningCohortFilterChange?: (filter: OpeningRepertoireCohortFilter) => void;
   openingAnalysisStateOverride?: OpeningNodeAnalysisState;
   importModalVisible?: boolean;
@@ -246,8 +248,10 @@ export function GamesHubScreen({
   initialVisibleGamesLimit,
   onVisibleGamesLimitChange,
   openingController,
+  openingLoadError = null,
   openingLoadProgress = null,
   openingSnapshot: externalOpeningSnapshot,
+  onRetryOpeningLoad,
   onOpeningCohortFilterChange,
   openingAnalysisStateOverride,
   importModalVisible,
@@ -2453,71 +2457,91 @@ export function GamesHubScreen({
           ) : null}
 
           {effectiveHubView === "openings" ? (
-            openingSnapshot ? (
-              <OpeningsHubView
-                adaptiveLayout={adaptiveLayout}
-                analysisState={effectiveOpeningAnalysisState}
-                blackAnalysis={openingSnapshot.analysis.black}
-                blackTree={openingSnapshot.trees.black}
-                cachedEvalCount={openingSnapshot.cachedEvalCount}
-                canBackfillMaia={openingNodeAnalysis.hasPolicyModel}
-                canRunPhase2={canRunOpeningAnalysis}
-                {...(openingColor !== undefined ? { color: openingColor } : {})}
-                evalCoverage={openingSnapshot.evalCoverage}
-                initialColor={initialOpeningColor}
-                {...(openingsUiState ? { persistedUiState: openingsUiState } : {})}
-                {...(onOpeningsUiStateChange
-                  ? { onPersistedUiStateChange: onOpeningsUiStateChange }
-                  : {})}
-                whiteAnalysis={openingSnapshot.analysis.white}
-                whiteTree={openingSnapshot.trees.white}
-                {...(onOpeningColorChange ? { onColorChange: onOpeningColorChange } : {})}
-                {...(openingPuzzlesByColor ? { openingPuzzles: openingPuzzlesByColor } : {})}
-                onBrowseOpeningPuzzles={handleBrowseOpeningPuzzles}
-                {...(onPracticeMyGamePuzzles
-                  ? { onPracticeOpeningPuzzles: handlePracticeOpeningPuzzles }
-                  : {})}
-                onPausePhase2={openingNodeAnalysis.pause}
-                onResumePhase2={openingNodeAnalysis.resume}
-                onRetryPhase2={openingNodeAnalysis.retry}
-                onSelectNode={handleSelectOpeningNode}
-                onStartDeepScan={handleStartOpeningDeepScan}
-                onStartPhase2={handleStartOpeningPhase2}
-              />
-            ) : (
-              <Section testID="openings-loading-card">
-                <View style={styles.openingsLoadingBox}>
-                  <View style={styles.openingsLoadingHeader}>
-                    <ActivityIndicator color={theme.colors.accent.s600} size="small" />
+            <>
+              {openingLoadError ? (
+                <Section testID="openings-load-error">
+                  <View style={styles.openingsLoadingBox}>
                     <AppText style={styles.openingsLoadingTitle} variant="caption">
-                      {openingLoadProgress && openingLoadProgress.total > 0
-                        ? `${t("openings.loading")} (${openingLoadProgress.completed}/${openingLoadProgress.total})`
-                        : t("openings.loading")}
+                      {t("openings.loadError")}
                     </AppText>
-                  </View>
-                  {openingLoadProgress && openingLoadProgress.total > 0 ? (
-                    <View style={styles.openingsLoadingTrack} testID="openings-loading-bar">
-                      <View
-                        style={[
-                          styles.openingsLoadingFill,
-                          {
-                            width: `${Math.max(
-                              4,
-                              Math.min(
-                                100,
-                                Math.round(
-                                  (openingLoadProgress.completed / openingLoadProgress.total) * 100
-                                )
-                              )
-                            )}%`
-                          }
-                        ]}
+                    {onRetryOpeningLoad ? (
+                      <Button
+                        label={t("openings.action.retry")}
+                        size="compact"
+                        testID="openings-load-retry"
+                        variant="secondary"
+                        onPress={onRetryOpeningLoad}
                       />
+                    ) : null}
+                  </View>
+                </Section>
+              ) : null}
+              {openingSnapshot ? (
+                <OpeningsHubView
+                  adaptiveLayout={adaptiveLayout}
+                  analysisState={effectiveOpeningAnalysisState}
+                  blackAnalysis={openingSnapshot.analysis.black}
+                  blackTree={openingSnapshot.trees.black}
+                  cachedEvalCount={openingSnapshot.cachedEvalCount}
+                  canBackfillMaia={openingNodeAnalysis.hasPolicyModel}
+                  canRunPhase2={canRunOpeningAnalysis}
+                  {...(openingColor !== undefined ? { color: openingColor } : {})}
+                  evalCoverage={openingSnapshot.evalCoverage}
+                  initialColor={initialOpeningColor}
+                  {...(openingsUiState ? { persistedUiState: openingsUiState } : {})}
+                  {...(onOpeningsUiStateChange
+                    ? { onPersistedUiStateChange: onOpeningsUiStateChange }
+                    : {})}
+                  whiteAnalysis={openingSnapshot.analysis.white}
+                  whiteTree={openingSnapshot.trees.white}
+                  {...(onOpeningColorChange ? { onColorChange: onOpeningColorChange } : {})}
+                  {...(openingPuzzlesByColor ? { openingPuzzles: openingPuzzlesByColor } : {})}
+                  onBrowseOpeningPuzzles={handleBrowseOpeningPuzzles}
+                  {...(onPracticeMyGamePuzzles
+                    ? { onPracticeOpeningPuzzles: handlePracticeOpeningPuzzles }
+                    : {})}
+                  onPausePhase2={openingNodeAnalysis.pause}
+                  onResumePhase2={openingNodeAnalysis.resume}
+                  onRetryPhase2={openingNodeAnalysis.retry}
+                  onSelectNode={handleSelectOpeningNode}
+                  onStartDeepScan={handleStartOpeningDeepScan}
+                  onStartPhase2={handleStartOpeningPhase2}
+                />
+              ) : !openingLoadError ? (
+                <Section testID="openings-loading-card">
+                  <View style={styles.openingsLoadingBox}>
+                    <View style={styles.openingsLoadingHeader}>
+                      <ActivityIndicator color={theme.colors.accent.s600} size="small" />
+                      <AppText style={styles.openingsLoadingTitle} variant="caption">
+                        {openingLoadProgress && openingLoadProgress.total > 0
+                          ? `${t("openings.loading")} (${openingLoadProgress.completed}/${openingLoadProgress.total})`
+                          : t("openings.loading")}
+                      </AppText>
                     </View>
-                  ) : null}
-                </View>
-              </Section>
-            )
+                    {openingLoadProgress && openingLoadProgress.total > 0 ? (
+                      <View style={styles.openingsLoadingTrack} testID="openings-loading-bar">
+                        <View
+                          style={[
+                            styles.openingsLoadingFill,
+                            {
+                              width: `${Math.max(
+                                4,
+                                Math.min(
+                                  100,
+                                  Math.round(
+                                    (openingLoadProgress.completed / openingLoadProgress.total) * 100
+                                  )
+                                )
+                              )}%`
+                            }
+                          ]}
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                </Section>
+              ) : null}
+            </>
           ) : effectiveHubView === "puzzles" ? (
             <View style={styles.puzzlesTabSection} testID="games-puzzles-view">
               {filteredOrderedUserPuzzles.length > 0 ? (

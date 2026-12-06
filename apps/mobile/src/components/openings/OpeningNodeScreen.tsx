@@ -17,6 +17,7 @@ import {
   type OpeningRepertoireTree,
   type RepertoireBreadcrumbStep,
   type RepertoireColor,
+  type RepertoireEngineLine,
   type RepertoireFinding
 } from "../../../../../packages/core/src/index.ts";
 import type { StoredUserPuzzle } from "../../../../../packages/storage/src/game-review-store.ts";
@@ -83,6 +84,13 @@ export interface OpeningNodeScreenProps {
     targetPlies?: number;
   }) => void;
   onOpenGameReview?: (gameId: string, ply?: number) => void;
+  /** Optional callback to persist completed in-tree depth-15 live engine lines back to eval cache. */
+  onLiveEngineAnalyzed?: (result: {
+    fenKey: string;
+    depth: number;
+    multiPv: number;
+    lines: readonly RepertoireEngineLine[];
+  }) => void;
   onBack: () => void;
 }
 
@@ -93,6 +101,10 @@ interface ExploreMoveStep {
   label: string;
   moveSan: string;
   moveUci: string;
+}
+
+interface OpeningBreadcrumbEntry extends RepertoireBreadcrumbStep {
+  isOffTree?: boolean;
 }
 
 function uciEndpoints(uci?: string): { from: string; to: string } | null {
@@ -153,6 +165,7 @@ export function OpeningNodeScreen({
   onToggleReview,
   onSparWithMaia,
   onOpenGameReview,
+  onLiveEngineAnalyzed,
   onBack
 }: OpeningNodeScreenProps): React.JSX.Element {
   const styles = useStyles();
@@ -164,7 +177,7 @@ export function OpeningNodeScreen({
   const boardColors = useMemo(() => chessboardColorsFor(theme), [theme]);
   const pieceSprite = useMemo(() => chessPieceSpriteFor(pieceSet), [pieceSet]);
 
-  const [breadcrumbs, setBreadcrumbs] = useState<RepertoireBreadcrumbStep[]>(() =>
+  const [breadcrumbs, setBreadcrumbs] = useState<OpeningBreadcrumbEntry[]>(() =>
     buildRepertoireBreadcrumbs(tree, initialFenKey, finding?.canonicalLine)
   );
   const [exploreSteps, setExploreSteps] = useState<ExploreMoveStep[]>([]);
@@ -249,6 +262,8 @@ export function OpeningNodeScreen({
 
   // Live Stockfish MultiPV study effect (runs only when user toggles Engine on)
   const analyzeReqRef = useRef(0);
+  const onLiveEngineAnalyzedRef = useRef(onLiveEngineAnalyzed);
+  onLiveEngineAnalyzedRef.current = onLiveEngineAnalyzed;
   useEffect(() => {
     if (!engineEnabled || !engine) {
       setLiveLines([]);
@@ -257,6 +272,8 @@ export function OpeningNodeScreen({
     }
     const reqId = analyzeReqRef.current + 1;
     analyzeReqRef.current = reqId;
+    const requestedFenKey = displayFenKey;
+    const isInTreeFen = Boolean(tree.nodes[requestedFenKey]);
     const controller = new AbortController();
     setLiveAnalyzing(true);
     setLiveLines([]);
@@ -271,8 +288,25 @@ export function OpeningNodeScreen({
       })
       .then((lines) => {
         if (controller.signal.aborted || analyzeReqRef.current !== reqId) return;
-        setLiveLines(lines.slice(0, 3));
+        const topLines = lines.slice(0, 3);
+        setLiveLines(topLines);
         setLiveAnalyzing(false);
+        const lineDepths = topLines
+          .map((line) => line.depth)
+          .filter((d): d is number => typeof d === "number" && Number.isFinite(d) && d > 0);
+        const achievedDepth = lineDepths.length > 0 ? Math.min(...lineDepths) : 0;
+        if (isInTreeFen && topLines.length > 0 && achievedDepth > 0) {
+          onLiveEngineAnalyzedRef.current?.({
+            fenKey: requestedFenKey,
+            depth: achievedDepth,
+            multiPv: 3,
+            lines: topLines.map((line) => ({
+              move: line.move,
+              score: line.score,
+              ...(line.pv ? { pv: line.pv } : {})
+            }))
+          });
+        }
       })
       .catch(() => {
         if (controller.signal.aborted || analyzeReqRef.current !== reqId) return;
@@ -282,7 +316,7 @@ export function OpeningNodeScreen({
     return () => {
       controller.abort();
     };
-  }, [displayFen, engine, engineEnabled]);
+  }, [displayFen, displayFenKey, engine, engineEnabled, tree.nodes]);
 
   const cachedEval = evalByFen?.get(displayFenKey);
   const liveTopLine = engineEnabled ? liveLines[0] : undefined;
@@ -582,22 +616,35 @@ export function OpeningNodeScreen({
         const totalPriorMoves = breadcrumbs.length - 1 + exploreSteps.length;
         const moveNum = Math.floor(totalPriorMoves / 2) + 1;
         const label = totalPriorMoves % 2 === 0 ? `${moveNum}. ${mv.san}` : mv.san;
-        setExploreSteps((prev) => [
-          ...prev,
-          {
-            fenKey: nextFenKey,
-            fullFen: nextFullFen,
-            ply: totalPriorMoves + 1,
-            label,
-            moveSan: mv.san,
-            moveUci: normalizedUci
-          }
-        ]);
+        const nextStep: ExploreMoveStep = {
+          fenKey: nextFenKey,
+          fullFen: nextFullFen,
+          ply: totalPriorMoves + 1,
+          label,
+          moveSan: mv.san,
+          moveUci: normalizedUci
+        };
+
+        // If an off-tree or Explore move transposes onto a known repertoire tree node,
+        // promote the walked steps into breadcrumbs so tree continuations/findings appear
+        // immediately while marking intermediate off-tree steps so Step Back restores Explore mode cleanly.
+        if (tree.nodes[nextFenKey]) {
+          setBreadcrumbs((prev) => [
+            ...prev,
+            ...exploreSteps.map((step) => ({ ...step, isOffTree: true })),
+            { ...nextStep, isOffTree: false }
+          ]);
+          setExploreSteps([]);
+          setSiblingMode("current");
+          return;
+        }
+
+        setExploreSteps((prev) => [...prev, nextStep]);
       } catch {
         // Ignore illegal board drags
       }
     },
-    [breadcrumbs.length, displayFen, exploreSteps.length, isExploring, node, showingSibling, stopRefutationPlayback]
+    [breadcrumbs.length, displayFen, exploreSteps, isExploring, node, showingSibling, stopRefutationPlayback, tree.nodes]
   );
 
   const handleBoardMove = useCallback(
@@ -612,6 +659,33 @@ export function OpeningNodeScreen({
     [playMoveOnBoard, showingSibling]
   );
 
+  const restoreTrail = useCallback(
+    (trail: readonly OpeningBreadcrumbEntry[]) => {
+      let splitIdx = trail.length;
+      while (splitIdx > 1) {
+        const candidate = trail[splitIdx - 1]!;
+        if (candidate.isOffTree || !tree.nodes[candidate.fenKey]) {
+          splitIdx -= 1;
+        } else {
+          break;
+        }
+      }
+      setBreadcrumbs(trail.slice(0, splitIdx));
+      setExploreSteps(
+        trail.slice(splitIdx).map(({ isOffTree: _ignored, ...step }) => ({
+          fenKey: step.fenKey,
+          fullFen: step.fullFen,
+          ply: step.ply,
+          label: step.label,
+          moveSan: step.moveSan ?? step.label,
+          moveUci: step.moveUci ?? ""
+        }))
+      );
+      setSiblingMode("current");
+    },
+    [tree.nodes]
+  );
+
   const canStepBack = exploreSteps.length > 0 || breadcrumbs.length > 1;
   const handleStepBack = useCallback(() => {
     stopRefutationPlayback();
@@ -620,10 +694,9 @@ export function OpeningNodeScreen({
       return;
     }
     if (breadcrumbs.length > 1) {
-      setBreadcrumbs((prev) => prev.slice(0, -1));
-      setSiblingMode("current");
+      restoreTrail(breadcrumbs.slice(0, -1));
     }
-  }, [breadcrumbs.length, exploreSteps.length, stopRefutationPlayback]);
+  }, [breadcrumbs, exploreSteps.length, restoreTrail, stopRefutationPlayback]);
 
   const incomingEdgeCount = useMemo(() => {
     if (isExploring || breadcrumbs.length < 2) {
@@ -791,13 +864,15 @@ export function OpeningNodeScreen({
               <Pressable
                 key={`${step.fenKey}-${index}`}
                 accessibilityRole="button"
-                style={[styles.crumbPill, isActive ? styles.crumbPillActive : null]}
+                style={[
+                  styles.crumbPill,
+                  step.isOffTree ? styles.crumbPillExplore : null,
+                  isActive ? styles.crumbPillActive : null
+                ]}
                 testID={`opening-crumb-${index}`}
                 onPress={() => {
                   stopRefutationPlayback();
-                  setBreadcrumbs((prev) => prev.slice(0, index + 1));
-                  setExploreSteps([]);
-                  setSiblingMode("current");
+                  restoreTrail(breadcrumbs.slice(0, index + 1));
                 }}
               >
                 <AppText

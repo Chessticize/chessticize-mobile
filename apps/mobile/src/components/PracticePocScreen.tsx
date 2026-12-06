@@ -748,12 +748,14 @@ export function PracticePocScreen({
     openingColor,
     openingsHubUiState,
     openingInspectorOpen,
+    openingLoadError,
     openingLoadProgress,
     openingSnapshot,
     openingSnapshotLoading,
     persistOpeningSnapshotNow,
     resolveGamePuzzleForFinding,
     resolveOpeningSourceGame,
+    retryOpeningLoad,
     setGamesHubView,
     setOpeningColor,
     setOpeningsHubUiState,
@@ -1221,6 +1223,7 @@ export function PracticePocScreen({
     nowIso,
     nowMsRef,
     onGamesV1RemoteApplied: () => {
+      service.notifyGamesV1RemoteApplied();
       bumpOpeningRevision();
     },
     platformCapabilities,
@@ -2164,19 +2167,59 @@ export function PracticePocScreen({
                 gap: 12,
                 padding: 24
               }}
-              testID="opening-node-loading"
+              testID={openingLoadError ? "opening-node-load-error" : "opening-node-loading"}
             >
-              <ActivityIndicator color={appTheme.colors.accent.s600} size="large" />
-              <Text style={{ color: appTheme.colors.text.secondary, fontSize: 15 }}>
-                {t("openings.loading")}
-              </Text>
+              {openingLoadError ? (
+                <>
+                  <Text
+                    style={{
+                      color: appTheme.colors.text.secondary,
+                      fontSize: 15,
+                      textAlign: "center"
+                    }}
+                  >
+                    {t("openings.loadError")}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    style={{ paddingHorizontal: 16, paddingVertical: 8 }}
+                    testID="opening-node-load-retry"
+                    onPress={retryOpeningLoad}
+                  >
+                    <Text
+                      style={{
+                        color: appTheme.colors.accent.s600,
+                        fontSize: 15,
+                        fontWeight: "600"
+                      }}
+                    >
+                      {t("openings.action.retry")}
+                    </Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  <ActivityIndicator color={appTheme.colors.accent.s600} size="large" />
+                  <Text style={{ color: appTheme.colors.text.secondary, fontSize: 15 }}>
+                    {t("openings.loading")}
+                  </Text>
+                </>
+              )}
               <Pressable
                 accessibilityRole="button"
                 style={{ paddingHorizontal: 16, paddingVertical: 8 }}
                 testID="opening-node-loading-back"
                 onPress={handleCloseOpeningInspectorWithScroll}
               >
-                <Text style={{ color: appTheme.colors.accent.s600, fontSize: 15, fontWeight: "600" }}>
+                <Text
+                  style={{
+                    color: openingLoadError
+                      ? appTheme.colors.text.secondary
+                      : appTheme.colors.accent.s600,
+                    fontSize: 15,
+                    fontWeight: "600"
+                  }}
+                >
                   {t("common.back")}
                 </Text>
               </Pressable>
@@ -2216,9 +2259,27 @@ export function PracticePocScreen({
                   });
                 }
               }}
+              onLiveEngineAnalyzed={({ fenKey, depth, multiPv, lines }) => {
+                service.mergeOpeningNodeEvalPatches([
+                  {
+                    fenKey,
+                    stockfish: {
+                      depth,
+                      requestedMultiPv: multiPv,
+                      lines
+                    },
+                    updatedAt: new Date(currentTimeMs()).toISOString()
+                  }
+                ]);
+              }}
               onNodeChange={handleOpeningNodeChange}
               onOpenGameReview={(gameId, ply) => {
-                openInternalGameReview(gameId, ply ?? null);
+                const exactPly = service.findOpeningPlyInGame(
+                  gameId,
+                  activeOpeningNode.fenKey,
+                  activeOpeningNode.finding?.playedUci
+                );
+                openInternalGameReview(gameId, exactPly ?? ply ?? null);
               }}
               onSparWithMaia={(seed) => {
                 setMaiaPlayLaunch({
@@ -2848,8 +2909,10 @@ export function PracticePocScreen({
                   nowMs={nowMs}
                   openingColor={openingColor}
                   openingController={openingNodeAnalysis}
+                  openingLoadError={openingLoadError}
                   openingLoadProgress={openingLoadProgress}
                   openingSnapshot={openingSnapshot}
+                  onRetryOpeningLoad={retryOpeningLoad}
                   openingsUiState={openingsHubUiState}
                   service={service}
                   stockfish={stockfish}

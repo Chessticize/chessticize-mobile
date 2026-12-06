@@ -137,7 +137,7 @@ import {
 import { preferredSprintSession, sameSprintSession } from "./sprint-session-sync.ts";
 import { assignLegacyRatingGenerations } from "./rating-history.ts";
 import type { PracticeProgressSummary } from "./rating-history.ts";
-import type { ReviewReminderPreference } from "./practice-store.ts";
+import type { GamesV1MutationVersions, ReviewReminderPreference } from "./practice-store.ts";
 import type { ReviewReminderSettings } from "../../core/src/index.ts";
 import { cloneAttemptHistoryRow, preferredAttemptHistoryRow, sameAttemptHistoryRow } from "./attempt-sync.ts";
 import {
@@ -569,7 +569,7 @@ export interface SyncSQLiteStoreOptions {
   randomId: () => string;
 }
 
-export const CURRENT_SCHEMA_VERSION = 39;
+export const CURRENT_SCHEMA_VERSION = 40;
 const MAX_SQL_ID_FILTER_VALUES = 400;
 
 interface SQLiteMigration {
@@ -617,7 +617,8 @@ const SQLITE_MIGRATIONS: readonly SQLiteMigration[] = [
   { from: 35, to: 36, apply: migrateV35ToV36 },
   { from: 36, to: 37, apply: migrateV36ToV37 },
   { from: 37, to: 38, apply: migrateV37ToV38 },
-  { from: 38, to: 39, apply: migrateV38ToV39 }
+  { from: 38, to: 39, apply: migrateV38ToV39 },
+  { from: 39, to: 40, apply: migrateV39ToV40 }
 ];
 
 export class SyncSQLiteStore implements PracticeStore {
@@ -627,6 +628,15 @@ export class SyncSQLiteStore implements PracticeStore {
   private readonly options: SyncSQLiteStoreOptions;
   private transactionDepth = 0;
   private gamesV1OutboxSuppressed = false;
+  private readonly gamesV1MutationVersions: GamesV1MutationVersions = {
+    games: 0,
+    openingEvals: 0,
+    userPuzzles: 0
+  };
+
+  getGamesV1MutationVersions(): GamesV1MutationVersions {
+    return { ...this.gamesV1MutationVersions };
+  }
 
   constructor(db: SyncSqliteDatabase, options: SyncSQLiteStoreOptions) {
     this.db = db;
@@ -2653,6 +2663,7 @@ export class SyncSQLiteStore implements PracticeStore {
       }
       if (inserted > 0 || updated > 0) {
         this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+        this.gamesV1MutationVersions.games += 1;
       }
       if (changedGameIds.length > 0) {
         this.stageGamesV1LocalMutation(
@@ -2794,6 +2805,10 @@ export class SyncSQLiteStore implements PracticeStore {
     this.db.prepare("DELETE FROM opening_game_moves WHERE game_id = ?").run(gameId);
     this.db.prepare("DELETE FROM imported_games WHERE id = ?").run(gameId);
     this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+    this.gamesV1MutationVersions.games += 1;
+    if (userPuzzleIds.length > 0) {
+      this.gamesV1MutationVersions.userPuzzles += 1;
+    }
     for (const puzzleId of userPuzzleIds) {
       this.deleteUnreferencedUserPuzzleCacheRow(puzzleId);
     }
@@ -3176,6 +3191,7 @@ export class SyncSQLiteStore implements PracticeStore {
         ],
         nowIso
       );
+      this.gamesV1MutationVersions.userPuzzles += 1;
 
       return nextStored;
     });
@@ -3351,6 +3367,7 @@ export class SyncSQLiteStore implements PracticeStore {
           .run(rounded, puzzleId);
       }
       this.stageGamesV1LocalMutation([{ kind: "user_puzzle", entityKey: puzzleId }]);
+      this.gamesV1MutationVersions.userPuzzles += 1;
     }
   }
 
@@ -3366,6 +3383,7 @@ export class SyncSQLiteStore implements PracticeStore {
       )
       .run(boolToInt(archived), archived ? "user" : null, nextRev, puzzleId);
     this.stageGamesV1LocalMutation([{ kind: "user_puzzle", entityKey: puzzleId }]);
+    this.gamesV1MutationVersions.userPuzzles += 1;
   }
 
   getMaiaRating(timeClass: MaiaTimeClass): MaiaRatingRecord | undefined {
@@ -4070,6 +4088,8 @@ export class SyncSQLiteStore implements PracticeStore {
               const openingInputsChanged =
                 !prev ||
                 prev.pgn !== g.pgn ||
+                prev.platform !== g.platform ||
+                prev.username !== g.username ||
                 prev.userColor !== g.userColor ||
                 prev.winner !== g.winner ||
                 prev.playedAt !== g.playedAt ||
@@ -4077,7 +4097,9 @@ export class SyncSQLiteStore implements PracticeStore {
                 prev.eco !== g.eco ||
                 prev.timeClass !== g.timeClass ||
                 prev.white.rating !== g.white.rating ||
-                prev.black.rating !== g.black.rating;
+                prev.black.rating !== g.black.rating ||
+                Boolean(prev.white.isAi) !== Boolean(g.white.isAi) ||
+                Boolean(prev.black.isAi) !== Boolean(g.black.isAi);
               upsertImportedGameStmt ??= this.db.prepare(
                 `INSERT INTO imported_games (
                     id, platform, username, user_color, played_at, time_control, time_class, rated,
@@ -4149,6 +4171,7 @@ export class SyncSQLiteStore implements PracticeStore {
                 );
                 deleteOpeningGameMovesStmt.run(g.id);
                 anyOpeningInputsChanged = true;
+                this.gamesV1MutationVersions.games += 1;
               }
               if (bundle.plyEvals.length > 0) {
                 this.saveGamePlyEvaluations(g.id, bundle.plyEvals, {
@@ -4229,11 +4252,13 @@ export class SyncSQLiteStore implements PracticeStore {
                 stored.contentRevision ?? 1
               );
               this.seedPuzzles([storedUserPuzzleToPuzzle(stored)]);
+              this.gamesV1MutationVersions.userPuzzles += 1;
             },
             deleteSyncedUserPuzzle: (puzzleId) => {
               this.db.prepare("DELETE FROM review_queue WHERE puzzle_id = ?").run(puzzleId);
               this.db.prepare("DELETE FROM user_puzzles WHERE id = ?").run(puzzleId);
               this.deleteUnreferencedUserPuzzleCacheRow(puzzleId);
+              this.gamesV1MutationVersions.userPuzzles += 1;
             },
             getOpeningPuzzle: (puzzleId) => this.getOpeningPuzzle(puzzleId),
             upsertSyncedOpeningPuzzle: (stored) => {
@@ -4423,7 +4448,7 @@ export class SyncSQLiteStore implements PracticeStore {
   getOpeningNodeEval(fenKey: string): StoredOpeningNodeEval | undefined {
     const row = this.db
       .prepare(
-        `SELECT fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, updated_at
+        `SELECT fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, maia_updated_at, updated_at
          FROM opening_node_evals
          WHERE fen_key = ?`
       )
@@ -4435,7 +4460,7 @@ export class SyncSQLiteStore implements PracticeStore {
     if (fenKeys === undefined) {
       const rows = this.db
         .prepare(
-          `SELECT fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, updated_at
+          `SELECT fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, maia_updated_at, updated_at
            FROM opening_node_evals
            ORDER BY fen_key ASC`
         )
@@ -4457,7 +4482,7 @@ export class SyncSQLiteStore implements PracticeStore {
       const placeholders = chunk.map(() => "?").join(", ");
       const rows = this.db
         .prepare(
-          `SELECT fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, updated_at
+          `SELECT fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, maia_updated_at, updated_at
            FROM opening_node_evals
            WHERE fen_key IN (${placeholders})
            ORDER BY fen_key ASC`
@@ -4482,8 +4507,8 @@ export class SyncSQLiteStore implements PracticeStore {
     this.transaction(() => {
       const stmt = this.db.prepare(
         `INSERT OR REPLACE INTO opening_node_evals (
-           fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+           fen_key, depth, requested_multipv, lines_json, maia_rating_band, maia_move_probs_json, maia_full_legal, maia_updated_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       const shardKeys = new Set<string>();
       let latestUpdatedAt = records[0]!.updatedAt;
@@ -4496,6 +4521,7 @@ export class SyncSQLiteStore implements PracticeStore {
           record.maiaRatingBand ?? null,
           record.maiaMoveProbabilities ? JSON.stringify(record.maiaMoveProbabilities) : null,
           record.maiaFullLegal ? 1 : 0,
+          record.maiaUpdatedAt ?? null,
           record.updatedAt
         );
         shardKeys.add(openingEvalShardKey(record.fenKey));
@@ -4508,12 +4534,14 @@ export class SyncSQLiteStore implements PracticeStore {
         [...shardKeys].map((entityKey) => ({ kind: "opening_eval_shard" as const, entityKey })),
         latestUpdatedAt
       );
+      this.gamesV1MutationVersions.openingEvals += 1;
     });
   }
 
   deleteOpeningNodeEvals(): void {
     this.db.prepare("DELETE FROM opening_node_evals").run();
     this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+    this.gamesV1MutationVersions.openingEvals += 1;
   }
 
   upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle {
@@ -5971,6 +5999,7 @@ function repairKnownSchemaDrift(db: SyncSqliteDatabase): void {
   migrateV36ToV37(db);
   migrateV37ToV38(db);
   migrateV38ToV39(db);
+  migrateV39ToV40(db);
   repairLegacyOpeningPuzzles(db);
 }
 
@@ -5979,6 +6008,7 @@ function hasOpeningRepertoireSchema(db: SyncSqliteDatabase): boolean {
     hasTable(db, "opening_node_evals") &&
     hasColumn(db, "opening_node_evals", "requested_multipv") &&
     hasColumn(db, "opening_node_evals", "maia_full_legal") &&
+    hasColumn(db, "opening_node_evals", "maia_updated_at") &&
     hasIndex(db, "opening_node_evals_updated_at_idx") &&
     hasTable(db, "opening_puzzles") &&
     hasIndex(db, "opening_puzzles_fen_key_idx") &&
@@ -7623,6 +7653,15 @@ function migrateV38ToV39(db: SyncSqliteDatabase): void {
   `);
 }
 
+function migrateV39ToV40(db: SyncSqliteDatabase): void {
+  ensureColumn(
+    db,
+    "opening_node_evals",
+    "maia_updated_at",
+    "ALTER TABLE opening_node_evals ADD COLUMN maia_updated_at TEXT"
+  );
+}
+
 function decodeOpeningGameMovesRow(
   row: Record<string, unknown>
 ): StoredOpeningGameMoves | undefined {
@@ -7726,6 +7765,9 @@ function decodeOpeningNodeEvalRow(row: Record<string, unknown>): StoredOpeningNo
       ...(typeof row.maia_rating_band === "number" ? { maiaRatingBand: row.maia_rating_band } : {}),
       ...(maiaMoveProbabilities ? { maiaMoveProbabilities } : {}),
       ...(Boolean(row.maia_full_legal) ? { maiaFullLegal: true } : {}),
+      ...(typeof row.maia_updated_at === "string" && row.maia_updated_at.length > 0
+        ? { maiaUpdatedAt: row.maia_updated_at }
+        : {}),
       updatedAt: typeof row.updated_at === "string" ? row.updated_at : new Date(0).toISOString()
     };
   } catch {

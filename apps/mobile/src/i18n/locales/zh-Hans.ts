@@ -1856,6 +1856,7 @@ export const zhHansMessages = {
   "openings.action.stepBack": "回退一步",
   "openings.badge.transposed": "+{{count}} 局易位转入",
   "openings.loading": "正在整理开局库…",
+  "openings.loadError": "无法加载开局库。",
   "openings.puzzles.title": "开局习题",
   "openings.puzzles.practice": "练习",
   "openings.section.tacticalBlindSpots": "战术盲区",

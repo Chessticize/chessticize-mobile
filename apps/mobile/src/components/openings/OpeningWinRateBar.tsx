@@ -20,10 +20,10 @@ export function OpeningWinRateBar({
 }: OpeningWinRateBarProps): React.JSX.Element {
   const styles = useStyles();
   const theme = useTheme();
-  const total = Math.max(1, wins + draws + losses);
-  const wPct = Math.round((wins / total) * 100);
-  const dPct = Math.round((draws / total) * 100);
-  const lPct = Math.max(0, 100 - wPct - dPct);
+  const sum = wins + draws + losses;
+  const wPct = sum > 0 ? Math.round((wins / sum) * 100) : 0;
+  const dPct = sum > 0 ? Math.round((draws / sum) * 100) : 0;
+  const lPct = sum > 0 ? Math.max(0, 100 - wPct - dPct) : 0;
 
   return (
     <View

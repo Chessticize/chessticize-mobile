@@ -100,6 +100,7 @@ import type { AttemptHistoryRow, HistoryFilter, PuzzleSelectionFilter } from "./
 import type {
   ClearSyncedHistoryResult,
   ExportedSprintSession,
+  GamesV1MutationVersions,
   LocalDataImport,
   LocalDataImportObserver,
   LocalDataImportResult,
@@ -194,6 +195,11 @@ export class MemoryStore implements PracticeStore {
   private settings = defaultPracticeSettings();
   private appReviewRequestAttempt: AppReviewRequestAttempt | undefined;
   private tacticalProfileSourceRevision = 0;
+  private readonly gamesV1MutationVersions: GamesV1MutationVersions = {
+    games: 0,
+    openingEvals: 0,
+    userPuzzles: 0
+  };
   private gamesV1State: GamesV1LocalState = { zoneInitialized: false };
   private readonly gamesV1SyncedHashes = new Map<string, string>();
   private readonly gamesV1Tombstones = new Map<string, GamesV1Tombstone>();
@@ -743,6 +749,10 @@ export class MemoryStore implements PracticeStore {
 
   getTacticalProfileSourceRevision(): number {
     return this.tacticalProfileSourceRevision;
+  }
+
+  getGamesV1MutationVersions(): GamesV1MutationVersions {
+    return { ...this.gamesV1MutationVersions };
   }
 
   importLocalData(
@@ -1302,6 +1312,7 @@ export class MemoryStore implements PracticeStore {
 
     if (inserted > 0 || updated > 0) {
       this.openingRepertoireCache.clear();
+      this.gamesV1MutationVersions.games += 1;
     }
     if (changedGameIds.length > 0) {
       this.stageGamesV1LocalMutation(
@@ -1414,6 +1425,7 @@ export class MemoryStore implements PracticeStore {
     this.openingGameMoves.delete(gameId);
     this.openingRepertoireCache.clear();
     this.gamePlyEvals.delete(gameId);
+    this.gamesV1MutationVersions.games += 1;
     const deletedPuzzleIds = new Set<string>();
     for (const [puzzleId, puzzle] of this.userPuzzles) {
       if (puzzle.gameId === gameId) {
@@ -1422,6 +1434,7 @@ export class MemoryStore implements PracticeStore {
       }
     }
     if (deletedPuzzleIds.size > 0) {
+      this.gamesV1MutationVersions.userPuzzles += 1;
       let removedAttempts = false;
       for (let index = this.attempts.length - 1; index >= 0; index -= 1) {
         if (deletedPuzzleIds.has(this.attempts[index]!.puzzleId)) {
@@ -1691,6 +1704,7 @@ export class MemoryStore implements PracticeStore {
       ],
       nowIso
     );
+    this.gamesV1MutationVersions.userPuzzles += 1;
 
     return nextStored.map(cloneStoredUserPuzzle);
   }
@@ -1836,6 +1850,7 @@ export class MemoryStore implements PracticeStore {
       });
     }
     this.stageGamesV1LocalMutation([{ kind: "user_puzzle", entityKey: puzzleId }]);
+    this.gamesV1MutationVersions.userPuzzles += 1;
   }
 
   archiveUserPuzzle(puzzleId: string, archived = true): void {
@@ -1852,6 +1867,7 @@ export class MemoryStore implements PracticeStore {
       contentRevision: nextRev
     });
     this.stageGamesV1LocalMutation([{ kind: "user_puzzle", entityKey: puzzleId }]);
+    this.gamesV1MutationVersions.userPuzzles += 1;
   }
 
   getMaiaRating(timeClass: MaiaTimeClass): MaiaRatingRecord | undefined {
@@ -2172,6 +2188,8 @@ export class MemoryStore implements PracticeStore {
             const openingInputsChanged =
               !prev ||
               prev.pgn !== g.pgn ||
+              prev.platform !== g.platform ||
+              prev.username !== g.username ||
               prev.userColor !== g.userColor ||
               prev.winner !== g.winner ||
               prev.playedAt !== g.playedAt ||
@@ -2179,11 +2197,14 @@ export class MemoryStore implements PracticeStore {
               prev.eco !== g.eco ||
               prev.timeClass !== g.timeClass ||
               prev.white.rating !== g.white.rating ||
-              prev.black.rating !== g.black.rating;
+              prev.black.rating !== g.black.rating ||
+              Boolean(prev.white.isAi) !== Boolean(g.white.isAi) ||
+              Boolean(prev.black.isAi) !== Boolean(g.black.isAi);
             this.importedGames.set(bundle.game.id, cloneStoredImportedGame(bundle.game));
             if (openingInputsChanged) {
               this.openingGameMoves.delete(bundle.game.id);
               this.openingRepertoireCache.clear();
+              this.gamesV1MutationVersions.games += 1;
             }
             if (bundle.plyEvals.length > 0) {
               const evalMap = new Map<number, StoredGamePlyEval>();
@@ -2202,6 +2223,7 @@ export class MemoryStore implements PracticeStore {
           upsertSyncedUserPuzzle: (puzzle) => {
             this.userPuzzles.set(puzzle.id, cloneStoredUserPuzzle(puzzle));
             this.puzzles.set(puzzle.id, storedUserPuzzleToPuzzle(puzzle));
+            this.gamesV1MutationVersions.userPuzzles += 1;
           },
           deleteSyncedUserPuzzle: (puzzleId) => {
             for (const [key, item] of this.reviewQueue) {
@@ -2213,6 +2235,7 @@ export class MemoryStore implements PracticeStore {
             if (!this.isPuzzleReferencedByHistoryOrReview(puzzleId)) {
               this.puzzles.delete(puzzleId);
             }
+            this.gamesV1MutationVersions.userPuzzles += 1;
           },
           getOpeningPuzzle: (puzzleId) => this.getOpeningPuzzle(puzzleId),
           upsertSyncedOpeningPuzzle: (puzzle) => {
@@ -2372,11 +2395,13 @@ export class MemoryStore implements PracticeStore {
       [...shardKeys].map((entityKey) => ({ kind: "opening_eval_shard" as const, entityKey })),
       latestUpdatedAt
     );
+    this.gamesV1MutationVersions.openingEvals += 1;
   }
 
   deleteOpeningNodeEvals(): void {
     this.openingNodeEvals.clear();
     this.openingRepertoireCache.clear();
+    this.gamesV1MutationVersions.openingEvals += 1;
   }
 
   upsertOpeningPuzzle(record: StoredOpeningPuzzle): StoredOpeningPuzzle {

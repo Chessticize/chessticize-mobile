@@ -19,6 +19,7 @@ import {
   relativeScoreToCp,
   relativeWinChances,
   scoreForPov,
+  shouldUpgradeOpeningChildMultiPv,
   USER_GAME_PUZZLE_ID_PREFIX,
   winPercent,
   type OpeningRepertoireTree,
@@ -26,6 +27,7 @@ import {
   type Puzzle,
   type RepertoireColor,
   type RepertoireEngineLine,
+  type RepertoireEvalTarget,
   type RepertoireFinding,
   type RepertoireGameInput,
   type RepertoireGameOutcome,
@@ -57,6 +59,8 @@ export interface StoredOpeningNodeEval {
   maiaMoveProbabilities?: Readonly<Record<string, number>>;
   /** True when `maiaMoveProbabilities` stores the full legal-move distribution rather than a candidate subset. */
   maiaFullLegal?: boolean;
+  /** Independent timestamp of the last Maia-lane write (decoupled from Stockfish-only updates). */
+  maiaUpdatedAt?: string;
   updatedAt: string;
 }
 
@@ -71,6 +75,8 @@ export interface OpeningNodeEvalPatch {
     ratingBand: number;
     moveProbabilities: Readonly<Record<string, number>>;
     fullLegal?: boolean;
+    /** Optional independent Maia write timestamp when coalesced with a later Stockfish patch. */
+    updatedAt?: string;
   };
   updatedAt: string;
 }
@@ -683,7 +689,10 @@ export interface StoredOpeningRepertoireCache {
   updatedAt: string;
 }
 
-export const OPENING_REPERTOIRE_CACHE_VERSION = "v5";
+export const OPENING_REPERTOIRE_CACHE_VERSION = "v6";
+export const OPENING_PGN_PARSER_SIGNATURE_PREFIX = "p2:";
+export const DEFAULT_OPENING_EVAL_MULTIPV = 3;
+export const DEFAULT_OPENING_MAIA_BAND_TOLERANCE = 100;
 
 /** Fast deterministic signature for detecting whether a game's PGN or color/outcome changed. */
 export function openingPgnSignatureFor(game: {
@@ -702,7 +711,7 @@ export function openingPgnSignatureFor(game: {
     hash ^= pgn.charCodeAt(i);
     hash = Math.imul(hash, 0x01000193);
   }
-  return `${pgn.length}:${(hash >>> 0).toString(36)}:${game.userColor}:${game.winner}:${game.playedAt}:${game.timeClass ?? ""}:${game.userRating ?? ""}:${game.eco ?? ""}:${game.opening ?? ""}`;
+  return `${OPENING_PGN_PARSER_SIGNATURE_PREFIX}${pgn.length}:${(hash >>> 0).toString(36)}:${game.userColor}:${game.winner}:${game.playedAt}:${game.timeClass ?? ""}:${game.userRating ?? ""}:${game.eco ?? ""}:${game.opening ?? ""}`;
 }
 
 /** Encode RepertoireMoveInput[] as compact `[san, uci, fenAfter]` tuples (halving JSON size). */
@@ -864,6 +873,240 @@ export function toRepertoireNodeMaiaInput(
     ...(record.maiaRatingBand !== undefined ? { ratingBand: record.maiaRatingBand } : {}),
     moveProbabilities: record.maiaMoveProbabilities
   };
+}
+
+export function effectiveStoredOpeningEvalMultiPv(
+  cached: StoredOpeningNodeEval | undefined
+): number {
+  if (!cached) return 0;
+  if (cached.requestedMultiPv !== undefined && cached.requestedMultiPv > 0) {
+    return cached.requestedMultiPv;
+  }
+  return cached.lines.length > 0 ? DEFAULT_OPENING_EVAL_MULTIPV : 0;
+}
+
+export interface OpeningTargetOpponentCheck {
+  color: RepertoireColor;
+  parentFenKeys?: readonly string[];
+}
+
+export interface OpeningTargetReadinessTarget
+  extends Pick<
+    RepertoireEvalTarget,
+    "fenKey" | "fullFen" | "color" | "isUserTurn" | "needsMultiPv2" | "parentFenKeys"
+  > {
+  /** Per-color opponent guard-band checks preserved when White and Black share a FEN. */
+  opponentChecks?: readonly OpeningTargetOpponentCheck[];
+}
+
+export interface OpeningTargetReadinessResult {
+  hasDepthFreshSf: boolean;
+  needsStockfish: boolean;
+  needsMultiPv2Upgrade: boolean;
+  needsOpponentMultiPvUpgrade: boolean;
+  missingParentEval: boolean;
+  requiredMultiPv: number;
+  needsMaia: boolean;
+}
+
+/**
+ * Single source of truth for opening node evaluation readiness shared by:
+ * - `PracticeService` snapshot `evalCoverage` (both budgeted and all-candidate counts),
+ * - `PracticeService.listUncoveredDeepOpeningTargets`,
+ * - `useOpeningNodeAnalysis.start()` queue admission, and
+ * - `useOpeningNodeAnalysis` worker + transposition sweep execution.
+ */
+export function evaluateOpeningTargetReadiness(params: {
+  target: OpeningTargetReadinessTarget;
+  getEval: (fenKey: string) => StoredOpeningNodeEval | undefined;
+  minDepth: number;
+  multiPv?: number;
+  targetMaiaBand?: number;
+  maiaBandTolerance?: number;
+  isTerminal?: boolean;
+}): OpeningTargetReadinessResult {
+  const {
+    target,
+    getEval,
+    minDepth,
+    multiPv = DEFAULT_OPENING_EVAL_MULTIPV,
+    targetMaiaBand,
+    maiaBandTolerance = DEFAULT_OPENING_MAIA_BAND_TOLERANCE,
+    isTerminal = false
+  } = params;
+
+  const cached = getEval(target.fenKey);
+  const cachedWidth = effectiveStoredOpeningEvalMultiPv(cached);
+  const hasDepthFreshSf = Boolean(
+    cached && cached.depth >= minDepth && (cached.lines.length > 0 || isTerminal)
+  );
+
+  const opponentChecks: readonly OpeningTargetOpponentCheck[] =
+    target.opponentChecks !== undefined
+      ? target.opponentChecks
+      : !target.isUserTurn
+        ? [{ color: target.color, ...(target.parentFenKeys ? { parentFenKeys: target.parentFenKeys } : {}) }]
+        : [];
+
+  const needsMultiPv2Upgrade = Boolean(
+    !isTerminal && target.needsMultiPv2 && multiPv >= 2 && cachedWidth < 2
+  );
+
+  let needsOpponentMultiPvUpgrade = false;
+  let missingParentEval = false;
+  if (!isTerminal && multiPv > 1 && cachedWidth < multiPv && opponentChecks.length > 0) {
+    const cachedEvalInput = cached && cached.lines.length > 0 ? toRepertoireNodeEvalInput(cached) : undefined;
+    for (const check of opponentChecks) {
+      if (!check.parentFenKeys || check.parentFenKeys.length === 0) {
+        needsOpponentMultiPvUpgrade = true;
+        break;
+      }
+      const parentEvals: RepertoireNodeEvalInput[] = [];
+      for (const pk of check.parentFenKeys) {
+        const parentRecord = getEval(pk);
+        if (parentRecord && parentRecord.lines.length > 0) {
+          parentEvals.push(toRepertoireNodeEvalInput(parentRecord));
+        } else {
+          missingParentEval = true;
+        }
+      }
+      if (
+        hasDepthFreshSf &&
+        cachedEvalInput &&
+        shouldUpgradeOpeningChildMultiPv(parentEvals, cachedEvalInput, check.color)
+      ) {
+        needsOpponentMultiPvUpgrade = true;
+        break;
+      }
+    }
+  }
+
+  const needsStockfish = !hasDepthFreshSf || needsMultiPv2Upgrade || needsOpponentMultiPvUpgrade;
+
+  let requiredMultiPv = cachedWidth;
+  if (needsOpponentMultiPvUpgrade) {
+    requiredMultiPv = multiPv;
+  } else if (needsMultiPv2Upgrade) {
+    requiredMultiPv = Math.min(multiPv, 2);
+  } else if (!hasDepthFreshSf) {
+    if (multiPv <= 1 || isTerminal) {
+      requiredMultiPv = 1;
+    } else if (opponentChecks.some((c) => !c.parentFenKeys || c.parentFenKeys.length === 0)) {
+      requiredMultiPv = multiPv;
+    } else if (target.needsMultiPv2) {
+      requiredMultiPv = Math.min(multiPv, 2);
+    } else {
+      requiredMultiPv = 1;
+    }
+  }
+
+  const hasFreshMaia = Boolean(
+    cached?.maiaMoveProbabilities &&
+      Object.keys(cached.maiaMoveProbabilities).length > 0 &&
+      cached.maiaRatingBand !== undefined &&
+      targetMaiaBand !== undefined &&
+      Math.abs(cached.maiaRatingBand - targetMaiaBand) <= maiaBandTolerance
+  );
+  const needsMaia = Boolean(
+    opponentChecks.length > 0 && !isTerminal && targetMaiaBand !== undefined && !hasFreshMaia
+  );
+
+  return {
+    hasDepthFreshSf,
+    needsStockfish,
+    needsMultiPv2Upgrade,
+    needsOpponentMultiPvUpgrade,
+    missingParentEval,
+    requiredMultiPv,
+    needsMaia
+  };
+}
+
+/**
+ * Returns true when a depth-fresh width-1 opponent child currently cannot evaluate its
+ * mistake guard band (`missingParentEval`) AND at least one of those missing parents is
+ * present in the same candidate batch (`batchFenKeys`), so the batch selector and queue
+ * admission keep the child attached for reassessment once its parent completes.
+ */
+export function hasPendingOpeningParentInBatch(params: {
+  target: OpeningTargetReadinessTarget;
+  readiness: Pick<OpeningTargetReadinessResult, "missingParentEval">;
+  getEval: (fenKey: string) => StoredOpeningNodeEval | undefined;
+  batchFenKeys: ReadonlySet<string>;
+}): boolean {
+  const { target, readiness, getEval, batchFenKeys } = params;
+  if (!readiness.missingParentEval) return false;
+  const opponentChecks: readonly OpeningTargetOpponentCheck[] =
+    target.opponentChecks !== undefined
+      ? target.opponentChecks
+      : !target.isUserTurn
+        ? [{ color: target.color, ...(target.parentFenKeys ? { parentFenKeys: target.parentFenKeys } : {}) }]
+        : [];
+  return opponentChecks.some((check) =>
+    (check.parentFenKeys ?? []).some((pk) => {
+      if (!batchFenKeys.has(pk)) return false;
+      const parentEval = getEval(pk);
+      return !parentEval || parentEval.lines.length === 0;
+    })
+  );
+}
+
+/**
+ * Value equality check for `StoredOpeningNodeEval` ignoring `updatedAt`, used to skip
+ * true no-op writes in `mergeOpeningNodeEvalPatches` (preventing cache/outbox churn).
+ */
+export function storedOpeningNodeEvalContentEqual(
+  a: StoredOpeningNodeEval | undefined,
+  b: StoredOpeningNodeEval
+): boolean {
+  if (!a) return false;
+  if (
+    a.fenKey !== b.fenKey ||
+    a.depth !== b.depth ||
+    a.requestedMultiPv !== b.requestedMultiPv ||
+    a.maiaRatingBand !== b.maiaRatingBand ||
+    Boolean(a.maiaFullLegal) !== Boolean(b.maiaFullLegal) ||
+    a.lines.length !== b.lines.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.lines.length; i += 1) {
+    const la = a.lines[i]!;
+    const lb = b.lines[i]!;
+    if (la.move !== lb.move || la.score.kind !== lb.score.kind) return false;
+    if (la.score.kind === "cp" && lb.score.kind === "cp") {
+      if (
+        la.score.whiteCentipawns !== lb.score.whiteCentipawns ||
+        la.score.sideToMoveCentipawns !== lb.score.sideToMoveCentipawns
+      ) {
+        return false;
+      }
+    } else if (la.score.kind === "mate" && lb.score.kind === "mate") {
+      if (
+        la.score.whiteMate !== lb.score.whiteMate ||
+        la.score.sideToMoveMate !== lb.score.sideToMoveMate
+      ) {
+        return false;
+      }
+    }
+    const pva = la.pv ?? [];
+    const pvb = lb.pv ?? [];
+    if (pva.length !== pvb.length) return false;
+    for (let j = 0; j < pva.length; j += 1) {
+      if (pva[j] !== pvb[j]) return false;
+    }
+  }
+  const ma = a.maiaMoveProbabilities;
+  const mb = b.maiaMoveProbabilities;
+  if (!ma && !mb) return true;
+  if (!ma || !mb) return false;
+  const keysA = Object.keys(ma);
+  const keysB = Object.keys(mb);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (ma[key] !== mb[key]) return false;
+  }
+  return true;
 }
 
 export interface OpeningPuzzlesColorSummary {

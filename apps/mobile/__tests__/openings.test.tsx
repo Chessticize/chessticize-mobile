@@ -10,8 +10,11 @@ import {
   DEFAULT_MAIA_SETUP_PREFERENCES,
   normalizeRepertoireFenKey,
   repertoireGameFromSans,
+  type EngineAnalysisLine,
   type GameReviewEngine,
-  type ImportedGameDraft
+  type ImportedGameDraft,
+  type RepertoireEvalTarget,
+  type RepertoireFinding
 } from "../../../packages/core/src/index.ts";
 import { MemoryStore } from "../../../packages/storage/src/memory-store.ts";
 import { PracticeService } from "../../../packages/storage/src/practice-service.ts";
@@ -19,7 +22,10 @@ import {
   buildOpeningPuzzleFromFinding,
   storedOpeningPuzzleToPuzzle
 } from "../../../packages/storage/src/opening-repertoire-store.ts";
-import { USER_GAME_RATING_KEY_PREFIX } from "../../../packages/storage/src/game-review-store.ts";
+import {
+  USER_GAME_RATING_KEY_PREFIX,
+  userPuzzleReviewContextFor
+} from "../../../packages/storage/src/game-review-store.ts";
 import { buildPracticeAdaptiveLayout } from "../src/components/adaptivePracticeLayout.ts";
 import { GamesHubScreen } from "../src/components/games/GamesHubScreen.tsx";
 import { autoEnrollRecommendedPuzzlesForGame } from "../src/components/games/autoEnrollRecommended.ts";
@@ -2219,6 +2225,967 @@ describe("Openings Repertoire UI (#807)", () => {
     ]);
     await act(async () => {
       renderer.unmount();
+    });
+  });
+
+  test("OpeningWinRateBar renders empty track for 0/0/0 and full loss bar for 0/0/1", async () => {
+    const { OpeningWinRateBar } = require("../src/components/openings/OpeningWinRateBar.tsx");
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<OpeningWinRateBar draws={0} losses={0} testID="bar-empty" wins={0} />);
+    });
+    const emptyHostViews = renderer.root.findAll(
+      (n) => typeof n.type === "string" && n.props.testID === "bar-empty"
+    );
+    expect(emptyHostViews.length).toBe(1);
+    expect(emptyHostViews[0]!.props.accessibilityLabel).toBe("0W 0D 0L");
+    expect(emptyHostViews[0]!.children.length).toBe(0);
+    await act(async () => {
+      renderer.unmount();
+    });
+
+    await act(async () => {
+      renderer = TestRenderer.create(<OpeningWinRateBar draws={0} losses={1} testID="bar-loss" wins={0} />);
+    });
+    const lossHostViews = renderer.root.findAll(
+      (n) => typeof n.type === "string" && n.props.testID === "bar-loss"
+    );
+    expect(lossHostViews.length).toBe(1);
+    expect(lossHostViews[0]!.props.accessibilityLabel).toBe("0W 0D 1L");
+    expect(lossHostViews[0]!.children.length).toBe(1);
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("useOpeningNodeAnalysis upgrades cached depth-13 MultiPV=1 user nodes with needsMultiPv2 and handles dual-role cross-color shared FENs in both orders", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const sharedChess = new Chess();
+    sharedChess.move("e4");
+    const sharedFullFen = sharedChess.fen();
+    const sharedFenKey = normalizeRepertoireFenKey(sharedFullFen);
+    const parentChess = new Chess();
+    const whiteParentFullFen = parentChess.fen();
+    const whiteParentFenKey = normalizeRepertoireFenKey(whiteParentFullFen);
+
+    // Pre-cache sharedFenKey at depth 13, MultiPV=1 (and whiteParent at depth 13, MultiPV=1 with +200cp -> blunder triggers guard band!)
+    service.saveOpeningNodeEval({
+      fenKey: sharedFenKey,
+      depth: 13,
+      requestedMultiPv: 1,
+      lines: [{ move: "c7c5", score: createRepertoireCpScore(-100, "b") }],
+      updatedAt: NOW_ISO
+    });
+    service.saveOpeningNodeEval({
+      fenKey: whiteParentFenKey,
+      depth: 13,
+      requestedMultiPv: 1,
+      lines: [{ move: "d2d4", score: createRepertoireCpScore(200, "w") }],
+      updatedAt: NOW_ISO
+    });
+
+    const analyzedRequests: Array<{ fen: string; depth?: number; multiPv?: number }> = [];
+    const fakeEngine: GameReviewEngine = {
+      analyze: jest.fn(async (req) => {
+        analyzedRequests.push({ fen: req.fen, depth: req.depth, multiPv: req.multiPv });
+        const d = req.depth ?? 13;
+        const allLines: EngineAnalysisLine[] = [
+          { multipv: 1, depth: d, move: "c7c5", score: createRepertoireCpScore(-100, "b"), pv: ["c7c5", "g1f3"] },
+          { multipv: 2, depth: d, move: "e7e5", score: createRepertoireCpScore(-40, "b"), pv: ["e7e5", "g1f3"] },
+          { multipv: 3, depth: d, move: "e7e6", score: createRepertoireCpScore(-30, "b"), pv: ["e7e6", "d2d4"] }
+        ];
+        return allLines.slice(0, req.multiPv ?? 1);
+      })
+    };
+
+    // 1. Standalone user-turn node with needsMultiPv2=true cached at depth-13 width=1 -> MUST upgrade to width=2!
+    const userTarget: RepertoireEvalTarget = {
+      fenKey: sharedFenKey,
+      fullFen: sharedFullFen,
+      color: "b",
+      ply: 1,
+      visits: 6,
+      isUserTurn: true,
+      priority: 10,
+      needsMultiPv2: true
+    };
+    let latestCtrl!: ReturnType<typeof useOpeningNodeAnalysis>;
+    function Harness() {
+      latestCtrl = useOpeningNodeAnalysis({
+        service,
+        engine: fakeEngine,
+        policyModel: null,
+        useNativePolicyFallback: false
+      });
+      return null;
+    }
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+    await act(async () => {
+      latestCtrl.start([userTarget], 1400, "b");
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(analyzedRequests.some((r) => r.fen === sharedFullFen && r.multiPv === 2)).toBe(true);
+    expect(service.getOpeningNodeEval(sharedFenKey)?.requestedMultiPv).toBe(2);
+
+    // 2. Dual-role cross-color merge: Black user-turn (needsMultiPv2) + White opponent-turn child (parentFenKeys: [whiteParent])
+    // Reset to width=1 and test Black-first order! Previously color stayed "b" so White's guard-band check saw +300cp gain for Black and skipped MultiPV=3!
+    analyzedRequests.length = 0;
+    service.saveOpeningNodeEval({
+      fenKey: sharedFenKey,
+      depth: 13,
+      requestedMultiPv: 1,
+      lines: [{ move: "c7c5", score: createRepertoireCpScore(-100, "b") }],
+      updatedAt: NOW_ISO
+    });
+    const whiteOppChildTarget: RepertoireEvalTarget = {
+      fenKey: sharedFenKey,
+      fullFen: sharedFullFen,
+      color: "w",
+      ply: 1,
+      visits: 6,
+      isUserTurn: false,
+      priority: 10,
+      parentFenKeys: [whiteParentFenKey]
+    };
+    await act(async () => {
+      latestCtrl.start([userTarget, whiteOppChildTarget], 1400, "both");
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(analyzedRequests.some((r) => r.fen === sharedFullFen && r.multiPv === 3)).toBe(true);
+    expect(service.getOpeningNodeEval(sharedFenKey)?.requestedMultiPv).toBe(3);
+
+    // 3. Reverse order (White opp-child first, Black user-turn second) with DELAYED parent arrival ->
+    //    transposition sweep must still upgrade to MultiPV=3, and a second start() must be a fixpoint (0 calls)!
+    analyzedRequests.length = 0;
+    service.clearOpeningNodeEvals();
+    const whiteParentTarget: RepertoireEvalTarget = {
+      fenKey: whiteParentFenKey,
+      fullFen: whiteParentFullFen,
+      color: "w",
+      ply: 0,
+      visits: 6,
+      isUserTurn: true,
+      priority: 1
+    };
+    const delayedEngine: GameReviewEngine = {
+      analyze: jest.fn(async (req) => {
+        analyzedRequests.push({ fen: req.fen, depth: req.depth, multiPv: req.multiPv });
+        const d = req.depth ?? 13;
+        if (req.fen === whiteParentFullFen) {
+          return [{ multipv: 1, depth: d, move: "d2d4", score: createRepertoireCpScore(200, "w"), pv: ["d2d4"] }];
+        }
+        const allLines: EngineAnalysisLine[] = [
+          { multipv: 1, depth: d, move: "c7c5", score: createRepertoireCpScore(-100, "b"), pv: ["c7c5", "g1f3"] },
+          { multipv: 2, depth: d, move: "e7e5", score: createRepertoireCpScore(-40, "b"), pv: ["e7e5", "g1f3"] },
+          { multipv: 3, depth: d, move: "e7e6", score: createRepertoireCpScore(-30, "b"), pv: ["e7e6", "d2d4"] }
+        ];
+        return allLines.slice(0, req.multiPv ?? 1);
+      })
+    };
+    await act(async () => {
+      renderer.unmount();
+    });
+    function DelayedHarness() {
+      latestCtrl = useOpeningNodeAnalysis({
+        service,
+        engine: delayedEngine,
+        policyModel: null,
+        useNativePolicyFallback: false
+      });
+      return null;
+    }
+    await act(async () => {
+      renderer = TestRenderer.create(<DelayedHarness />);
+    });
+    await act(async () => {
+      // Pass child BEFORE parent so parent is missing on initial child pass and arrives later!
+      latestCtrl.start([whiteOppChildTarget, userTarget, whiteParentTarget], 1400, "both");
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(service.getOpeningNodeEval(sharedFenKey)?.requestedMultiPv).toBe(3);
+
+    // 4. Cached depth-15 width-1 upgraded to width-2 MUST search at depth 15 (never stamp depth-13 lines as 15)
+    //    and second run skips (0 calls)
+    analyzedRequests.length = 0;
+    service.saveOpeningNodeEval({
+      fenKey: sharedFenKey,
+      depth: 15,
+      requestedMultiPv: 1,
+      lines: [{ move: "c7c5", score: createRepertoireCpScore(-100, "b") }],
+      updatedAt: NOW_ISO
+    });
+    await act(async () => {
+      latestCtrl.start([userTarget], 1400, "b");
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(analyzedRequests).toEqual([
+      expect.objectContaining({ fen: sharedFullFen, depth: 15, multiPv: 2 })
+    ]);
+    expect(service.getOpeningNodeEval(sharedFenKey)?.depth).toBe(15);
+    expect(service.getOpeningNodeEval(sharedFenKey)?.requestedMultiPv).toBe(2);
+    const callsAfterUpgrade = analyzedRequests.length;
+    await act(async () => {
+      latestCtrl.start([userTarget], 1400, "b");
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(analyzedRequests.length).toBe(callsAfterUpgrade);
+
+    // 5. Service-produced pendingTargets batch preserves a depth-fresh width-1 child (with Maia already fresh)
+    //    when its missing parent is pending -> feeding snap.evalCoverage.white.pendingTargets into start()
+    //    analyzes the parent and upgrades the child to MultiPV=3!
+    analyzedRequests.length = 0;
+    service.clearOpeningNodeEvals();
+    const batchGames = Array.from({ length: 6 }, (_, i) => ({
+      id: `batch-p-${i}`,
+      platform: "lichess" as const,
+      username: "tester",
+      userColor: "w" as const,
+      playedAt: `2026-11-${String(10 + i).padStart(2, "0")}T12:00:00.000Z`,
+      timeControl: "300+0",
+      timeClass: "blitz" as const,
+      rated: true,
+      white: { username: "tester", rating: 1450, isAi: false },
+      black: { username: "opp", rating: 1450, isAi: false },
+      winner: "b" as const,
+      termination: "resign" as const,
+      pgn: `[Result "0-1"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 0-1\n`
+    }));
+    service.upsertImportedGames(batchGames, NOW_ISO);
+    const parentBeforeNf3Key = fenKeyAfter(["e4", "e5"]);
+    const childAfterNf3Key = fenKeyAfter(["e4", "e5", "Nf3"]);
+    const childAfterNf3Full = (() => {
+      const c = new Chess();
+      c.move("e4");
+      c.move("e5");
+      c.move("Nf3");
+      return c.fen();
+    })();
+    const parentBeforeNf3Full = (() => {
+      const c = new Chess();
+      c.move("e4");
+      c.move("e5");
+      return c.fen();
+    })();
+    service.saveOpeningNodeEval({
+      fenKey: childAfterNf3Key,
+      depth: 13,
+      requestedMultiPv: 1,
+      lines: [{ move: "b8c6", score: createRepertoireCpScore(-100, "b") }],
+      maiaRatingBand: 1400,
+      maiaMoveProbabilities: { b8c6: 0.7, g8f6: 0.3 },
+      maiaFullLegal: true,
+      updatedAt: NOW_ISO
+    });
+    const serviceSnap = service.getOpeningRepertoireSnapshot();
+    const servicePendingBatch = serviceSnap.evalCoverage.white.pendingTargets;
+    expect(servicePendingBatch.some((t) => t.fenKey === parentBeforeNf3Key)).toBe(true);
+    expect(servicePendingBatch.some((t) => t.fenKey === childAfterNf3Key)).toBe(true);
+
+    const batchEngine: GameReviewEngine = {
+      analyze: jest.fn(async (req) => {
+        const d = req.depth ?? 13;
+        if (req.fen === parentBeforeNf3Full) {
+          return [{ multipv: 1, depth: d, move: "g1f3", score: createRepertoireCpScore(200, "w"), pv: ["g1f3"] }];
+        }
+        if (req.fen === childAfterNf3Full) {
+          const lines: EngineAnalysisLine[] = [
+            { multipv: 1, depth: d, move: "b8c6", score: createRepertoireCpScore(-100, "b"), pv: ["b8c6"] },
+            { multipv: 2, depth: d, move: "g8f6", score: createRepertoireCpScore(-40, "b"), pv: ["g8f6"] },
+            { multipv: 3, depth: d, move: "d7d6", score: createRepertoireCpScore(-20, "b"), pv: ["d7d6"] }
+          ];
+          return lines.slice(0, req.multiPv ?? 1);
+        }
+        return [{ multipv: 1, depth: d, move: "e2e4", score: createRepertoireCpScore(15, "w"), pv: ["e2e4"] }];
+      })
+    };
+    await act(async () => {
+      renderer.unmount();
+    });
+    function ServiceBatchHarness() {
+      latestCtrl = useOpeningNodeAnalysis({
+        service,
+        engine: batchEngine,
+        policyModel: null,
+        useNativePolicyFallback: false
+      });
+      return null;
+    }
+    await act(async () => {
+      renderer = TestRenderer.create(<ServiceBatchHarness />);
+    });
+    await act(async () => {
+      latestCtrl.start(servicePendingBatch, 1400, "w");
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    expect(service.getOpeningNodeEval(childAfterNf3Key)?.requestedMultiPv).toBe(3);
+    expect(service.getOpeningNodeEval(childAfterNf3Key)?.lines.length).toBe(3);
+
+    // 6. Buffered patch coalescing: Maia completes at T1 and Stockfish completes at T3 BEFORE flush ->
+    //    persisted `maiaUpdatedAt` MUST stay T1 while `updatedAt` is T3!
+    await act(async () => {
+      renderer.unmount();
+    });
+    const coalescingService = new PracticeService(new MemoryStore());
+    let fakeNowMs = Date.parse("2026-12-01T10:00:00.000Z");
+    const realToIso = Date.prototype.toISOString;
+    const dateNowSpy = jest.spyOn(Date, "now").mockImplementation(() => fakeNowMs);
+    const toIsoSpy = jest
+      .spyOn(Date.prototype, "toISOString")
+      .mockImplementation(() => realToIso.call(new Date(fakeNowMs)));
+    try {
+      let resolveSf!: (lines: EngineAnalysisLine[]) => void;
+      const slowSfEngine: GameReviewEngine = {
+        analyze: jest.fn(
+          () =>
+            new Promise<EngineAnalysisLine[]>((resolve) => {
+              resolveSf = resolve;
+            })
+        )
+      };
+      const fastMaiaPolicy = {
+        id: "fast-maia",
+        async scoreMoves(reqs: readonly { fen: string; elos: readonly number[] }[]) {
+          return reqs.map((req) => ({
+            fen: req.fen,
+            byElo: {
+              [req.elos[0]!]: {
+                probs: { b8c6: 0.65, g8f6: 0.35 }
+              }
+            }
+          }));
+        }
+      };
+      function CoalesceHarness() {
+        latestCtrl = useOpeningNodeAnalysis({
+          service: coalescingService,
+          engine: slowSfEngine,
+          policyModel: fastMaiaPolicy as unknown as Parameters<typeof useOpeningNodeAnalysis>[0]["policyModel"],
+          useNativePolicyFallback: false
+        });
+        return null;
+      }
+      await act(async () => {
+        renderer = TestRenderer.create(<CoalesceHarness />);
+      });
+      const singleOppTarget: RepertoireEvalTarget = {
+        fenKey: childAfterNf3Key,
+        fullFen: childAfterNf3Full,
+        color: "w",
+        ply: 3,
+        visits: 6,
+        isUserTurn: false,
+        priority: 10
+      };
+      await act(async () => {
+        latestCtrl.start([singleOppTarget], 1400, "w");
+      });
+      // Let Maia resolve at T1 (10:00:00.000Z) while Stockfish is still pending (buffered, not flushed yet!)
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(coalescingService.getOpeningNodeEval(childAfterNf3Key)).toBeUndefined();
+
+      // Advance clock by 20ms (under 400ms flush window) to T3 = 10:00:00.020Z, then resolve Stockfish!
+      fakeNowMs = Date.parse("2026-12-01T10:00:00.020Z");
+      await act(async () => {
+        resolveSf([
+          { multipv: 1, depth: 13, move: "b8c6", score: createRepertoireCpScore(-20, "b"), pv: ["b8c6"] },
+          { multipv: 2, depth: 13, move: "g8f6", score: createRepertoireCpScore(-10, "b"), pv: ["g8f6"] },
+          { multipv: 3, depth: 13, move: "d7d6", score: createRepertoireCpScore(0, "b"), pv: ["d7d6"] }
+        ]);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      // Wait for loop end flush
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      const saved = coalescingService.getOpeningNodeEval(childAfterNf3Key);
+      expect(saved).toBeDefined();
+      expect(saved?.maiaUpdatedAt).toBe("2026-12-01T10:00:00.000Z");
+      expect(saved?.updatedAt).toBe("2026-12-01T10:00:00.020Z");
+      expect(saved?.lines.length).toBe(3);
+    } finally {
+      dateNowSpy.mockRestore();
+      toIsoSpy.mockRestore();
+    }
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("OpeningNodeScreen stays fresh on Review toggle/archive while avoiding redundant SQLite scans, snaps Explore transpositions back to tree preserving Back history, and writes back live in-tree engine lines", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const games = [
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `live-g-${i}`,
+        platform: "lichess" as const,
+        username: "tester",
+        userColor: "w" as const,
+        playedAt: `2026-11-${String(10 + i).padStart(2, "0")}T12:00:00.000Z`,
+        timeControl: "300+0",
+        timeClass: "blitz" as const,
+        rated: true,
+        white: { username: "tester", rating: 1450, isAi: false },
+        black: { username: "opp", rating: 1450, isAi: false },
+        winner: "b" as const,
+        termination: "resign" as const,
+        pgn: `[Result "0-1"]\n\n1. d4 d5 2. Nf3 Nf6 3. c4 e6 0-1\n`
+      })),
+      ...Array.from({ length: 4 }, (_, i) => ({
+        id: `live-tr-${i}`,
+        platform: "lichess" as const,
+        username: "tester",
+        userColor: "w" as const,
+        playedAt: `2026-11-${String(20 + i).padStart(2, "0")}T12:00:00.000Z`,
+        timeControl: "300+0",
+        timeClass: "blitz" as const,
+        rated: true,
+        white: { username: "tester", rating: 1450, isAi: false },
+        black: { username: "opp", rating: 1450, isAi: false },
+        winner: "w" as const,
+        termination: "resign" as const,
+        pgn: `[Result "1-0"]\n\n1. d4 d5 2. c4 e6 3. Nf3 Nf6 1-0\n`
+      }))
+    ];
+    service.upsertImportedGames(games, NOW_ISO);
+    const snap = service.getOpeningRepertoireSnapshot();
+    const targetAfterD4D5Nf3Nf6 = fenKeyAfter(["d4", "d5", "Nf3", "Nf6"]);
+    const onLiveEngineAnalyzed = jest.fn();
+    const onNodeChange = jest.fn();
+    let resolveEngine!: (lines: EngineAnalysisLine[]) => void;
+    const liveEngine: GameReviewEngine = {
+      analyze: jest.fn(
+        () =>
+          new Promise<EngineAnalysisLine[]>((resolve) => {
+            resolveEngine = resolve;
+          })
+      )
+    };
+
+    let boardOnMove: ((res: Parameters<NonNullable<React.ComponentProps<OpeningNodeBoardComponent>["onMove"]>>[0]) => void) | undefined;
+    const MockBoard: OpeningNodeBoardComponent = ({ onMove }) => {
+      boardOnMove = onMove;
+      return null;
+    };
+    const emitMove = (from: string, to: string) => {
+      boardOnMove?.({ move: { from, to } } as Parameters<NonNullable<typeof boardOnMove>>[0]);
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningNodeScreen
+          BoardComponent={MockBoard}
+          analysis={snap.analysis.white}
+          color="w"
+          engine={liveEngine}
+          initialFenKey={snap.trees.white.startFenKey}
+          tree={snap.trees.white}
+          onBack={jest.fn()}
+          onLiveEngineAnalyzed={onLiveEngineAnalyzed}
+          onNodeChange={onNodeChange}
+        />
+      );
+    });
+
+    // Play off-tree move order 1. Nf3 d5 2. d4 Nf6 -> transposes onto known tree node `1. d4 d5 2. Nf3 Nf6`!
+    await act(async () => {
+      emitMove("g1", "f3");
+    });
+    expect(queryByTestId(renderer.root, "opening-explore-strip")).not.toBeNull();
+    await act(async () => {
+      emitMove("d7", "d5");
+    });
+    await act(async () => {
+      emitMove("d2", "d4");
+    });
+    await act(async () => {
+      emitMove("g8", "f6");
+    });
+    // Transposed back into known tree node -> Explore strip clears and tree continuation c4 appears!
+    expect(queryByTestId(renderer.root, "opening-explore-strip")).toBeNull();
+    expect(queryByTestId(renderer.root, "opening-cont-c2c4")).not.toBeNull();
+
+    // Tapping Step Back must undo Nf6 (returning to 2. d4), and one more Step Back lands on 1... d5
+    // (proving walked path 1. Nf3 d5 2. d4 was preserved rather than replaced by canonical 1. d4 d5 2. Nf3!).
+    const extractText = (node: ReactTestInstance): string =>
+      node
+        .findAll((child) => String(child.type) === "Text")
+        .map((t) => t.children.join(""))
+        .join(" ");
+    await act(async () => {
+      findByTestId(renderer.root, "opening-step-back").props.onPress();
+    });
+    const crumbLabelsAfter1Back = renderer.root
+      .findAll((n) => typeof n.props.testID === "string" && n.props.testID.startsWith("opening-crumb-"))
+      .map((n) => extractText(n));
+    expect(crumbLabelsAfter1Back[crumbLabelsAfter1Back.length - 1]).toContain("d4");
+
+    await act(async () => {
+      findByTestId(renderer.root, "opening-step-back").props.onPress();
+    });
+    // Stepping back onto off-tree `1. Nf3 d5` MUST restore Explore mode cleanly:
+    // Explore strip & Back-to-line appear, header shows "1. Nf3 d5" (not "Start"),
+    // and onNodeChange NEVER receives an off-tree fenKey!
+    expect(queryByTestId(renderer.root, "opening-explore-strip")).not.toBeNull();
+    expect(extractText(renderer.root)).toContain("1. Nf3 d5");
+    const offTreeFenAfterNf3D5 = fenKeyAfter(["Nf3", "d5"]);
+    for (const call of onNodeChange.mock.calls) {
+      expect(call[0]).not.toBe(offTreeFenAfterNf3D5);
+      expect(snap.trees.white.nodes[call[0]]).toBeDefined();
+    }
+    // `1. Nf3 d5` is genuinely NOT in tree.nodes -> toggling live engine must NOT write back!
+    await act(async () => {
+      findByTestId(renderer.root, "opening-engine-toggle").props.onPress();
+    });
+    const offTreeResolve = resolveEngine;
+    await act(async () => {
+      offTreeResolve([
+        { multipv: 1, depth: 15, move: "d2d4", score: createRepertoireCpScore(15, "w"), pv: ["d2d4"] }
+      ]);
+      await Promise.resolve();
+    });
+    expect(onLiveEngineAnalyzed).not.toHaveBeenCalled();
+
+    // Play 2. d4 then 2... Nf6 to land on targetAfterD4D5Nf3Nf6 (in-tree) -> writes back ACTUAL achieved line depth!
+    await act(async () => {
+      emitMove("d2", "d4");
+    });
+    await act(async () => {
+      emitMove("g8", "f6");
+    });
+    const inTreeResolve = resolveEngine;
+    await act(async () => {
+      inTreeResolve([
+        { multipv: 1, depth: 12, move: "c2c4", score: createRepertoireCpScore(35, "w"), pv: ["c2c4", "e7e6"] }
+      ]);
+      await Promise.resolve();
+    });
+    expect(onLiveEngineAnalyzed).toHaveBeenCalledTimes(1);
+    expect(onLiveEngineAnalyzed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fenKey: targetAfterD4D5Nf3Nf6,
+        depth: 12,
+        multiPv: 3
+      })
+    );
+    // Feeding that depth-12 live write-back into mergeOpeningNodeEvalPatches MUST NOT overwrite existing depth-13 lines!
+    service.saveOpeningNodeEval({
+      fenKey: targetAfterD4D5Nf3Nf6,
+      depth: 13,
+      requestedMultiPv: 3,
+      lines: [{ move: "c1f4", score: createRepertoireCpScore(40, "w"), pv: ["c1f4"] }],
+      updatedAt: NOW_ISO
+    });
+    const livePayload = onLiveEngineAnalyzed.mock.calls[0]![0];
+    service.mergeOpeningNodeEvalPatches([
+      {
+        fenKey: livePayload.fenKey,
+        stockfish: {
+          depth: livePayload.depth,
+          requestedMultiPv: livePayload.multiPv,
+          lines: livePayload.lines
+        },
+        updatedAt: NOW_ISO
+      }
+    ]);
+    expect(service.getOpeningNodeEval(targetAfterD4D5Nf3Nf6)?.depth).toBe(13);
+    expect(service.getOpeningNodeEval(targetAfterD4D5Nf3Nf6)?.lines[0]?.move).toBe("c1f4");
+
+    // Trigger a slow engine request on c4, step back BEFORE it resolves, then resolve the stale promise -> MUST be dropped!
+    await act(async () => {
+      emitMove("c2", "c4");
+    });
+    const staleResolve = resolveEngine;
+    await act(async () => {
+      findByTestId(renderer.root, "opening-step-back").props.onPress();
+    });
+    await act(async () => {
+      staleResolve([
+        { multipv: 1, depth: 15, move: "e7e6", score: createRepertoireCpScore(40, "b"), pv: ["e7e6"] }
+      ]);
+      await Promise.resolve();
+    });
+    expect(onLiveEngineAnalyzed).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+
+    // Mounted OpeningNodeScreen Review toggle freshness + archive fallback with 2 eligible puzzles on same node
+    const leakDecisionChess = new Chess();
+    for (const san of ["d4", "d5", "Nf3", "Nf6"]) leakDecisionChess.move(san);
+    const leakDecisionFen = leakDecisionChess.fen();
+    const [duelA] = service.replaceGameUserPuzzles(
+      "live-g-0",
+      [
+        {
+          idSeed: "fresh-a",
+          ply: 4,
+          moveNumber: 3,
+          puzzleKind: "arrow_duel",
+          momentKind: "own_blunder_punished",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: leakDecisionFen,
+          solutionMoves: ["c2c4", "e7e6"],
+          arrowDuel: {
+            bestMove: "c1f4",
+            blunderMove: "c2c4",
+            bestEvalWhite: 60,
+            blunderEvalWhite: -200,
+            punishmentLine: ["e7e6"],
+            decisionFen: leakDecisionFen
+          },
+          prevCp: 60,
+          cp: -200,
+          winChanceSwing: 36,
+          themes: ["hangingPiece"],
+          lengthTag: "oneMove",
+          phaseTag: "opening",
+          caliberScore: 90
+        }
+      ],
+      { playedAt: NOW_ISO, timeClass: "blitz" }
+    );
+    const [duelB] = service.replaceGameUserPuzzles(
+      "live-g-1",
+      [
+        {
+          idSeed: "fresh-b",
+          ply: 4,
+          moveNumber: 3,
+          puzzleKind: "arrow_duel",
+          momentKind: "own_blunder_punished",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: leakDecisionFen,
+          solutionMoves: ["c2c4", "e7e6"],
+          arrowDuel: {
+            bestMove: "c1f4",
+            blunderMove: "c2c4",
+            bestEvalWhite: 60,
+            blunderEvalWhite: -200,
+            punishmentLine: ["e7e6"],
+            decisionFen: leakDecisionFen
+          },
+          prevCp: 60,
+          cp: -200,
+          winChanceSwing: 36,
+          themes: ["hangingPiece"],
+          lengthTag: "oneMove",
+          phaseTag: "opening",
+          caliberScore: 70
+        }
+      ],
+      { playedAt: NOW_ISO, timeClass: "blitz" }
+    );
+    const syntheticFinding: RepertoireFinding = {
+      id: "w:leak:fresh",
+      quadrant: "active_leak" as const,
+      color: "w" as const,
+      fenKey: targetAfterD4D5Nf3Nf6,
+      fullFen: leakDecisionFen,
+      canonicalLine: "1. d4 d5 2. Nf3 Nf6",
+      ply: 4,
+      playedSan: "c4",
+      playedUci: "c2c4",
+      bestSan: "Bf4",
+      bestUci: "c1f4",
+      visits: 6,
+      moveCount: 6,
+      recentVisits: 6,
+      recentMoveCount: 6,
+      edgeWins: 1,
+      edgeDraws: 0,
+      edgeLosses: 5,
+      effectiveWeight: 5,
+      actualScorePct: 16.7,
+      smoothedScorePct: 30,
+      baselineScorePct: 50,
+      scoreDeficitPct: 20,
+      responseEntropy: 0,
+      topMoveShare: 1,
+      isAbandoned: false,
+      isResolved: false,
+      evalVerified: true,
+      priorityScore: 50,
+      foldedChildCount: 0,
+      foldedChildLines: [],
+      sampleGameIds: ["live-g-0"]
+    };
+    const launchedIds: string[] = [];
+    let forceTick!: () => void;
+    function ReviewFreshnessHost() {
+      const [, setTick] = React.useState(0);
+      forceTick = () => setTick((v) => v + 1);
+      const resolveNodePuzzle = React.useCallback(
+        (f: RepertoireFinding) =>
+          service.findGamePuzzleForOpeningNode({
+            color: f.color,
+            fenKey: f.fenKey,
+            ...(f.playedUci ? { playedUci: f.playedUci } : {})
+          }),
+        []
+      );
+      const isFindingInReview = React.useCallback(
+        (f: RepertoireFinding) => {
+          const m = resolveNodePuzzle(f);
+          return Boolean(m && service.getReviewQueueState(userPuzzleReviewContextFor(m)));
+        },
+        [resolveNodePuzzle]
+      );
+      return (
+        <OpeningNodeScreen
+          BoardComponent={MockBoard}
+          analysis={snap.analysis.white}
+          color="w"
+          finding={syntheticFinding}
+          initialFenKey={targetAfterD4D5Nf3Nf6}
+          isFindingInReview={isFindingInReview}
+          resolveNodePuzzle={resolveNodePuzzle}
+          tree={snap.trees.white}
+          onBack={jest.fn()}
+          onLaunchArrowDuel={(f) => {
+            const m = resolveNodePuzzle(f);
+            if (m) launchedIds.push(m.id);
+          }}
+          onToggleReview={(f) => {
+            const m = resolveNodePuzzle(f);
+            if (!m) return;
+            const ctx = userPuzzleReviewContextFor(m);
+            if (service.getReviewQueueState(ctx)) service.removeReview(ctx);
+            else service.enrollReview(ctx);
+            setTick((v) => v + 1);
+          }}
+        />
+      );
+    }
+    await act(async () => {
+      renderer = TestRenderer.create(<ReviewFreshnessHost />);
+    });
+    expect(extractText(findByTestId(renderer.root, "opening-action-review"))).toContain("Add to Review");
+    await act(async () => {
+      findByTestId(renderer.root, "opening-action-arrow-duel").props.onPress();
+    });
+    expect(launchedIds[0]).toBe(duelA!.id);
+    // Toggle Review while mounted -> button immediately flips to In Review!
+    await act(async () => {
+      findByTestId(renderer.root, "opening-action-review").props.onPress();
+    });
+    expect(extractText(findByTestId(renderer.root, "opening-action-review"))).toContain("In Review");
+    // Archive duelA while mounted -> falls back immediately to duelB (not in review)!
+    service.archiveUserPuzzle(duelA!.id, true);
+    await act(async () => {
+      forceTick();
+    });
+    expect(extractText(findByTestId(renderer.root, "opening-action-review"))).toContain("Add to Review");
+    await act(async () => {
+      findByTestId(renderer.root, "opening-action-arrow-duel").props.onPress();
+    });
+    expect(launchedIds[1]).toBe(duelB!.id);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("useOpeningRepertoireController surfaces non-abort load errors with retry and ignores stale cohort errors", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const { useOpeningRepertoireController } = require("../src/components/openings/useOpeningRepertoireController.tsx");
+
+    let callCount = 0;
+    const deferreds: Array<{
+      resolve: (snap: ReturnType<PracticeService["getOpeningRepertoireSnapshot"]>) => void;
+      reject: (err: Error) => void;
+    }> = [];
+    jest.spyOn(service, "peekInMemoryOpeningRepertoireSnapshot").mockReturnValue(null);
+    jest.spyOn(service, "getOpeningRepertoireSnapshotAsync").mockImplementation(() => {
+      callCount += 1;
+      return new Promise((resolve, reject) => {
+        deferreds.push({ resolve, reject });
+      });
+    });
+
+    let ctrl!: ReturnType<typeof useOpeningRepertoireController>;
+    function Harness() {
+      ctrl = useOpeningRepertoireController({
+        service,
+        isGamesTab: true,
+        currentTimeMs: () => Date.parse(NOW_ISO),
+        onReviewMutated: jest.fn()
+      });
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+    await act(async () => {
+      ctrl.setGamesHubView("openings");
+    });
+    expect(callCount).toBe(1);
+    expect(ctrl.openingSnapshotLoading).toBe(true);
+
+    // Switch cohort to blitz (call 2), then reject stale cohort A (call 1) -> must NOT set error!
+    await act(async () => {
+      ctrl.handleOpeningCohortFilterChange({ excludeBotGames: true, timeClasses: ["blitz"] });
+    });
+    expect(callCount).toBe(2);
+    await act(async () => {
+      deferreds[0]!.reject(new Error("stale cohort A boom"));
+      await Promise.resolve();
+    });
+    expect(ctrl.openingLoadError).toBeNull();
+    expect(ctrl.openingSnapshotLoading).toBe(true);
+
+    // Reject active cohort B (call 2) -> loading MUST stop and error MUST appear!
+    await act(async () => {
+      deferreds[1]!.reject(new Error("SQLite read failure"));
+      await Promise.resolve();
+    });
+    expect(ctrl.openingSnapshotLoading).toBe(false);
+    expect(ctrl.openingLoadError).toBeTruthy();
+
+    // Retry -> triggers call 3 and recovers cleanly!
+    await act(async () => {
+      ctrl.retryOpeningLoad();
+    });
+    expect(callCount).toBe(3);
+    expect(ctrl.openingLoadError).toBeNull();
+    await act(async () => {
+      deferreds[2]!.resolve(service.getOpeningRepertoireSnapshot());
+      await Promise.resolve();
+    });
+    expect(ctrl.openingSnapshotLoading).toBe(false);
+    expect(ctrl.openingSnapshot).not.toBeNull();
+
+    // Also verify inspector hydration failure when opening a node while only summary cache exists:
+    // requireFullTrees=true fails -> error surfaces, retryOpeningLoad retries with requireFullTrees=true!
+    const summaryOnlySnap = {
+      ...service.getOpeningRepertoireSnapshot(),
+      treesLoaded: false
+    };
+    const mockAsync = service.getOpeningRepertoireSnapshotAsync as jest.Mock;
+    mockAsync.mockClear();
+    deferreds.length = 0;
+    (service.peekInMemoryOpeningRepertoireSnapshot as jest.Mock).mockReturnValue(summaryOnlySnap);
+    // Bump revision so exactAsyncSnapshot doesn't serve the earlier full-tree entry
+    await act(async () => {
+      ctrl.bumpOpeningRevision();
+      ctrl.openOpeningNode("w", fenKeyAfter([]));
+    });
+    expect(mockAsync).toHaveBeenCalledWith(
+      expect.anything(),
+      undefined,
+      13,
+      expect.anything(),
+      expect.any(Function),
+      expect.any(Boolean),
+      { requireFullTrees: true }
+    );
+    await act(async () => {
+      deferreds[0]!.reject(new Error("Full tree hydration failed"));
+      await Promise.resolve();
+    });
+    expect(ctrl.openingLoadError).toContain("Full tree hydration failed");
+    expect(ctrl.openingSnapshotLoading).toBe(false);
+    expect(ctrl.activeOpeningTree).toBeNull();
+
+    await act(async () => {
+      ctrl.retryOpeningLoad();
+    });
+    expect(mockAsync).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      deferreds[1]!.resolve({ ...summaryOnlySnap, treesLoaded: true });
+      await Promise.resolve();
+    });
+    expect(ctrl.openingLoadError).toBeNull();
+    expect(ctrl.activeOpeningTree).not.toBeNull();
+
+    // Verify dedicated loadError copy exists across all 9 locales and does not reuse engine error copy
+    const localeCodes = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "zh-Hans", "zh-Hant"] as const;
+    for (const code of localeCodes) {
+      const mod = require(`../src/i18n/locales/${code}.ts`);
+      const dict = mod.default ?? Object.values(mod)[0];
+      expect(typeof dict["openings.loadError"]).toBe("string");
+      expect(dict["openings.loadError"].length).toBeGreaterThan(0);
+      expect(dict["openings.loadError"]).not.toBe(dict["openings.progress.error"]);
+    }
+
+    await act(async () => {
+      renderer.unmount();
+    });
+
+    // Verify GamesHubScreen displays the refresh error + Retry alongside a retained same-cohort snapshot!
+    const { GamesHubScreen } = require("../src/components/games/GamesHubScreen.tsx");
+    const hubService = new PracticeService(new MemoryStore());
+    hubService.upsertImportedGames(
+      [
+        {
+          id: "hub-err-g1",
+          platform: "lichess",
+          username: "tester",
+          userColor: "w",
+          playedAt: NOW_ISO,
+          timeControl: "300+0",
+          timeClass: "blitz",
+          rated: true,
+          white: { username: "tester", rating: 1450, isAi: false },
+          black: { username: "opp", rating: 1450, isAi: false },
+          winner: "w",
+          termination: "resign",
+          pgn: `[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n`
+        }
+      ],
+      NOW_ISO
+    );
+    const onRetryOpeningLoad = jest.fn();
+    const retainedSnap = hubService.getOpeningRepertoireSnapshot();
+    let hubRenderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      hubRenderer = TestRenderer.create(
+        <GamesHubScreen
+          hubView="openings"
+          openingLoadError="SQLite refresh failed"
+          openingSnapshot={retainedSnap}
+          service={hubService}
+          onOpenGameReview={jest.fn()}
+          onOpenOpeningNode={jest.fn()}
+          onRetryOpeningLoad={onRetryOpeningLoad}
+        />
+      );
+    });
+    expect(queryByTestId(hubRenderer.root, "openings-load-error")).not.toBeNull();
+    expect(queryByTestId(hubRenderer.root, "openings-hub-view")).not.toBeNull();
+    await act(async () => {
+      findByTestId(hubRenderer.root, "openings-load-retry").props.onPress();
+    });
+    expect(onRetryOpeningLoad).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      hubRenderer.unmount();
     });
   });
 });

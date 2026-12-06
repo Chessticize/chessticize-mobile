@@ -1894,6 +1894,7 @@ export const enMessages = {
   "openings.action.stepBack": "Step back one move",
   "openings.badge.transposed": "+{{count}} transposed",
   "openings.loading": "Mapping your opening repertoire…",
+  "openings.loadError": "Couldn't load your opening repertoire.",
   "openings.puzzles.title": "Opening Puzzles",
   "openings.puzzles.practice": "Practice",
   "openings.section.tacticalBlindSpots": "Tactical Blind Spots",
