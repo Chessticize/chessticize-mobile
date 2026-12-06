@@ -3,8 +3,10 @@ import type { ProgressV2SyncResult } from "../../../../../packages/storage/src/p
 import { getActiveLocale, translate, type SupportedLocale } from "../../i18n/index.ts";
 
 export const SYNC_BANNER_REVEAL_DELAY_MS = 900;
-export const SYNC_ARRIVAL_DISPLAY_MS = 5_000;
-export const SYNC_UPLOAD_COMPLETE_DISPLAY_MS = 3_500;
+export const SYNC_ARRIVAL_DISPLAY_MS = 4_500;
+export const SYNC_UPLOAD_COMPLETE_DISPLAY_MS = 3_000;
+export const SYNC_BULK_PUSH_THRESHOLD = 5;
+export const SYNC_BULK_PULL_THRESHOLD = 10;
 export const TAB_SWITCH_ICLOUD_SYNC_COOLDOWN_MS = 20_000;
 
 export type ICloudSyncPhase = "checking" | "pulling" | "applying" | "pushing";
@@ -126,10 +128,10 @@ export function syncProgressFraction(state: ICloudSyncActivityState): number | n
   if (state.status !== "syncing") {
     return null;
   }
-  if (state.phase === "pushing" && state.totalPushRecords > 0) {
+  if (state.phase === "pushing" && state.totalPushRecords >= SYNC_BULK_PUSH_THRESHOLD) {
     return Math.min(1, Math.max(0, state.pushedRecords / state.totalPushRecords));
   }
-  if (state.phase === "applying" && state.totalApplyItems > 0) {
+  if (state.phase === "applying" && state.totalApplyItems >= SYNC_BULK_PULL_THRESHOLD) {
     return Math.min(1, Math.max(0, state.appliedItems / state.totalApplyItems));
   }
   return null;

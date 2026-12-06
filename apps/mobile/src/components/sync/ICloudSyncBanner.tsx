@@ -51,23 +51,27 @@ export function ICloudSyncBanner({
   const arrivedTarget =
     state.status === "arrived" ? arrivalNavigationTarget(state.summary) : null;
   const pressHandler =
-    state.status === "arrived" && arrivedTarget && onOpenTarget
-      ? () => {
-          onOpenTarget(arrivedTarget);
-          onDismiss?.();
-        }
+    state.status === "arrived"
+      ? arrivedTarget && onOpenTarget
+        ? () => {
+            onOpenTarget(arrivedTarget);
+            onDismiss?.();
+          }
+        : onDismiss
+          ? () => {
+              onDismiss();
+            }
+          : undefined
       : state.status === "error" && onOpenSettings
         ? onOpenSettings
         : undefined;
 
-  const hasDismissAction = state.status === "arrived" && Boolean(onDismiss);
   const hasErrorActions = state.status === "error" && Boolean(onRetry || onDismiss);
-  const hasAnyAction = hasDismissAction || hasErrorActions;
   const hasMultipleActions = state.status === "error" && Boolean(onRetry && onDismiss);
   const fontScale = viewport.fontScale ?? 1;
   const isLargeText = fontScale >= 1.35;
   const stackActions =
-    hasAnyAction &&
+    hasErrorActions &&
     (isLargeText || (hasMultipleActions && viewport.width < 460));
 
   return (
@@ -122,27 +126,6 @@ export function ICloudSyncBanner({
             {headline}
           </AppText>
         </Pressable>
-
-        {hasDismissAction && onDismiss ? (
-          <View
-            style={[
-              styles.compactActions,
-              stackActions
-                ? isLargeText
-                  ? styles.compactActionsStackedLargeText
-                  : styles.compactActionsStacked
-                : styles.compactActionsInline
-            ]}
-          >
-            <Button
-              label={t("games.action.dismiss")}
-              size="compact"
-              testID={`${testID}-dismiss`}
-              variant="plain"
-              onPress={onDismiss}
-            />
-          </View>
-        ) : null}
 
         {hasErrorActions ? (
           <View

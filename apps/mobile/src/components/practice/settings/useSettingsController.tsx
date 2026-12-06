@@ -66,6 +66,8 @@ import {
   IDLE_ICLOUD_SYNC_ACTIVITY,
   SYNC_ARRIVAL_DISPLAY_MS,
   SYNC_BANNER_REVEAL_DELAY_MS,
+  SYNC_BULK_PULL_THRESHOLD,
+  SYNC_BULK_PUSH_THRESHOLD,
   SYNC_UPLOAD_COMPLETE_DISPLAY_MS,
   type ICloudSyncActivityState
 } from "../../sync/iCloudSyncActivity.ts";
@@ -582,7 +584,9 @@ export function useSettingsController({
       const initialPendingCount = readPendingUploadCount();
       setICloudPendingUploadCount(initialPendingCount);
       const startVisibleImmediately =
-        reason === "manual" || reason === "games-refresh" || initialPendingCount >= 5;
+        reason === "manual" ||
+        reason === "games-refresh" ||
+        initialPendingCount >= SYNC_BULK_PUSH_THRESHOLD;
       syncBannerWasVisibleRef.current = startVisibleImmediately;
       setICloudSyncActivity(createInitialSyncingActivity(startVisibleImmediately));
       if (!startVisibleImmediately) {
@@ -654,9 +658,9 @@ export function useSettingsController({
           }
           const nowMs = currentTimeMs();
           const hasSubstantiveTransfer =
-            (progress.phase === "pulling" && progress.pulledRecords > 0) ||
-            (progress.phase === "applying" && progress.totalItems > 0) ||
-            (progress.phase === "pushing" && progress.totalRecords > 0);
+            (progress.phase === "pulling" && progress.pulledRecords >= SYNC_BULK_PULL_THRESHOLD) ||
+            (progress.phase === "applying" && progress.totalItems >= SYNC_BULK_PULL_THRESHOLD) ||
+            (progress.phase === "pushing" && progress.totalRecords >= SYNC_BULK_PUSH_THRESHOLD);
           const isTerminalStep =
             (progress.phase === "pushing" && progress.remainingRecords === 0) ||
             (progress.phase === "applying" && progress.appliedItems >= progress.totalItems);

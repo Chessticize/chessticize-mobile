@@ -80,6 +80,29 @@ describe("iCloud sync visibility helpers", () => {
     );
     expect(syncProgressFraction(uploading)).toBeCloseTo(24 / 42, 4);
 
+    // Short syncs below the bulk threshold do not show a determinate progress bar.
+    expect(
+      syncProgressFraction({
+        ...uploading,
+        pushedRecords: 1,
+        remainingPushRecords: 2,
+        totalPushRecords: 3
+      })
+    ).toBeNull();
+    expect(
+      syncProgressFraction({
+        status: "syncing",
+        phase: "applying",
+        pulledRecords: 4,
+        appliedItems: 2,
+        totalApplyItems: 4,
+        pushedRecords: 0,
+        remainingPushRecords: 0,
+        totalPushRecords: 0,
+        visible: true
+      })
+    ).toBeNull();
+
     const analysisArrived: ICloudSyncActivityState = {
       status: "arrived",
       summary: {
@@ -271,6 +294,7 @@ describe("ICloudSyncBanner component", () => {
     expect(textContent(findByTestId(renderer, "icloud-sync-banner-status-text"))).toBe(
       "iCloud synced · 6 analyzed games · 9 puzzles"
     );
+    expect(findByTestId(renderer, "icloud-sync-banner-dismiss")).toBeNull();
     await act(async () => {
       findByTestId(renderer, "icloud-sync-banner-open")?.props.onPress();
     });
