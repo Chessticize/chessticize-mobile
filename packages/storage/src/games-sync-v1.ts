@@ -23,6 +23,7 @@ import {
   compareCanonicalUserPuzzleDecisionWinner,
   isExplicitlyUserArchivedPuzzle,
   isUserGameRatingKey,
+  normalizeStoredGamePlyEvalMateSign,
   puzzleDecisionPositionKey,
   USER_PUZZLE_CONTENT_REVISION,
   userPuzzleDecisionKey,
@@ -549,8 +550,8 @@ export function mergeImportedGameBundles(
     },
     plyEvals:
       preferredAnalysis.plyEvals.length > 0
-        ? preferredAnalysis.plyEvals.map((e) => ({ ...e }))
-        : other.plyEvals.map((e) => ({ ...e }))
+        ? preferredAnalysis.plyEvals.map((e) => normalizeStoredGamePlyEvalMateSign({ ...e }))
+        : other.plyEvals.map((e) => normalizeStoredGamePlyEvalMateSign({ ...e }))
   };
 }
 
@@ -1541,11 +1542,16 @@ async function decodeGamesV1PageAsync(params: {
           break;
         }
         case "imported_game": {
-          const bundle = payload.value as GamesV1ImportedGameBundle;
-          if (existingTombstone && existingTombstone.deletedAt >= bundle.game.updatedAt) {
+          const rawBundle = payload.value as GamesV1ImportedGameBundle;
+          if (existingTombstone && existingTombstone.deletedAt >= rawBundle.game.updatedAt) {
             continue;
           }
-          batch.importedGames.push(bundle);
+          batch.importedGames.push({
+            game: rawBundle.game,
+            plyEvals: Array.isArray(rawBundle.plyEvals)
+              ? rawBundle.plyEvals.map((item) => normalizeStoredGamePlyEvalMateSign({ ...item }))
+              : []
+          });
           break;
         }
         case "user_puzzle": {

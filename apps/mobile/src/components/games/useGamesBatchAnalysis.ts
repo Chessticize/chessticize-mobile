@@ -543,6 +543,8 @@ export function useGamesBatchAnalysis({
 
         const controller = new AbortController();
         abortControllersRef.current.add(controller);
+        let pass1Persisted = false;
+        let pass1CompletePersisted = latestGame.analysisStatus === "pass1_done";
 
         if (mountedRef.current && (workerSlot === 0 || workers.length === 1)) {
           const displayIndex = Math.min(totalGames, completedGamesRef.current + 1);
@@ -585,7 +587,6 @@ export function useGamesBatchAnalysis({
             benchmarkRating !== undefined && Number.isFinite(benchmarkRating)
               ? benchmarkRating
               : singleGameRating;
-          let pass1Persisted = false;
           const result = await runFullGameReviewPipeline({
             gameId: latestGame.id,
             pgn: latestGame.pgn,
@@ -662,6 +663,9 @@ export function useGamesBatchAnalysis({
                 }
               );
               pass1Persisted = true;
+              if (report.isComplete) {
+                pass1CompletePersisted = true;
+              }
               onGameUpdatedRef.current?.();
             }
           });
@@ -677,11 +681,13 @@ export function useGamesBatchAnalysis({
             controller.signal.aborted ||
             !result.report.isComplete
           ) {
-            const toSave =
-              result.report.plies.length > 0
-                ? result.report.plies
-                : [...evaluatedByPly.values()];
-            persistPartialCheckpoint(latestGame.id, toSave);
+            if (!pass1CompletePersisted) {
+              const toSave =
+                result.report.plies.length > 0
+                  ? result.report.plies
+                  : [...evaluatedByPly.values()];
+              persistPartialCheckpoint(latestGame.id, toSave);
+            }
             return;
           }
 
@@ -695,18 +701,16 @@ export function useGamesBatchAnalysis({
             : result.report.plies.map((item) =>
                 storedGamePlyEvalFromEvaluation(latestGame.id, item, puzzlePlySet.has(item.ply))
               );
-          store.saveGamePlyEvaluations(latestGame.id, finalPliesToUpsert, {
-            analysisStatus: "complete",
-            analysisCheckpointPly: result.report.checkpointPly,
-            whiteAccuracy: result.report.whiteAccuracy,
-            blackAccuracy: result.report.blackAccuracy
+          const storedPuzzles = store.completeGameAnalysis(latestGame.id, {
+            plyEvals: finalPliesToUpsert,
+            statusUpdate: {
+              analysisCheckpointPly: result.report.checkpointPly,
+              whiteAccuracy: result.report.whiteAccuracy,
+              blackAccuracy: result.report.blackAccuracy
+            },
+            puzzles: result.puzzles,
+            gameMeta: inferUserGameMetaFromStoredGame(latestGame, {})
           });
-
-          const storedPuzzles = store.replaceGameUserPuzzles(
-            latestGame.id,
-            result.puzzles,
-            inferUserGameMetaFromStoredGame(latestGame, {})
-          );
           autoEnrollRecommendedPuzzlesForGame(practiceService, latestGame.id);
 
           completedGameIdsRef.current.add(latestGame.id);
@@ -747,7 +751,9 @@ export function useGamesBatchAnalysis({
             return;
           }
 
-          persistPartialCheckpoint(latestGame.id, [...evaluatedByPly.values()]);
+          if (!pass1CompletePersisted) {
+            persistPartialCheckpoint(latestGame.id, [...evaluatedByPly.values()]);
+          }
 
           const isAbort =
             pauseReasonRef.current !== "none" ||

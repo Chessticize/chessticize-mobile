@@ -40,6 +40,20 @@ export interface LinkedGameAccount {
 
 export type GameAnalysisStatus = "none" | "partial" | "pass1_done" | "complete";
 
+export const GAME_ANALYSIS_STATUS_RANK: Readonly<Record<GameAnalysisStatus, number>> = {
+  none: 0,
+  partial: 1,
+  pass1_done: 2,
+  complete: 3
+};
+
+export function maxGameAnalysisStatus(
+  left: GameAnalysisStatus,
+  right: GameAnalysisStatus
+): GameAnalysisStatus {
+  return GAME_ANALYSIS_STATUS_RANK[right] > GAME_ANALYSIS_STATUS_RANK[left] ? right : left;
+}
+
 export interface StoredImportedGame extends ImportedGameDraft {
   analysisStatus: GameAnalysisStatus;
   analysisCheckpointPly: number;
@@ -62,6 +76,8 @@ export interface StoredGamePlyEval {
   evalKind: "cp" | "mate";
   whiteScore: number;
   sideToMoveScore: number;
+  /** Explicit checkmate winner persisted for terminal mate-in-0 (`M0` vs `-M0`) so JSON/SQLite round-trips never invert `-0` to `+0`. */
+  mateWinner?: "w" | "b";
   whiteWinPercent: number;
   moverWinPercentBefore: number;
   moverWinPercentAfter: number;
@@ -161,6 +177,15 @@ export interface ReplaceGameUserPuzzlesMeta {
   nowIso?: string;
 }
 
+export interface CompleteGameAnalysisInput {
+  plyEvals: readonly StoredGamePlyEval[];
+  statusUpdate: Omit<SaveGamePlyEvaluationsStatusUpdate, "analysisStatus"> & {
+    analysisStatus?: "complete";
+  };
+  puzzles: readonly ExtractedGamePuzzle[];
+  gameMeta: ReplaceGameUserPuzzlesMeta;
+}
+
 export interface GameReviewStore {
   listLinkedAccounts(): LinkedGameAccount[];
   upsertLinkedAccount(
@@ -187,6 +212,10 @@ export interface GameReviewStore {
     gameId: string,
     puzzles: readonly ExtractedGamePuzzle[],
     gameMeta: ReplaceGameUserPuzzlesMeta
+  ): StoredUserPuzzle[];
+  completeGameAnalysis(
+    gameId: string,
+    input: CompleteGameAnalysisInput
   ): StoredUserPuzzle[];
   listUserPuzzles(filter?: UserPuzzleFilter): StoredUserPuzzle[];
   countUserPuzzles(filter?: Omit<UserPuzzleFilter, "limit">): number;
@@ -516,12 +545,66 @@ export function extractedGamePuzzleToStoredUserPuzzle(
   };
 }
 
+export function resolveTerminalMateWinner(
+  stored: Pick<
+    StoredGamePlyEval,
+    "evalKind" | "whiteScore" | "whiteWinPercent" | "fenAfter" | "color" | "mateWinner"
+  >
+): "w" | "b" | undefined {
+  if (stored.evalKind !== "mate" || stored.whiteScore !== 0) {
+    return undefined;
+  }
+  if (stored.mateWinner === "w" || stored.mateWinner === "b") {
+    return stored.mateWinner;
+  }
+  if (Object.is(stored.whiteScore, -0)) {
+    return "b";
+  }
+  if (Number.isFinite(stored.whiteWinPercent)) {
+    if (stored.whiteWinPercent <= 1) {
+      return "b";
+    }
+    if (stored.whiteWinPercent >= 99) {
+      return "w";
+    }
+  }
+  if (stored.fenAfter) {
+    // In a terminal checkmate FEN, the side to move is the side that was checkmated.
+    return fenSideToMove(stored.fenAfter) === "w" ? "b" : "w";
+  }
+  return stored.color;
+}
+
+export function normalizeStoredGamePlyEvalMateSign(
+  stored: StoredGamePlyEval
+): StoredGamePlyEval {
+  const mateWinner = resolveTerminalMateWinner(stored);
+  if (mateWinner === undefined) {
+    return stored;
+  }
+  return {
+    ...stored,
+    whiteScore: mateWinner === "w" ? 0 : -0,
+    sideToMoveScore: -0,
+    mateWinner
+  };
+}
+
 export function storedGamePlyEvalFromEvaluation(
   gameId: string,
   evaluation: GamePlyEvaluation,
   deepVerified = false
 ): StoredGamePlyEval {
   const score = evaluation.scoreAfter;
+  const whiteScore = score.kind === "mate" ? score.whiteMate : score.whiteCentipawns;
+  const sideToMoveScore =
+    score.kind === "mate" ? score.sideToMoveMate : score.sideToMoveCentipawns;
+  const mateWinner: "w" | "b" | undefined =
+    score.kind === "mate" && score.whiteMate === 0
+      ? Object.is(score.whiteMate, -0)
+        ? "b"
+        : "w"
+      : undefined;
   return {
     gameId,
     ply: evaluation.ply,
@@ -532,9 +615,9 @@ export function storedGamePlyEvalFromEvaluation(
     fenBefore: evaluation.fenBefore,
     fenAfter: evaluation.fenAfter,
     evalKind: score.kind,
-    whiteScore: score.kind === "mate" ? score.whiteMate : score.whiteCentipawns,
-    sideToMoveScore:
-      score.kind === "mate" ? score.sideToMoveMate : score.sideToMoveCentipawns,
+    whiteScore,
+    sideToMoveScore,
+    ...(mateWinner === undefined ? {} : { mateWinner }),
     whiteWinPercent: evaluation.whiteWinPercent,
     moverWinPercentBefore: evaluation.moverWinPercentBefore,
     moverWinPercentAfter: evaluation.moverWinPercentAfter,
@@ -553,41 +636,42 @@ export function storedGamePlyEvalFromEvaluation(
 }
 
 export function gamePlyEvaluationFromStored(stored: StoredGamePlyEval): GamePlyEvaluation {
+  const normalized = normalizeStoredGamePlyEvalMateSign(stored);
   const scoreAfter: AnalysisScore =
-    stored.evalKind === "mate"
+    normalized.evalKind === "mate"
       ? {
           kind: "mate",
-          whiteMate: stored.whiteScore,
-          sideToMoveMate: stored.sideToMoveScore
+          whiteMate: normalized.whiteScore,
+          sideToMoveMate: normalized.sideToMoveScore
         }
       : {
           kind: "cp",
-          whiteCentipawns: stored.whiteScore,
-          sideToMoveCentipawns: stored.sideToMoveScore
+          whiteCentipawns: normalized.whiteScore,
+          sideToMoveCentipawns: normalized.sideToMoveScore
         };
 
   return {
-    ply: stored.ply,
-    moveNumber: stored.moveNumber,
-    color: stored.color,
-    uci: stored.uci,
-    san: stored.san,
-    fenBefore: stored.fenBefore,
-    fenAfter: stored.fenAfter,
+    ply: normalized.ply,
+    moveNumber: normalized.moveNumber,
+    color: normalized.color,
+    uci: normalized.uci,
+    san: normalized.san,
+    fenBefore: normalized.fenBefore,
+    fenAfter: normalized.fenAfter,
     scoreAfter,
-    whiteWinPercent: stored.whiteWinPercent,
-    moverWinPercentBefore: stored.moverWinPercentBefore,
-    moverWinPercentAfter: stored.moverWinPercentAfter,
-    winPercentLoss: stored.winPercentLoss,
-    ...(stored.bestMove === undefined ? {} : { bestMove: stored.bestMove }),
-    classification: stored.classification,
-    ...(stored.clockRemainingSec === undefined
+    whiteWinPercent: normalized.whiteWinPercent,
+    moverWinPercentBefore: normalized.moverWinPercentBefore,
+    moverWinPercentAfter: normalized.moverWinPercentAfter,
+    winPercentLoss: normalized.winPercentLoss,
+    ...(normalized.bestMove === undefined ? {} : { bestMove: normalized.bestMove }),
+    classification: normalized.classification,
+    ...(normalized.clockRemainingSec === undefined
       ? {}
-      : { clockRemainingSec: stored.clockRemainingSec }),
-    ...(stored.timeSpentSec === undefined ? {} : { timeSpentSec: stored.timeSpentSec }),
-    clockBucket: stored.clockBucket,
-    isKeyMomentCandidate: stored.isKeyMomentCandidate,
-    fromPreExistingEval: stored.fromPreExistingEval
+      : { clockRemainingSec: normalized.clockRemainingSec }),
+    ...(normalized.timeSpentSec === undefined ? {} : { timeSpentSec: normalized.timeSpentSec }),
+    clockBucket: normalized.clockBucket,
+    isKeyMomentCandidate: normalized.isKeyMomentCandidate,
+    fromPreExistingEval: normalized.fromPreExistingEval
   };
 }
 

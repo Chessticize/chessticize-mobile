@@ -1242,10 +1242,11 @@ describe("GameReviewScreen (#767)", () => {
         </ThemeProvider>
       );
     });
+    // Without an engine, Re-analyze is hidden.
     expect(queryByTestId(releaseRenderer, "game-review-dev-reanalyze")).toBeNull();
     act(() => releaseRenderer.unmount());
 
-    // Dev mode (devToolsEnabled=true): tapping Re-analyze clears cached ply evals and triggers fresh Pass-1 -> Pass-2 scan.
+    // Normal release mode (devToolsEnabled=false) WITH an engine: manual single-game Re-analyze IS available to users (#880).
     let analyzeCalls = 0;
     const engine: GameReviewLiveEngine = {
       analyze: jest.fn(async (_request: EngineSearchRequest): Promise<EngineAnalysisLine[]> => {
@@ -1269,7 +1270,7 @@ describe("GameReviewScreen (#767)", () => {
           <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
             <GameReviewScreen
               BoardComponent={MockReviewBoard}
-              devToolsEnabled={true}
+              devToolsEnabled={false}
               engine={engine}
               game={game}
               practiceService={service}
@@ -1400,5 +1401,59 @@ describe("GameReviewScreen (#767)", () => {
       translate("zh-Hans", "gameReview.engine.unavailable")
     );
     act(() => engineRenderer.unmount());
+  });
+
+  it("preserves pass1_done status when foreground analysis is interrupted during Pass-2 (#872)", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const rawGame = createSampleGame({
+      id: "chess_com:pass2-interrupt",
+      analysisStatus: "pass1_done"
+    });
+    store.upsertImportedGames([rawGame], "2026-12-06T12:00:00.000Z");
+    const game = store.getImportedGame(rawGame.id)!;
+
+    // Seed Pass-1 evaluations as complete (pass1_done), then hang Pass-2 until unmount aborts it:
+    const storedEvals = buildSamplePlyEvals(game.id);
+    store.saveGamePlyEvaluations(game.id, storedEvals, {
+      analysisStatus: "pass1_done",
+      analysisCheckpointPly: storedEvals[storedEvals.length - 1]!.ply,
+      whiteAccuracy: 80,
+      blackAccuracy: 75
+    });
+
+    const hangingPass2Engine: GameReviewLiveEngine = {
+      analyze: (request) =>
+        new Promise<EngineAnalysisLine[]>((_resolve, reject) => {
+          request.signal?.addEventListener("abort", () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        })
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+            <GameReviewScreen
+              BoardComponent={MockReviewBoard}
+              engine={hangingPass2Engine}
+              game={store.getImportedGame(game.id)!}
+              practiceService={service}
+              store={store}
+            />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+    await flushAsync(6);
+    act(() => renderer.unmount());
+    await flushAsync(4);
+
+    // Interrupting Pass-2 must NEVER downgrade pass1_done back to partial!
+    expect(store.getImportedGame(game.id)?.analysisStatus).toBe("pass1_done");
   });
 });

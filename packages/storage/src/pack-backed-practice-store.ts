@@ -34,6 +34,7 @@ import type {
 } from "./opening-repertoire-store.ts";
 import { CompositePuzzleSource } from "./composite-puzzle-source.ts";
 import type {
+  CompleteGameAnalysisInput,
   GameListFilter,
   ImportedGamesSummary,
   LinkedGameAccount,
@@ -505,6 +506,13 @@ export class PackBackedPracticeStore implements PracticeStore {
     gameMeta: ReplaceGameUserPuzzlesMeta
   ): StoredUserPuzzle[] {
     return this.userStore.replaceGameUserPuzzles(gameId, puzzles, gameMeta);
+  }
+
+  completeGameAnalysis(
+    gameId: string,
+    input: CompleteGameAnalysisInput
+  ): StoredUserPuzzle[] {
+    return this.userStore.completeGameAnalysis(gameId, input);
   }
 
   listUserPuzzles(filter?: UserPuzzleFilter): StoredUserPuzzle[] {

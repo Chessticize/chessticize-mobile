@@ -120,6 +120,7 @@ import {
   puzzleDecisionFen,
   puzzleDecisionPositionKey,
   userPuzzleReviewContextFor,
+  type CompleteGameAnalysisInput,
   type GameListFilter,
   type ImportedGamesSummary,
   type GameReviewStore,
@@ -622,6 +623,17 @@ export class PracticeService {
     const res = this.store.replaceGameUserPuzzles(gameId, puzzles, gameMeta);
     this.userPuzzlesByDecisionKeyCache = null;
     this.acknowledgeOwnStoreMutations({ userPuzzles: true });
+    return res;
+  }
+
+  completeGameAnalysis(
+    gameId: string,
+    input: CompleteGameAnalysisInput
+  ): StoredUserPuzzle[] {
+    this.syncStoreMutationVersions();
+    const res = this.store.completeGameAnalysis(gameId, input);
+    this.userPuzzlesByDecisionKeyCache = null;
+    this.acknowledgeOwnStoreMutations({ games: true, userPuzzles: true });
     return res;
   }
 

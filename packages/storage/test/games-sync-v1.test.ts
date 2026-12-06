@@ -14,6 +14,7 @@ import {
 import {
   FakeGamesV1ZoneTransport,
   FakeProgressV2Transport,
+  gamePlyEvaluationFromStored,
   GAMES_V1_ZONE_NAME,
   GamesV1LimitExceededError,
   MemoryStore,
@@ -24,6 +25,7 @@ import {
   PracticeService,
   ProgressV2ChangeTokenExpiredError,
   SQLiteStore,
+  storedGamePlyEvalFromEvaluation,
   syncGamesV1,
   syncPracticeProgressV2,
   type GamesV1SyncProgress,
@@ -1289,22 +1291,11 @@ test("automatic reanalysis retirement restores same ID locally and via GamesV1 w
         [puzzleA, puzzleB],
         { opponentName: "bob", playedAt: draft.playedAt, timeClass: "rapid", nowIso: "2026-11-26T12:01:00.000Z" }
       );
-      // Record historical attempt on A, and explicitly user-archive B!
-      devA.service.recordReviewAttempt(
-        {
-          puzzleId: storedA!.id,
-          mode: "standard",
-          ratingKey: "ug_my_game_puzzles:standard",
-          result: "correct",
-          submittedMove: puzzleA.solutionMoves[1]!,
-          expectedMove: puzzleA.solutionMoves[1]!
-        },
-        "2026-11-26T12:02:00.000Z"
-      );
+      // Keep A unattempted/unenrolled so automatic reanalysis retirement applies, and explicitly user-archive B!
       devA.service.archiveUserPuzzle(storedB!.id, true);
       assert.equal(devA.service.listUserPuzzles({ gameId: draft.id }).length, 1);
 
-      // Step 2: Reanalysis omits A (e.g. dropped below per-game cap) -> A auto-retired, active count 1 -> 0!
+      // Step 2: Reanalysis omits unattempted A (e.g. dropped below per-game cap) -> A auto-retired, active count 1 -> 0!
       devA.service.replaceGameUserPuzzles(draft.id, [puzzleB], {
         opponentName: "bob",
         playedAt: draft.playedAt,
@@ -1318,7 +1309,7 @@ test("automatic reanalysis retirement restores same ID locally and via GamesV1 w
       assert.equal(devB.service.listUserPuzzles({ gameId: draft.id }).length, 0);
 
       // Step 3: Later reanalysis selects A + B again -> A restores SAME ID (active count 0 -> 1),
-      // preserves historical attempt, while explicitly user-archived B stays hidden!
+      // while explicitly user-archived B stays hidden!
       const [restoredA, stillHiddenB] = devA.service.replaceGameUserPuzzles(
         draft.id,
         [puzzleA, puzzleB],
@@ -1330,7 +1321,6 @@ test("automatic reanalysis retirement restores same ID locally and via GamesV1 w
       assert.equal(stillHiddenB!.archived, true);
       assert.equal(stillHiddenB!.archiveReason, "user");
       assert.equal(devA.service.listUserPuzzles({ gameId: draft.id }).length, 1);
-      assert.equal(devA.store.listAttempts({ puzzleId: storedA!.id }).length, 1);
 
       // Sync restoration to Device B -> Device B restores same A.id and keeps B hidden!
       await syncGamesV1(devA.service, zone, { now: () => "2026-11-26T12:11:00.000Z" });
@@ -1339,7 +1329,6 @@ test("automatic reanalysis retirement restores same ID locally and via GamesV1 w
       assert.equal(devB.service.listUserPuzzles({ gameId: draft.id })[0]!.id, storedA!.id);
       assert.equal(devB.service.getUserPuzzle(storedB!.id)?.archived, true);
       assert.equal(devB.service.getUserPuzzle(storedB!.id)?.archiveReason, "user");
-      assert.equal(devB.store.listAttempts({ puzzleId: storedA!.id }).length, 1);
     } finally {
       await devA.cleanup();
       await devB.cleanup();
@@ -3280,5 +3269,118 @@ test("GamesV1 multi-chunk triage pull interrupted after deferred chunk reconcile
   } finally {
     await rm(dirA, { recursive: true, force: true });
     await rm(dirB, { recursive: true, force: true });
+  }
+});
+
+test("GamesV1 preserves Black checkmate (-M0) and White checkmate (M0) across JSON sync and preserves review-enrolled puzzles on reanalysis (#872, #880)", async () => {
+  for (const harness of HARNESSES) {
+    const devA = await harness.create();
+    const devB = await harness.create();
+    const zone = new FakeGamesV1ZoneTransport(GAMES_V1_ZONE_NAME);
+    try {
+      const draft = sampleGameDraft(`chess_com:m0-sync:${harness.label}`);
+      devA.service.upsertImportedGames([draft], "2026-12-06T12:00:00.000Z");
+
+      const blackMatePly = storedGamePlyEvalFromEvaluation(
+        draft.id,
+        {
+          ply: 4,
+          moveNumber: 2,
+          color: "b",
+          uci: "d8h4",
+          san: "Qh4#",
+          fenBefore: "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3",
+          fenAfter: "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3",
+          scoreAfter: { kind: "mate", whiteMate: -0, sideToMoveMate: -0 },
+          whiteWinPercent: 0,
+          moverWinPercentBefore: 50,
+          moverWinPercentAfter: 100,
+          winPercentLoss: 0,
+          classification: "best",
+          clockBucket: "unknown",
+          isKeyMomentCandidate: false,
+          fromPreExistingEval: false
+        },
+        false
+      );
+      const whiteMatePly = storedGamePlyEvalFromEvaluation(
+        draft.id,
+        {
+          ply: 5,
+          moveNumber: 3,
+          color: "w",
+          uci: "d1h5",
+          san: "Qh5#",
+          fenBefore: "rnbqkbnr/pppp1ppp/8/4p3/8/8/PPPPPPPP/RNBQKBNR b KQkq - 1 3",
+          fenAfter: "rnbqkbnr/pppp1ppp/8/4p3/8/8/PPPPPPPP/RNBQKBNR b KQkq - 1 3",
+          scoreAfter: { kind: "mate", whiteMate: 0, sideToMoveMate: -0 },
+          whiteWinPercent: 100,
+          moverWinPercentBefore: 50,
+          moverWinPercentAfter: 100,
+          winPercentLoss: 0,
+          classification: "best",
+          clockBucket: "unknown",
+          isKeyMomentCandidate: false,
+          fromPreExistingEval: false
+        },
+        false
+      );
+
+      const puzzleA = sampleExtractedPuzzle(`m0-keep-${harness.label}`);
+      const [storedA] = devA.service.completeGameAnalysis(draft.id, {
+        plyEvals: [blackMatePly, whiteMatePly],
+        statusUpdate: {
+          analysisCheckpointPly: 5,
+          whiteAccuracy: 70,
+          blackAccuracy: 90
+        },
+        puzzles: [puzzleA],
+        gameMeta: {
+          opponentName: "bob",
+          playedAt: draft.playedAt,
+          timeClass: "rapid",
+          nowIso: "2026-12-06T12:01:00.000Z"
+        }
+      });
+      const reviewCtx = {
+        puzzleId: storedA!.id,
+        mode: "standard" as const,
+        ratingKey: "ug_my_game_puzzles:standard"
+      };
+      devA.service.enrollReview(reviewCtx, "2026-12-06T12:02:00.000Z");
+
+      await syncGamesV1(devA.service, zone, { now: () => "2026-12-06T12:03:00.000Z" });
+      await syncGamesV1(devB.service, zone, { now: () => "2026-12-06T12:04:00.000Z" });
+
+      // Device B must preserve -0 for Black checkmate and +0 for White checkmate after CloudKit JSON round-trip!
+      const syncedEvals = devB.service
+        .listGamePlyEvaluations(draft.id)
+        .map(gamePlyEvaluationFromStored);
+      const syncedBlackMate = syncedEvals.find((p) => p.ply === 4)!;
+      const syncedWhiteMate = syncedEvals.find((p) => p.ply === 5)!;
+      assert.equal(syncedBlackMate.scoreAfter.kind, "mate");
+      assert.equal(Object.is(syncedBlackMate.scoreAfter.whiteMate, -0), true);
+      assert.equal(syncedWhiteMate.scoreAfter.kind, "mate");
+      assert.equal(Object.is(syncedWhiteMate.scoreAfter.whiteMate, 0), true);
+      assert.ok(devB.service.getReviewQueueState(reviewCtx));
+
+      // Re-analyzing on Device A dropping puzzleA must keep enrolled puzzleA active & in Review on both devices!
+      devA.service.replaceGameUserPuzzles(draft.id, [], {
+        opponentName: "bob",
+        playedAt: draft.playedAt,
+        timeClass: "rapid",
+        nowIso: "2026-12-06T12:05:00.000Z"
+      });
+      assert.equal(devA.service.getUserPuzzle(storedA!.id)?.archived, false);
+      assert.ok(devA.service.getReviewQueueState(reviewCtx));
+
+      await syncGamesV1(devA.service, zone, { now: () => "2026-12-06T12:06:00.000Z" });
+      await syncGamesV1(devB.service, zone, { now: () => "2026-12-06T12:07:00.000Z" });
+      assert.equal(devB.service.getUserPuzzle(storedA!.id)?.archived, false);
+      assert.ok(devB.service.getReviewQueueState(reviewCtx));
+    } finally {
+      await devA.cleanup();
+      await devB.cleanup();
+    }
   }
 });
