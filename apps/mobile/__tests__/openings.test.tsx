@@ -10,9 +10,11 @@ import {
   DEFAULT_MAIA_SETUP_PREFERENCES,
   normalizeRepertoireFenKey,
   repertoireGameFromSans,
+  type ColorRepertoireAnalysis,
   type EngineAnalysisLine,
   type GameReviewEngine,
   type ImportedGameDraft,
+  type OpeningRepertoireTree,
   type RepertoireEvalTarget,
   type RepertoireFinding
 } from "../../../packages/core/src/index.ts";
@@ -54,6 +56,7 @@ import {
 
 const NOW_ISO = "2026-11-28T12:00:00.000Z";
 const NOW_MS = Date.parse(NOW_ISO);
+const StubBoard: OpeningNodeBoardComponent = () => <View testID="stub-opening-board" />;
 
 function findByTestId(root: ReactTestInstance, testID: string): ReactTestInstance {
   return root.find((node) => node.props?.testID === testID);
@@ -3186,6 +3189,972 @@ describe("Openings Repertoire UI (#807)", () => {
     expect(onRetryOpeningLoad).toHaveBeenCalledTimes(1);
     await act(async () => {
       hubRenderer.unmount();
+    });
+  });
+
+  test("Phase 2 UI: OpeningNodeDiagnosticPanel renders honest punishment badges (observed, small-sample + Maia est, Maia-only) and suppresses Best/Line Drill when alreadyPlaysBestMove", async () => {
+    const chess = new Chess();
+    chess.move("e4");
+    chess.move("e5");
+    chess.move("Nf3");
+    chess.move("Nc6");
+    const fullFen = chess.fen();
+    const fenKey = normalizeRepertoireFenKey(fullFen);
+
+    const tree: OpeningRepertoireTree = {
+      color: "w",
+      startFenKey: fenKey,
+      totalGames: 12,
+      recentGames: 12,
+      olderGames: 0,
+      baselineScorePct: 50,
+      weightedBaselineScorePct: 50,
+      referenceTimestampMs: NOW_MS,
+      nodes: {
+        [fenKey]: {
+          fenKey,
+          fullFen,
+          turn: "w",
+          isUserTurn: true,
+          minPly: 4,
+          avgPly: 4,
+          canonicalLine: "1. e4 e5 2. Nf3 Nc6",
+          visits: 12,
+          wins: 6,
+          draws: 0,
+          losses: 6,
+          scorePct: 50,
+          weightedVisits: 12,
+          weightedScorePct: 50,
+          recentVisits: 12,
+          recentWins: 6,
+          recentDraws: 0,
+          recentLosses: 6,
+          recentScorePct: 50,
+          olderVisits: 0,
+          topMoveShare: 0.8,
+          responseEntropy: 0.4,
+          moves: [],
+          gameIds: [],
+          lossSampleGameIds: [],
+          winSampleGameIds: []
+        }
+      }
+    };
+
+    const baseFinding: RepertoireFinding = {
+      id: `leak:w:${fenKey}:f3e5`,
+      color: "w",
+      quadrant: "active_leak",
+      fenKey,
+      fullFen,
+      ply: 4,
+      canonicalLine: "1. e4 e5 2. Nf3 Nc6",
+      playedUci: "f3e5",
+      playedSan: "Nxe5",
+      bestUci: "f1c4",
+      bestSan: "Bc4",
+      visits: 12,
+      moveCount: 6,
+      recentVisits: 12,
+      recentMoveCount: 6,
+      edgeWins: 1,
+      edgeDraws: 1,
+      edgeLosses: 4,
+      effectiveWeight: 6,
+      actualScorePct: 25,
+      smoothedScorePct: 30,
+      baselineScorePct: 50,
+      scoreDeficitPct: 25,
+      responseEntropy: 0.4,
+      topMoveShare: 0.8,
+      isAbandoned: false,
+      isResolved: false,
+      evalVerified: true,
+      priorityScore: 15,
+      foldedChildCount: 0,
+      foldedChildLines: [],
+      observedPunishedCount: 1,
+      observedEvaluatedReplyCount: 6,
+      maiaPunishProb: 0.72,
+      effectivePunishProb: 0.42,
+      sampleGameIds: []
+    };
+
+    const renderNode = async (finding: RepertoireFinding, resolveNodePuzzle?: () => unknown) => {
+      let r!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        r = TestRenderer.create(
+          <OpeningNodeScreen
+            BoardComponent={StubBoard}
+            color="w"
+            finding={finding}
+            initialFenKey={fenKey}
+            {...(resolveNodePuzzle ? { resolveNodePuzzle: resolveNodePuzzle as never } : {})}
+            tree={tree}
+            onBack={jest.fn()}
+            onLaunchArrowDuel={jest.fn()}
+            onLaunchLineDrill={jest.fn()}
+            onSparWithMaia={jest.fn()}
+            onToggleReview={jest.fn()}
+          />
+        );
+      });
+      return r;
+    };
+
+    // 1. Observed count >= 4: shows "Punished 1/6" with neutral tone (1/6 = 17% < 35%) and NO Maia estimate pill
+    let r = await renderNode(baseFinding);
+    const obsBadge16 = findByTestId(r.root, "opening-punish-observed");
+    expect(collectText(obsBadge16)).toContain("Punished 1/6");
+    expect(obsBadge16.props.tone ?? "neutral").toBe("neutral");
+    expect(queryByTestId(r.root, "opening-punish-est-short")).toBeNull();
+    expect(queryByTestId(r.root, "opening-punish-est")).toBeNull();
+    await act(async () => {
+      r.unmount();
+    });
+
+    // 1b. Observed count >= 4 with high observed punishment (4/6 >= 35%) uses negative tone
+    r = await renderNode({
+      ...baseFinding,
+      observedPunishedCount: 4,
+      observedEvaluatedReplyCount: 6
+    });
+    const obsBadge46 = findByTestId(r.root, "opening-punish-observed");
+    expect(collectText(obsBadge46)).toContain("Punished 4/6");
+    expect(obsBadge46.parent?.props?.tone ?? obsBadge46.props.tone).toBe("negative");
+    await act(async () => {
+      r.unmount();
+    });
+
+    // 2. Small observed sample (< 4) with high Maia estimate: "Punished 0/2" MUST stay neutral (never red from estimate!), alongside "~72% est."
+    r = await renderNode({
+      ...baseFinding,
+      observedPunishedCount: 0,
+      observedEvaluatedReplyCount: 2,
+      maiaPunishProb: 0.72,
+      effectivePunishProb: 0.42
+    });
+    const obsBadge02 = findByTestId(r.root, "opening-punish-observed");
+    expect(collectText(obsBadge02)).toContain("Punished 0/2");
+    expect(obsBadge02.parent?.props?.tone ?? obsBadge02.props.tone).toBe("neutral");
+    expect(collectText(findByTestId(r.root, "opening-punish-est-short"))).toContain("~72% est.");
+    await act(async () => {
+      r.unmount();
+    });
+
+    // 3. Zero observed replies with Maia: shows "~72% est. punished"
+    r = await renderNode({
+      ...baseFinding,
+      observedPunishedCount: 0,
+      observedEvaluatedReplyCount: 0,
+      maiaPunishProb: 0.72
+    });
+    expect(queryByTestId(r.root, "opening-punish-observed")).toBeNull();
+    expect(collectText(findByTestId(r.root, "opening-punish-est"))).toContain("~72% est. punished");
+    await act(async () => {
+      r.unmount();
+    });
+
+    // 4. alreadyPlaysBestMove hides "Best <move>" badge AND hides Line Drill even when resolveNodePuzzle returns a stored line puzzle!
+    const alreadyBestFinding: RepertoireFinding = {
+      id: `blind:w:${fenKey}`,
+      color: "w",
+      quadrant: "practical_blind_spot",
+      blindSpotKind: "positional",
+      alreadyPlaysBestMove: true,
+      fenKey,
+      fullFen,
+      ply: 4,
+      canonicalLine: "1. e4 e5 2. Nf3 Nc6",
+      bestUci: "f1c4",
+      bestSan: "Bc4",
+      visits: 8,
+      moveCount: 8,
+      recentVisits: 8,
+      recentMoveCount: 8,
+      edgeWins: 2,
+      edgeDraws: 0,
+      edgeLosses: 6,
+      effectiveWeight: 8,
+      actualScorePct: 25,
+      smoothedScorePct: 30,
+      baselineScorePct: 50,
+      scoreDeficitPct: 25,
+      responseEntropy: 0.2,
+      topMoveShare: 0.9,
+      isAbandoned: false,
+      isResolved: false,
+      evalVerified: true,
+      priorityScore: 12,
+      foldedChildCount: 0,
+      foldedChildLines: [],
+      sampleGameIds: []
+    };
+    r = await renderNode(alreadyBestFinding, () => ({
+      id: "ug_line_1",
+      puzzleKind: "line"
+    }));
+    const summaryText = collectText(findByTestId(r.root, "opening-diagnostic-summary"));
+    expect(summaryText).not.toContain("Best Bc4");
+    expect(collectText(findByTestId(r.root, "opening-node-study-tip")).join(" ")).toContain(
+      "You already find the critical move"
+    );
+    expect(queryByTestId(r.root, "opening-action-line-drill")).toBeNull();
+    expect(queryByTestId(r.root, "opening-action-review")).toBeNull();
+    expect(queryByTestId(r.root, "opening-action-spar-maia")).not.toBeNull();
+    await act(async () => {
+      r.unmount();
+    });
+  });
+
+  test("Phase 2 UI: mounted OpeningNodeScreen Keep -> Dismiss -> Restore re-resolves live by exact (fenKey, moveUci) even with sibling move at same FEN", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const games: ImportedGameDraft[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      games.push({
+        id: `live-base-${i}`,
+        platform: "lichess",
+        username: "tester",
+        userColor: "w",
+        playedAt: new Date(NOW_MS - (20 + i) * 86400000).toISOString(),
+        timeControl: "300+0",
+        timeClass: "blitz",
+        rated: true,
+        white: { username: "tester", rating: 1450, isAi: false },
+        black: { username: "opp", rating: 1450, isAi: false },
+        winner: i < 7 ? "w" : "b",
+        termination: "resign",
+        pgn: `[Result "${i < 7 ? "1-0" : "0-1"}"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 ${i < 7 ? "1-0" : "0-1"}\n`
+      });
+    }
+    for (let i = 0; i < 4; i += 1) {
+      games.push({
+        id: `live-leak-a-${i}`,
+        platform: "lichess",
+        username: "tester",
+        userColor: "w",
+        playedAt: new Date(NOW_MS - (5 + i) * 86400000).toISOString(),
+        timeControl: "300+0",
+        timeClass: "blitz",
+        rated: true,
+        white: { username: "tester", rating: 1450, isAi: false },
+        black: { username: "opp", rating: 1450, isAi: false },
+        winner: "b",
+        termination: "resign",
+        pgn: `[Result "0-1"]\n\n1. e4 e5 2. Nf3 Nc6 3. Nxe5 Nxe5 4. d4 Ng6 0-1\n`
+      });
+      games.push({
+        id: `live-leak-b-${i}`,
+        platform: "lichess",
+        username: "tester",
+        userColor: "w",
+        playedAt: new Date(NOW_MS - (1 + i) * 86400000).toISOString(),
+        timeControl: "300+0",
+        timeClass: "blitz",
+        rated: true,
+        white: { username: "tester", rating: 1450, isAi: false },
+        black: { username: "opp", rating: 1450, isAi: false },
+        winner: "b",
+        termination: "resign",
+        pgn: `[Result "0-1"]\n\n1. e4 e5 2. Nf3 Nc6 3. Ba6 bxa6 4. d4 exd4 0-1\n`
+      });
+    }
+    service.upsertImportedGames(games, NOW_ISO);
+
+    const fenOf = (sans: string[]) => {
+      const c = new Chess();
+      for (const s of sans) c.move(s);
+      return normalizeRepertoireFenKey(c.fen());
+    };
+    const parentFen = fenOf(["e4", "e5", "Nf3", "Nc6"]);
+    service.saveOpeningNodeEval({
+      fenKey: parentFen,
+      depth: 15,
+      requestedMultiPv: 3,
+      lines: [
+        { move: "f1c4", score: createRepertoireCpScore(35, "w"), pv: ["f1c4", "f8c5"] },
+        { move: "f1b5", score: createRepertoireCpScore(30, "w"), pv: ["f1b5", "a7a6"] }
+      ],
+      updatedAt: NOW_ISO
+    });
+    service.saveOpeningNodeEval({
+      fenKey: fenOf(["e4", "e5", "Nf3", "Nc6", "Nxe5"]),
+      depth: 15,
+      requestedMultiPv: 3,
+      lines: [{ move: "c6e5", score: createRepertoireCpScore(-260, "b"), pv: ["c6e5", "d2d4"] }],
+      maiaRatingBand: 1400,
+      maiaMoveProbabilities: { c6e5: 0.9 },
+      maiaFullLegal: true,
+      updatedAt: NOW_ISO
+    });
+    service.saveOpeningNodeEval({
+      fenKey: fenOf(["e4", "e5", "Nf3", "Nc6", "Ba6"]),
+      depth: 15,
+      requestedMultiPv: 3,
+      lines: [{ move: "b7a6", score: createRepertoireCpScore(-280, "b"), pv: ["b7a6", "d2d4"] }],
+      maiaRatingBand: 1400,
+      maiaMoveProbabilities: { b7a6: 0.92 },
+      maiaFullLegal: true,
+      updatedAt: NOW_ISO
+    });
+
+    const initialSnap = service.getOpeningRepertoireSnapshot();
+    const nxe5Finding = initialSnap.analysis.white.activeLeaks.find((f) => f.playedUci === "f3e5");
+    expect(nxe5Finding).toBeDefined();
+
+    const LiveHost = () => {
+      const [rev, setRev] = React.useState(0);
+      const snap = React.useMemo(() => {
+        void rev;
+        return service.getOpeningRepertoireSnapshot();
+      }, [rev]);
+      return (
+        <OpeningNodeScreen
+          analysis={snap.analysis.white}
+          BoardComponent={StubBoard}
+          color="w"
+          finding={nxe5Finding}
+          initialFenKey={parentFen}
+          tree={snap.trees.white}
+          onBack={jest.fn()}
+          onLaunchArrowDuel={jest.fn()}
+          onSparWithMaia={jest.fn()}
+          onToggleReview={jest.fn()}
+          onTriageFinding={(params) => {
+            service.setOpeningTriageDecision(params);
+            setRev((n) => n + 1);
+          }}
+        />
+      );
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<LiveHost />);
+    });
+
+    // Initially Active Leak for Nxe5 with Arrow Duel & Keep as weapon
+    expect(collectText(findByTestId(renderer.root, "opening-diagnostic-summary"))).toContain("Active Leak");
+    expect(collectText(findByTestId(renderer.root, "opening-diagnostic-summary"))).toContain("Played Nxe5");
+    expect(queryByTestId(renderer.root, "opening-action-arrow-duel")).not.toBeNull();
+
+    // Tap Keep as weapon -> stays on Nxe5 (doesn't jump to sibling Ba6!), shows Kept Weapon, hides Arrow Duel
+    await act(async () => {
+      findByTestId(renderer.root, "opening-action-keep-weapon").props.onPress();
+    });
+    expect(collectText(findByTestId(renderer.root, "opening-diagnostic-summary"))).toContain("Kept Weapon");
+    expect(collectText(findByTestId(renderer.root, "opening-diagnostic-summary"))).toContain("Played Nxe5");
+    expect(queryByTestId(renderer.root, "opening-action-arrow-duel")).toBeNull();
+    expect(queryByTestId(renderer.root, "opening-action-review")).toBeNull();
+
+    // Tap Dismiss -> stays on Nxe5, shows Dismissed + Restore
+    await act(async () => {
+      findByTestId(renderer.root, "opening-action-dismiss").props.onPress();
+    });
+    expect(collectText(findByTestId(renderer.root, "opening-diagnostic-summary"))).toContain("Dismissed");
+    expect(collectText(findByTestId(renderer.root, "opening-diagnostic-summary"))).toContain("Played Nxe5");
+    expect(queryByTestId(renderer.root, "opening-action-restore-triage")).not.toBeNull();
+
+    // Tap Restore -> back to Active Leak with Arrow Duel restored!
+    await act(async () => {
+      findByTestId(renderer.root, "opening-action-restore-triage").props.onPress();
+    });
+    expect(collectText(findByTestId(renderer.root, "opening-diagnostic-summary"))).toContain("Active Leak");
+    expect(collectText(findByTestId(renderer.root, "opening-diagnostic-summary"))).toContain("Played Nxe5");
+    expect(queryByTestId(renderer.root, "opening-action-arrow-duel")).not.toBeNull();
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("Phase 2 UI: OpeningsHubView renders tappable Drift chips, Kept Weapon cue, and collapsed Dismissed section with vanished-decision Restore + 9-locale parity", async () => {
+    const startFen = normalizeRepertoireFenKey(new Chess().fen());
+    const afterE4 = new Chess();
+    afterE4.move("e4");
+    const afterE4Key = normalizeRepertoireFenKey(afterE4.fen());
+    const emptyTree: OpeningRepertoireTree = {
+      color: "w",
+      startFenKey: startFen,
+      totalGames: 15,
+      recentGames: 10,
+      olderGames: 5,
+      baselineScorePct: 55,
+      weightedBaselineScorePct: 55,
+      referenceTimestampMs: NOW_MS,
+      nodes: {}
+    };
+    const whiteAnalysis: ColorRepertoireAnalysis = {
+      color: "w",
+      totalGames: 15,
+      recentGames: 10,
+      baselineScorePct: 55,
+      weightedBaselineScorePct: 55,
+      mainLines: [],
+      activeLeaks: [],
+      workingTraps: [
+        {
+          id: `trap:w:${afterE4Key}:d1h5`,
+          color: "w",
+          quadrant: "working_trap",
+          weaponKind: "practical_weapon",
+          keptAsWeapon: true,
+          fenKey: afterE4Key,
+          fullFen: afterE4.fen(),
+          ply: 2,
+          canonicalLine: "1. e4 e5",
+          playedUci: "d1h5",
+          playedSan: "Qh5",
+          bestUci: "g1f3",
+          bestSan: "Nf3",
+          visits: 10,
+          moveCount: 6,
+          recentVisits: 10,
+          recentMoveCount: 6,
+          edgeWins: 4,
+          edgeDraws: 1,
+          edgeLosses: 1,
+          effectiveWeight: 6,
+          actualScorePct: 70,
+          smoothedScorePct: 68,
+          baselineScorePct: 55,
+          scoreDeficitPct: -15,
+          responseEntropy: 0.5,
+          topMoveShare: 0.6,
+          isAbandoned: false,
+          isResolved: false,
+          evalVerified: true,
+          priorityScore: 5,
+          foldedChildCount: 0,
+          foldedChildLines: [],
+          sampleGameIds: []
+        }
+      ],
+      practicalBlindSpots: [],
+      coreStrengths: [],
+      resolvedHabits: [],
+      dismissedFindings: [
+        {
+          id: `leak:w:${afterE4Key}:f2f4`,
+          color: "w",
+          quadrant: "active_leak",
+          dismissedFromQuadrant: "active_leak",
+          fenKey: afterE4Key,
+          fullFen: afterE4.fen(),
+          ply: 2,
+          canonicalLine: "1. e4 e5",
+          playedUci: "f2f4",
+          playedSan: "f4",
+          visits: 10,
+          moveCount: 5,
+          recentVisits: 10,
+          recentMoveCount: 5,
+          edgeWins: 1,
+          edgeDraws: 0,
+          edgeLosses: 4,
+          effectiveWeight: 5,
+          actualScorePct: 20,
+          smoothedScorePct: 25,
+          baselineScorePct: 55,
+          scoreDeficitPct: 35,
+          responseEntropy: 0.5,
+          topMoveShare: 0.5,
+          isAbandoned: false,
+          isResolved: false,
+          evalVerified: true,
+          priorityScore: 8,
+          foldedChildCount: 0,
+          foldedChildLines: [],
+          sampleGameIds: []
+        }
+      ],
+      habitClusters: [],
+      drift: [
+        {
+          fenKey: startFen,
+          canonicalLine: "(start)",
+          ply: 0,
+          olderVisits: 5,
+          recentVisits: 10,
+          previousTopMoveSan: "d4",
+          previousTopSharePct: 70,
+          currentTopMoveSan: "e4",
+          currentTopSharePct: 80,
+          shiftMagnitude: 0.65,
+          currentScorePct: 62,
+          previousScorePct: 50
+        },
+        {
+          fenKey: afterE4Key,
+          canonicalLine: "1. e4",
+          ply: 1,
+          olderVisits: 5,
+          recentVisits: 10,
+          previousTopMoveSan: "Nc3",
+          previousTopSharePct: 60,
+          currentTopMoveSan: "Nf3",
+          currentTopSharePct: 75,
+          shiftMagnitude: 0.55,
+          currentScorePct: 58,
+          previousScorePct: 50
+        }
+      ],
+      reinforcementActions: [],
+      evalTargets: [],
+      totalEvalCandidates: 0
+    };
+    const onSelectNode = jest.fn();
+    const onRestoreTriage = jest.fn();
+    const vanishedFen = "8/8/8/8/8/8/8/4K2k w - -";
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <OpeningsHubView
+          blackAnalysis={{ ...whiteAnalysis, color: "b" }}
+          blackTree={{ ...emptyTree, color: "b" }}
+          cachedEvalCount={0}
+          initialColor="w"
+          persistedUiState={{
+            watchlistOpen: true,
+            resolvedOpen: false,
+            dismissedOpen: false,
+            showAllLeaks: false,
+            showAllBlindSpots: false
+          }}
+          triageDecisions={[
+            {
+              decisionKey: `w|${vanishedFen}|e1d1`,
+              color: "w",
+              fenKey: vanishedFen,
+              moveUci: "e1d1",
+              status: "dismissed",
+              updatedAt: NOW_ISO
+            }
+          ]}
+          whiteAnalysis={whiteAnalysis}
+          whiteTree={emptyTree}
+          onRestoreTriage={onRestoreTriage}
+          onSelectNode={onSelectNode}
+        />
+      );
+    });
+
+    // 1. Tappable Drift chips: root ply-0 opens startFenKey, non-root opens item.fenKey
+    await act(async () => {
+      findByTestId(renderer.root, "openings-drift-chip-0").props.onPress();
+      findByTestId(renderer.root, "openings-drift-chip-1").props.onPress();
+    });
+    expect(onSelectNode).toHaveBeenNthCalledWith(1, { color: "w", fenKey: startFen });
+    expect(onSelectNode).toHaveBeenNthCalledWith(2, { color: "w", fenKey: afterE4Key });
+
+    // 2. Watchlist row shows Kept Weapon cue
+    expect(collectText(findByTestId(renderer.root, "openings-watchlist-content")).join(" ")).toContain(
+      "Kept Weapon"
+    );
+
+    // 3. Collapsed Dismissed (2) section (1 live + 1 vanished) expands and restores both
+    expect(collectText(findByTestId(renderer.root, "openings-dismissed-toggle"))).toContain(
+      "Dismissed (2)"
+    );
+    await act(async () => {
+      findByTestId(renderer.root, "openings-dismissed-toggle").props.onPress();
+    });
+    await act(async () => {
+      findByTestId(renderer.root, `openings-dismissed-restore-${afterE4Key}-f2f4`).props.onPress();
+      findByTestId(renderer.root, `openings-dismissed-restore-${vanishedFen}-e1d1`).props.onPress();
+    });
+    expect(onRestoreTriage).toHaveBeenNthCalledWith(1, {
+      color: "w",
+      fenKey: afterE4Key,
+      moveUci: "f2f4"
+    });
+    expect(onRestoreTriage).toHaveBeenNthCalledWith(2, {
+      color: "w",
+      fenKey: vanishedFen,
+      moveUci: "e1d1"
+    });
+
+    // 4. 9-locale parity check for all Phase 2 keys
+    const phase2Keys = [
+      "openings.metric.punishedObserved",
+      "openings.metric.punishedEst",
+      "openings.metric.punishedEstShort",
+      "openings.action.keepWeapon",
+      "openings.action.dismiss",
+      "openings.action.restore",
+      "openings.quadrant.practicalWeapon",
+      "openings.quadrant.keptWeapon",
+      "openings.quadrant.dismissed",
+      "openings.section.dismissed",
+      "openings.studyGuide.alreadyPlaysBest",
+      "openings.dismissed.vanishedLine"
+    ];
+    for (const code of ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "zh-Hans", "zh-Hant"]) {
+      const mod = require(`../src/i18n/locales/${code}.ts`);
+      const dict = mod.default ?? Object.values(mod)[0];
+      for (const key of phase2Keys) {
+        expect(typeof dict[key]).toBe("string");
+        expect(dict[key].length).toBeGreaterThan(0);
+      }
+    }
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test("Phase 2 Panel UI regressions: exact finding ID selection when Core Strength shares (fenKey, moveUci) with weapon/dismissed, vanished kept weapon Restore with SAN label, and 0 SQLite triage scans on eval-only refresh", async () => {
+    const chess = new Chess();
+    chess.move("e4");
+    chess.move("e5");
+    chess.move("Nf3");
+    chess.move("Nc6");
+    const fullFen = chess.fen();
+    const fenKey = normalizeRepertoireFenKey(fullFen);
+    const tree: OpeningRepertoireTree = {
+      color: "w",
+      startFenKey: fenKey,
+      totalGames: 15,
+      recentGames: 15,
+      olderGames: 0,
+      baselineScorePct: 50,
+      weightedBaselineScorePct: 50,
+      referenceTimestampMs: NOW_MS,
+      nodes: {
+        [fenKey]: {
+          fenKey,
+          fullFen,
+          turn: "w",
+          isUserTurn: true,
+          minPly: 4,
+          avgPly: 4,
+          canonicalLine: "1. e4 e5 2. Nf3 Nc6",
+          topOpeningName: "King's Knight Opening",
+          visits: 15,
+          wins: 12,
+          draws: 0,
+          losses: 3,
+          scorePct: 80,
+          weightedVisits: 15,
+          weightedScorePct: 80,
+          recentVisits: 15,
+          recentWins: 12,
+          recentDraws: 0,
+          recentLosses: 3,
+          recentScorePct: 80,
+          olderVisits: 0,
+          topMoveShare: 0.85,
+          responseEntropy: 0.3,
+          moves: [
+            {
+              san: "Nxe5",
+              uci: "f3e5",
+              toFenKey: "after",
+              toFullFen: fullFen,
+              count: 13,
+              recentCount: 13,
+              olderCount: 0,
+              last5Count: 5,
+              last10Count: 10,
+              consecutiveCleanVisits: 0,
+              weightedCount: 13,
+              wins: 11,
+              draws: 0,
+              losses: 2,
+              recentWins: 11,
+              recentDraws: 0,
+              recentLosses: 2,
+              weightedScoreSum: 11,
+              scorePct: 84.6,
+              recentScorePct: 84.6,
+              weightedScorePct: 84.6,
+              sampleGameIds: [],
+              gameIds: []
+            }
+          ],
+          gameIds: [],
+          lossSampleGameIds: [],
+          winSampleGameIds: []
+        }
+      }
+    };
+    const sharedBase = {
+      color: "w" as const,
+      fenKey,
+      fullFen,
+      ply: 4,
+      canonicalLine: "1. e4 e5 2. Nf3 Nc6",
+      playedUci: "f3e5",
+      playedSan: "Nxe5",
+      visits: 15,
+      moveCount: 13,
+      recentVisits: 15,
+      recentMoveCount: 13,
+      edgeWins: 11,
+      edgeDraws: 0,
+      edgeLosses: 2,
+      effectiveWeight: 13,
+      actualScorePct: 84.6,
+      smoothedScorePct: 80,
+      baselineScorePct: 50,
+      scoreDeficitPct: -30,
+      responseEntropy: 0.3,
+      topMoveShare: 0.85,
+      isAbandoned: false,
+      isResolved: false,
+      evalVerified: true,
+      priorityScore: 20,
+      foldedChildCount: 0,
+      foldedChildLines: [] as readonly string[],
+      sampleGameIds: [] as readonly string[]
+    };
+    const coreStrength: RepertoireFinding = {
+      ...sharedBase,
+      id: `w:strength:${fenKey}`,
+      quadrant: "core_strength"
+    };
+    const practicalWeapon: RepertoireFinding = {
+      ...sharedBase,
+      id: `w:trap:${fenKey}:f3e5`,
+      quadrant: "working_trap",
+      weaponKind: "practical_weapon"
+    };
+    const dismissedWeapon: RepertoireFinding = {
+      ...practicalWeapon,
+      dismissedFromQuadrant: "working_trap"
+    };
+
+    const sharedAnalysis: ColorRepertoireAnalysis = {
+      color: "w",
+      totalGames: 15,
+      recentGames: 15,
+      baselineScorePct: 50,
+      weightedBaselineScorePct: 50,
+      mainLines: [],
+      activeLeaks: [],
+      workingTraps: [practicalWeapon],
+      practicalBlindSpots: [],
+      coreStrengths: [coreStrength],
+      resolvedHabits: [],
+      dismissedFindings: [],
+      habitClusters: [],
+      drift: [],
+      reinforcementActions: [],
+      evalTargets: [],
+      totalEvalCandidates: 0
+    };
+
+    // 1a. Opening Core Strength stays on Core Strength (NOT Practical Weapon!)
+    let r!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      r = TestRenderer.create(
+        <OpeningNodeScreen
+          analysis={sharedAnalysis}
+          BoardComponent={StubBoard}
+          color="w"
+          finding={coreStrength}
+          initialFenKey={fenKey}
+          tree={tree}
+          onBack={jest.fn()}
+          onTriageFinding={jest.fn()}
+        />
+      );
+    });
+    expect(collectText(findByTestId(r.root, "opening-diagnostic-summary"))).toContain("Core Strength");
+    await act(async () => {
+      r.unmount();
+    });
+
+    // 1b. Opening Dismissed Weapon when Core Strength shares (fenKey, playedUci) stays on Dismissed + Restore!
+    await act(async () => {
+      r = TestRenderer.create(
+        <OpeningNodeScreen
+          analysis={{
+            ...sharedAnalysis,
+            workingTraps: [],
+            dismissedFindings: [dismissedWeapon]
+          }}
+          BoardComponent={StubBoard}
+          color="w"
+          finding={dismissedWeapon}
+          initialFenKey={fenKey}
+          tree={tree}
+          onBack={jest.fn()}
+          onTriageFinding={jest.fn()}
+        />
+      );
+    });
+    expect(collectText(findByTestId(r.root, "opening-diagnostic-summary"))).toContain("Dismissed");
+    expect(queryByTestId(r.root, "opening-action-restore-triage")).not.toBeNull();
+    await act(async () => {
+      r.unmount();
+    });
+
+    // 2. Hub Watchlist renders vanished keep_weapon decision with SAN move label ("Nxe5", NOT raw "f3e5") and 1-tap Restore!
+    const onRestoreTriage = jest.fn();
+    await act(async () => {
+      r = TestRenderer.create(
+        <OpeningsHubView
+          blackAnalysis={{ ...sharedAnalysis, color: "b", workingTraps: [], coreStrengths: [] }}
+          blackTree={{ ...tree, color: "b" }}
+          cachedEvalCount={0}
+          initialColor="w"
+          persistedUiState={{
+            watchlistOpen: true,
+            resolvedOpen: false,
+            dismissedOpen: false,
+            showAllLeaks: false,
+            showAllBlindSpots: false
+          }}
+          triageDecisions={[
+            {
+              decisionKey: `w|${fenKey}|f3e5`,
+              color: "w",
+              fenKey,
+              moveUci: "f3e5",
+              status: "keep_weapon",
+              updatedAt: NOW_ISO
+            }
+          ]}
+          whiteAnalysis={{ ...sharedAnalysis, workingTraps: [] }}
+          whiteTree={tree}
+          onRestoreTriage={onRestoreTriage}
+          onSelectNode={jest.fn()}
+        />
+      );
+    });
+    const watchlistText = collectText(findByTestId(r.root, "openings-watchlist-content")).join(" ");
+    expect(watchlistText).toContain("Nxe5");
+    expect(watchlistText).not.toContain("f3e5");
+    await act(async () => {
+      findByTestId(r.root, `openings-kept-restore-${fenKey}-f3e5`).props.onPress();
+    });
+    expect(onRestoreTriage).toHaveBeenCalledWith({
+      color: "w",
+      fenKey,
+      moveUci: "f3e5"
+    });
+    await act(async () => {
+      r.unmount();
+    });
+
+    // 2b. Astra R2 #4: Low-sample Hub (< 5 games) STILL exposes stored kept & dismissed decisions with Restore controls!
+    const onRestoreLowSample = jest.fn();
+    await act(async () => {
+      r = TestRenderer.create(
+        <OpeningsHubView
+          blackAnalysis={{ ...sharedAnalysis, color: "b", totalGames: 0, workingTraps: [], coreStrengths: [] }}
+          blackTree={{ ...tree, color: "b", totalGames: 0 }}
+          cachedEvalCount={0}
+          initialColor="w"
+          persistedUiState={{
+            watchlistOpen: true,
+            resolvedOpen: false,
+            dismissedOpen: true,
+            showAllLeaks: false,
+            showAllBlindSpots: false
+          }}
+          triageDecisions={[
+            {
+              decisionKey: `w|${fenKey}|f3e5`,
+              color: "w",
+              fenKey,
+              moveUci: "f3e5",
+              status: "keep_weapon",
+              updatedAt: NOW_ISO
+            },
+            {
+              decisionKey: `w|${fenKey}|`,
+              color: "w",
+              fenKey,
+              moveUci: "",
+              status: "dismissed",
+              updatedAt: NOW_ISO
+            }
+          ]}
+          whiteAnalysis={{ ...sharedAnalysis, totalGames: 2, workingTraps: [], coreStrengths: [] }}
+          whiteTree={{ ...tree, totalGames: 2 }}
+          onRestoreTriage={onRestoreLowSample}
+          onSelectNode={jest.fn()}
+        />
+      );
+    });
+    expect(queryByTestId(r.root, "openings-low-sample")).not.toBeNull();
+    expect(queryByTestId(r.root, "openings-watchlist-section")).not.toBeNull();
+    expect(queryByTestId(r.root, "openings-dismissed-section")).not.toBeNull();
+    await act(async () => {
+      findByTestId(r.root, `openings-kept-restore-${fenKey}-f3e5`).props.onPress();
+      findByTestId(r.root, `openings-dismissed-restore-${fenKey}`).props.onPress();
+    });
+    expect(onRestoreLowSample).toHaveBeenNthCalledWith(1, {
+      color: "w",
+      fenKey,
+      moveUci: "f3e5"
+    });
+    expect(onRestoreLowSample).toHaveBeenNthCalledWith(2, {
+      color: "w",
+      fenKey
+    });
+    await act(async () => {
+      r.unmount();
+    });
+
+    // 3. Astra Medium #10 + R2 #5: ZERO synchronous store.listOpeningTriageDecisions() calls on
+    //    cold first render (before async snapshot resolves) AND 0 additional calls on eval-only refresh!
+    const { useOpeningRepertoireController } = require("../src/components/openings/useOpeningRepertoireController.tsx");
+    const store = new MemoryStore();
+    const listTriageSpy = jest.spyOn(store, "listOpeningTriageDecisions");
+    const service = new PracticeService(store);
+    let ctrlRef!: ReturnType<typeof useOpeningRepertoireController>;
+    let callsObservedDuringRender = 0;
+    const deferPersistRef = { current: false };
+    const Harness = () => {
+      const ctrl = useOpeningRepertoireController({
+        service,
+        isGamesTab: true,
+        currentTimeMs: () => NOW_MS,
+        onReviewMutated: () => undefined,
+        deferPersistentSnapshotRef: deferPersistRef
+      });
+      callsObservedDuringRender = listTriageSpy.mock.calls.length;
+      ctrlRef = ctrl;
+      return null;
+    };
+    await act(async () => {
+      r = TestRenderer.create(<Harness />);
+    });
+    // Switch to Openings WITHOUT awaiting timers: synchronous render must perform 0 store reads!
+    act(() => {
+      ctrlRef.setGamesHubView("openings");
+    });
+    expect(callsObservedDuringRender).toBe(0);
+
+    // Let async snapshot build settle, then assert eval-only refresh during scan causes 0 additional store reads!
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    const callsAfterAsyncLoad = listTriageSpy.mock.calls.length;
+    expect(callsAfterAsyncLoad).toBeGreaterThanOrEqual(1);
+
+    deferPersistRef.current = true;
+    service.saveOpeningNodeEval({
+      fenKey,
+      depth: 15,
+      requestedMultiPv: 3,
+      lines: [{ move: "f1c4", score: createRepertoireCpScore(35, "w") }],
+      updatedAt: NOW_ISO
+    });
+    await act(async () => {
+      ctrlRef.bumpOpeningRevision();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    expect(listTriageSpy.mock.calls.length).toBe(callsAfterAsyncLoad);
+
+    await act(async () => {
+      r.unmount();
     });
   });
 });

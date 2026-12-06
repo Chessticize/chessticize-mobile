@@ -82,12 +82,14 @@ import {
   encodeCompactOpeningMoves,
   normalizeStoredOpeningPuzzle,
   OPENING_REPERTOIRE_CACHE_VERSION,
+  openingTriageDigestFor,
   storedOpeningPuzzleToPuzzle,
   type OpeningPuzzleFilter,
   type StoredOpeningGameMoves,
   type StoredOpeningNodeEval,
   type StoredOpeningPuzzle,
-  type StoredOpeningRepertoireCache
+  type StoredOpeningRepertoireCache,
+  type StoredOpeningTriageDecision
 } from "./opening-repertoire-store.ts";
 import type {
   ClearSyncedHistoryResult,
@@ -569,7 +571,7 @@ export interface SyncSQLiteStoreOptions {
   randomId: () => string;
 }
 
-export const CURRENT_SCHEMA_VERSION = 40;
+export const CURRENT_SCHEMA_VERSION = 41;
 const MAX_SQL_ID_FILTER_VALUES = 400;
 
 interface SQLiteMigration {
@@ -618,7 +620,8 @@ const SQLITE_MIGRATIONS: readonly SQLiteMigration[] = [
   { from: 36, to: 37, apply: migrateV36ToV37 },
   { from: 37, to: 38, apply: migrateV37ToV38 },
   { from: 38, to: 39, apply: migrateV38ToV39 },
-  { from: 39, to: 40, apply: migrateV39ToV40 }
+  { from: 39, to: 40, apply: migrateV39ToV40 },
+  { from: 40, to: 41, apply: migrateV40ToV41 }
 ];
 
 export class SyncSQLiteStore implements PracticeStore {
@@ -631,6 +634,7 @@ export class SyncSQLiteStore implements PracticeStore {
   private readonly gamesV1MutationVersions: GamesV1MutationVersions = {
     games: 0,
     openingEvals: 0,
+    openingTriage: 0,
     userPuzzles: 0
   };
 
@@ -3704,6 +3708,7 @@ export class SyncSQLiteStore implements PracticeStore {
              WHEN 'user_puzzle' THEN 2
              WHEN 'opening_puzzle' THEN 2
              WHEN 'opening_eval_shard' THEN 2
+             WHEN 'opening_triage' THEN 2
              WHEN 'maia_rated_game' THEN 2
              ELSE 3
            END ASC,
@@ -3832,6 +3837,13 @@ export class SyncSQLiteStore implements PracticeStore {
               shardKey: identity.entityKey,
               evals
             } satisfies GamesV1OpeningEvalShard);
+          }
+          break;
+        }
+        case "opening_triage": {
+          const decision = this.getOpeningTriageDecision(identity.entityKey);
+          if (decision) {
+            values.set(mapKey, decision);
           }
           break;
         }
@@ -4024,6 +4036,7 @@ export class SyncSQLiteStore implements PracticeStore {
       userPuzzles: this.listUserPuzzles({ includeArchived: true }),
       openingPuzzles: this.listOpeningPuzzles({ includeArchived: true }),
       openingNodeEvals: this.listOpeningNodeEvals(),
+      openingTriageDecisions: this.listOpeningTriageDecisions(),
       ugAttempts: allExported.attempts.filter((a) => isUserGamePuzzleId(a.puzzleId)),
       ugReviewQueue: allExported.reviewQueue.filter((r) => isUserGamePuzzleId(r.puzzleId)),
       ugReviewRemovals: (allExported.reviewRemovals ?? []).filter((r) =>
@@ -4187,6 +4200,22 @@ export class SyncSQLiteStore implements PracticeStore {
               this.deleteImportedGameRows(gameId);
             },
             getUserPuzzle: (puzzleId) => this.getUserPuzzle(puzzleId),
+            getUserPuzzlesByIds: (puzzleIds) => {
+              const out = new Map<string, StoredUserPuzzle>();
+              if (puzzleIds.length === 0) return out;
+              for (let start = 0; start < puzzleIds.length; start += MAX_SQL_ID_FILTER_VALUES) {
+                const slice = puzzleIds.slice(start, start + MAX_SQL_ID_FILTER_VALUES);
+                const placeholders = slice.map(() => "?").join(", ");
+                const rows = this.db
+                  .prepare(`SELECT * FROM user_puzzles WHERE id IN (${placeholders})`)
+                  .all(...slice) as UserPuzzleRow[];
+                for (const row of rows) {
+                  const decoded = userPuzzleFromRow(row);
+                  out.set(decoded.id, decoded);
+                }
+              }
+              return out;
+            },
             listUserPuzzlesForGame: (gameId) =>
               this.listUserPuzzles({ gameId, includeArchived: true }),
             upsertSyncedUserPuzzle: (stored) => {
@@ -4261,6 +4290,24 @@ export class SyncSQLiteStore implements PracticeStore {
               this.gamesV1MutationVersions.userPuzzles += 1;
             },
             getOpeningPuzzle: (puzzleId) => this.getOpeningPuzzle(puzzleId),
+            getOpeningPuzzlesByIds: (puzzleIds) => {
+              const out = new Map<string, StoredOpeningPuzzle>();
+              if (puzzleIds.length === 0) return out;
+              for (let start = 0; start < puzzleIds.length; start += MAX_SQL_ID_FILTER_VALUES) {
+                const slice = puzzleIds.slice(start, start + MAX_SQL_ID_FILTER_VALUES);
+                const placeholders = slice.map(() => "?").join(", ");
+                const rows = this.db
+                  .prepare(`SELECT * FROM opening_puzzles WHERE id IN (${placeholders})`)
+                  .all(...slice) as Record<string, unknown>[];
+                for (const row of rows) {
+                  const decoded = decodeOpeningPuzzleRow(row);
+                  if (decoded) {
+                    out.set(decoded.id, decoded);
+                  }
+                }
+              }
+              return out;
+            },
             upsertSyncedOpeningPuzzle: (stored) => {
               this.upsertOpeningPuzzle(stored);
             },
@@ -4296,6 +4343,41 @@ export class SyncSQLiteStore implements PracticeStore {
                 }
                 shardMap.set(record.fenKey, record);
               }
+            },
+            getOpeningTriageDecision: (decisionKey) => this.getOpeningTriageDecision(decisionKey),
+            listOpeningTriageDecisions: () => this.listOpeningTriageDecisions(),
+            upsertSyncedOpeningTriageDecision: (record) => {
+              this.upsertOpeningTriageDecision(record);
+            },
+            listUserGameReviewQueueStates: (puzzleIds) => {
+              if (puzzleIds) {
+                const filtered = puzzleIds.filter((id) => isUserGamePuzzleId(id));
+                if (filtered.length === 0) {
+                  return [];
+                }
+                const out: ReviewQueueState[] = [];
+                for (let start = 0; start < filtered.length; start += MAX_SQL_ID_FILTER_VALUES) {
+                  const slice = filtered.slice(start, start + MAX_SQL_ID_FILTER_VALUES);
+                  const placeholders = slice.map(() => "?").join(", ");
+                  const rows = this.db
+                    .prepare(
+                      `SELECT * FROM review_queue
+                       WHERE puzzle_id IN (${placeholders})`
+                    )
+                    .all(...slice) as ReviewRow[];
+                  for (const row of rows) {
+                    out.push(reviewFromRow(row));
+                  }
+                }
+                return out;
+              }
+              const rows = this.db
+                .prepare("SELECT * FROM review_queue WHERE puzzle_id LIKE 'ug_%'")
+                .all() as ReviewRow[];
+              return rows.map(reviewFromRow);
+            },
+            removeSyncedReviewSchedule: (context, removedAtIso) => {
+              this.removeReview(context, removedAtIso);
             },
             migrateSyncedDuplicateReview: (loser, winner, nowIso) =>
               this.migrateUserPuzzleReviews([loser], winner, nowIso),
@@ -4819,14 +4901,76 @@ export class SyncSQLiteStore implements PracticeStore {
     const newestEvalRow = this.db
       .prepare("SELECT updated_at FROM opening_node_evals ORDER BY updated_at DESC LIMIT 1")
       .get() as { updated_at: string } | undefined;
+    const triageDigest = openingTriageDigestFor(this.listOpeningTriageDecisions());
     return [
       OPENING_REPERTOIRE_CACHE_VERSION,
       String(gameCountRow?.count ?? 0),
       newestGameRow ? `${newestGameRow.played_at}#${newestGameRow.id}` : "",
       oldestGameRow ? `${oldestGameRow.played_at}#${oldestGameRow.id}` : "",
       String(evalCountRow?.count ?? 0),
-      newestEvalRow?.updated_at ?? ""
+      newestEvalRow?.updated_at ?? "",
+      triageDigest
     ].join("|");
+  }
+
+  getOpeningTriageDecision(decisionKey: string): StoredOpeningTriageDecision | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT decision_key, color, fen_key, move_uci, status, updated_at
+         FROM opening_triage_decisions
+         WHERE decision_key = ?`
+      )
+      .get(decisionKey) as Record<string, unknown> | undefined;
+    return row ? decodeOpeningTriageDecisionRow(row) : undefined;
+  }
+
+  listOpeningTriageDecisions(): StoredOpeningTriageDecision[] {
+    const rows = this.db
+      .prepare(
+        `SELECT decision_key, color, fen_key, move_uci, status, updated_at
+         FROM opening_triage_decisions
+         ORDER BY decision_key ASC`
+      )
+      .all() as Record<string, unknown>[];
+    const results: StoredOpeningTriageDecision[] = [];
+    for (const row of rows) {
+      const decoded = decodeOpeningTriageDecisionRow(row);
+      if (decoded) {
+        results.push(decoded);
+      }
+    }
+    return results;
+  }
+
+  upsertOpeningTriageDecision(record: StoredOpeningTriageDecision): void {
+    this.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO opening_triage_decisions (
+             decision_key, color, fen_key, move_uci, status, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(decision_key) DO UPDATE SET
+             color = excluded.color,
+             fen_key = excluded.fen_key,
+             move_uci = excluded.move_uci,
+             status = excluded.status,
+             updated_at = excluded.updated_at`
+        )
+        .run(
+          record.decisionKey,
+          record.color,
+          record.fenKey,
+          record.moveUci,
+          record.status,
+          record.updatedAt
+        );
+      this.db.prepare("DELETE FROM opening_repertoire_cache").run();
+      this.stageGamesV1LocalMutation(
+        [{ kind: "opening_triage", entityKey: record.decisionKey }],
+        record.updatedAt
+      );
+      this.gamesV1MutationVersions.openingTriage += 1;
+    });
   }
 
   private deleteUnreferencedUserPuzzleCacheRow(puzzleId: string): void {
@@ -6000,6 +6144,7 @@ function repairKnownSchemaDrift(db: SyncSqliteDatabase): void {
   migrateV37ToV38(db);
   migrateV38ToV39(db);
   migrateV39ToV40(db);
+  migrateV40ToV41(db);
   repairLegacyOpeningPuzzles(db);
 }
 
@@ -6015,6 +6160,7 @@ function hasOpeningRepertoireSchema(db: SyncSqliteDatabase): boolean {
     hasTable(db, "opening_game_moves") &&
     hasIndex(db, "opening_game_moves_color_played_idx") &&
     hasTable(db, "opening_repertoire_cache") &&
+    hasTable(db, "opening_triage_decisions") &&
     hasIndex(db, "imported_games_platform_username_played_idx")
   );
 }
@@ -7660,6 +7806,56 @@ function migrateV39ToV40(db: SyncSqliteDatabase): void {
     "maia_updated_at",
     "ALTER TABLE opening_node_evals ADD COLUMN maia_updated_at TEXT"
   );
+}
+
+function migrateV40ToV41(db: SyncSqliteDatabase): void {
+  const hadTriageTable = hasTable(db, "opening_triage_decisions");
+  // Intentionally no narrow CHECK constraint on `status` so future triage statuses
+  // from newer clients round-trip cleanly across older clients during CloudKit sync.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS opening_triage_decisions (
+      decision_key TEXT PRIMARY KEY,
+      color TEXT NOT NULL CHECK (color IN ('w', 'b')),
+      fen_key TEXT NOT NULL,
+      move_uci TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  // One-time GamesV1 zone-token reset ONLY when upgrading from a pre-v41 schema without
+  // `opening_triage_decisions`, so any `opening_triage` records skipped past a v40 token
+  // are backfilled on the next sync while idempotent drift repairs never clear the token.
+  if (!hadTriageTable && hasTable(db, "games_v1_sync_state")) {
+    db.exec(`
+      UPDATE games_v1_sync_state
+      SET server_change_token = NULL,
+          server_change_token_fingerprint = NULL
+      WHERE server_change_token IS NOT NULL;
+    `);
+  }
+}
+
+function decodeOpeningTriageDecisionRow(
+  row: Record<string, unknown>
+): StoredOpeningTriageDecision | undefined {
+  if (
+    typeof row.decision_key !== "string" ||
+    (row.color !== "w" && row.color !== "b") ||
+    typeof row.fen_key !== "string" ||
+    typeof row.move_uci !== "string" ||
+    typeof row.status !== "string" ||
+    typeof row.updated_at !== "string"
+  ) {
+    return undefined;
+  }
+  return {
+    decisionKey: row.decision_key,
+    color: row.color,
+    fenKey: row.fen_key,
+    moveUci: row.move_uci,
+    status: row.status as StoredOpeningTriageDecision["status"],
+    updatedAt: row.updated_at
+  };
 }
 
 function decodeOpeningGameMovesRow(

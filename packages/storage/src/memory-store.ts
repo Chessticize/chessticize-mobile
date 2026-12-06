@@ -59,12 +59,14 @@ import type {
 } from "../../core/src/index.ts";
 import {
   OPENING_REPERTOIRE_CACHE_VERSION,
+  openingTriageDigestFor,
   storedOpeningPuzzleToPuzzle,
   type OpeningPuzzleFilter,
   type StoredOpeningGameMoves,
   type StoredOpeningNodeEval,
   type StoredOpeningPuzzle,
-  type StoredOpeningRepertoireCache
+  type StoredOpeningRepertoireCache,
+  type StoredOpeningTriageDecision
 } from "./opening-repertoire-store.ts";
 import { selectUserGamePuzzlesFromStore } from "./composite-puzzle-source.ts";
 import {
@@ -192,13 +194,15 @@ export class MemoryStore implements PracticeStore {
   private openingPuzzles = new Map<string, StoredOpeningPuzzle>();
   private openingGameMoves = new Map<string, StoredOpeningGameMoves>();
   private openingRepertoireCache = new Map<string, StoredOpeningRepertoireCache>();
+  private openingTriageDecisions = new Map<string, StoredOpeningTriageDecision>();
   private settings = defaultPracticeSettings();
   private appReviewRequestAttempt: AppReviewRequestAttempt | undefined;
   private tacticalProfileSourceRevision = 0;
   private readonly gamesV1MutationVersions: GamesV1MutationVersions = {
     games: 0,
     openingEvals: 0,
-    userPuzzles: 0
+    userPuzzles: 0,
+    openingTriage: 0
   };
   private gamesV1State: GamesV1LocalState = { zoneInitialized: false };
   private readonly gamesV1SyncedHashes = new Map<string, string>();
@@ -2053,6 +2057,13 @@ export class MemoryStore implements PracticeStore {
           }
           break;
         }
+        case "opening_triage": {
+          const decision = this.getOpeningTriageDecision(identity.entityKey);
+          if (decision) {
+            values.set(mapKey, decision);
+          }
+          break;
+        }
         case "ug_attempt": {
           const attempt = this.getAttempt(identity.entityKey);
           if (attempt && isUserGamePuzzleId(attempt.puzzleId)) {
@@ -2146,6 +2157,7 @@ export class MemoryStore implements PracticeStore {
       userPuzzles: this.listUserPuzzles({ includeArchived: true }),
       openingPuzzles: this.listOpeningPuzzles({ includeArchived: true }),
       openingNodeEvals: this.listOpeningNodeEvals(),
+      openingTriageDecisions: this.listOpeningTriageDecisions(),
       ugAttempts: allExported.attempts.filter((a) => isUserGamePuzzleId(a.puzzleId)),
       ugReviewQueue: allExported.reviewQueue.filter((r) => isUserGamePuzzleId(r.puzzleId)),
       ugReviewRemovals: (allExported.reviewRemovals ?? []).filter((r) =>
@@ -2218,6 +2230,14 @@ export class MemoryStore implements PracticeStore {
             this.deleteImportedGameRecords(gameId);
           },
           getUserPuzzle: (puzzleId) => this.getUserPuzzle(puzzleId),
+          getUserPuzzlesByIds: (puzzleIds) => {
+            const out = new Map<string, StoredUserPuzzle>();
+            for (const puzzleId of puzzleIds) {
+              const found = this.getUserPuzzle(puzzleId);
+              if (found) out.set(puzzleId, found);
+            }
+            return out;
+          },
           listUserPuzzlesForGame: (gameId) =>
             this.listUserPuzzles({ gameId, includeArchived: true }),
           upsertSyncedUserPuzzle: (puzzle) => {
@@ -2238,6 +2258,14 @@ export class MemoryStore implements PracticeStore {
             this.gamesV1MutationVersions.userPuzzles += 1;
           },
           getOpeningPuzzle: (puzzleId) => this.getOpeningPuzzle(puzzleId),
+          getOpeningPuzzlesByIds: (puzzleIds) => {
+            const out = new Map<string, StoredOpeningPuzzle>();
+            for (const puzzleId of puzzleIds) {
+              const found = this.getOpeningPuzzle(puzzleId);
+              if (found) out.set(puzzleId, found);
+            }
+            return out;
+          },
           upsertSyncedOpeningPuzzle: (puzzle) => {
             this.upsertOpeningPuzzle(puzzle);
           },
@@ -2269,6 +2297,24 @@ export class MemoryStore implements PracticeStore {
               ].sort((a, b) => a.fenKey.localeCompare(b.fenKey));
               openingShardsByKey.set(shardKey, nextBucket);
             }
+          },
+          getOpeningTriageDecision: (decisionKey) => this.getOpeningTriageDecision(decisionKey),
+          listOpeningTriageDecisions: () => this.listOpeningTriageDecisions(),
+          upsertSyncedOpeningTriageDecision: (record) => {
+            this.upsertOpeningTriageDecision(record);
+          },
+          listUserGameReviewQueueStates: (puzzleIds) => {
+            const idFilter = puzzleIds ? new Set(puzzleIds) : null;
+            const out: ReviewQueueState[] = [];
+            for (const item of this.reviewQueue.values()) {
+              if (!isUserGamePuzzleId(item.puzzleId)) continue;
+              if (idFilter && !idFilter.has(item.puzzleId)) continue;
+              out.push(item);
+            }
+            return out;
+          },
+          removeSyncedReviewSchedule: (context, removedAtIso) => {
+            this.removeReview(context, removedAtIso);
           },
           migrateSyncedDuplicateReview: (loser, winner, nowIso) =>
             this.migrateUserPuzzleReviews([loser], winner, nowIso),
@@ -2526,8 +2572,30 @@ export class MemoryStore implements PracticeStore {
       newestGame ? `${newestGame.playedAt}#${newestGame.id}` : "",
       oldestGame ? `${oldestGame.playedAt}#${oldestGame.id}` : "",
       String(this.openingNodeEvals.size),
-      newestEvalUpdatedAt
+      newestEvalUpdatedAt,
+      openingTriageDigestFor(this.listOpeningTriageDecisions())
     ].join("|");
+  }
+
+  getOpeningTriageDecision(decisionKey: string): StoredOpeningTriageDecision | undefined {
+    const existing = this.openingTriageDecisions.get(decisionKey);
+    return existing ? { ...existing } : undefined;
+  }
+
+  listOpeningTriageDecisions(): StoredOpeningTriageDecision[] {
+    return [...this.openingTriageDecisions.values()]
+      .sort((a, b) => a.decisionKey.localeCompare(b.decisionKey))
+      .map((item) => ({ ...item }));
+  }
+
+  upsertOpeningTriageDecision(record: StoredOpeningTriageDecision): void {
+    this.openingTriageDecisions.set(record.decisionKey, { ...record });
+    this.openingRepertoireCache.clear();
+    this.stageGamesV1LocalMutation(
+      [{ kind: "opening_triage", entityKey: record.decisionKey }],
+      record.updatedAt
+    );
+    this.gamesV1MutationVersions.openingTriage += 1;
   }
 
   private isPuzzleReferencedByHistoryOrReview(puzzleId: string): boolean {

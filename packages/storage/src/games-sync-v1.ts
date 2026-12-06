@@ -2,15 +2,19 @@ import {
   isUserGamePuzzleId,
   MAIA_TIME_CLASSES,
   normalizePremoveMode,
+  openingTriageDecisionKey,
   preferredMaiaRatingAnchor,
   preferredReviewScheduleChange,
   recomputeMaiaRatingFromGames,
+  reviewScheduleChangedAt,
   type MaiaRatedGameRecord,
   type MaiaRatingAnchorRecord,
   type MaiaSetupPreferences,
   type MaiaTimeClass,
   type PremoveMode,
   type RatingRecord,
+  type ReviewContext,
+  type ReviewQueueState,
   type ReviewScheduleRemoval,
   type UserGamePuzzleRatingSource
 } from "../../core/src/index.ts";
@@ -19,6 +23,7 @@ import {
   compareCanonicalUserPuzzleDecisionWinner,
   isExplicitlyUserArchivedPuzzle,
   isUserGameRatingKey,
+  puzzleDecisionPositionKey,
   USER_PUZZLE_CONTENT_REVISION,
   userPuzzleDecisionKey,
   type GameAnalysisStatus,
@@ -31,7 +36,8 @@ import {
 import {
   normalizeStoredOpeningPuzzle,
   type StoredOpeningNodeEval,
-  type StoredOpeningPuzzle
+  type StoredOpeningPuzzle,
+  type StoredOpeningTriageDecision
 } from "./opening-repertoire-store.ts";
 import {
   DEFAULT_GAME_REVIEW_AUTO_SYNC_COOLDOWN_MINUTES,
@@ -79,6 +85,7 @@ export type GamesV1RecordKind =
   | "user_puzzle"
   | "opening_puzzle"
   | "opening_eval_shard"
+  | "opening_triage"
   | "ug_attempt"
   | "ug_review_schedule"
   | "ug_rating"
@@ -164,6 +171,7 @@ export interface GamesV1LocalSnapshot {
   userPuzzles: StoredUserPuzzle[];
   openingPuzzles: StoredOpeningPuzzle[];
   openingNodeEvals: StoredOpeningNodeEval[];
+  openingTriageDecisions?: StoredOpeningTriageDecision[];
   ugAttempts: AttemptHistoryRow[];
   ugReviewQueue: ExportedReviewQueueState[];
   ugReviewRemovals: ReviewScheduleRemoval[];
@@ -178,6 +186,11 @@ export interface GamesV1RemoteMergeBatch {
   userPuzzles: StoredUserPuzzle[];
   openingPuzzles: StoredOpeningPuzzle[];
   openingEvalShards: GamesV1OpeningEvalShard[];
+  openingTriageDecisions?: StoredOpeningTriageDecision[];
+  /** Internal hint set by chunked apply on non-final triage chunks to defer existing-schedule scan until the final chunk. */
+  deferTriageScheduleReconcile?: boolean;
+  /** Internal active triage decision keys accumulated from earlier deferred chunks to reconcile once on the final chunk. */
+  reconcileActiveTriageKeys?: string[];
   ugAttempts: AttemptHistoryRow[];
   ugReviewQueue: ExportedReviewQueueState[];
   ugReviewRemovals: ReviewScheduleRemoval[];
@@ -224,6 +237,7 @@ export interface GamesV1ApplyResult {
   /** Newly added opening puzzles that did not exist locally. */
   newOpeningPuzzles: number;
   openingNodeEvals: number;
+  openingTriage?: number;
   ugAttempts: number;
   ugReviewQueue: number;
   maiaRatedGames: number;
@@ -295,6 +309,7 @@ export function hasGamesV1RemoteChanges(applied: GamesV1ApplyResult): boolean {
     applied.userPuzzles > 0 ||
     applied.openingPuzzles > 0 ||
     applied.openingNodeEvals > 0 ||
+    (applied.openingTriage ?? 0) > 0 ||
     applied.ugAttempts > 0 ||
     applied.ugReviewQueue > 0 ||
     applied.maiaRatedGames > 0 ||
@@ -347,6 +362,7 @@ const EMPTY_APPLY_RESULT: GamesV1ApplyResult = {
   openingPuzzles: 0,
   newOpeningPuzzles: 0,
   openingNodeEvals: 0,
+  openingTriage: 0,
   ugAttempts: 0,
   ugReviewQueue: 0,
   maiaRatedGames: 0,
@@ -387,6 +403,7 @@ export const GAMES_V1_OUTBOX_KIND_PRIORITY: Readonly<Record<GamesV1RecordKind, n
   user_puzzle: 2,
   opening_puzzle: 2,
   opening_eval_shard: 2,
+  opening_triage: 2,
   maia_rated_game: 2,
   ug_attempt: 3,
   ug_review_schedule: 3,
@@ -437,6 +454,7 @@ export function isGamesV1RecordKind(value: unknown): value is GamesV1RecordKind 
     value === "user_puzzle" ||
     value === "opening_puzzle" ||
     value === "opening_eval_shard" ||
+    value === "opening_triage" ||
     value === "ug_attempt" ||
     value === "ug_review_schedule" ||
     value === "ug_rating" ||
@@ -791,6 +809,23 @@ export function mergeOpeningEvalShards(
 }
 
 /**
+ * Pure total-order LWW merge for `StoredOpeningTriageDecision` records sharing a `decisionKey`.
+ * Strictly associative, commutative, and idempotent across all 3-device merge orders; tolerates
+ * unknown future status values deterministically without throwing.
+ */
+export function mergeStoredOpeningTriageDecisions(
+  local: StoredOpeningTriageDecision,
+  incoming: StoredOpeningTriageDecision
+): StoredOpeningTriageDecision {
+  if (incoming.updatedAt !== local.updatedAt) {
+    return incoming.updatedAt > local.updatedAt ? { ...incoming } : { ...local };
+  }
+  const keyLocal = `${local.status}\u001f${local.color}\u001f${local.fenKey}\u001f${local.moveUci}`;
+  const keyIncoming = `${incoming.status}\u001f${incoming.color}\u001f${incoming.fenKey}\u001f${incoming.moveUci}`;
+  return keyIncoming >= keyLocal ? { ...incoming } : { ...local };
+}
+
+/**
  * Deterministic, commutative merge for two `StoredOpeningPuzzle` records with the same `id`.
  * Normalizes both copies, prefers newer `updatedAt` (breaking ties deterministically), and
  * preserves earliest `createdAt`.
@@ -889,6 +924,7 @@ function emptyRemoteMergeBatch(): GamesV1RemoteMergeBatch {
     userPuzzles: [],
     openingPuzzles: [],
     openingEvalShards: [],
+    openingTriageDecisions: [],
     ugAttempts: [],
     ugReviewQueue: [],
     ugReviewRemovals: [],
@@ -953,6 +989,9 @@ async function seedGamesV1OutboxIfNeededAsync(
   for (const [shardKey, evals] of openingShards.entries()) {
     const shard: GamesV1OpeningEvalShard = { shardKey, evals };
     addPresent({ kind: "opening_eval_shard", entityKey: shardKey }, shard);
+  }
+  for (const decision of snapshot.openingTriageDecisions ?? []) {
+    addPresent({ kind: "opening_triage", entityKey: decision.decisionKey }, decision);
   }
   for (const attempt of snapshot.ugAttempts) {
     if (isUserGamePuzzleId(attempt.puzzleId)) {
@@ -1037,6 +1076,7 @@ function isSmallRemoteMergeBatch(batch: GamesV1RemoteMergeBatch): boolean {
     batch.userPuzzles.length <= APPLY_PUZZLES_CHUNK_SIZE &&
     batch.openingPuzzles.length <= APPLY_PUZZLES_CHUNK_SIZE &&
     batch.openingEvalShards.length <= APPLY_OPENING_SHARDS_CHUNK_SIZE &&
+    (batch.openingTriageDecisions?.length ?? 0) <= APPLY_PUZZLES_CHUNK_SIZE &&
     batch.ugAttempts.length <= APPLY_PROGRESS_CHUNK_SIZE &&
     batch.ugReviewQueue.length <= APPLY_PROGRESS_CHUNK_SIZE &&
     batch.ugReviewRemovals.length <= APPLY_PROGRESS_CHUNK_SIZE &&
@@ -1069,6 +1109,7 @@ async function applyGamesV1RemoteBatchChunked(params: {
     batch.userPuzzles.length +
     batch.openingPuzzles.length +
     batch.openingEvalShards.length +
+    (batch.openingTriageDecisions?.length ?? 0) +
     batch.ugAttempts.length +
     batch.ugReviewQueue.length +
     batch.ugReviewRemovals.length +
@@ -1121,6 +1162,7 @@ async function applyGamesV1RemoteBatchChunked(params: {
     chunk.userPuzzles.length +
     chunk.openingPuzzles.length +
     chunk.openingEvalShards.length +
+    (chunk.openingTriageDecisions?.length ?? 0) +
     chunk.ugAttempts.length +
     chunk.ugReviewQueue.length +
     chunk.ugReviewRemovals.length +
@@ -1128,7 +1170,7 @@ async function applyGamesV1RemoteBatchChunked(params: {
     chunk.maiaRatingAnchors.length +
     chunk.maiaRatedGames.length;
 
-  const applyChunk = async (chunk: GamesV1RemoteMergeBatch): Promise<void> => {
+  const applyChunk = async (chunk: GamesV1RemoteMergeBatch): Promise<GamesV1ApplyResult> => {
     if (chunksExecuted > 0) {
       await yieldSlice(options);
     }
@@ -1146,6 +1188,7 @@ async function applyGamesV1RemoteBatchChunked(params: {
     if (hasGamesV1RemoteChanges(delta)) {
       options.onRemoteApplied?.({ ...delta });
     }
+    return delta;
   };
 
   // 1) Tombstones, linked accounts, and synced preferences first so tombstones are persisted
@@ -1213,6 +1256,26 @@ async function applyGamesV1RemoteBatchChunked(params: {
   for (let i = 0; i < batch.openingEvalShards.length; i += APPLY_OPENING_SHARDS_CHUNK_SIZE) {
     const chunk = emptyRemoteMergeBatch();
     chunk.openingEvalShards = batch.openingEvalShards.slice(i, i + APPLY_OPENING_SHARDS_CHUNK_SIZE);
+    await applyChunk(chunk);
+  }
+
+  const triageDecisions = batch.openingTriageDecisions ?? [];
+  const candidateActiveTriageKeys: string[] = [];
+  for (let i = 0; i < triageDecisions.length; i += APPLY_PUZZLES_CHUNK_SIZE) {
+    const slice = triageDecisions.slice(i, i + APPLY_PUZZLES_CHUNK_SIZE);
+    for (const decision of slice) {
+      if (decision.status === "keep_weapon" || decision.status === "dismissed") {
+        candidateActiveTriageKeys.push(decision.decisionKey);
+      }
+    }
+    const isLastTriageChunk = i + APPLY_PUZZLES_CHUNK_SIZE >= triageDecisions.length;
+    const chunk = emptyRemoteMergeBatch();
+    chunk.openingTriageDecisions = slice;
+    if (!isLastTriageChunk) {
+      chunk.deferTriageScheduleReconcile = true;
+    } else if (candidateActiveTriageKeys.length > 0) {
+      chunk.reconcileActiveTriageKeys = candidateActiveTriageKeys;
+    }
     await applyChunk(chunk);
   }
 
@@ -1359,7 +1422,7 @@ export async function syncGamesV1(
     } else {
       const localTombstones = store.gamesV1.listTombstones();
       const localPrefsDirty =
-        state.serverChangeToken !== undefined &&
+        (state.serverChangeToken !== undefined || state.zoneInitialized) &&
         store.gamesV1.hasOutbox({ kind: "games_preferences", entityKey: "default" });
 
       const { batch, hashUpdates } = await decodeGamesV1PageAsync({
@@ -1514,6 +1577,33 @@ async function decodeGamesV1PageAsync(params: {
               shardKey: shard.shardKey,
               evals: shard.evals
             });
+          }
+          break;
+        }
+        case "opening_triage": {
+          const decision = payload.value as Partial<StoredOpeningTriageDecision> | null | undefined;
+          if (
+            decision &&
+            typeof decision.decisionKey === "string" &&
+            (decision.color === "w" || decision.color === "b") &&
+            typeof decision.fenKey === "string" &&
+            typeof decision.moveUci === "string" &&
+            typeof decision.status === "string" &&
+            typeof decision.updatedAt === "string" &&
+            decision.decisionKey === payload.entityKey &&
+            decision.decisionKey ===
+              openingTriageDecisionKey(decision.color, decision.fenKey, decision.moveUci)
+          ) {
+            (batch.openingTriageDecisions ??= []).push({
+              decisionKey: decision.decisionKey,
+              color: decision.color,
+              fenKey: decision.fenKey,
+              moveUci: decision.moveUci,
+              status: decision.status as StoredOpeningTriageDecision["status"],
+              updatedAt: decision.updatedAt
+            });
+          } else {
+            hashUpdates.delete(mapKey);
           }
           break;
         }
@@ -1948,6 +2038,10 @@ export function buildLocalGamesV1RecordMap(
     putPresent({ kind: "opening_eval_shard", entityKey: shardKey }, shard);
   }
 
+  for (const decision of snapshot.openingTriageDecisions ?? []) {
+    putPresent({ kind: "opening_triage", entityKey: decision.decisionKey }, decision);
+  }
+
   for (const attempt of snapshot.ugAttempts) {
     if (isUserGamePuzzleId(attempt.puzzleId)) {
       putPresent({ kind: "ug_attempt", entityKey: attempt.id }, attempt);
@@ -2178,6 +2272,7 @@ function addApplyResult(target: GamesV1ApplyResult, delta: GamesV1ApplyResult): 
   target.openingPuzzles += delta.openingPuzzles;
   target.newOpeningPuzzles += delta.newOpeningPuzzles;
   target.openingNodeEvals += delta.openingNodeEvals;
+  target.openingTriage = (target.openingTriage ?? 0) + (delta.openingTriage ?? 0);
   target.ugAttempts += delta.ugAttempts;
   target.ugReviewQueue += delta.ugReviewQueue;
   target.maiaRatedGames += delta.maiaRatedGames;
@@ -2197,14 +2292,22 @@ export interface GamesV1BatchApplyTarget {
   upsertSyncedImportedGameBundle(bundle: GamesV1ImportedGameBundle): void;
   deleteImportedGameWithoutTombstone(gameId: string): void;
   getUserPuzzle(puzzleId: string): StoredUserPuzzle | undefined;
+  getUserPuzzlesByIds(puzzleIds: readonly string[]): Map<string, StoredUserPuzzle>;
   listUserPuzzlesForGame(gameId: string): StoredUserPuzzle[];
   upsertSyncedUserPuzzle(puzzle: StoredUserPuzzle): void;
   deleteSyncedUserPuzzle(puzzleId: string): void;
   getOpeningPuzzle(puzzleId: string): StoredOpeningPuzzle | undefined;
+  getOpeningPuzzlesByIds(puzzleIds: readonly string[]): Map<string, StoredOpeningPuzzle>;
   upsertSyncedOpeningPuzzle(puzzle: StoredOpeningPuzzle): void;
   deleteSyncedOpeningPuzzle(puzzleId: string): void;
   listOpeningNodeEvalsForShard(shardKey: string): StoredOpeningNodeEval[];
   upsertSyncedOpeningNodeEval(record: StoredOpeningNodeEval): void;
+  getOpeningTriageDecision(decisionKey: string): StoredOpeningTriageDecision | undefined;
+  listOpeningTriageDecisions(): StoredOpeningTriageDecision[];
+  upsertSyncedOpeningTriageDecision(record: StoredOpeningTriageDecision): void;
+  /** List scheduled `ug_*` Review items, optionally scoped to specific `puzzleIds` (avoids full queue scans). */
+  listUserGameReviewQueueStates(puzzleIds?: readonly string[]): ReviewQueueState[];
+  removeSyncedReviewSchedule(context: ReviewContext, removedAtIso: string): void;
   migrateSyncedDuplicateReview(
     loser: StoredUserPuzzle,
     winner: StoredUserPuzzle,
@@ -2490,6 +2593,24 @@ export function applyGamesV1BatchToTarget(
     }
   }
 
+  const changedActiveTriageByKey = new Map<string, StoredOpeningTriageDecision>();
+  for (const incoming of batch.openingTriageDecisions ?? []) {
+    const localDecision = target.getOpeningTriageDecision(incoming.decisionKey);
+    const merged = localDecision
+      ? mergeStoredOpeningTriageDecisions(localDecision, incoming)
+      : { ...incoming };
+    if (!localDecision || hashCanonicalValue(merged) !== hashCanonicalValue(localDecision)) {
+      target.upsertSyncedOpeningTriageDecision(merged);
+      result.openingTriage = (result.openingTriage ?? 0) + 1;
+      if (merged.status === "keep_weapon" || merged.status === "dismissed") {
+        changedActiveTriageByKey.set(merged.decisionKey, merged);
+      }
+    }
+    if (localDecision && hashCanonicalValue(merged) !== hashCanonicalValue(incoming)) {
+      addRestage({ kind: "opening_triage", entityKey: merged.decisionKey });
+    }
+  }
+
   // 5) Import ug_* attempts, review queue, removals, and ratings (for any synced user-game OR opening
   // puzzle definition, including archived historical puzzles so fresh restores keep historical Replay attempts intact).
   const hasKnownPuzzle = (puzzleId: string): boolean =>
@@ -2534,6 +2655,94 @@ export function applyGamesV1BatchToTarget(
           addRestage(migratedIdentity);
         }
       }
+    }
+  }
+
+  // 5b) Reconcile active keep_weapon/dismissed triage decisions against scheduled ug_* Review
+  // items using timestamps so an offline enrollment predating a winning dismissal never survives.
+  // Scoped strictly to avoid O(chunks * reviewQueueSize) scans on large puzzle imports:
+  // - Incoming puzzle/schedule chunks inspect ONLY the touched puzzle IDs via indexed lookup.
+  // - Changed keep_weapon/dismissed triage decisions inspect existing `ug_*` schedules once,
+  //   matching ONLY against the changed decision keys.
+  const reconcileSchedules = (
+    schedules: readonly ReviewQueueState[],
+    decisionsByKey: ReadonlyMap<string, StoredOpeningTriageDecision>
+  ): void => {
+    if (schedules.length === 0 || decisionsByKey.size === 0) return;
+    const uniquePuzzleIds = [...new Set(schedules.map((scheduled) => scheduled.puzzleId))];
+    const userPuzzlesById = target.getUserPuzzlesByIds(uniquePuzzleIds);
+    const missingOpeningIds = uniquePuzzleIds.filter((id) => !userPuzzlesById.has(id));
+    const openingPuzzlesById =
+      missingOpeningIds.length > 0
+        ? target.getOpeningPuzzlesByIds(missingOpeningIds)
+        : new Map<string, StoredOpeningPuzzle>();
+    for (const scheduled of schedules) {
+      const userPuzzle = userPuzzlesById.get(scheduled.puzzleId);
+      const openingPuzzle = userPuzzle ? undefined : openingPuzzlesById.get(scheduled.puzzleId);
+      const puzzle = userPuzzle ?? openingPuzzle;
+      if (!puzzle) continue;
+      const posKey = userPuzzle
+        ? puzzleDecisionPositionKey(userPuzzle)
+        : `${openingPuzzle!.color}|${openingPuzzle!.fenKey}`;
+      const sep = posKey.indexOf("|");
+      if (sep <= 0) continue;
+      const color = posKey.slice(0, sep) as "w" | "b";
+      const fenKey = posKey.slice(sep + 1);
+      const moveUci =
+        puzzle.puzzleKind === "arrow_duel"
+          ? (puzzle.solutionMoves[0]?.trim().toLowerCase() ?? "")
+          : "";
+      if (puzzle.puzzleKind === "arrow_duel" && moveUci.length === 0) continue;
+      const decision = decisionsByKey.get(openingTriageDecisionKey(color, fenKey, moveUci));
+      if (!decision) continue;
+      const scheduleChangedAt = reviewScheduleChangedAt({ kind: "scheduled", review: scheduled });
+      if (decision.updatedAt >= scheduleChangedAt) {
+        target.removeSyncedReviewSchedule(
+          {
+            puzzleId: scheduled.puzzleId,
+            mode: scheduled.mode,
+            ratingKey: scheduled.ratingKey
+          },
+          decision.updatedAt
+        );
+        addRestage({
+          kind: "ug_review_schedule",
+          entityKey: reviewEntityKey(scheduled.puzzleId, scheduled.mode, scheduled.ratingKey)
+        });
+      }
+    }
+  };
+
+  if (!batch.deferTriageScheduleReconcile) {
+    if (batch.reconcileActiveTriageKeys && batch.reconcileActiveTriageKeys.length > 0) {
+      for (const decisionKey of batch.reconcileActiveTriageKeys) {
+        if (changedActiveTriageByKey.has(decisionKey)) continue;
+        const stored = target.getOpeningTriageDecision(decisionKey);
+        if (stored && (stored.status === "keep_weapon" || stored.status === "dismissed")) {
+          changedActiveTriageByKey.set(stored.decisionKey, stored);
+        }
+      }
+    }
+    if (changedActiveTriageByKey.size > 0) {
+      reconcileSchedules(target.listUserGameReviewQueueStates(), changedActiveTriageByKey);
+    }
+  }
+
+  const touchedPuzzleIds = new Set<string>();
+  for (const item of validReviewQueue) touchedPuzzleIds.add(item.puzzleId);
+  for (const puzzle of batch.userPuzzles) touchedPuzzleIds.add(puzzle.id);
+  for (const puzzle of batch.openingPuzzles) touchedPuzzleIds.add(puzzle.id);
+
+  if (touchedPuzzleIds.size > 0) {
+    const touchedSchedules = target.listUserGameReviewQueueStates([...touchedPuzzleIds]);
+    if (touchedSchedules.length > 0) {
+      const activeTriageByKey = new Map<string, StoredOpeningTriageDecision>();
+      for (const decision of target.listOpeningTriageDecisions()) {
+        if (decision.status === "keep_weapon" || decision.status === "dismissed") {
+          activeTriageByKey.set(decision.decisionKey, decision);
+        }
+      }
+      reconcileSchedules(touchedSchedules, activeTriageByKey);
     }
   }
 

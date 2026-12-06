@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Meta, StoryObj } from "@storybook/react-native-web-vite";
@@ -406,6 +406,15 @@ function OpeningsHubStoryShell({
     }
     return createPopulatedOpeningsService(includePhase2Evals);
   }, [includePhase2Evals, lowSample]);
+  const [triageRevision, setTriageRevision] = useState(0);
+  const openingSnapshot = useMemo(() => {
+    void triageRevision;
+    return service.getOpeningRepertoireSnapshot();
+  }, [service, triageRevision]);
+  const openingTriageDecisions = useMemo(() => {
+    void triageRevision;
+    return service.listOpeningTriageDecisions();
+  }, [service, triageRevision]);
 
   return (
     <ScrollView
@@ -421,10 +430,16 @@ function OpeningsHubStoryShell({
         hubView="openings"
         nowMs={STORY_NOW_MS}
         openingAnalysisStateOverride={analysisStateOverride}
+        openingSnapshot={openingSnapshot}
+        openingTriageDecisions={openingTriageDecisions}
         service={service}
         onOpenGameReview={() => undefined}
         onOpenOpeningNode={() => undefined}
         onPracticeMyGamePuzzles={() => undefined}
+        onRestoreOpeningTriage={(params) => {
+          service.setOpeningTriageDecision({ ...params, status: "active" }, STORY_NOW_ISO);
+          setTriageRevision((n) => n + 1);
+        }}
       />
     </ScrollView>
   );
@@ -439,18 +454,23 @@ function OpeningNodeInspectorStoryShell({
   const theme = useTheme();
   const viewport = usePracticeViewport();
   const service = useMemo(() => createPopulatedOpeningsService(true), []);
-  const snapshot = useMemo(() => service.getOpeningRepertoireSnapshot(), [service]);
+  const [triageRevision, setTriageRevision] = useState(0);
+  const snapshot = useMemo(() => {
+    void triageRevision;
+    return service.getOpeningRepertoireSnapshot();
+  }, [service, triageRevision]);
+  const initialSnapshot = useMemo(() => service.getOpeningRepertoireSnapshot(), [service]);
   const evalByFen = useMemo(
     () => new Map(service.listOpeningNodeEvals().map((rec) => [rec.fenKey, rec])),
     [service]
   );
   const finding =
     mode === "leak"
-      ? snapshot.analysis.white.activeLeaks[0]
+      ? initialSnapshot.analysis.white.activeLeaks[0]
       : mode === "trap"
-        ? snapshot.analysis.white.workingTraps[0]
+        ? initialSnapshot.analysis.white.workingTraps[0]
         : mode === "tactical_blind_spot"
-          ? snapshot.analysis.white.practicalBlindSpots.find((b) => b.blindSpotKind === "tactical")
+          ? initialSnapshot.analysis.white.practicalBlindSpots.find((b) => b.blindSpotKind === "tactical")
           : undefined;
   const startKey =
     mode === "browser"
@@ -492,6 +512,10 @@ function OpeningNodeInspectorStoryShell({
         onOpenGameReview={() => undefined}
         onSparWithMaia={() => undefined}
         onToggleReview={() => undefined}
+        onTriageFinding={(params) => {
+          service.setOpeningTriageDecision(params);
+          setTriageRevision((n) => n + 1);
+        }}
       />
     </View>
   );

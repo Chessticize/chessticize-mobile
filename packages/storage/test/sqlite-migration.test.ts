@@ -48,6 +48,7 @@ const SNAPSHOT_TABLES = [
   "opening_node_evals",
   "opening_puzzles",
   "opening_repertoire_cache",
+  "opening_triage_decisions",
   "puzzles",
   "ratings",
   "sprint_sessions",
@@ -2025,6 +2026,62 @@ test("SQLite v33 adds device-local 2.0 onboarding guide columns without touching
       });
     } finally {
       reopenedStore.close();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("SQLite v40->v41 creates opening_triage_decisions and preserves unknown future statuses across reopen", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "chessticize-v41-triage-migration-"));
+  const databasePath = join(directory, "practice.sqlite");
+  try {
+    const setupStore = new SQLiteStore(databasePath);
+    setupStore.migrate();
+    setupStore.db.exec("DROP TABLE opening_triage_decisions");
+    setupStore.db.exec("PRAGMA user_version = 40");
+    setupStore.close();
+
+    const migratedStore = new SQLiteStore(databasePath);
+    migratedStore.migrate();
+    try {
+      assert.equal(schemaVersionForStore(migratedStore), CURRENT_SCHEMA_VERSION);
+      migratedStore.upsertOpeningTriageDecision({
+        decisionKey: "w|rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -|d1h5",
+        color: "w",
+        fenKey: "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -",
+        moveUci: "d1h5",
+        status: "keep_weapon",
+        updatedAt: "2026-12-05T10:00:00.000Z"
+      });
+      // Future client status value must store and round-trip without CHECK failure
+      migratedStore.upsertOpeningTriageDecision({
+        decisionKey: "b|rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -|c7c5",
+        color: "b",
+        fenKey: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -",
+        moveUci: "c7c5",
+        status: "future_pinned_status" as "keep_weapon",
+        updatedAt: "2026-12-05T11:00:00.000Z"
+      });
+    } finally {
+      migratedStore.close();
+    }
+
+    const reopened = new SQLiteStore(databasePath);
+    reopened.migrate();
+    try {
+      const decisions = reopened.listOpeningTriageDecisions();
+      assert.equal(decisions.length, 2);
+      assert.equal(
+        decisions.find((d) => d.moveUci === "d1h5")?.status,
+        "keep_weapon"
+      );
+      assert.equal(
+        decisions.find((d) => d.moveUci === "c7c5")?.status,
+        "future_pinned_status"
+      );
+    } finally {
+      reopened.close();
     }
   } finally {
     await rm(directory, { recursive: true, force: true });

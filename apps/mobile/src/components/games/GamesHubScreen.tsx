@@ -41,7 +41,8 @@ import type {
 } from "../../../../../packages/storage/src/practice-service.ts";
 import {
   isOpeningPuzzleId,
-  type OpeningPuzzlesColorSummary
+  type OpeningPuzzlesColorSummary,
+  type StoredOpeningTriageDecision
 } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import {
   USER_GAME_RATING_KEY_PREFIX,
@@ -195,6 +196,12 @@ export interface GamesHubScreenProps {
   openingLoadError?: string | null;
   openingLoadProgress?: OpeningRepertoireBuildProgress | null;
   openingSnapshot?: OpeningRepertoireSnapshot | null;
+  openingTriageDecisions?: readonly StoredOpeningTriageDecision[];
+  onRestoreOpeningTriage?: (params: {
+    color: RepertoireColor;
+    fenKey: string;
+    moveUci?: string;
+  }) => void;
   onRetryOpeningLoad?: () => void;
   onOpeningCohortFilterChange?: (filter: OpeningRepertoireCohortFilter) => void;
   openingAnalysisStateOverride?: OpeningNodeAnalysisState;
@@ -251,6 +258,8 @@ export function GamesHubScreen({
   openingLoadError = null,
   openingLoadProgress = null,
   openingSnapshot: externalOpeningSnapshot,
+  openingTriageDecisions,
+  onRestoreOpeningTriage,
   onRetryOpeningLoad,
   onOpeningCohortFilterChange,
   openingAnalysisStateOverride,
@@ -2503,6 +2512,12 @@ export function GamesHubScreen({
                   onPausePhase2={openingNodeAnalysis.pause}
                   onResumePhase2={openingNodeAnalysis.resume}
                   onRetryPhase2={openingNodeAnalysis.retry}
+                  {...(openingTriageDecisions
+                    ? { triageDecisions: openingTriageDecisions }
+                    : {})}
+                  {...(onRestoreOpeningTriage
+                    ? { onRestoreTriage: onRestoreOpeningTriage }
+                    : {})}
                   onSelectNode={handleSelectOpeningNode}
                   onStartDeepScan={handleStartOpeningDeepScan}
                   onStartPhase2={handleStartOpeningPhase2}

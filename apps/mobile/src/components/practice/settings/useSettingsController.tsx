@@ -710,6 +710,8 @@ export function useSettingsController({
                       newOpeningPuzzles:
                         pendingRemoteApplied.newOpeningPuzzles + appliedBatch.newOpeningPuzzles,
                       openingNodeEvals: pendingRemoteApplied.openingNodeEvals + appliedBatch.openingNodeEvals,
+                      openingTriage:
+                        (pendingRemoteApplied.openingTriage ?? 0) + (appliedBatch.openingTriage ?? 0),
                       ugAttempts: pendingRemoteApplied.ugAttempts + appliedBatch.ugAttempts,
                       ugReviewQueue: pendingRemoteApplied.ugReviewQueue + appliedBatch.ugReviewQueue,
                       maiaRatedGames: pendingRemoteApplied.maiaRatedGames + appliedBatch.maiaRatedGames,
