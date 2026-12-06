@@ -742,6 +742,7 @@ export function PracticePocScreen({
     closeOpeningInspector,
     handleOpeningCohortFilterChange,
     handleOpeningNodeChange,
+    handleTriageOpeningFinding,
     isFindingInReview: isOpeningFindingInReview,
     openOpeningNode,
     openingCachedEvals,
@@ -752,6 +753,7 @@ export function PracticePocScreen({
     openingLoadProgress,
     openingSnapshot,
     openingSnapshotLoading,
+    openingTriageDecisions,
     persistOpeningSnapshotNow,
     resolveGamePuzzleForFinding,
     resolveOpeningSourceGame,
@@ -765,6 +767,9 @@ export function PracticePocScreen({
     isGamesTab: tab === "games",
     currentTimeMs,
     onReviewMutated: refreshState,
+    onSyncOpportunity: (reason) => {
+      requestQuietICloudSyncRef.current?.(reason);
+    },
     deferPersistentSnapshotRef: openingAnalysisRunningRef
   });
 
@@ -2288,6 +2293,7 @@ export function PracticePocScreen({
                 });
               }}
               onToggleReview={toggleActiveFindingReview}
+              onTriageFinding={handleTriageOpeningFinding}
             />
           ) : (
           <>
@@ -2912,6 +2918,10 @@ export function PracticePocScreen({
                   openingLoadError={openingLoadError}
                   openingLoadProgress={openingLoadProgress}
                   openingSnapshot={openingSnapshot}
+                  openingTriageDecisions={openingTriageDecisions}
+                  onRestoreOpeningTriage={(params) =>
+                    handleTriageOpeningFinding({ ...params, status: "active" })
+                  }
                   onRetryOpeningLoad={retryOpeningLoad}
                   openingsUiState={openingsHubUiState}
                   service={service}

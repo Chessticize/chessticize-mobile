@@ -29,7 +29,8 @@ import type {
   StoredOpeningGameMoves,
   StoredOpeningNodeEval,
   StoredOpeningPuzzle,
-  StoredOpeningRepertoireCache
+  StoredOpeningRepertoireCache,
+  StoredOpeningTriageDecision
 } from "./opening-repertoire-store.ts";
 import { CompositePuzzleSource } from "./composite-puzzle-source.ts";
 import type {
@@ -650,6 +651,18 @@ export class PackBackedPracticeStore implements PracticeStore {
 
   getOpeningRepertoireFingerprint(): string {
     return this.userStore.getOpeningRepertoireFingerprint();
+  }
+
+  getOpeningTriageDecision(decisionKey: string): StoredOpeningTriageDecision | undefined {
+    return this.userStore.getOpeningTriageDecision(decisionKey);
+  }
+
+  listOpeningTriageDecisions(): StoredOpeningTriageDecision[] {
+    return this.userStore.listOpeningTriageDecisions();
+  }
+
+  upsertOpeningTriageDecision(record: StoredOpeningTriageDecision): void {
+    this.userStore.upsertOpeningTriageDecision(record);
   }
 
   getGamesV1MutationVersions(): GamesV1MutationVersions | undefined {

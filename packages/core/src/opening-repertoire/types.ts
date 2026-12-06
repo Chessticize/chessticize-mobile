@@ -90,6 +90,8 @@ export interface OpeningTreeMoveEdge {
   sampleGameIds: readonly string[];
   /** Distinct game IDs that played this edge (used for exact DAG overlap checks). */
   gameIds: readonly string[];
+  /** Exact count of immediate opponent replies played directly after this edge (immune to same-game position revisits). */
+  immediateReplyCounts?: Readonly<Record<string, number>>;
 }
 
 export interface OpeningTreeNode {
@@ -124,6 +126,10 @@ export interface OpeningTreeNode {
   moves: readonly OpeningTreeMoveEdge[];
   /** Distinct game IDs that visited this node (used for exact ancestor/descendant overlap checks). */
   gameIds: readonly string[];
+  /** Most recent losing game IDs at this node (newest-first) for representative Blind Spot samples. */
+  lossSampleGameIds?: readonly string[];
+  /** Most recent winning game IDs at this node (newest-first) for contrasting Blind Spot samples. */
+  winSampleGameIds?: readonly string[];
 }
 
 export interface OpeningRepertoireTree {
@@ -190,6 +196,25 @@ export type RepertoireQuadrant =
  */
 export type BlindSpotKind = "tactical" | "positional";
 
+/**
+ * Distinguishes Watchlist entries between:
+ * - `"working_trap"`: objectively dubious move that opponents rarely punish at the user's band.
+ * - `"practical_weapon"`: sustained high-scoring sharp weapon/gambit (or manually kept weapon)
+ *   where practical results consistently outperform baseline despite engine disapproval.
+ */
+export type OpeningWeaponKind = "working_trap" | "practical_weapon";
+
+export type OpeningTriageStatus = "keep_weapon" | "dismissed" | "active";
+
+export interface OpeningTriageDecision {
+  color: RepertoireColor;
+  fenKey: string;
+  /** User move UCI for move-level findings (`active_leak` / `working_trap`), or `""` for node-level findings (`practical_blind_spot`). */
+  moveUci: string;
+  status: OpeningTriageStatus;
+  updatedAt: string;
+}
+
 export interface NegativeTransferBoardDiff {
   /** Pieces present in the failing position that are absent in the winning sibling (e.g. "bPc6"). */
   addedPieces: readonly string[];
@@ -218,6 +243,14 @@ export interface RepertoireFinding {
   quadrant: RepertoireQuadrant;
   /** Present on `practical_blind_spot` findings to separate sharp Tactical vs multi-option Positional blind spots. */
   blindSpotKind?: BlindSpotKind;
+  /** Present on `working_trap` findings to separate rarely-punished traps from high-scoring/kept practical weapons. */
+  weaponKind?: OpeningWeaponKind;
+  /** True when the player explicitly marked this move as "Keep as weapon". */
+  keptAsWeapon?: boolean;
+  /** Original quadrant before the player dismissed this finding (present on entries in `dismissedFindings`). */
+  dismissedFromQuadrant?: RepertoireQuadrant;
+  /** True on a Practical Blind Spot when the player already plays sound opening move(s) >= 70% of the time at this node. */
+  alreadyPlaysBestMove?: boolean;
   color: RepertoireColor;
   fenKey: string;
   fullFen: string;
@@ -256,6 +289,10 @@ export interface RepertoireFinding {
   evalAfterUserCp?: number;
   winPercentLoss?: number;
   observedPunishRate?: number;
+  /** Exact count of edge-scoped games where opponent played a known punishing reply. */
+  observedPunishedCount?: number;
+  /** Exact count of edge-scoped games whose opponent reply has a known punishment classification. */
+  observedEvaluatedReplyCount?: number;
   maiaPunishProb?: number;
   effectivePunishProb?: number;
   responseEntropy: number;
@@ -376,6 +413,8 @@ export interface ColorRepertoireAnalysis {
   coreStrengths: readonly RepertoireFinding[];
   /** Recurring mistakes the player used to make at still-visited positions but has recently corrected. */
   resolvedHabits: readonly RepertoireFinding[];
+  /** Findings explicitly dismissed by the player (uncapped so Dismissed (N) never fluctuates). */
+  dismissedFindings: readonly RepertoireFinding[];
   habitClusters: readonly RepertoireHabitCluster[];
   reinforcementActions: readonly ReinforcementAction[];
   evalTargets: readonly RepertoireEvalTarget[];

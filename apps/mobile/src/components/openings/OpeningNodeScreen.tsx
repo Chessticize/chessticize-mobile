@@ -15,6 +15,7 @@ import {
   type EngineAnalysisLine,
   type GameReviewEngine,
   type OpeningRepertoireTree,
+  type OpeningTriageStatus,
   type RepertoireBreadcrumbStep,
   type RepertoireColor,
   type RepertoireEngineLine,
@@ -77,6 +78,12 @@ export interface OpeningNodeScreenProps {
   onLaunchArrowDuel?: (finding: RepertoireFinding) => void;
   onLaunchLineDrill?: (finding: RepertoireFinding) => void;
   onToggleReview?: (finding: RepertoireFinding) => void;
+  onTriageFinding?: (params: {
+    color: RepertoireColor;
+    fenKey: string;
+    moveUci?: string;
+    status: OpeningTriageStatus;
+  }) => void;
   onSparWithMaia?: (params: {
     initialFen: string;
     userColor: RepertoireColor;
@@ -145,6 +152,78 @@ function formatDiffPieceToken(token: string): string {
   return piece === "P" ? square : `${piece}${square}`;
 }
 
+function resolveLiveFindingFromAnalysis(
+  analysis: ColorRepertoireAnalysis,
+  fenKey: string,
+  selection?: {
+    id?: string;
+    moveUci?: string;
+    triagedTo?: OpeningTriageStatus;
+  }
+): RepertoireFinding | undefined {
+  const dismissed = analysis.dismissedFindings ?? [];
+  const activeBuckets: readonly (readonly RepertoireFinding[])[] = [
+    analysis.activeLeaks,
+    analysis.practicalBlindSpots,
+    analysis.workingTraps,
+    analysis.coreStrengths,
+    analysis.resolvedHabits ?? []
+  ];
+  const allBuckets: readonly (readonly RepertoireFinding[])[] = [...activeBuckets, dismissed];
+
+  if (selection !== undefined) {
+    // 1. Before any in-screen triage transition, honor the exact selected finding ID so opening
+    //    a Core Strength or Dismissed Weapon never jumps to a different quadrant sharing (fenKey, moveUci).
+    if (!selection.triagedTo && selection.id) {
+      for (const list of allBuckets) {
+        const byId = list.find((f) => f.id === selection.id);
+        if (byId) return byId;
+      }
+    }
+
+    const normalizedUci = selection.moveUci?.trim().toLowerCase() ?? "";
+    const matchesExact = (f: RepertoireFinding) =>
+      f.fenKey === fenKey && (f.playedUci?.trim().toLowerCase() ?? "") === normalizedUci;
+
+    // 2. After an in-screen triage transition, follow the destination quadrant explicitly.
+    if (selection.triagedTo === "dismissed") {
+      const dismissedMatch = dismissed.find(matchesExact);
+      if (dismissedMatch) return dismissedMatch;
+    } else if (selection.triagedTo === "keep_weapon") {
+      const keptMatch =
+        analysis.workingTraps.find((f) => matchesExact(f) && f.keptAsWeapon) ??
+        analysis.workingTraps.find(matchesExact);
+      if (keptMatch) return keptMatch;
+    } else if (selection.triagedTo === "active") {
+      const restoredOrder: readonly (readonly RepertoireFinding[])[] = [
+        analysis.activeLeaks,
+        analysis.practicalBlindSpots,
+        analysis.workingTraps,
+        analysis.resolvedHabits ?? [],
+        analysis.coreStrengths
+      ];
+      for (const list of restoredOrder) {
+        const restoredMatch = list.find(matchesExact);
+        if (restoredMatch) return restoredMatch;
+      }
+    }
+
+    for (const list of allBuckets) {
+      const exact = list.find(matchesExact);
+      if (exact) return exact;
+    }
+  }
+
+  for (const list of activeBuckets) {
+    const anyActive = list.find((f) => f.fenKey === fenKey);
+    if (anyActive) return anyActive;
+  }
+  for (const f of dismissed) {
+    if (f.fenKey === fenKey) return f;
+  }
+  return undefined;
+}
+
 export function OpeningNodeScreen({
   color,
   tree,
@@ -163,6 +242,7 @@ export function OpeningNodeScreen({
   onLaunchArrowDuel,
   onLaunchLineDrill,
   onToggleReview,
+  onTriageFinding,
   onSparWithMaia,
   onOpenGameReview,
   onLiveEngineAnalyzed,
@@ -219,12 +299,36 @@ export function OpeningNodeScreen({
   const isExploring = exploreSteps.length > 0;
   const currentExploreStep = isExploring ? exploreSteps[exploreSteps.length - 1] : undefined;
 
-  // Resolve finding dynamically for whichever repertoire node the user browses to!
+  const [pinnedMoveTarget, setPinnedMoveTarget] = useState<{
+    fenKey: string;
+    moveUci?: string;
+    triagedTo?: OpeningTriageStatus;
+  } | null>(null);
+
+  // Resolve finding dynamically from live `analysis` by exact finding ID (initially) and
+  // explicit triage transition + `(fenKey, playedUci)` identity so mounted Keep -> Dismiss -> Restore
+  // transitions stay locked onto the intended quadrant even when Core Strength shares `(fenKey, playedUci)`.
+  const activeSelection =
+    pinnedMoveTarget?.fenKey === currentTreeFenKey
+      ? {
+          ...(pinnedMoveTarget.moveUci ? { moveUci: pinnedMoveTarget.moveUci } : {}),
+          ...(pinnedMoveTarget.triagedTo ? { triagedTo: pinnedMoveTarget.triagedTo } : {})
+        }
+      : currentTreeFenKey === initialFenKey && finding
+        ? {
+            id: finding.id,
+            ...(finding.playedUci ? { moveUci: finding.playedUci } : {})
+          }
+        : undefined;
   const resolvedNodeFinding: RepertoireFinding | undefined = isExploring
     ? undefined
-    : currentTreeFenKey === initialFenKey && finding
-      ? finding
-      : subtreeSummary[currentTreeFenKey]?.directFinding;
+    : analysis
+      ? resolveLiveFindingFromAnalysis(analysis, currentTreeFenKey, activeSelection) ??
+        subtreeSummary[currentTreeFenKey]?.directFinding ??
+        (currentTreeFenKey === initialFenKey ? finding : undefined)
+      : currentTreeFenKey === initialFenKey && finding
+        ? finding
+        : subtreeSummary[currentTreeFenKey]?.directFinding;
 
   useEffect(() => {
     setShowAllContinuations(false);
@@ -365,10 +469,14 @@ export function OpeningNodeScreen({
   // Contrastive board arrows: habitual mistake (red) vs recommended move (green),
   // or engine-verified sibling shared move in Sibling Comparison mode.
   // Always validate UCI legality against displayFen so stale/corrupt evals never draw illegal arrows.
+  const isTriagedOut = Boolean(
+    resolvedNodeFinding?.keptAsWeapon || resolvedNodeFinding?.dismissedFromQuadrant !== undefined
+  );
   const habitualUci =
     !showingSibling &&
     !isExploring &&
     resolvedNodeFinding &&
+    resolvedNodeFinding.dismissedFromQuadrant === undefined &&
     (resolvedNodeFinding.quadrant === "active_leak" || resolvedNodeFinding.quadrant === "working_trap")
       ? resolvedNodeFinding.playedUci
       : undefined;
@@ -390,25 +498,30 @@ export function OpeningNodeScreen({
   // When `resolveNodePuzzle` is provided (production app), puzzle actions strictly bind to
   // real game-extracted puzzles (`extractor.ts`) at this node — never synthesizing a separate
   // opening-only puzzle. Without `resolveNodePuzzle` (isolated UI stories), keep presentational gating.
-  const canArrowDuel = resolveNodePuzzle
-    ? Boolean(matchedNodePuzzle?.puzzleKind === "arrow_duel" && onLaunchArrowDuel)
-    : Boolean(
-        resolvedNodeFinding &&
-          resolvedNodeFinding.quadrant === "active_leak" &&
-          resolvedNodeFinding.playedUci &&
-          resolvedNodeFinding.bestUci &&
-          resolvedNodeFinding.playedUci !== resolvedNodeFinding.bestUci &&
-          onLaunchArrowDuel
-      );
-  const canLineDrill = resolveNodePuzzle
-    ? Boolean(matchedNodePuzzle?.puzzleKind === "line" && onLaunchLineDrill)
-    : Boolean(
-        resolvedNodeFinding &&
-          resolvedNodeFinding.quadrant === "practical_blind_spot" &&
-          resolvedNodeFinding.blindSpotKind === "tactical" &&
-          resolvedNodeFinding.bestUci &&
-          onLaunchLineDrill
-      );
+  const canArrowDuel = isTriagedOut
+    ? false
+    : resolveNodePuzzle
+      ? Boolean(matchedNodePuzzle?.puzzleKind === "arrow_duel" && onLaunchArrowDuel)
+      : Boolean(
+          resolvedNodeFinding &&
+            resolvedNodeFinding.quadrant === "active_leak" &&
+            resolvedNodeFinding.playedUci &&
+            resolvedNodeFinding.bestUci &&
+            resolvedNodeFinding.playedUci !== resolvedNodeFinding.bestUci &&
+            onLaunchArrowDuel
+        );
+  const canLineDrill =
+    isTriagedOut || Boolean(resolvedNodeFinding?.alreadyPlaysBestMove)
+      ? false
+      : resolveNodePuzzle
+        ? Boolean(matchedNodePuzzle?.puzzleKind === "line" && onLaunchLineDrill)
+        : Boolean(
+            resolvedNodeFinding &&
+              resolvedNodeFinding.quadrant === "practical_blind_spot" &&
+              resolvedNodeFinding.blindSpotKind === "tactical" &&
+              resolvedNodeFinding.bestUci &&
+              onLaunchLineDrill
+          );
   const canWatchRefutation = Boolean(
     !isExploring &&
       !showingSibling &&
@@ -419,15 +532,18 @@ export function OpeningNodeScreen({
       resolvedNodeFinding.refutationPvUci &&
       resolvedNodeFinding.refutationPvUci.length > 0
   );
-  const canToggleReview = resolveNodePuzzle
-    ? Boolean(matchedNodePuzzle && onToggleReview)
-    : Boolean(
-        resolvedNodeFinding &&
-          resolvedNodeFinding.bestUci &&
-          (resolvedNodeFinding.quadrant === "active_leak" ||
-            resolvedNodeFinding.quadrant === "practical_blind_spot") &&
-          onToggleReview
-      );
+  const canToggleReview =
+    isTriagedOut || Boolean(resolvedNodeFinding?.alreadyPlaysBestMove)
+      ? false
+      : resolveNodePuzzle
+        ? Boolean(matchedNodePuzzle && onToggleReview)
+        : Boolean(
+            resolvedNodeFinding &&
+              resolvedNodeFinding.bestUci &&
+              (resolvedNodeFinding.quadrant === "active_leak" ||
+                resolvedNodeFinding.quadrant === "practical_blind_spot") &&
+              onToggleReview
+          );
   const currentInReview = resolvedNodeFinding
     ? isFindingInReview
       ? isFindingInReview(resolvedNodeFinding)
@@ -964,6 +1080,23 @@ export function OpeningNodeScreen({
         onSiblingModeChange={setSiblingMode}
         onSparWithMaiaPress={handleSparWithMaiaPress}
         onToggleReview={onToggleReview}
+        {...(onTriageFinding
+          ? {
+              onTriageFinding: (target: RepertoireFinding, status: OpeningTriageStatus) => {
+                setPinnedMoveTarget({
+                  fenKey: target.fenKey,
+                  ...(target.playedUci ? { moveUci: target.playedUci } : {}),
+                  triagedTo: status
+                });
+                onTriageFinding({
+                  color,
+                  fenKey: target.fenKey,
+                  ...(target.playedUci ? { moveUci: target.playedUci } : {}),
+                  status
+                });
+              }
+            }
+          : {})}
         onWatchRefutation={handleWatchRefutation}
       />
 

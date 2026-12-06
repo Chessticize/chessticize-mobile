@@ -215,6 +215,7 @@ export interface GamesV1MutationVersions {
   games: number;
   openingEvals: number;
   userPuzzles: number;
+  openingTriage: number;
 }
 
 export interface PracticeStore

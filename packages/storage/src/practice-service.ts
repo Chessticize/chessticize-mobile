@@ -39,6 +39,7 @@ import {
   normalizeGameRatingToPuzzleScale,
   normalizeRepertoireFenKey,
   normalizeThemeSelection,
+  openingTriageDecisionKey,
   practiceRunSprintConfig,
   renamePracticeRun,
   reorderPracticeRuns,
@@ -50,6 +51,7 @@ import {
   samePracticeRun,
   pauseSprint as pauseSprintCore,
   reviewDayFor,
+  reviewScheduleChangedAt,
   resumeSprint as resumeSprintCore,
   serializeSprintView,
   startSurvival as startSurvivalCore,
@@ -80,6 +82,7 @@ import type {
   MaiaTimeClass,
   OpeningRepertoireAnalysisResult,
   OpeningRepertoireTree,
+  OpeningTriageStatus,
   OpponentReplyConfig,
   Puzzle,
   PracticeRunRecord,
@@ -112,6 +115,8 @@ import type {
 import {
   USER_GAME_RATING_KEY_PREFIX,
   isOpeningPhaseUserPuzzle,
+  maxIsoTimestamp,
+  nextIsoMillisecond,
   puzzleDecisionFen,
   puzzleDecisionPositionKey,
   userPuzzleReviewContextFor,
@@ -150,7 +155,8 @@ import {
   type OpeningPuzzlesSyncResult,
   type StoredOpeningGameMoves,
   type StoredOpeningNodeEval,
-  type StoredOpeningPuzzle
+  type StoredOpeningPuzzle,
+  type StoredOpeningTriageDecision
 } from "./opening-repertoire-store.ts";
 import type { AttemptHistoryRow, HistoryFilter } from "./query-types.ts";
 import type {
@@ -361,6 +367,8 @@ export interface OpeningRepertoireSnapshot {
   totalMatchingGames: number;
   analyzedGames: number;
   truncatedGamesCount: number;
+  /** Persisted opening triage decisions snapshot (loaded alongside snapshot so render stays SQLite-free). */
+  triageDecisions?: readonly StoredOpeningTriageDecision[];
 }
 
 export class PracticeService {
@@ -372,6 +380,7 @@ export class PracticeService {
   >();
   private repertoireGamesRevision = 0;
   private repertoireEvalsRevision = 0;
+  private repertoireTriageRevision = 0;
   private repertoireTreeCache = new Map<
     string,
     {
@@ -387,9 +396,11 @@ export class PracticeService {
   private repertoireSnapshotCache = new Map<string, OpeningRepertoireSnapshot>();
   private repertoireRamSnapshotCache = new Map<string, OpeningRepertoireSnapshot>();
   private openingNodeEvalsCache: Map<string, StoredOpeningNodeEval> | null = null;
+  private openingTriageDecisionsCache: StoredOpeningTriageDecision[] | null = null;
   private userPuzzlesByDecisionKeyCache: Map<string, StoredUserPuzzle[]> | null = null;
   private seenGamesMutationVersion = 0;
   private seenOpeningEvalsMutationVersion = 0;
+  private seenOpeningTriageMutationVersion = 0;
   private seenUserPuzzlesMutationVersion = 0;
   private readonly store: PracticeStore;
   private readonly tacticalProfile: TacticalProfileService | undefined;
@@ -410,6 +421,7 @@ export class PracticeService {
     if (initialVersions) {
       this.seenGamesMutationVersion = initialVersions.games;
       this.seenOpeningEvalsMutationVersion = initialVersions.openingEvals;
+      this.seenOpeningTriageMutationVersion = initialVersions.openingTriage;
       this.seenUserPuzzlesMutationVersion = initialVersions.userPuzzles;
     }
     this.reconcilePersistedRatings();
@@ -435,6 +447,13 @@ export class PracticeService {
       this.repertoireSnapshotCache.clear();
       this.repertoireRamSnapshotCache.clear();
     }
+    if (versions.openingTriage !== this.seenOpeningTriageMutationVersion) {
+      this.seenOpeningTriageMutationVersion = versions.openingTriage;
+      this.openingTriageDecisionsCache = null;
+      this.repertoireTriageRevision += 1;
+      this.repertoireSnapshotCache.clear();
+      this.repertoireRamSnapshotCache.clear();
+    }
     if (versions.userPuzzles !== this.seenUserPuzzlesMutationVersion) {
       this.seenUserPuzzlesMutationVersion = versions.userPuzzles;
       this.userPuzzlesByDecisionKeyCache = null;
@@ -444,6 +463,7 @@ export class PracticeService {
   private acknowledgeOwnStoreMutations(scopes: {
     games?: boolean;
     openingEvals?: boolean;
+    openingTriage?: boolean;
     userPuzzles?: boolean;
   }): void {
     const versions = this.store.getGamesV1MutationVersions?.();
@@ -455,6 +475,9 @@ export class PracticeService {
     }
     if (scopes.openingEvals) {
       this.seenOpeningEvalsMutationVersion = versions.openingEvals;
+    }
+    if (scopes.openingTriage) {
+      this.seenOpeningTriageMutationVersion = versions.openingTriage;
     }
     if (scopes.userPuzzles) {
       this.seenUserPuzzlesMutationVersion = versions.userPuzzles;
@@ -473,9 +496,11 @@ export class PracticeService {
       return;
     }
     this.openingNodeEvalsCache = null;
+    this.openingTriageDecisionsCache = null;
     this.userPuzzlesByDecisionKeyCache = null;
     this.repertoireGamesRevision += 1;
     this.repertoireEvalsRevision += 1;
+    this.repertoireTriageRevision += 1;
     this.repertoireTreeCache.clear();
     this.repertoireSnapshotCache.clear();
     this.repertoireRamSnapshotCache.clear();
@@ -1620,7 +1645,144 @@ export class PracticeService {
     options?: RepertoireAnalysisOptions,
     minEvalDepth = 13
   ): string {
-    return `${this.repertoireGamesRevision}|${this.repertoireEvalsRevision}|${this.persistentRepertoireCacheKey(filter, options, minEvalDepth)}`;
+    return `${this.repertoireGamesRevision}|${this.repertoireEvalsRevision}|${this.repertoireTriageRevision}|${this.persistentRepertoireCacheKey(filter, options, minEvalDepth)}`;
+  }
+
+  /** Pure O(1) RAM-only lookup with ZERO SQLite calls — safe inside React render / useMemo. */
+  peekInMemoryOpeningTriageDecisions(): readonly StoredOpeningTriageDecision[] | null {
+    this.syncStoreMutationVersions();
+    return this.openingTriageDecisionsCache;
+  }
+
+  listOpeningTriageDecisions(): StoredOpeningTriageDecision[] {
+    this.syncStoreMutationVersions();
+    if (!this.openingTriageDecisionsCache) {
+      this.openingTriageDecisionsCache = this.store.listOpeningTriageDecisions();
+    }
+    return this.openingTriageDecisionsCache;
+  }
+
+  getOpeningTriageDecision(params: {
+    color: RepertoireColor;
+    fenKey: string;
+    moveUci?: string;
+  }): StoredOpeningTriageDecision | undefined {
+    this.syncStoreMutationVersions();
+    const key = openingTriageDecisionKey(params.color, params.fenKey, params.moveUci);
+    if (this.openingTriageDecisionsCache) {
+      return this.openingTriageDecisionsCache.find((d) => d.decisionKey === key);
+    }
+    return this.store.getOpeningTriageDecision(key);
+  }
+
+  /**
+   * Persist a player-owned opening triage decision ("keep_weapon", "dismissed", or "active" to restore).
+   * - Uses a monotonic timestamp (`max(nowIso, existing.updatedAt + 1ms)`) so local Restore/Keep/Dismiss
+   *   always beats previously observed remote timestamps even after local clock rollback.
+   * - Computes a per-schedule monotonic removal timestamp against each enrolled Review schedule so
+   *   clock rollback or future-dated remote enrollments never throw and roll back the triage action.
+   * - Preserves the warm `repertoireTreeCache` while invalidating snapshot caches immediately.
+   * - Automatically unenrolls ONLY the matching puzzle identity (exact move Arrow Duel for move-level
+   *   decisions, or Line puzzle for node-level blind-spot decisions) so sibling puzzles survive.
+   */
+  setOpeningTriageDecision(
+    params: {
+      color: RepertoireColor;
+      fenKey: string;
+      moveUci?: string;
+      status: OpeningTriageStatus;
+    },
+    nowIso = new Date().toISOString()
+  ): {
+    decision: StoredOpeningTriageDecision;
+    unenrolledPuzzleIds: string[];
+  } {
+    this.syncStoreMutationVersions();
+    const normalizedMoveUci = params.moveUci ? params.moveUci.trim().toLowerCase() : "";
+    const decisionKey = openingTriageDecisionKey(params.color, params.fenKey, normalizedMoveUci);
+    const existing = this.store.getOpeningTriageDecision(decisionKey);
+    const effectiveUpdatedAt = existing
+      ? maxIsoTimestamp(nowIso, nextIsoMillisecond(existing.updatedAt))
+      : nowIso;
+    const decision: StoredOpeningTriageDecision = {
+      decisionKey,
+      color: params.color,
+      fenKey: params.fenKey,
+      moveUci: normalizedMoveUci,
+      status: params.status,
+      updatedAt: effectiveUpdatedAt
+    };
+
+    const matchesTriagedPuzzle = (puzzle: {
+      puzzleKind: "arrow_duel" | "line";
+      solutionMoves: readonly string[];
+    }): boolean => {
+      if (normalizedMoveUci.length > 0) {
+        // Move-level Keep/Dismiss only applies to Arrow Duel puzzles for this exact played move.
+        return (
+          puzzle.puzzleKind === "arrow_duel" &&
+          puzzle.solutionMoves[0]?.trim().toLowerCase() === normalizedMoveUci
+        );
+      }
+      // Node-level Blind Spot dismissal only applies to Line puzzles at this position.
+      return puzzle.puzzleKind === "line";
+    };
+
+    const unenrollIfScheduled = (ctx: ReviewContext): boolean => {
+      const scheduled = this.store.getReviewQueueState(ctx);
+      if (!scheduled) {
+        return false;
+      }
+      const scheduleChangedAt = reviewScheduleChangedAt({ kind: "scheduled", review: scheduled });
+      const removeAtIso = maxIsoTimestamp(
+        effectiveUpdatedAt,
+        nextIsoMillisecond(scheduleChangedAt)
+      );
+      this.store.removeReview(ctx, removeAtIso);
+      return true;
+    };
+
+    const unenrolledPuzzleIds: string[] = [];
+    this.store.transaction(() => {
+      this.store.upsertOpeningTriageDecision(decision);
+      if (params.status === "keep_weapon" || params.status === "dismissed") {
+        const targetDecisionKey = `${params.color}|${params.fenKey}`;
+        const userCandidates = this.getUserPuzzlesByDecisionKeyMap().get(targetDecisionKey) ?? [];
+        for (const puzzle of userCandidates) {
+          if (!matchesTriagedPuzzle(puzzle)) continue;
+          const ctx = userPuzzleReviewContextFor(puzzle);
+          if (unenrollIfScheduled(ctx)) {
+            unenrolledPuzzleIds.push(puzzle.id);
+          }
+        }
+        for (const legacy of this.store.listOpeningPuzzles({
+          includeArchived: true,
+          fenKey: params.fenKey
+        })) {
+          if (legacy.color !== params.color) continue;
+          if (!matchesTriagedPuzzle(legacy)) continue;
+          const ctx = userPuzzleReviewContextFor({
+            id: legacy.id,
+            puzzleKind: legacy.puzzleKind
+          });
+          if (unenrollIfScheduled(ctx)) {
+            unenrolledPuzzleIds.push(legacy.id);
+          }
+        }
+      }
+    });
+
+    if (this.openingTriageDecisionsCache) {
+      this.openingTriageDecisionsCache = [
+        ...this.openingTriageDecisionsCache.filter((d) => d.decisionKey !== decision.decisionKey),
+        decision
+      ].sort((a, b) => a.decisionKey.localeCompare(b.decisionKey));
+    }
+    this.repertoireTriageRevision += 1;
+    this.repertoireSnapshotCache.clear();
+    this.repertoireRamSnapshotCache.clear();
+    this.acknowledgeOwnStoreMutations({ openingTriage: true });
+    return { decision, unenrolledPuzzleIds };
   }
 
   private setRepertoireSnapshotCaches(
@@ -1668,6 +1830,7 @@ export class PracticeService {
         totalMatchingGames: number;
         analyzedGames: number;
         truncatedGamesCount: number;
+        triageDecisions?: StoredOpeningTriageDecision[];
       };
       if (!payload || !payload.whiteAnalysis || !payload.blackAnalysis || !payload.whiteTree || !payload.blackTree) {
         return null;
@@ -1682,6 +1845,7 @@ export class PracticeService {
         totalGames: payload.totalGames,
         referenceTimestampMs: payload.referenceTimestampMs
       };
+      const triageDecisions = payload.triageDecisions ?? this.listOpeningTriageDecisions();
       const snapshot: OpeningRepertoireSnapshot = {
         analysis,
         trees,
@@ -1691,7 +1855,8 @@ export class PracticeService {
         estimatedUserRating: payload.estimatedUserRating,
         totalMatchingGames: payload.totalMatchingGames,
         analyzedGames: payload.analyzedGames,
-        truncatedGamesCount: payload.truncatedGamesCount
+        truncatedGamesCount: payload.truncatedGamesCount,
+        triageDecisions
       };
       const ramKey = this.ramRepertoireCacheKey(filter, options, minEvalDepth);
       this.setRepertoireSnapshotCaches(snapKey, ramKey, snapshot);
@@ -1723,7 +1888,8 @@ export class PracticeService {
         estimatedUserRating: snapshot.estimatedUserRating,
         totalMatchingGames: snapshot.totalMatchingGames,
         analyzedGames: snapshot.analyzedGames,
-        truncatedGamesCount: snapshot.truncatedGamesCount
+        truncatedGamesCount: snapshot.truncatedGamesCount,
+        triageDecisions: snapshot.triageDecisions ?? []
       });
       this.store.upsertOpeningRepertoireCache({
         cacheKey: persistKey,
@@ -1828,9 +1994,22 @@ export class PracticeService {
       ...(options ?? {}),
       referenceTimestampMs: options?.referenceTimestampMs ?? treeEntry.referenceTimestampMs
     };
+    const triageDecisions = this.listOpeningTriageDecisions();
 
-    const white = analyzeColorRepertoire(treeEntry.whiteTree, evalByFen, maiaByFen, resolvedOptions);
-    const black = analyzeColorRepertoire(treeEntry.blackTree, evalByFen, maiaByFen, resolvedOptions);
+    const white = analyzeColorRepertoire(
+      treeEntry.whiteTree,
+      evalByFen,
+      maiaByFen,
+      resolvedOptions,
+      triageDecisions
+    );
+    const black = analyzeColorRepertoire(
+      treeEntry.blackTree,
+      evalByFen,
+      maiaByFen,
+      resolvedOptions,
+      triageDecisions
+    );
     return this.assembleRepertoireSnapshot(
       treeEntry,
       white,
@@ -1839,7 +2018,8 @@ export class PracticeService {
       cachedByFen.size,
       targetBand,
       minEvalDepth,
-      resolvedOptions.referenceTimestampMs ?? 0
+      resolvedOptions.referenceTimestampMs ?? 0,
+      triageDecisions
     );
   }
 
@@ -1859,7 +2039,8 @@ export class PracticeService {
     cachedEvalCount: number,
     targetBand: number,
     minEvalDepth: number,
-    referenceTimestampMs: number
+    referenceTimestampMs: number,
+    triageDecisions: readonly StoredOpeningTriageDecision[]
   ): OpeningRepertoireSnapshot {
     const analysis: OpeningRepertoireAnalysisResult = {
       white,
@@ -1999,7 +2180,8 @@ export class PracticeService {
       estimatedUserRating: treeEntry.estimatedUserRating,
       totalMatchingGames: treeEntry.totalMatchingGames,
       analyzedGames: treeEntry.totalGames,
-      truncatedGamesCount: treeEntry.truncatedGamesCount
+      truncatedGamesCount: treeEntry.truncatedGamesCount,
+      triageDecisions
     };
   }
 
@@ -2022,7 +2204,7 @@ export class PracticeService {
   ): OpeningRepertoireSnapshot | null {
     this.syncStoreMutationVersions();
     const treeKey = this.repertoireFilterCacheKey(filter, options);
-    const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
+    const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${this.repertoireTriageRevision}|${minEvalDepth}`;
     const mem = this.repertoireSnapshotCache.get(snapKey);
     if (mem) {
       return mem;
@@ -2037,7 +2219,7 @@ export class PracticeService {
   ): OpeningRepertoireSnapshot {
     this.syncStoreMutationVersions();
     const treeKey = this.repertoireFilterCacheKey(filter, options);
-    const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
+    const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${this.repertoireTriageRevision}|${minEvalDepth}`;
     const ramKey = this.ramRepertoireCacheKey(filter, options, minEvalDepth);
     const cachedSnap =
       this.repertoireSnapshotCache.get(snapKey) ??
@@ -2132,7 +2314,7 @@ export class PracticeService {
   ): boolean {
     this.syncStoreMutationVersions();
     const treeKey = this.repertoireFilterCacheKey(filter, options);
-    const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${minEvalDepth}`;
+    const snapKey = `${treeKey}|${this.repertoireEvalsRevision}|${this.repertoireTriageRevision}|${minEvalDepth}`;
     const memSnap = this.repertoireSnapshotCache.get(snapKey);
     if (!memSnap) {
       return false;
@@ -2173,8 +2355,9 @@ export class PracticeService {
     this.syncStoreMutationVersions();
     const startGamesRevision = this.repertoireGamesRevision;
     const activeEvalsRevision = this.repertoireEvalsRevision;
+    const activeTriageRevision = this.repertoireTriageRevision;
     const treeKey = this.repertoireFilterCacheKey(filter, options);
-    const snapKey = `${treeKey}|${activeEvalsRevision}|${minEvalDepth}`;
+    const snapKey = `${treeKey}|${activeEvalsRevision}|${activeTriageRevision}|${minEvalDepth}`;
     const activeRamKey = this.ramRepertoireCacheKey(filter, options, minEvalDepth);
     const cachedSnap =
       this.repertoireSnapshotCache.get(snapKey) ??
@@ -2309,7 +2492,8 @@ export class PracticeService {
       this.syncStoreMutationVersions();
       if (
         this.repertoireGamesRevision === startGamesRevision &&
-        this.repertoireEvalsRevision === activeEvalsRevision
+        this.repertoireEvalsRevision === activeEvalsRevision &&
+        this.repertoireTriageRevision === activeTriageRevision
       ) {
         this.setRepertoireSnapshotCaches(snapKey, activeRamKey, upgraded);
       }
@@ -2340,10 +2524,23 @@ export class PracticeService {
       ...(options ?? {}),
       referenceTimestampMs: options?.referenceTimestampMs ?? treeEntry.referenceTimestampMs
     };
-    const white = analyzeColorRepertoire(treeEntry.whiteTree, evalByFen, maiaByFen, resolvedOptions);
+    const triageDecisions = this.listOpeningTriageDecisions();
+    const white = analyzeColorRepertoire(
+      treeEntry.whiteTree,
+      evalByFen,
+      maiaByFen,
+      resolvedOptions,
+      triageDecisions
+    );
     await yieldFrame();
     if (signal?.aborted) throw new Error("aborted");
-    const black = analyzeColorRepertoire(treeEntry.blackTree, evalByFen, maiaByFen, resolvedOptions);
+    const black = analyzeColorRepertoire(
+      treeEntry.blackTree,
+      evalByFen,
+      maiaByFen,
+      resolvedOptions,
+      triageDecisions
+    );
     const snapshot = this.assembleRepertoireSnapshot(
       treeEntry,
       white,
@@ -2352,12 +2549,14 @@ export class PracticeService {
       cachedByFen.size,
       targetBand,
       minEvalDepth,
-      resolvedOptions.referenceTimestampMs ?? 0
+      resolvedOptions.referenceTimestampMs ?? 0,
+      triageDecisions
     );
     this.syncStoreMutationVersions();
     if (
       this.repertoireGamesRevision === startGamesRevision &&
-      this.repertoireEvalsRevision === activeEvalsRevision
+      this.repertoireEvalsRevision === activeEvalsRevision &&
+      this.repertoireTriageRevision === activeTriageRevision
     ) {
       this.setRepertoireSnapshotCaches(snapKey, activeRamKey, snapshot);
       if (persistSnapshot) {

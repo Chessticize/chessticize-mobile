@@ -3,6 +3,7 @@ import {
   computeSubtreeFindingSummary,
   type ColorRepertoireAnalysis,
   type OpeningRepertoireTree,
+  type OpeningTriageStatus,
   type RepertoireColor,
   type RepertoireFinding
 } from "../../../../../packages/core/src/index.ts";
@@ -12,7 +13,8 @@ import {
 } from "../../../../../packages/storage/src/game-review-store.ts";
 import {
   openingPuzzleIdFor,
-  type StoredOpeningNodeEval
+  type StoredOpeningNodeEval,
+  type StoredOpeningTriageDecision
 } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import type {
   OpeningRepertoireBuildProgress,
@@ -129,6 +131,7 @@ export interface UseOpeningRepertoireControllerParams {
   isGamesTab: boolean;
   currentTimeMs: () => number;
   onReviewMutated: () => void;
+  onSyncOpportunity?: (reason: string) => void;
   /** When true, skip synchronous persistent SQLite snapshot serialization during active scans. */
   deferPersistentSnapshotRef?: { current: boolean };
 }
@@ -138,6 +141,7 @@ export function useOpeningRepertoireController({
   isGamesTab,
   currentTimeMs: _currentTimeMs,
   onReviewMutated,
+  onSyncOpportunity,
   deferPersistentSnapshotRef
 }: UseOpeningRepertoireControllerParams) {
   const { t } = useTranslation();
@@ -301,6 +305,36 @@ export function useOpeningRepertoireController({
     return service.getOpeningNodeEvalsMap();
   }, [openingInspectorOpen, openingRevision, service]);
 
+  // Pure O(1) RAM-only triage access: loaded asynchronously with `openingSnapshot` (or peeked from
+  // RAM cache if already warm), ensuring ZERO synchronous SQLite queries during React render.
+  const openingTriageDecisions = useMemo<readonly StoredOpeningTriageDecision[]>(() => {
+    void openingRevision;
+    if (!openingsActive) {
+      return [];
+    }
+    return openingSnapshot?.triageDecisions ?? service.peekInMemoryOpeningTriageDecisions() ?? [];
+  }, [openingRevision, openingSnapshot, openingsActive, service]);
+
+  const handleTriageOpeningFinding = useCallback(
+    (params: {
+      color: RepertoireColor;
+      fenKey: string;
+      moveUci?: string;
+      status: OpeningTriageStatus;
+    }) => {
+      const outcome = service.setOpeningTriageDecision(
+        params,
+        new Date(_currentTimeMs()).toISOString()
+      );
+      setOpeningRevision((r) => r + 1);
+      if (outcome.unenrolledPuzzleIds.length > 0) {
+        onReviewMutated();
+      }
+      onSyncOpportunity?.("opening_triage");
+    },
+    [_currentTimeMs, onReviewMutated, onSyncOpportunity, service]
+  );
+
   const bumpOpeningRevision = useCallback(() => {
     setOpeningRevision((r) => r + 1);
   }, []);
@@ -423,6 +457,7 @@ export function useOpeningRepertoireController({
     gamesHubView,
     handleOpeningCohortFilterChange,
     handleOpeningNodeChange,
+    handleTriageOpeningFinding,
     isFindingInReview,
     openOpeningNode,
     openingCachedEvals,
@@ -433,6 +468,7 @@ export function useOpeningRepertoireController({
     openingLoadProgress,
     openingSnapshot,
     openingSnapshotLoading,
+    openingTriageDecisions,
     persistOpeningSnapshotNow,
     resolveGamePuzzleForFinding,
     resolveOpeningSourceGame,

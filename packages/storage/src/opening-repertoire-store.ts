@@ -24,6 +24,8 @@ import {
   winPercent,
   type OpeningRepertoireTree,
   type OpeningTreeNode,
+  type OpeningTriageDecision,
+  type OpeningTriageStatus,
   type Puzzle,
   type RepertoireColor,
   type RepertoireEngineLine,
@@ -316,7 +318,12 @@ export function buildOpeningPuzzleFromFinding(params: {
     expectedOpponentReplies,
     evalByFen
   } = params;
-  if (!finding.bestUci) {
+  if (
+    !finding.bestUci ||
+    finding.keptAsWeapon ||
+    finding.dismissedFromQuadrant !== undefined ||
+    finding.alreadyPlaysBestMove
+  ) {
     return null;
   }
 
@@ -689,7 +696,29 @@ export interface StoredOpeningRepertoireCache {
   updatedAt: string;
 }
 
-export const OPENING_REPERTOIRE_CACHE_VERSION = "v6";
+export const OPENING_REPERTOIRE_CACHE_VERSION = "v7";
+
+export interface StoredOpeningTriageDecision extends OpeningTriageDecision {
+  decisionKey: string;
+}
+
+/**
+ * Canonical digest of all persisted opening triage decisions so any local or remote change
+ * (including updates to non-latest entries or equal-timestamp tie-break flips) invalidates
+ * persistent repertoire snapshot caches deterministically across restarts.
+ */
+export function openingTriageDigestFor(
+  decisions: readonly StoredOpeningTriageDecision[]
+): string {
+  if (decisions.length === 0) {
+    return "0";
+  }
+  const canonical = [...decisions]
+    .sort((a, b) => a.decisionKey.localeCompare(b.decisionKey))
+    .map((d) => `${d.decisionKey}\u001f${d.status}\u001f${d.updatedAt}`)
+    .join("\n");
+  return `${decisions.length}:${fnv1a64Hex(canonical, 0xcbf29ce484222325n)}`;
+}
 export const OPENING_PGN_PARSER_SIGNATURE_PREFIX = "p2:";
 export const DEFAULT_OPENING_EVAL_MULTIPV = 3;
 export const DEFAULT_OPENING_MAIA_BAND_TOLERANCE = 100;
@@ -851,6 +880,9 @@ export interface OpeningRepertoireStore {
   upsertOpeningRepertoireCache(record: StoredOpeningRepertoireCache): void;
   deleteOpeningRepertoireCache(): void;
   getOpeningRepertoireFingerprint(): string;
+  getOpeningTriageDecision(decisionKey: string): StoredOpeningTriageDecision | undefined;
+  listOpeningTriageDecisions(): StoredOpeningTriageDecision[];
+  upsertOpeningTriageDecision(record: StoredOpeningTriageDecision): void;
 }
 
 export function toRepertoireNodeEvalInput(

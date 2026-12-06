@@ -35,9 +35,11 @@ import {
   type StoredUserPuzzle
 } from "../src/index.ts";
 import {
+  hasGamesV1RemoteChanges,
   hashCanonicalValue,
   mergeOpeningEvalShards,
-  mergeStoredOpeningNodeEvals
+  mergeStoredOpeningNodeEvals,
+  mergeStoredOpeningTriageDecisions
 } from "../src/games-sync-v1.ts";
 import { PackBackedPracticeStore } from "../src/pack-backed-practice-store.ts";
 import { ProgressV2SyncCancelledError } from "../src/progress-sync-v2.ts";
@@ -2504,4 +2506,779 @@ test("MemoryStore invalidates PracticeService opening caches on remote isAi coho
   await syncGamesV1(serviceA, zone, { now: () => "2026-12-01T10:05:00.000Z" });
   assert.equal(serviceA.peekInMemoryOpeningRepertoireSnapshot(), null);
   assert.equal(serviceA.getOpeningRepertoireSnapshot().totalMatchingGames, 0);
+});
+
+test("GamesV1 syncs opening_triage across devices (Keep -> Restore after clock rollback -> offline stale Dismiss rejected -> intentional Re-Dismiss wins) and invalidates PackBackedPracticeStore warm cache", async () => {
+  const dirA = await mkdtemp(join(tmpdir(), "chessticize-triage-sync-a-"));
+  const dirB = await mkdtemp(join(tmpdir(), "chessticize-triage-sync-b-"));
+  try {
+    const rawA = new SQLiteStore(join(dirA, "a.sqlite"));
+    const rawB = new SQLiteStore(join(dirB, "b.sqlite"));
+    rawA.migrate();
+    rawB.migrate();
+    // Wrap device A in PackBackedPracticeStore to verify version forwarding & cache invalidation without UI callback
+    const storeA = new PackBackedPracticeStore(rawA, {
+      getPuzzles: () => [],
+      getPuzzleById: () => undefined,
+      countPuzzles: () => 0,
+      selectPuzzleBatch: () => ({ puzzles: [], exhausted: true }),
+      selectRatingBandPuzzles: () => ({ puzzles: [], exhausted: true })
+    } as never);
+    const serviceA = new PracticeService(storeA);
+    const serviceB = new PracticeService(rawB);
+    serviceA.saveSettings({ ...serviceA.getSettings(), sync: { iCloudEnabled: true } });
+    serviceB.saveSettings({ ...serviceB.getSettings(), sync: { iCloudEnabled: true } });
+    const zone = new FakeGamesV1ZoneTransport();
+
+    // Warm snapshot on device A
+    serviceA.getOpeningRepertoireSnapshot();
+    assert.ok(serviceA.peekInMemoryOpeningRepertoireSnapshot(), "expected warm RAM snapshot on device A");
+
+    const fenKey = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -";
+
+    // 1. Device B sets keep_weapon and pushes
+    serviceB.setOpeningTriageDecision(
+      { color: "w", fenKey, moveUci: "d1h5", status: "keep_weapon" },
+      "2026-12-05T10:00:00.000Z"
+    );
+    const pushB1 = await syncGamesV1(serviceB, zone, { now: () => "2026-12-05T10:00:05.000Z" });
+    assert.ok(pushB1.pushedRecordCount >= 1);
+
+    // 2. Device A pulls -> hasGamesV1RemoteChanges is true, warm PackBackedPracticeStore snapshot auto-invalidated!
+    const pullA1 = await syncGamesV1(serviceA, zone, { now: () => "2026-12-05T10:00:10.000Z" });
+    assert.equal(pullA1.applied.openingTriage, 1);
+    assert.equal(hasGamesV1RemoteChanges(pullA1.applied), true);
+    assert.equal(
+      serviceA.peekInMemoryOpeningRepertoireSnapshot(),
+      null,
+      "remote opening_triage apply must auto-invalidate warm snapshot through PackBackedPracticeStore"
+    );
+    assert.equal(
+      serviceA.getOpeningTriageDecision({ color: "w", fenKey, moveUci: "d1h5" })?.status,
+      "keep_weapon"
+    );
+
+    // 3. Device A restores ("active") even with a rolled-back local clock -> strictly newer than 10:00:00.000Z!
+    const restoreA = serviceA.setOpeningTriageDecision(
+      { color: "w", fenKey, moveUci: "d1h5", status: "active" },
+      "2026-12-04T09:00:00.000Z"
+    );
+    assert.equal(restoreA.decision.updatedAt, "2026-12-05T10:00:00.001Z");
+    await syncGamesV1(serviceA, zone, { now: () => "2026-12-05T10:01:00.000Z" });
+
+    // 4. Device B had an OFFLINE stale dismissal at 10:00:00.000Z (actually slightly earlier than A's restore at .001Z)
+    rawB.upsertOpeningTriageDecision({
+      decisionKey: `w|${fenKey}|d1h5`,
+      color: "w",
+      fenKey,
+      moveUci: "d1h5",
+      status: "dismissed",
+      updatedAt: "2026-12-05T10:00:00.000Z"
+    });
+    await syncGamesV1(serviceB, zone, { now: () => "2026-12-05T10:02:00.000Z" });
+    assert.equal(
+      serviceB.getOpeningTriageDecision({ color: "w", fenKey, moveUci: "d1h5" })?.status,
+      "active",
+      "offline stale dismissal must NOT override Device A's Restore"
+    );
+
+    // 5. Intentional Re-Dismiss on Device B at later timestamp wins on both devices
+    serviceB.setOpeningTriageDecision(
+      { color: "w", fenKey, moveUci: "d1h5", status: "dismissed" },
+      "2026-12-05T10:05:00.000Z"
+    );
+    await syncGamesV1(serviceB, zone, { now: () => "2026-12-05T10:05:05.000Z" });
+    await syncGamesV1(serviceA, zone, { now: () => "2026-12-05T10:05:10.000Z" });
+    assert.equal(
+      serviceA.getOpeningTriageDecision({ color: "w", fenKey, moveUci: "d1h5" })?.status,
+      "dismissed"
+    );
+    assert.equal(
+      serviceB.getOpeningTriageDecision({ color: "w", fenKey, moveUci: "d1h5" })?.status,
+      "dismissed"
+    );
+
+    rawA.close();
+    rawB.close();
+  } finally {
+    await rm(dirA, { recursive: true, force: true });
+    await rm(dirB, { recursive: true, force: true });
+  }
+});
+
+test("mergeStoredOpeningTriageDecisions is commutative, associative, and idempotent across 3,000 randomized triples (including unknown future statuses)", () => {
+  let seed = 0x51a7c0de;
+  const nextRand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const timestamps = [
+    "2026-12-01T10:00:00.000Z",
+    "2026-12-02T10:00:00.000Z",
+    "2026-12-03T10:00:00.000Z"
+  ];
+  const statuses = ["active", "keep_weapon", "dismissed", "future_v2_status"] as const;
+  const fenKey = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -";
+  const decisionKey = `w|${fenKey}|d1h5`;
+  const randomDecision = () => ({
+    decisionKey,
+    color: "w" as const,
+    fenKey,
+    moveUci: "d1h5",
+    status: statuses[Math.floor(nextRand() * statuses.length)] as "active" | "keep_weapon" | "dismissed",
+    updatedAt: timestamps[Math.floor(nextRand() * timestamps.length)]!
+  });
+
+  for (let i = 0; i < 3000; i += 1) {
+    const a = randomDecision();
+    const b = randomDecision();
+    const c = randomDecision();
+    // Idempotence
+    assert.deepEqual(mergeStoredOpeningTriageDecisions(a, a), a);
+    // Commutativity
+    assert.deepEqual(
+      mergeStoredOpeningTriageDecisions(a, b),
+      mergeStoredOpeningTriageDecisions(b, a)
+    );
+    // Associativity
+    assert.deepEqual(
+      mergeStoredOpeningTriageDecisions(mergeStoredOpeningTriageDecisions(a, b), c),
+      mergeStoredOpeningTriageDecisions(a, mergeStoredOpeningTriageDecisions(b, c))
+    );
+  }
+});
+
+test("SQLite v40->v41 upgrade backfills earlier opening_triage records skipped past a v40 zone token while preserving pending local outbox & preferences, and rejects mismatched decisionKey on decode", async () => {
+  const dirV40 = await mkdtemp(join(tmpdir(), "chessticize-triage-v40-upgrade-"));
+  const dirV41 = await mkdtemp(join(tmpdir(), "chessticize-triage-v41-writer-"));
+  try {
+    const zone = new FakeGamesV1ZoneTransport();
+    const writerStore = new SQLiteStore(join(dirV41, "writer.sqlite"));
+    writerStore.migrate();
+    const writerService = new PracticeService(writerStore);
+    writerService.saveSettings({ ...writerService.getSettings(), sync: { iCloudEnabled: true } });
+
+    const fenKey = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -";
+    // Writer (v41) pushes a game AND an opening_triage dismissal to the cloud zone BEFORE the other device upgrades!
+    writerService.upsertImportedGames(
+      [sampleGameDraft("chess_com:v40-upgrade-g1", "2026-12-01T10:00:00.000Z")],
+      "2026-12-01T10:00:00.000Z"
+    );
+    writerService.setOpeningTriageDecision(
+      { color: "w", fenKey, moveUci: "d1h5", status: "dismissed" },
+      "2026-12-02T10:00:00.000Z"
+    );
+    await syncGamesV1(writerService, zone, { now: () => "2026-12-02T10:00:05.000Z" });
+
+    // Also inject a malformed opening_triage record with mismatched decisionKey into the zone to verify decode validation
+    await zone.modifyRecords({
+      saving: [
+        {
+          recordName: `opening_triage|w|${fenKey}|e2e4`,
+          kind: "opening_triage",
+          schemaVersion: 2,
+          payload: JSON.stringify({
+            schemaVersion: 2,
+            kind: "opening_triage",
+            entityKey: `w|${fenKey}|e2e4`,
+            state: "present",
+            value: {
+              decisionKey: `w|${fenKey}|TAMPERED`,
+              color: "w",
+              fenKey,
+              moveUci: "e2e4",
+              status: "dismissed",
+              updatedAt: "2026-12-02T10:01:00.000Z"
+            }
+          })
+        }
+      ],
+      deleting: []
+    });
+
+    // Simulate a v40 device that ALREADY synced past that record (has the latest server_change_token,
+    // does NOT have opening_triage_decisions yet, and ALSO has a pending local game + dirty local preference in outbox!)
+    const dbPath = join(dirV40, "upgrading.sqlite");
+    const setupStore = new SQLiteStore(dbPath);
+    setupStore.migrate();
+    const setupService = new PracticeService(setupStore);
+    setupService.saveSettings({ ...setupService.getSettings(), sync: { iCloudEnabled: true } });
+    // Sync once to advance server_change_token past the remote triage record, then wipe the triage table & downgrade user_version to 40
+    await syncGamesV1(setupService, zone, { now: () => "2026-12-02T10:05:00.000Z" });
+    assert.ok(setupStore.gamesV1.readState().serverChangeToken, "expected advanced zone token");
+    // Now create a pending local game AND a pending local preference edit while offline on v40!
+    setupService.upsertImportedGames(
+      [sampleGameDraft("chess_com:v40-local-pending", "2026-12-03T10:00:00.000Z")],
+      "2026-12-03T10:00:00.000Z"
+    );
+    setupService.saveSettings({
+      ...setupService.getSettings(),
+      gameReview: {
+        ...setupService.getSettings().gameReview,
+        autoAddRecommendedToReview: true
+      }
+    });
+    setupStore.db.exec("DROP TABLE opening_triage_decisions");
+    setupStore.db.exec("PRAGMA user_version = 40");
+    setupStore.close();
+
+    // Upgrade to v41!
+    const upgradedStore = new SQLiteStore(dbPath);
+    upgradedStore.migrate();
+    const upgradedService = new PracticeService(upgradedStore);
+    assert.equal(
+      upgradedStore.gamesV1.readState().serverChangeToken,
+      undefined,
+      "v40->v41 migration must clear serverChangeToken once for one-time triage backfill"
+    );
+    assert.equal(
+      upgradedStore.gamesV1.readState().zoneInitialized,
+      true,
+      "v40->v41 migration must preserve zoneInitialized=true"
+    );
+
+    // Sync on v41 -> must backfill the untouched remote dismissal, reject the malformed tampered record,
+    // AND preserve & push both the pending local game and pending local preference!
+    const syncRes = await syncGamesV1(upgradedService, zone, {
+      now: () => "2026-12-03T10:05:00.000Z"
+    });
+    assert.equal(syncRes.applied.openingTriage, 1);
+    assert.equal(
+      upgradedService.getOpeningTriageDecision({ color: "w", fenKey, moveUci: "d1h5" })?.status,
+      "dismissed",
+      "upgraded v41 device must backfill earlier opening_triage records skipped past its v40 token"
+    );
+    assert.equal(
+      upgradedService.getOpeningTriageDecision({ color: "w", fenKey, moveUci: "e2e4" }),
+      undefined,
+      "malformed opening_triage record with mismatched decisionKey must be rejected on decode"
+    );
+    assert.equal(
+      upgradedService.getSettings().gameReview?.autoAddRecommendedToReview,
+      true,
+      "one-time backfill must preserve dirty local games_preferences in outbox"
+    );
+    assert.ok(
+      upgradedService.getImportedGame("chess_com:v40-local-pending"),
+      "one-time backfill must preserve pending local imported game"
+    );
+
+    // Verify writer device receives the upgraded device's pending local game & preference!
+    await syncGamesV1(writerService, zone, { now: () => "2026-12-03T10:06:00.000Z" });
+    assert.ok(writerService.getImportedGame("chess_com:v40-local-pending"));
+    assert.equal(writerService.getSettings().gameReview?.autoAddRecommendedToReview, true);
+
+    upgradedStore.close();
+    writerStore.close();
+  } finally {
+    await rm(dirV40, { recursive: true, force: true });
+    await rm(dirV41, { recursive: true, force: true });
+  }
+});
+
+test("GamesV1 reconciles offline Review enrollment predating a winning Keep/Dismiss so both devices converge cleanly, while preserving a newer re-enrollment", async () => {
+  for (const harness of HARNESSES) {
+    const devA = await harness.create();
+    const devB = await harness.create();
+    try {
+      const zone = new FakeGamesV1ZoneTransport();
+      devA.service.saveSettings({ ...devA.service.getSettings(), sync: { iCloudEnabled: true } });
+      devB.service.saveSettings({ ...devB.service.getSettings(), sync: { iCloudEnabled: true } });
+
+      // Both devices share an imported game + opening arrow_duel puzzle at `1. e4 e5 2. Nf3 Nc6` for `3. Nxe5` (f3e5).
+      const parentFen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+      const parentFenKey = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -";
+      const draft = sampleGameDraft("chess_com:triage-reconcile-g1", "2026-12-01T10:00:00.000Z");
+      devA.service.upsertImportedGames([draft], "2026-12-01T10:00:00.000Z");
+      const [createdPuzzle] = devA.service.replaceGameUserPuzzles(
+        draft.id,
+        [
+          {
+            idSeed: "reconcile-nxe5",
+            ply: 4,
+            moveNumber: 3,
+            puzzleKind: "arrow_duel",
+            momentKind: "own_blunder_punished",
+            userColor: "w",
+            puzzleColor: "w",
+            initialFen: parentFen,
+            solutionMoves: ["f3e5", "c6e5"],
+            prevCp: 35,
+            cp: -260,
+            winChanceSwing: 26,
+            themes: ["opening"],
+            lengthTag: "oneMove",
+            phaseTag: "opening",
+            caliberScore: 84
+          }
+        ],
+        { opponentName: "opp", playedAt: draft.playedAt, timeClass: "rapid" }
+      );
+      assert.ok(createdPuzzle);
+      await syncGamesV1(devA.service, zone, { now: () => "2026-12-01T10:01:00.000Z" });
+      await syncGamesV1(devB.service, zone, { now: () => "2026-12-01T10:02:00.000Z" });
+
+      const reviewCtx = {
+        puzzleId: createdPuzzle.id,
+        mode: "arrow_duel" as const,
+        ratingKey: "ug:arrow_duel"
+      };
+
+      // Offline race:
+      // - Device B enrolls the puzzle at T1 (10:05)
+      // - Device A dismisses the finding at T2 (10:10 > T1) while having NO local enrollment (writes no Review removal)
+      devB.service.enrollReview(reviewCtx, "2026-12-01T10:05:00.000Z");
+      devA.service.setOpeningTriageDecision(
+        { color: "w", fenKey: parentFenKey, moveUci: "f3e5", status: "dismissed" },
+        "2026-12-01T10:10:00.000Z"
+      );
+
+      // Device B pushes its T1 enrollment first, THEN Device A syncs (pulls T1 enrollment against its T2 dismissal)
+      await syncGamesV1(devB.service, zone, { now: () => "2026-12-01T10:11:00.000Z" });
+      await syncGamesV1(devA.service, zone, { now: () => "2026-12-01T10:12:00.000Z" });
+      await syncGamesV1(devB.service, zone, { now: () => "2026-12-01T10:13:00.000Z" });
+
+      assert.equal(
+        devA.service.getOpeningTriageDecision({ color: "w", fenKey: parentFenKey, moveUci: "f3e5" })?.status,
+        "dismissed"
+      );
+      assert.equal(
+        devB.service.getOpeningTriageDecision({ color: "w", fenKey: parentFenKey, moveUci: "f3e5" })?.status,
+        "dismissed"
+      );
+      assert.equal(
+        devA.service.getReviewQueueState(reviewCtx),
+        undefined,
+        "winning T2 dismissal on Device A must reconcile and remove T1 offline enrollment"
+      );
+      assert.equal(
+        devB.service.getReviewQueueState(reviewCtx),
+        undefined,
+        "winning T2 dismissal synced to Device B must remove its T1 enrollment too"
+      );
+
+      // Conversely, a genuinely NEWER re-enrollment at T3 (10:20 > T2) must survive across both devices!
+      devB.service.enrollReview(reviewCtx, "2026-12-01T10:20:00.000Z");
+      await syncGamesV1(devB.service, zone, { now: () => "2026-12-01T10:21:00.000Z" });
+      await syncGamesV1(devA.service, zone, { now: () => "2026-12-01T10:22:00.000Z" });
+      assert.ok(
+        devA.service.getReviewQueueState(reviewCtx),
+        "newer T3 Review enrollment after T2 dismissal must survive sync reconciliation"
+      );
+      assert.ok(devB.service.getReviewQueueState(reviewCtx));
+    } finally {
+      await devA.cleanup();
+      await devB.cleanup();
+    }
+  }
+});
+
+test("GamesV1 triage reconciliation avoids full review_queue scans and per-chunk puzzle lookup blowup across multi-chunk unrelated puzzle pulls", async () => {
+  const dirA = await mkdtemp(join(tmpdir(), "chessticize-triage-perf-a-"));
+  const dirB = await mkdtemp(join(tmpdir(), "chessticize-triage-perf-b-"));
+  try {
+    const storeA = new SQLiteStore(join(dirA, "a.sqlite"));
+    const storeB = new SQLiteStore(join(dirB, "b.sqlite"));
+    storeA.migrate();
+    storeB.migrate();
+    const serviceA = new PracticeService(storeA);
+    const serviceB = new PracticeService(storeB);
+    serviceA.saveSettings({ ...serviceA.getSettings(), sync: { iCloudEnabled: true } });
+    serviceB.saveSettings({ ...serviceB.getSettings(), sync: { iCloudEnabled: true } });
+    const zone = new FakeGamesV1ZoneTransport();
+
+    // Helper to synthesize 256 distinct valid FENs so cross-game position dedup does not retire any puzzles.
+    const distinctFen = (seed: number): string => {
+      const wpFile = seed % 8;
+      const bpFile = Math.floor(seed / 8) % 8;
+      const rankPair = Math.floor(seed / 64) % 4;
+      const row = (piece: string, fileIdx: number): string =>
+        `${fileIdx > 0 ? fileIdx : ""}${piece}${7 - fileIdx > 0 ? 7 - fileIdx : ""}`;
+      const r7 = rankPair % 2 === 0 ? row("p", bpFile) : "8";
+      const r6 = rankPair % 2 === 1 ? row("p", bpFile) : "8";
+      const r3 = rankPair >= 2 ? row("P", wpFile) : "8";
+      const r2 = rankPair < 2 ? row("P", wpFile) : "8";
+      return `4k3/${r7}/${r6}/8/8/${r3}/${r2}/4K3 w - - 0 1`;
+    };
+
+    // Device A has an active dismissal + 60 existing enrolled game puzzles + 40 non-game review rows.
+    const dismissedFenKey = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -";
+    serviceA.setOpeningTriageDecision(
+      { color: "w", fenKey: dismissedFenKey, moveUci: "f3e5", status: "dismissed" },
+      "2026-12-01T09:00:00.000Z"
+    );
+    const localGame = sampleGameDraft("chess_com:perf-local-game", "2026-12-01T09:05:00.000Z");
+    const remoteGame = sampleGameDraft("chess_com:perf-remote-game", "2026-12-01T09:10:00.000Z");
+    serviceA.upsertImportedGames([localGame, remoteGame], "2026-12-01T09:05:00.000Z");
+    const existingPuzzles = serviceA.replaceGameUserPuzzles(
+      localGame.id,
+      Array.from({ length: 60 }, (_, idx) => ({
+        idSeed: `existing-enrolled-${idx}`,
+        ply: 20 + idx,
+        moveNumber: 10 + Math.floor(idx / 2),
+        puzzleKind: "arrow_duel" as const,
+        momentKind: "own_blunder_punished" as const,
+        userColor: "w" as const,
+        puzzleColor: "w" as const,
+        initialFen: distinctFen(idx),
+        solutionMoves: ["e1e2", "e8e7"],
+        prevCp: 30,
+        cp: -240,
+        winChanceSwing: 25,
+        themes: ["middlegame"],
+        lengthTag: "oneMove" as const,
+        phaseTag: "middlegame" as const,
+        caliberScore: 80
+      })),
+      { opponentName: "opp", playedAt: localGame.playedAt, timeClass: "rapid" }
+    );
+    for (const p of existingPuzzles) {
+      serviceA.enrollReview(
+        { puzzleId: p.id, mode: "arrow_duel", ratingKey: "ug:arrow_duel" },
+        "2026-12-01T09:06:00.000Z"
+      );
+    }
+    storeA.seedPuzzles(
+      Array.from({ length: 40 }, (_, i) => ({
+        id: `core-pack-puzzle-${i}`,
+        initialFen: distinctFen(200 + i),
+        solutionMoves: ["e1e2", "e8e7"],
+        rating: 1500,
+        themes: ["endgame"],
+        source: "lichess" as const
+      }))
+    );
+    for (let i = 0; i < 40; i += 1) {
+      serviceA.enrollReview(
+        { puzzleId: `core-pack-puzzle-${i}`, mode: "standard", ratingKey: "standard:all" },
+        "2026-12-01T09:06:30.000Z"
+      );
+    }
+    await syncGamesV1(serviceA, zone, { now: () => "2026-12-01T09:07:00.000Z" });
+    await syncGamesV1(serviceB, zone, { now: () => "2026-12-01T09:08:00.000Z" });
+    // Advance Device A's serverChangeToken past its own initial push so the instrumented pull receives only Device B's 90 puzzles.
+    await syncGamesV1(serviceA, zone, { now: () => "2026-12-01T09:08:30.000Z" });
+
+    // Device B pushes 90 unrelated un-enrolled puzzles for remoteGame (which already exists on Device A),
+    // forcing Step 3 multi-chunk apply across 3 chunks of APPLY_PUZZLES_CHUNK_SIZE=40 (40 + 40 + 10).
+    serviceB.replaceGameUserPuzzles(
+      remoteGame.id,
+      Array.from({ length: 90 }, (_, idx) => ({
+        idSeed: `remote-unrelated-${idx}`,
+        ply: 20 + idx,
+        moveNumber: 10 + Math.floor(idx / 2),
+        puzzleKind: "arrow_duel" as const,
+        momentKind: "own_blunder_punished" as const,
+        userColor: "w" as const,
+        puzzleColor: "w" as const,
+        initialFen: distinctFen(100 + idx),
+        solutionMoves: ["e1d1", "e8d8"],
+        prevCp: 30,
+        cp: -240,
+        winChanceSwing: 25,
+        themes: ["middlegame"],
+        lengthTag: "oneMove" as const,
+        phaseTag: "middlegame" as const,
+        caliberScore: 80
+      })),
+      { opponentName: "opp2", playedAt: remoteGame.playedAt, timeClass: "rapid" }
+    );
+    await syncGamesV1(serviceB, zone, { now: () => "2026-12-01T09:11:00.000Z" });
+
+    // Instrument Device A's SQLite db.prepare to count review_queue scans & puzzle lookups explicitly.
+    let fullReviewQueueScans = 0;
+    let ugReviewQueueScans = 0;
+    let triageTableScans = 0;
+    let singleUserPuzzleReads = 0;
+    let batchedUserPuzzleReads = 0;
+    const resetCounters = () => {
+      fullReviewQueueScans = 0;
+      ugReviewQueueScans = 0;
+      triageTableScans = 0;
+      singleUserPuzzleReads = 0;
+      batchedUserPuzzleReads = 0;
+    };
+    const origPrepare = storeA.db.prepare.bind(storeA.db);
+    storeA.db.prepare = ((sql: string) => {
+      if (sql.includes("FROM review_queue")) {
+        if (sql.includes("LIKE 'ug_%'")) {
+          ugReviewQueueScans += 1;
+        } else if (!sql.includes("WHERE puzzle_id")) {
+          fullReviewQueueScans += 1;
+        }
+      }
+      if (sql.includes("FROM opening_triage_decisions")) {
+        triageTableScans += 1;
+      }
+      if (sql.includes("FROM user_puzzles WHERE id = ?")) {
+        singleUserPuzzleReads += 1;
+      }
+      if (sql.includes("FROM user_puzzles WHERE id IN (")) {
+        batchedUserPuzzleReads += 1;
+      }
+      return origPrepare(sql);
+    }) as typeof storeA.db.prepare;
+
+    // Part A: 90 unrelated un-enrolled incoming puzzles across 3 chunks (40 + 40 + 10)
+    const pullRes = await syncGamesV1(serviceA, zone, { now: () => "2026-12-01T09:12:00.000Z" });
+    assert.equal(pullRes.applied.userPuzzles, 90);
+    assert.equal(
+      fullReviewQueueScans,
+      0,
+      "multi-chunk unrelated puzzle pull must perform ZERO full review_queue scans"
+    );
+    assert.equal(
+      ugReviewQueueScans,
+      0,
+      "multi-chunk unrelated puzzle pull must perform ZERO ug_% review_queue scans"
+    );
+    assert.equal(
+      triageTableScans,
+      0,
+      "unrelated un-enrolled puzzle chunks must perform ZERO opening_triage_decisions scans"
+    );
+    // 90 incoming puzzles -> at most ~90 existence checks (1 per incoming puzzle), NEVER 90 + 3*60 = 270!
+    assert.ok(
+      singleUserPuzzleReads <= 100,
+      `expected bounded user_puzzles lookups (<= 100), got ${singleUserPuzzleReads}`
+    );
+
+    // Part B: 90 changed Keep/Dismiss triage decisions pushed from Device B -> pulled across 3 chunks (40 + 40 + 10)
+    // while Device A has 60 enrolled game puzzles + 40 non-game Review rows.
+    // Decision #0 (in Chunk 1, deferred!) matches existingPuzzles[0]'s (fenKey, e1e2) and is newer than its enrollment.
+    const matchedPuzzle = existingPuzzles[0]!;
+    const matchedFenKey = matchedPuzzle.initialFen.split(" ").slice(0, 4).join(" ");
+    serviceB.setOpeningTriageDecision(
+      { color: "w", fenKey: matchedFenKey, moveUci: "e1e2", status: "dismissed" },
+      "2026-12-01T09:13:00.000Z"
+    );
+    for (let i = 1; i < 90; i += 1) {
+      const unrelatedFenKey = distinctFen(160 + i).split(" ").slice(0, 4).join(" ");
+      serviceB.setOpeningTriageDecision(
+        {
+          color: "w",
+          fenKey: unrelatedFenKey,
+          moveUci: "e1f1",
+          status: i % 2 === 0 ? "keep_weapon" : "dismissed"
+        },
+        "2026-12-01T09:13:00.000Z"
+      );
+    }
+    await syncGamesV1(serviceB, zone, { now: () => "2026-12-01T09:14:00.000Z" });
+
+    resetCounters();
+    const pullTriageRes = await syncGamesV1(serviceA, zone, { now: () => "2026-12-01T09:15:00.000Z" });
+    assert.equal(pullTriageRes.applied.openingTriage, 90);
+    assert.equal(
+      fullReviewQueueScans,
+      0,
+      "multi-chunk triage pull must perform ZERO unfiltered review_queue scans"
+    );
+    assert.equal(
+      ugReviewQueueScans,
+      1,
+      "multi-chunk triage pull (3 chunks) must scan ug_% review_queue EXACTLY ONCE, not once per chunk"
+    );
+    assert.equal(
+      singleUserPuzzleReads,
+      0,
+      "triage reconciliation must batch user_puzzles lookups (ZERO per-schedule WHERE id = ? queries)"
+    );
+    assert.equal(
+      batchedUserPuzzleReads,
+      1,
+      "triage reconciliation should load all 60 enrolled puzzles in a single batched WHERE id IN (...) query"
+    );
+    // Verify the matching puzzle from deferred Chunk 1 WAS unenrolled while unrelated enrolled puzzles remain intact.
+    assert.equal(
+      serviceA.getReviewQueueState({
+        puzzleId: matchedPuzzle.id,
+        mode: "arrow_duel",
+        ratingKey: "ug:arrow_duel"
+      }),
+      undefined,
+      "enrolled puzzle matched by a deferred earlier triage chunk must still be unenrolled"
+    );
+    assert.ok(
+      serviceA.getReviewQueueState({
+        puzzleId: existingPuzzles[1]!.id,
+        mode: "arrow_duel",
+        ratingKey: "ug:arrow_duel"
+      }),
+      "unrelated enrolled puzzles must remain enrolled"
+    );
+
+    storeA.close();
+    storeB.close();
+  } finally {
+    await rm(dirA, { recursive: true, force: true });
+    await rm(dirB, { recursive: true, force: true });
+  }
+});
+
+test("GamesV1 multi-chunk triage pull interrupted after deferred chunk reconciles all 60 offline-enrolled puzzles on retry with one queue scan", async () => {
+  const dirA = await mkdtemp(join(tmpdir(), "chessticize-triage-retry-a-"));
+  const dirB = await mkdtemp(join(tmpdir(), "chessticize-triage-retry-b-"));
+  try {
+    const storeA = new SQLiteStore(join(dirA, "a.sqlite"));
+    const storeB = new SQLiteStore(join(dirB, "b.sqlite"));
+    storeA.migrate();
+    storeB.migrate();
+    const serviceA = new PracticeService(storeA);
+    const serviceB = new PracticeService(storeB);
+    serviceA.saveSettings({ ...serviceA.getSettings(), sync: { iCloudEnabled: true } });
+    serviceB.saveSettings({ ...serviceB.getSettings(), sync: { iCloudEnabled: true } });
+    const zone = new FakeGamesV1ZoneTransport();
+
+    const distinctFen = (seed: number): string => {
+      const wpFile = seed % 8;
+      const bpFile = Math.floor(seed / 8) % 8;
+      const rankPair = Math.floor(seed / 64) % 4;
+      const row = (piece: string, fileIdx: number): string =>
+        `${fileIdx > 0 ? fileIdx : ""}${piece}${7 - fileIdx > 0 ? 7 - fileIdx : ""}`;
+      const r7 = rankPair % 2 === 0 ? row("p", bpFile) : "8";
+      const r6 = rankPair % 2 === 1 ? row("p", bpFile) : "8";
+      const r3 = rankPair >= 2 ? row("P", wpFile) : "8";
+      const r2 = rankPair < 2 ? row("P", wpFile) : "8";
+      return `4k3/${r7}/${r6}/8/8/${r3}/${r2}/4K3 w - - 0 1`;
+    };
+
+    // Device A enrolls 60 puzzles offline locally (NEVER synced to Device B so Device B sends no review removals).
+    const localGame = sampleGameDraft("chess_com:retry-local-game", "2026-12-01T09:00:00.000Z");
+    serviceA.upsertImportedGames([localGame], "2026-12-01T09:00:00.000Z");
+    const offlineEnrolled = serviceA.replaceGameUserPuzzles(
+      localGame.id,
+      Array.from({ length: 60 }, (_, idx) => ({
+        idSeed: `offline-enrolled-${idx}`,
+        ply: 20 + idx,
+        moveNumber: 10 + Math.floor(idx / 2),
+        puzzleKind: "arrow_duel" as const,
+        momentKind: "own_blunder_punished" as const,
+        userColor: "w" as const,
+        puzzleColor: "w" as const,
+        initialFen: distinctFen(idx),
+        solutionMoves: ["e1e2", "e8e7"],
+        prevCp: 30,
+        cp: -240,
+        winChanceSwing: 25,
+        themes: ["middlegame"],
+        lengthTag: "oneMove" as const,
+        phaseTag: "middlegame" as const,
+        caliberScore: 80
+      })),
+      { opponentName: "opp", playedAt: localGame.playedAt, timeClass: "rapid" }
+    );
+    for (const p of offlineEnrolled) {
+      serviceA.enrollReview(
+        { puzzleId: p.id, mode: "arrow_duel", ratingKey: "ug:arrow_duel" },
+        "2026-12-01T09:05:00.000Z"
+      );
+    }
+
+    // Device B pushes 90 newer Keep/Dismiss decisions (60 matching Device A's offline puzzles + 30 extra -> 3 chunks).
+    for (let i = 0; i < 90; i += 1) {
+      const fenKey = distinctFen(i).split(" ").slice(0, 4).join(" ");
+      serviceB.setOpeningTriageDecision(
+        {
+          color: "w",
+          fenKey,
+          moveUci: "e1e2",
+          status: i % 2 === 0 ? "dismissed" : "keep_weapon"
+        },
+        "2026-12-01T09:10:00.000Z"
+      );
+    }
+    await syncGamesV1(serviceB, zone, { now: () => "2026-12-01T09:11:00.000Z" });
+
+    // Interrupt Device A's first pull right after Chunk 1 (40 triage decisions) commits!
+    let triageChunksApplied = 0;
+    let cancelled = false;
+    await assert.rejects(
+      syncGamesV1(serviceA, zone, {
+        now: () => "2026-12-01T09:12:00.000Z",
+        isCurrent: () => !cancelled,
+        onRemoteApplied: (delta) => {
+          if ((delta.openingTriage ?? 0) > 0) {
+            triageChunksApplied += 1;
+            if (triageChunksApplied === 1) {
+              cancelled = true;
+            }
+          }
+        }
+      }),
+      ProgressV2SyncCancelledError
+    );
+    assert.equal(
+      serviceA.listOpeningTriageDecisions().length,
+      40,
+      "first deferred triage chunk should be committed before interruption"
+    );
+
+    // Retry from unchanged server token with SQL instrumentation (scoped to Phase-1 pull/apply).
+    let ugReviewQueueScans = 0;
+    let pullSingleUserPuzzleReads = 0;
+    let pullBatchedUserPuzzleReads = 0;
+    let inPushPhase = false;
+    const origPrepare = storeA.db.prepare.bind(storeA.db);
+    storeA.db.prepare = ((sql: string) => {
+      if (sql.includes("FROM review_queue") && sql.includes("LIKE 'ug_%'")) {
+        ugReviewQueueScans += 1;
+      }
+      if (!inPushPhase && sql.includes("FROM user_puzzles WHERE id = ?")) {
+        pullSingleUserPuzzleReads += 1;
+      }
+      if (!inPushPhase && sql.includes("FROM user_puzzles WHERE id IN (")) {
+        pullBatchedUserPuzzleReads += 1;
+      }
+      return origPrepare(sql);
+    }) as typeof storeA.db.prepare;
+
+    const retryRes = await syncGamesV1(serviceA, zone, {
+      now: () => "2026-12-01T09:13:00.000Z",
+      onProgress: (p) => {
+        if (p.phase === "pushing") {
+          inPushPhase = true;
+        }
+      }
+    });
+    assert.equal(retryRes.applied.openingTriage, 50);
+    assert.equal(serviceA.listOpeningTriageDecisions().length, 90);
+    assert.equal(
+      ugReviewQueueScans,
+      1,
+      "retry across 3 triage chunks must still perform exactly ONE ug_% review_queue scan"
+    );
+    assert.equal(
+      pullSingleUserPuzzleReads,
+      0,
+      "retry reconciliation must batch user_puzzles reads (ZERO per-schedule WHERE id = ? queries during pull/apply)"
+    );
+    assert.equal(
+      pullBatchedUserPuzzleReads,
+      1,
+      "retry reconciliation should load all 60 enrolled puzzles in ONE batched WHERE id IN (...) query"
+    );
+
+    // ALL 60 offline-enrolled puzzles — including those matched by the 40 replayed Chunk-1 decisions — must be unenrolled!
+    const stillEnrolled = offlineEnrolled.filter((p) =>
+      Boolean(
+        serviceA.getReviewQueueState({
+          puzzleId: p.id,
+          mode: "arrow_duel",
+          ratingKey: "ug:arrow_duel"
+        })
+      )
+    );
+    assert.equal(
+      stillEnrolled.length,
+      0,
+      `expected all 60 triaged offline enrollments to be removed on retry, but ${stillEnrolled.length} remained enrolled`
+    );
+
+    storeA.close();
+    storeB.close();
+  } finally {
+    await rm(dirA, { recursive: true, force: true });
+    await rm(dirB, { recursive: true, force: true });
+  }
 });

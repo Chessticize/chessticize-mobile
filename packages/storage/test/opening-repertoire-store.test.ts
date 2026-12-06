@@ -1725,9 +1725,9 @@ test("evalCoverage, coveredAllCandidates, and listUncoveredDeepOpeningTargets ag
     "requestedMultiPv=2 (even with 1 legal line) must satisfy needsMultiPv2 readiness"
   );
 
-  // 4. Stale persisted v5 snapshot cache (prior cache version) must be invalidated by v6 fingerprint
+  // 4. Stale persisted pre-v7 snapshot cache (prior cache version) must be invalidated by v7 fingerprint
   const currentFingerprint = store.getOpeningRepertoireFingerprint();
-  assert.ok(currentFingerprint.startsWith("v6|"), `expected v6 cache fingerprint, got ${currentFingerprint}`);
+  assert.ok(currentFingerprint.startsWith("v7|"), `expected v7 cache fingerprint, got ${currentFingerprint}`);
 });
 
 test("findGamePuzzleForOpeningNode caches user puzzles by decision key and refreshes immediately on mutation", () => {
@@ -2131,4 +2131,433 @@ test("PracticeService evalCoverage.pendingTargets and listUncoveredDeepOpeningTa
   assert.equal(capped1.length, 1, "batchSize=1 must not exceed 1 target even with a dependent child");
   const capped2 = service.listUncoveredDeepOpeningTargets(snap.trees.white, 13, 2);
   assert.equal(capped2.length, 2, "batchSize=2 must stay within requested cap");
+});
+
+test("Phase 2 triage: non-latest update invalidates persistent cache across restart, preserves warm tree cache, blocks stale mid-build write, and unenrolls linked Review puzzles", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "chessticize-phase2-triage-"));
+  const dbPath = join(dir, "practice.sqlite");
+  try {
+    const store = new SQLiteStore(dbPath);
+    store.migrate();
+    const service = new PracticeService(store);
+
+    // Seed games with a White leak (2. Qh5? after 1. e4 e5) and a strong baseline
+    const games: ImportedGameDraft[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      games.push(
+        makeImportedGame(
+          `triage-base-${i}`,
+          "w",
+          i < 5 ? "w" : "b",
+          "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5",
+          `2026-11-${String(10 + i).padStart(2, "0")}T10:00:00.000Z`
+        )
+      );
+    }
+    for (let i = 0; i < 5; i += 1) {
+      games.push(
+        makeImportedGame(
+          `triage-leak-${i}`,
+          "w",
+          "b",
+          "1. e4 e5 2. Nf3 Nc6 3. Nxe5 Nxe5 4. d4 Ng6",
+          `2026-11-${String(20 + i).padStart(2, "0")}T10:00:00.000Z`
+        )
+      );
+    }
+    service.upsertImportedGames(games, "2026-11-26T10:00:00.000Z");
+
+    const parentFenKey = fenKeyAfter(["e4", "e5", "Nf3", "Nc6"]);
+    const afterNxe5Key = fenKeyAfter(["e4", "e5", "Nf3", "Nc6", "Nxe5"]);
+    service.saveOpeningNodeEval({
+      fenKey: parentFenKey,
+      depth: 15,
+      requestedMultiPv: 3,
+      lines: [
+        { move: "f1c4", score: createRepertoireCpScore(35, "w"), pv: ["f1c4", "f8c5"] },
+        { move: "f1b5", score: createRepertoireCpScore(30, "w"), pv: ["f1b5", "a7a6"] }
+      ],
+      updatedAt: "2026-11-26T10:05:00.000Z"
+    });
+    service.saveOpeningNodeEval({
+      fenKey: afterNxe5Key,
+      depth: 15,
+      requestedMultiPv: 3,
+      lines: [
+        { move: "c6e5", score: createRepertoireCpScore(-260, "b"), pv: ["c6e5", "d2d4", "e5g6"] }
+      ],
+      maiaRatingBand: 1400,
+      maiaMoveProbabilities: { c6e5: 0.9, g8f6: 0.05 },
+      maiaFullLegal: true,
+      updatedAt: "2026-11-26T10:05:00.000Z"
+    });
+
+    // Enroll an ordinary opening game puzzle at parentFenKey for Nxe5 (f3e5)
+    const chess = new Chess();
+    chess.move("e4");
+    chess.move("e5");
+    chess.move("Nf3");
+    chess.move("Nc6");
+    const parentFullFen = chess.fen();
+    service.replaceGameUserPuzzles(
+      "triage-leak-0",
+      [
+        {
+          idSeed: "triage-leak-0-nxe5",
+          ply: 4,
+          moveNumber: 3,
+          puzzleKind: "arrow_duel",
+          momentKind: "own_blunder_punished",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: parentFullFen,
+          solutionMoves: ["f3e5", "c6e5"],
+          prevCp: 35,
+          cp: -260,
+          winChanceSwing: 26,
+          themes: ["opening"],
+          lengthTag: "oneMove",
+          phaseTag: "opening",
+          caliberScore: 84
+        }
+      ],
+      {
+        opponentName: "opp",
+        playedAt: "2026-11-20T10:00:00.000Z",
+        timeClass: "rapid"
+      }
+    );
+    const linkedPuzzle = service.findGamePuzzleForOpeningNode({
+      color: "w",
+      fenKey: parentFenKey,
+      playedUci: "f3e5"
+    });
+    assert.ok(linkedPuzzle, "expected ordinary game puzzle for Nxe5");
+    const reviewCtx = userPuzzleReviewContextFor(linkedPuzzle);
+    service.enrollReview(reviewCtx, "2026-11-26T10:06:00.000Z");
+    assert.ok(service.getReviewQueueState(reviewCtx), "expected puzzle enrolled in Review");
+
+    // 1. Initial snapshot has Nxe5 as active_leak
+    const initialSnap = service.getOpeningRepertoireSnapshot();
+    const initialLeak = initialSnap.analysis.white.activeLeaks.find(
+      (f) => f.fenKey === parentFenKey && f.playedUci === "f3e5"
+    );
+    assert.ok(initialLeak, "expected 3. Nxe5 to be classified as active_leak initially");
+    const treeRefBefore = initialSnap.trees.white;
+
+    // 2. Keep as weapon -> moves to Watchlist, unenrolls Review puzzle, preserves warm tree cache!
+    const keepRes = service.setOpeningTriageDecision(
+      { color: "w", fenKey: parentFenKey, moveUci: "f3e5", status: "keep_weapon" },
+      "2026-12-01T10:00:00.000Z"
+    );
+    assert.equal(keepRes.decision.status, "keep_weapon");
+    assert.deepEqual(keepRes.unenrolledPuzzleIds, [linkedPuzzle.id]);
+    assert.equal(
+      service.getReviewQueueState(reviewCtx),
+      undefined,
+      "keeping weapon must automatically unenroll linked Review puzzle"
+    );
+    const afterKeepSnap = service.getOpeningRepertoireSnapshot();
+    assert.equal(
+      afterKeepSnap.trees.white,
+      treeRefBefore,
+      "triage mutation must reuse warm repertoireTreeCache without rebuilding trees"
+    );
+    assert.equal(
+      afterKeepSnap.analysis.white.activeLeaks.some((f) => f.playedUci === "f3e5"),
+      false
+    );
+    const keptFinding = afterKeepSnap.analysis.white.workingTraps.find(
+      (f) => f.fenKey === parentFenKey && f.playedUci === "f3e5"
+    );
+    assert.ok(keptFinding?.keptAsWeapon, "kept finding must move to workingTraps with keptAsWeapon=true");
+    assert.equal(
+      buildOpeningPuzzleFromFinding({
+        finding: keptFinding,
+        tree: afterKeepSnap.trees.white,
+        estimatedRating: 1400,
+        nowIso: "2026-12-01T10:00:00.000Z"
+      }),
+      null,
+      "buildOpeningPuzzleFromFinding must refuse keptAsWeapon findings"
+    );
+
+    // 3. Monotonic clock-skew safety: calling Restore with an OLDER wall clock still produces a strictly newer updatedAt
+    const restoreRes = service.setOpeningTriageDecision(
+      { color: "w", fenKey: parentFenKey, moveUci: "f3e5", status: "active" },
+      "2026-11-15T00:00:00.000Z"
+    );
+    assert.ok(
+      restoreRes.decision.updatedAt > keepRes.decision.updatedAt,
+      "local Restore after clock rollback must still get a strictly newer timestamp"
+    );
+
+    // 4. Non-latest triage update must change fingerprint & invalidate persistent cache across restart!
+    // Create decision A at T=100 and decision B at T=50, build & persist snapshot, then update B to T=60.
+    const dummyFenA = fenKeyAfter(["e4"]);
+    service.setOpeningTriageDecision(
+      { color: "w", fenKey: dummyFenA, moveUci: "e2e4", status: "dismissed" },
+      "2026-12-05T10:00:00.000Z"
+    );
+    service.setOpeningTriageDecision(
+      { color: "w", fenKey: parentFenKey, moveUci: "f3e5", status: "dismissed" },
+      "2026-12-03T10:00:00.000Z"
+    );
+    const beforeNonLatestSnap = service.getOpeningRepertoireSnapshot();
+    assert.equal(beforeNonLatestSnap.analysis.white.dismissedFindings?.length, 1);
+    const fpBefore = store.getOpeningRepertoireFingerprint();
+
+    // Update non-latest decision B to T=60 (still < A's T=100; count unchanged, max updatedAt unchanged!)
+    store.upsertOpeningTriageDecision({
+      decisionKey: `w|${parentFenKey}|f3e5`,
+      color: "w",
+      fenKey: parentFenKey,
+      moveUci: "f3e5",
+      status: "keep_weapon",
+      updatedAt: "2026-12-04T10:00:00.000Z"
+    });
+    const fpAfter = store.getOpeningRepertoireFingerprint();
+    assert.notEqual(
+      fpAfter,
+      fpBefore,
+      "updating a non-latest triage decision must change the canonical triage digest in fingerprint"
+    );
+    store.close();
+
+    // Reopen fresh SQLiteStore + PracticeService -> must NOT serve stale persistent cache!
+    const reopened = new SQLiteStore(dbPath);
+    reopened.migrate();
+    const reopenedService = new PracticeService(reopened);
+    const reopenedSnap = reopenedService.getOpeningRepertoireSnapshot();
+    assert.equal(reopenedSnap.analysis.white.dismissedFindings?.length ?? 0, 0);
+    assert.ok(
+      reopenedSnap.analysis.white.workingTraps.some(
+        (f) => f.fenKey === parentFenKey && f.playedUci === "f3e5" && f.keptAsWeapon
+      ),
+      "reopened store must reflect updated non-latest triage decision"
+    );
+
+    // 5. Mid-build async triage invalidation: changing triage AFTER activeTriageRevision is captured
+    // (during tree building) must prevent the stale snapshot from being cached in RAM or persisted to SQLite!
+    reopened.deleteOpeningRepertoireCache();
+    reopenedService.setOpeningTriageDecision(
+      { color: "w", fenKey: parentFenKey, moveUci: "f3e5", status: "active" },
+      "2026-12-06T10:00:00.000Z"
+    );
+    const midBuildService = new PracticeService(reopened);
+    let mutatedMidBuild = false;
+    await midBuildService.getOpeningRepertoireSnapshotAsync(
+      undefined,
+      undefined,
+      13,
+      undefined,
+      () => {
+        if (!mutatedMidBuild) {
+          mutatedMidBuild = true;
+          midBuildService.setOpeningTriageDecision(
+            { color: "w", fenKey: parentFenKey, moveUci: "f3e5", status: "dismissed" },
+            "2026-12-06T10:01:00.000Z"
+          );
+        }
+      }
+    );
+    assert.equal(mutatedMidBuild, true, "expected onProgress hook to fire during async build");
+    assert.equal(
+      midBuildService.peekInMemoryOpeningRepertoireSnapshot(),
+      null,
+      "stale async build interrupted by triage change must not populate RAM cache"
+    );
+    const cacheRowsAfterMidBuild = (
+      reopened.db.prepare("SELECT COUNT(*) AS c FROM opening_repertoire_cache").get() as { c: number }
+    ).c;
+    assert.equal(
+      cacheRowsAfterMidBuild,
+      0,
+      "stale async build interrupted by triage change must not persist to SQLite cache"
+    );
+    const freshSnap = midBuildService.getOpeningRepertoireSnapshot();
+    assert.equal(
+      freshSnap.analysis.white.dismissedFindings?.some(
+        (f) => f.fenKey === parentFenKey && f.playedUci === "f3e5"
+      ),
+      true,
+      "fresh snapshot after mid-build triage mutation must reflect dismissed status"
+    );
+
+    // 6. Astra P1 #2 + P2 #3:
+    // (a) Clock rollback / future-dated Review schedule enrollment must NOT throw or roll back Keep/Dismiss!
+    // (b) Move-level Keep/Dismiss must NOT unenroll a sibling `line` puzzle OR another move's `arrow_duel` at the same FEN;
+    //     node-level Dismiss must NOT unenroll an `arrow_duel` puzzle at the same FEN!
+    // Line puzzles store `initialFen` one ply BEFORE the decision position (setup move = `solutionMoves[0]`)
+    const beforeNc6Chess = new Chess();
+    beforeNc6Chess.move("e4");
+    beforeNc6Chess.move("e5");
+    beforeNc6Chess.move("Nf3");
+    const beforeNc6Fen = beforeNc6Chess.fen();
+    reopenedService.replaceGameUserPuzzles(
+      "triage-leak-1",
+      [
+        {
+          idSeed: "triage-line-sibling",
+          ply: 4,
+          moveNumber: 3,
+          puzzleKind: "line",
+          momentKind: "opponent_blunder_missed",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: beforeNc6Fen,
+          solutionMoves: ["b8c6", "f1c4", "f8c5"],
+          prevCp: 35,
+          cp: 280,
+          winChanceSwing: 25,
+          themes: ["opening"],
+          lengthTag: "short",
+          phaseTag: "opening",
+          caliberScore: 80
+        },
+        {
+          idSeed: "triage-duel-other-move",
+          ply: 4,
+          moveNumber: 3,
+          puzzleKind: "arrow_duel",
+          momentKind: "own_blunder_punished",
+          userColor: "w",
+          puzzleColor: "w",
+          initialFen: parentFullFen,
+          solutionMoves: ["f1a6", "b7a6"],
+          prevCp: 35,
+          cp: -280,
+          winChanceSwing: 28,
+          themes: ["opening"],
+          lengthTag: "oneMove",
+          phaseTag: "opening",
+          caliberScore: 81
+        }
+      ],
+      { opponentName: "opp", playedAt: "2026-11-21T10:00:00.000Z", timeClass: "rapid" }
+    );
+    const allPuzzles = reopenedService.listUserPuzzles({ includeArchived: false });
+    const nxe5Puzzle = allPuzzles.find(
+      (p) => p.puzzleKind === "arrow_duel" && p.solutionMoves[0] === "f3e5"
+    )!;
+    const lineSiblingPuzzle = allPuzzles.find((p) => p.puzzleKind === "line")!;
+    const otherDuelPuzzle = allPuzzles.find(
+      (p) => p.puzzleKind === "arrow_duel" && p.solutionMoves[0] === "f1a6"
+    )!;
+    const nxe5Ctx = userPuzzleReviewContextFor(nxe5Puzzle);
+    const lineCtx = userPuzzleReviewContextFor(lineSiblingPuzzle);
+    const otherDuelCtx = userPuzzleReviewContextFor(otherDuelPuzzle);
+    // Enroll all three with a FUTURE timestamp (simulating another device ahead by 1 day / local clock rollback!)
+    const futureEnrollIso = "2026-12-20T12:00:00.000Z";
+    reopenedService.enrollReview(nxe5Ctx, futureEnrollIso);
+    reopenedService.enrollReview(lineCtx, futureEnrollIso);
+    reopenedService.enrollReview(otherDuelCtx, futureEnrollIso);
+
+    // Move-level Keep for f3e5 with an OLDER local clock -> must NOT throw, must unenroll ONLY nxe5Puzzle!
+    const keepRollbackRes = reopenedService.setOpeningTriageDecision(
+      { color: "w", fenKey: parentFenKey, moveUci: "f3e5", status: "keep_weapon" },
+      "2026-12-01T00:00:00.000Z"
+    );
+    assert.equal(keepRollbackRes.decision.status, "keep_weapon");
+    assert.deepEqual(keepRollbackRes.unenrolledPuzzleIds, [nxe5Puzzle.id]);
+    assert.equal(reopenedService.getReviewQueueState(nxe5Ctx), undefined);
+    assert.ok(
+      reopenedService.getReviewQueueState(lineCtx),
+      "move-level Keep must NOT unenroll an independently enrolled line puzzle at the same FEN"
+    );
+    assert.ok(
+      reopenedService.getReviewQueueState(otherDuelCtx),
+      "move-level Keep must NOT unenroll a sibling move's arrow_duel at the same FEN"
+    );
+
+    // Node-level Blind Spot Dismiss (moveUci = "") with an OLDER local clock -> must NOT throw, must unenroll ONLY lineSiblingPuzzle!
+    const nodeDismissRes = reopenedService.setOpeningTriageDecision(
+      { color: "w", fenKey: parentFenKey, status: "dismissed" },
+      "2026-12-01T00:00:00.000Z"
+    );
+    assert.equal(nodeDismissRes.decision.status, "dismissed");
+    assert.deepEqual(nodeDismissRes.unenrolledPuzzleIds, [lineSiblingPuzzle.id]);
+    assert.equal(reopenedService.getReviewQueueState(lineCtx), undefined);
+    assert.ok(
+      reopenedService.getReviewQueueState(otherDuelCtx),
+      "node-level Dismiss must NOT unenroll a move-level arrow_duel at the same FEN"
+    );
+
+    reopened.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("buildOpeningPuzzleFromFinding returns null for alreadyPlaysBestMove and dismissedFromQuadrant findings", () => {
+  const chess = new Chess();
+  chess.move("e4");
+  const fullFen = chess.fen();
+  const fenKey = normalizeRepertoireFenKey(fullFen);
+  const baseFinding = {
+    id: `blind:b:${fenKey}`,
+    color: "b" as const,
+    quadrant: "practical_blind_spot" as const,
+    blindSpotKind: "positional" as const,
+    fenKey,
+    fullFen,
+    ply: 1,
+    canonicalLine: "1. e4",
+    bestUci: "c7c5",
+    bestSan: "c5",
+    visits: 8,
+    moveCount: 8,
+    recentVisits: 8,
+    recentMoveCount: 8,
+    edgeWins: 1,
+    edgeDraws: 1,
+    edgeLosses: 6,
+    effectiveWeight: 8,
+    actualScorePct: 20,
+    smoothedScorePct: 25,
+    baselineScorePct: 50,
+    scoreDeficitPct: 30,
+    responseEntropy: 0.2,
+    topMoveShare: 0.9,
+    isAbandoned: false,
+    isResolved: false,
+    evalVerified: true,
+    priorityScore: 10,
+    foldedChildCount: 0,
+    foldedChildLines: [] as readonly string[],
+    sampleGameIds: [] as readonly string[]
+  };
+  const emptyTree = {
+    color: "b" as const,
+    startFenKey: fenKey,
+    totalGames: 8,
+    recentGames: 8,
+    olderGames: 0,
+    baselineScorePct: 50,
+    weightedBaselineScorePct: 50,
+    referenceTimestampMs: Date.parse("2026-12-01T10:00:00.000Z"),
+    nodes: {}
+  };
+  assert.equal(
+    buildOpeningPuzzleFromFinding({
+      finding: { ...baseFinding, alreadyPlaysBestMove: true },
+      tree: emptyTree,
+      estimatedRating: 1400,
+      nowIso: "2026-12-01T10:00:00.000Z"
+    }),
+    null
+  );
+  assert.equal(
+    buildOpeningPuzzleFromFinding({
+      finding: {
+        ...baseFinding,
+        blindSpotKind: "tactical",
+        dismissedFromQuadrant: "practical_blind_spot"
+      },
+      tree: emptyTree,
+      estimatedRating: 1400,
+      nowIso: "2026-12-01T10:00:00.000Z"
+    }),
+    null
+  );
 });

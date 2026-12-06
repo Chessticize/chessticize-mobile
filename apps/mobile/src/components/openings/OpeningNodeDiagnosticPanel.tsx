@@ -1,6 +1,7 @@
 import React from "react";
 import { ScrollView, View } from "react-native";
 import type {
+  OpeningTriageStatus,
   RepertoireFinding
 } from "../../../../../packages/core/src/index.ts";
 import { useTranslation } from "../../i18n/index.ts";
@@ -13,16 +14,28 @@ function findingBadgeInfo(
   key:
     | "openings.quadrant.activeLeak"
     | "openings.quadrant.workingTrap"
+    | "openings.quadrant.practicalWeapon"
+    | "openings.quadrant.keptWeapon"
+    | "openings.quadrant.dismissed"
     | "openings.quadrant.tacticalBlindSpot"
     | "openings.quadrant.positionalBlindSpot"
     | "openings.quadrant.coreStrength"
     | "openings.quadrant.resolved";
   tone: "negative" | "warning" | "positive" | "neutral" | "accent";
 } {
+  if (finding.dismissedFromQuadrant !== undefined) {
+    return { key: "openings.quadrant.dismissed", tone: "neutral" };
+  }
   switch (finding.quadrant) {
     case "active_leak":
       return { key: "openings.quadrant.activeLeak", tone: "negative" };
     case "working_trap":
+      if (finding.keptAsWeapon) {
+        return { key: "openings.quadrant.keptWeapon", tone: "accent" };
+      }
+      if (finding.weaponKind === "practical_weapon") {
+        return { key: "openings.quadrant.practicalWeapon", tone: "positive" };
+      }
       return { key: "openings.quadrant.workingTrap", tone: "neutral" };
     case "practical_blind_spot":
       return finding.blindSpotKind === "tactical"
@@ -41,13 +54,21 @@ function studyTipKeyForFinding(
   | "openings.studyGuide.activeLeaks"
   | "openings.studyGuide.tacticalBlindSpots"
   | "openings.studyGuide.positionalBlindSpots"
+  | "openings.studyGuide.alreadyPlaysBest"
   | "openings.studyGuide.strengths"
   | "openings.studyGuide.watchlist"
-  | "openings.studyGuide.fixedHabits" {
+  | "openings.studyGuide.fixedHabits"
+  | null {
+  if (finding.dismissedFromQuadrant !== undefined) {
+    return null;
+  }
   switch (finding.quadrant) {
     case "active_leak":
       return "openings.studyGuide.activeLeaks";
     case "practical_blind_spot":
+      if (finding.alreadyPlaysBestMove) {
+        return "openings.studyGuide.alreadyPlaysBest";
+      }
       return finding.blindSpotKind === "tactical"
         ? "openings.studyGuide.tacticalBlindSpots"
         : "openings.studyGuide.positionalBlindSpots";
@@ -81,6 +102,7 @@ export interface OpeningNodeDiagnosticPanelProps {
   onLaunchLineDrill?: (finding: RepertoireFinding) => void;
   onWatchRefutation?: () => void;
   onToggleReview?: (finding: RepertoireFinding) => void;
+  onTriageFinding?: (finding: RepertoireFinding, status: OpeningTriageStatus) => void;
   onSparWithMaiaPress: () => void;
 }
 
@@ -105,6 +127,7 @@ export function OpeningNodeDiagnosticPanel({
   onLaunchLineDrill,
   onWatchRefutation,
   onToggleReview,
+  onTriageFinding,
   onSparWithMaiaPress
 }: OpeningNodeDiagnosticPanelProps): React.JSX.Element {
   const styles = useStyles();
@@ -116,7 +139,42 @@ export function OpeningNodeDiagnosticPanel({
         return { label: t(info.key), tone: info.tone };
       })()
     : null;
-  const studyTipText = resolvedNodeFinding ? t(studyTipKeyForFinding(resolvedNodeFinding)) : null;
+  const studyTipKey = resolvedNodeFinding ? studyTipKeyForFinding(resolvedNodeFinding) : null;
+  const studyTipText = studyTipKey ? t(studyTipKey) : null;
+  const isDismissed = resolvedNodeFinding?.dismissedFromQuadrant !== undefined;
+  const isKeptWeapon = Boolean(resolvedNodeFinding?.keptAsWeapon && !isDismissed);
+  const canKeepAsWeapon = Boolean(
+    !showingSibling &&
+      onTriageFinding &&
+      resolvedNodeFinding &&
+      !isDismissed &&
+      !isKeptWeapon &&
+      resolvedNodeFinding.quadrant === "active_leak" &&
+      resolvedNodeFinding.playedUci
+  );
+  const canDismiss = Boolean(
+    !showingSibling &&
+      onTriageFinding &&
+      resolvedNodeFinding &&
+      !isDismissed &&
+      (resolvedNodeFinding.quadrant === "active_leak" ||
+        resolvedNodeFinding.quadrant === "working_trap" ||
+        resolvedNodeFinding.quadrant === "practical_blind_spot")
+  );
+  const canRestoreTriage = Boolean(
+    !showingSibling && onTriageFinding && resolvedNodeFinding && (isDismissed || isKeptWeapon)
+  );
+  const hasTriageActions = canKeepAsWeapon || canDismiss || canRestoreTriage;
+
+  const obsTotal = resolvedNodeFinding?.observedEvaluatedReplyCount ?? 0;
+  const obsPunished = resolvedNodeFinding?.observedPunishedCount ?? 0;
+  const obsRate = obsTotal > 0 ? obsPunished / obsTotal : undefined;
+  // Derive observed badge tone strictly from observed replies (thin samples < 4 stay neutral).
+  const obsTone: "negative" | "neutral" =
+    obsTotal >= 4 && (obsRate ?? 0) >= 0.35 ? "negative" : "neutral";
+  const maiaEstProb = resolvedNodeFinding?.maiaPunishProb;
+  const fallbackEstProb =
+    obsTotal === 0 ? (maiaEstProb ?? resolvedNodeFinding?.effectivePunishProb) : undefined;
   const hasPrimaryDrill = canArrowDuel || canLineDrill;
   const renderPrimaryDrillButton = (fillHeight = false) => {
     if (canArrowDuel) {
@@ -174,7 +232,9 @@ export function OpeningNodeDiagnosticPanel({
                 }
               />
             ) : null}
-            {resolvedNodeFinding.bestSan && !showingSibling ? (
+            {resolvedNodeFinding.bestSan &&
+            !showingSibling &&
+            !resolvedNodeFinding.alreadyPlaysBestMove ? (
               <Badge
                 label={t("openings.metric.best", { move: resolvedNodeFinding.bestSan })}
                 tone="positive"
@@ -192,12 +252,32 @@ export function OpeningNodeDiagnosticPanel({
               })}`}
               tone="neutral"
             />
-            {!showingSibling && resolvedNodeFinding.effectivePunishProb !== undefined ? (
+            {!showingSibling && obsTotal > 0 ? (
               <Badge
-                label={t("openings.metric.punished", {
-                  pct: Math.round(resolvedNodeFinding.effectivePunishProb * 100)
+                label={t("openings.metric.punishedObserved", {
+                  punished: obsPunished,
+                  total: obsTotal
                 })}
-                tone={resolvedNodeFinding.effectivePunishProb >= 0.35 ? "negative" : "neutral"}
+                testID="opening-punish-observed"
+                tone={obsTone}
+              />
+            ) : null}
+            {!showingSibling && obsTotal > 0 && obsTotal < 4 && maiaEstProb !== undefined ? (
+              <Badge
+                label={t("openings.metric.punishedEstShort", {
+                  pct: Math.round(maiaEstProb * 100)
+                })}
+                testID="opening-punish-est-short"
+                tone="neutral"
+              />
+            ) : null}
+            {!showingSibling && obsTotal === 0 && fallbackEstProb !== undefined ? (
+              <Badge
+                label={t("openings.metric.punishedEst", {
+                  pct: Math.round(fallbackEstProb * 100)
+                })}
+                testID="opening-punish-est"
+                tone={fallbackEstProb >= 0.35 ? "negative" : "neutral"}
               />
             ) : null}
           </ScrollView>
@@ -357,6 +437,38 @@ export function OpeningNodeDiagnosticPanel({
           </View>
         )
       ) : null}
+
+      {hasTriageActions && resolvedNodeFinding ? (
+        <View style={styles.triageRow} testID="opening-triage-bar">
+          {canKeepAsWeapon ? (
+            <Button
+              label={t("openings.action.keepWeapon")}
+              size="compact"
+              testID="opening-action-keep-weapon"
+              variant="plain"
+              onPress={() => onTriageFinding!(resolvedNodeFinding, "keep_weapon")}
+            />
+          ) : null}
+          {canRestoreTriage ? (
+            <Button
+              label={t("openings.action.restore")}
+              size="compact"
+              testID="opening-action-restore-triage"
+              variant="secondary"
+              onPress={() => onTriageFinding!(resolvedNodeFinding, "active")}
+            />
+          ) : null}
+          {canDismiss ? (
+            <Button
+              label={t("openings.action.dismiss")}
+              size="compact"
+              testID="opening-action-dismiss"
+              variant="plain"
+              onPress={() => onTriageFinding!(resolvedNodeFinding, "dismissed")}
+            />
+          ) : null}
+        </View>
+      ) : null}
     </>
   );
 }
@@ -402,5 +514,12 @@ const useStyles = makeStyles((theme) => ({
   },
   actionButtonFill: {
     flex: 1
+  },
+  triageRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8
   }
 }));

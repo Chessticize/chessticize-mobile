@@ -3,6 +3,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   normalizeOpeningName,
+  openingTriageDecisionKey,
   partitionBlindSpots,
   type ColorRepertoireAnalysis,
   type OpeningRepertoireTree,
@@ -10,7 +11,10 @@ import {
   type RepertoireEvalTarget,
   type RepertoireFinding
 } from "../../../../../packages/core/src/index.ts";
-import type { OpeningPuzzlesColorSummary } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
+import type {
+  OpeningPuzzlesColorSummary,
+  StoredOpeningTriageDecision
+} from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import type { OpeningColorEvalCoverage } from "../../../../../packages/storage/src/practice-service.ts";
 import { useTranslation } from "../../i18n/index.ts";
 import { makeStyles, useTheme } from "../../theme/index.ts";
@@ -30,6 +34,7 @@ export interface OpeningNodeSelection {
 export interface OpeningsHubUiState {
   watchlistOpen: boolean;
   resolvedOpen: boolean;
+  dismissedOpen?: boolean;
   showAllLeaks: boolean;
   showAllBlindSpots: boolean;
   showAllTacticalBlindSpots?: boolean;
@@ -74,6 +79,12 @@ export interface OpeningsHubViewProps {
   };
   onBrowseOpeningPuzzles?: (color: RepertoireColor) => void;
   onPracticeOpeningPuzzles?: (color: RepertoireColor) => void;
+  triageDecisions?: readonly StoredOpeningTriageDecision[];
+  onRestoreTriage?: (params: {
+    color: RepertoireColor;
+    fenKey: string;
+    moveUci?: string;
+  }) => void;
   onSelectNode: (selection: OpeningNodeSelection) => void;
 }
 
@@ -123,6 +134,8 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
   openingPuzzles,
   onBrowseOpeningPuzzles,
   onPracticeOpeningPuzzles,
+  triageDecisions,
+  onRestoreTriage,
   onSelectNode
 }: OpeningsHubViewProps): React.JSX.Element {
   const styles = useStyles();
@@ -155,6 +168,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
   const [openStudyGuide, setOpenStudyGuide] = useState<OpeningStudyCategoryKey | null>(null);
   const [watchlistOpen, setWatchlistOpenState] = useState(persistedUiState?.watchlistOpen ?? false);
   const [resolvedOpen, setResolvedOpenState] = useState(persistedUiState?.resolvedOpen ?? false);
+  const [dismissedOpen, setDismissedOpenState] = useState(persistedUiState?.dismissedOpen ?? false);
   const [showAllLeaks, setShowAllLeaksState] = useState(persistedUiState?.showAllLeaks ?? false);
   const [showAllTacticalBlindSpots, setShowAllTacticalBlindSpotsState] = useState(
     persistedUiState?.showAllTacticalBlindSpots ?? persistedUiState?.showAllBlindSpots ?? false
@@ -169,6 +183,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     onPersistedUiStateChange?.({
       watchlistOpen: patch.watchlistOpen ?? watchlistOpen,
       resolvedOpen: patch.resolvedOpen ?? resolvedOpen,
+      dismissedOpen: patch.dismissedOpen ?? dismissedOpen,
       showAllLeaks: patch.showAllLeaks ?? showAllLeaks,
       showAllBlindSpots: patch.showAllBlindSpots ?? (nextTactical || nextPositional),
       showAllTacticalBlindSpots: nextTactical,
@@ -184,6 +199,11 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     const next = typeof updater === "function" ? updater(resolvedOpen) : updater;
     setResolvedOpenState(next);
     emitUiState({ resolvedOpen: next });
+  };
+  const setDismissedOpen = (updater: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof updater === "function" ? updater(dismissedOpen) : updater;
+    setDismissedOpenState(next);
+    emitUiState({ dismissedOpen: next });
   };
   const setShowAllLeaks = (next: boolean) => {
     setShowAllLeaksState(next);
@@ -290,7 +310,10 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     const gamesText = t("openings.metric.games", { count: finding.moveCount });
     const scoreText = `${Math.round(finding.actualScorePct)}%`;
     const subtitleParts: string[] = [gamesText, scoreText];
-    if (finding.bestSan) {
+    if (finding.keptAsWeapon) {
+      subtitleParts.push(t("openings.quadrant.keptWeapon"));
+    }
+    if (finding.bestSan && !finding.alreadyPlaysBestMove) {
       subtitleParts.push(t("openings.metric.best", { move: finding.bestSan }));
     }
 
@@ -342,46 +365,6 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     );
   };
 
-  if (analysis.totalGames < 5) {
-    return (
-      <View style={styles.root} testID="openings-hub-view">
-        <SegmentedControl
-          accessibilityLabel={t("openings.color.a11y")}
-          onChange={setActiveColor}
-          options={[
-            { label: t("openings.color.white"), testID: "openings-color-white", value: "w" },
-            { label: t("openings.color.black"), testID: "openings-color-black", value: "b" }
-          ]}
-          semantics="radio"
-          testID="openings-color-toggle"
-          value={activeColor}
-        />
-        <Section testID="openings-low-sample">
-          <View style={styles.emptyBox}>
-            <AppText variant="headline">{t("openings.empty.title")}</AppText>
-            <AppText style={styles.emptyBody} variant="caption">
-              {t("openings.empty.body", { color: colorLabel })}
-            </AppText>
-            {tree.totalGames > 0 ? (
-              <Button
-                label={t("openings.action.browseTree")}
-                size="compact"
-                testID="openings-browse-tree"
-                variant="secondary"
-                onPress={() =>
-                  onSelectNode({
-                    color: activeColor,
-                    fenKey: tree.startFenKey
-                  })
-                }
-              />
-            ) : null}
-          </View>
-        </Section>
-      </View>
-    );
-  }
-
   const renderColumnHeader = (leftLabel: string, rightLabel: string, testID: string) => (
     <View key={testID} style={styles.columnHeaderRow} testID={testID}>
       <AppText numberOfLines={1} style={styles.columnHeaderLeft} variant="caption">
@@ -405,6 +388,51 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     ? positionalBlindSpots
     : positionalBlindSpots.slice(0, 6);
   const resolvedHabits = analysis.resolvedHabits ?? [];
+  const dismissedFindings = analysis.dismissedFindings ?? [];
+  const liveDismissedKeySet = new Set(
+    dismissedFindings.map((f) => openingTriageDecisionKey(activeColor, f.fenKey, f.playedUci))
+  );
+  const vanishedDismissedDecisions = (triageDecisions ?? []).filter(
+    (d) =>
+      d.color === activeColor &&
+      d.status === "dismissed" &&
+      !liveDismissedKeySet.has(d.decisionKey)
+  );
+  const totalDismissedCount = dismissedFindings.length + vanishedDismissedDecisions.length;
+
+  const liveKeptWeapons = analysis.workingTraps.filter((t) => t.keptAsWeapon);
+  const liveAutoTraps = analysis.workingTraps.filter((t) => !t.keptAsWeapon);
+  const displayedWatchlistTraps = [...liveKeptWeapons, ...liveAutoTraps.slice(0, 5)];
+  const liveKeptKeySet = new Set(
+    liveKeptWeapons.map((f) => openingTriageDecisionKey(activeColor, f.fenKey, f.playedUci))
+  );
+  const vanishedKeptDecisions = (triageDecisions ?? []).filter(
+    (d) =>
+      d.color === activeColor &&
+      d.status === "keep_weapon" &&
+      !liveKeptKeySet.has(d.decisionKey)
+  );
+  const totalWatchlistCount = analysis.workingTraps.length + vanishedKeptDecisions.length;
+
+  const formatVanishedDecisionTitle = (decision: StoredOpeningTriageDecision): {
+    title: string;
+    subtitle: string;
+  } => {
+    const matchedNode = tree.nodes[decision.fenKey];
+    const nodeTitle = matchedNode?.topOpeningName
+      ? normalizeOpeningName(matchedNode.topOpeningName).split(":")[0]?.trim() ||
+        matchedNode.canonicalLine
+      : (matchedNode?.canonicalLine ?? t("openings.dismissed.vanishedLine"));
+    const moveLabel = decision.moveUci
+      ? (matchedNode?.moves.find(
+          (m) => m.uci.trim().toLowerCase() === decision.moveUci.trim().toLowerCase()
+        )?.san ?? decision.moveUci)
+      : undefined;
+    return {
+      title: moveLabel ? `${nodeTitle} · ${moveLabel}` : nodeTitle,
+      subtitle: matchedNode?.canonicalLine ?? t("openings.dismissed.vanishedLine")
+    };
+  };
   const activeLeaksRightHeader = displayedLeaks.some((leak) => Boolean(formatEvalDrop(leak)))
     ? t("openings.column.eval")
     : t("openings.column.score");
@@ -774,7 +802,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     ) : null;
 
   const watchlistSection =
-    analysis.workingTraps.length > 0 ? (
+    totalWatchlistCount > 0 ? (
       <Section rows testID="openings-watchlist-section">
         <View style={styles.watchlistHeaderRow}>
           <Pressable
@@ -785,7 +813,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
             onPress={() => setWatchlistOpen((prev) => !prev)}
           >
             <AppText variant="headline">
-              {t("openings.section.workingTraps", { count: analysis.workingTraps.length })}
+              {t("openings.section.workingTraps", { count: totalWatchlistCount })}
             </AppText>
             <Icon
               color={theme.colors.text.tertiary}
@@ -797,7 +825,41 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
         </View>
         {renderStudyGuideBanner("watchlist")}
         <CollapsibleRegion contentTestID="openings-watchlist-content" expanded={watchlistOpen}>
-          {analysis.workingTraps.slice(0, 5).map((trap) => renderFindingRow(trap, "neutral"))}
+          {displayedWatchlistTraps.map((trap) => renderFindingRow(trap, "neutral"))}
+          {vanishedKeptDecisions.map((decision) => {
+            const { title, subtitle } = formatVanishedDecisionTitle(decision);
+            return (
+              <View
+                key={decision.decisionKey}
+                style={styles.row}
+                testID={`openings-kept-vanished-${decision.fenKey}${decision.moveUci ? `-${decision.moveUci}` : ""}`}
+              >
+                <View style={styles.rowBody}>
+                  <AppText numberOfLines={1} style={styles.rowTitle} variant="headline">
+                    {title}
+                  </AppText>
+                  <AppText numberOfLines={1} style={styles.rowSubtitle} variant="caption">
+                    {`${subtitle} · ${t("openings.quadrant.keptWeapon")}`}
+                  </AppText>
+                </View>
+                {onRestoreTriage ? (
+                  <Button
+                    label={t("openings.action.restore")}
+                    size="compact"
+                    testID={`openings-kept-restore-${decision.fenKey}${decision.moveUci ? `-${decision.moveUci}` : ""}`}
+                    variant="secondary"
+                    onPress={() =>
+                      onRestoreTriage({
+                        color: activeColor,
+                        fenKey: decision.fenKey,
+                        ...(decision.moveUci ? { moveUci: decision.moveUci } : {})
+                      })
+                    }
+                  />
+                ) : null}
+              </View>
+            );
+          })}
         </CollapsibleRegion>
       </Section>
     ) : null;
@@ -831,16 +893,159 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
       </Section>
     ) : null;
 
+  const dismissedSection =
+    totalDismissedCount > 0 ? (
+      <Section rows testID="openings-dismissed-section">
+        <View style={styles.watchlistHeaderRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: dismissedOpen }}
+            style={styles.watchlistHeaderPressable}
+            testID="openings-dismissed-toggle"
+            onPress={() => setDismissedOpen((prev) => !prev)}
+          >
+            <AppText variant="headline">
+              {t("openings.section.dismissed", { count: totalDismissedCount })}
+            </AppText>
+            <Icon
+              color={theme.colors.text.tertiary}
+              name={dismissedOpen ? "chevronUp" : "chevronDown"}
+              size={16}
+            />
+          </Pressable>
+        </View>
+        <CollapsibleRegion contentTestID="openings-dismissed-content" expanded={dismissedOpen}>
+          {dismissedFindings.map((item) => (
+            <View
+              key={item.id}
+              style={styles.row}
+              testID={`openings-dismissed-row-${item.fenKey}${item.playedUci ? `-${item.playedUci}` : ""}`}
+            >
+              <Pressable
+                accessibilityRole="button"
+                style={styles.rowBody}
+                onPress={() =>
+                  onSelectNode({
+                    color: activeColor,
+                    fenKey: item.fenKey,
+                    finding: item
+                  })
+                }
+              >
+                <AppText numberOfLines={1} style={styles.rowTitle} variant="headline">
+                  {formatLineTitle(item)}
+                </AppText>
+                <AppText numberOfLines={1} style={styles.rowSubtitle} variant="caption">
+                  {item.canonicalLine}
+                </AppText>
+              </Pressable>
+              {onRestoreTriage ? (
+                <Button
+                  label={t("openings.action.restore")}
+                  size="compact"
+                  testID={`openings-dismissed-restore-${item.fenKey}${item.playedUci ? `-${item.playedUci}` : ""}`}
+                  variant="secondary"
+                  onPress={() =>
+                    onRestoreTriage({
+                      color: activeColor,
+                      fenKey: item.fenKey,
+                      ...(item.playedUci ? { moveUci: item.playedUci } : {})
+                    })
+                  }
+                />
+              ) : null}
+            </View>
+          ))}
+          {vanishedDismissedDecisions.map((decision) => {
+            const { title, subtitle } = formatVanishedDecisionTitle(decision);
+            return (
+              <View
+                key={decision.decisionKey}
+                style={styles.row}
+                testID={`openings-dismissed-vanished-${decision.fenKey}${decision.moveUci ? `-${decision.moveUci}` : ""}`}
+              >
+                <View style={styles.rowBody}>
+                  <AppText numberOfLines={1} style={styles.rowTitle} variant="headline">
+                    {title}
+                  </AppText>
+                  <AppText numberOfLines={1} style={styles.rowSubtitle} variant="caption">
+                    {subtitle}
+                  </AppText>
+                </View>
+                {onRestoreTriage ? (
+                  <Button
+                    label={t("openings.action.restore")}
+                    size="compact"
+                    testID={`openings-dismissed-restore-${decision.fenKey}${decision.moveUci ? `-${decision.moveUci}` : ""}`}
+                    variant="secondary"
+                    onPress={() =>
+                      onRestoreTriage({
+                        color: activeColor,
+                        fenKey: decision.fenKey,
+                        ...(decision.moveUci ? { moveUci: decision.moveUci } : {})
+                      })
+                    }
+                  />
+                ) : null}
+              </View>
+            );
+          })}
+        </CollapsibleRegion>
+      </Section>
+    ) : null;
+
+  if (analysis.totalGames < 5) {
+    return (
+      <View style={styles.root} testID="openings-hub-view">
+        <SegmentedControl
+          accessibilityLabel={t("openings.color.a11y")}
+          onChange={setActiveColor}
+          options={[
+            { label: t("openings.color.white"), testID: "openings-color-white", value: "w" },
+            { label: t("openings.color.black"), testID: "openings-color-black", value: "b" }
+          ]}
+          semantics="radio"
+          testID="openings-color-toggle"
+          value={activeColor}
+        />
+        <Section testID="openings-low-sample">
+          <View style={styles.emptyBox}>
+            <AppText variant="headline">{t("openings.empty.title")}</AppText>
+            <AppText style={styles.emptyBody} variant="caption">
+              {t("openings.empty.body", { color: colorLabel })}
+            </AppText>
+            {tree.totalGames > 0 ? (
+              <Button
+                label={t("openings.action.browseTree")}
+                size="compact"
+                testID="openings-browse-tree"
+                variant="secondary"
+                onPress={() =>
+                  onSelectNode({
+                    color: activeColor,
+                    fenKey: tree.startFenKey
+                  })
+                }
+              />
+            ) : null}
+          </View>
+        </Section>
+        {watchlistSection}
+        {dismissedSection}
+      </View>
+    );
+  }
+
   const hasBlindSpots = tacticalBlindSpots.length > 0 || positionalBlindSpots.length > 0;
   const leftColumnHasContent = Boolean(
     needsAnalysisCard ||
       activeLeaksSection ||
-      (hasBlindSpots && (strengthsSection || resolvedHabitsSection))
+      (hasBlindSpots && (strengthsSection || resolvedHabitsSection || dismissedSection))
   );
   const rightColumnHasContent = Boolean(
     hasBlindSpots
       ? tacticalBlindSpotsSection || positionalBlindSpotsSection || watchlistSection
-      : strengthsSection || watchlistSection || resolvedHabitsSection
+      : strengthsSection || watchlistSection || resolvedHabitsSection || dismissedSection
   );
   const showTwoColumns = useTwoColumns && leftColumnHasContent && rightColumnHasContent;
 
@@ -955,21 +1160,34 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
             {analysis.drift
               .filter((item) => item.previousTopMoveSan !== item.currentTopMoveSan)
               .slice(0, 3)
-              .map((item) => {
+              .map((item, index) => {
                 const isRootShift =
                   item.ply === 0 || !item.canonicalLine || item.canonicalLine === "(start)";
                 const fromLabel = isRootShift
                   ? `1. ${item.previousTopMoveSan}`
                   : `${item.canonicalLine} ${item.previousTopMoveSan}`;
+                const targetFenKey = isRootShift ? tree.startFenKey : item.fenKey;
                 return (
-                  <Badge
+                  <Pressable
                     key={`${item.fenKey}-${item.currentTopMoveSan}`}
-                    label={t("openings.drift.label", {
-                      from: fromLabel,
-                      to: item.currentTopMoveSan
-                    })}
-                    tone="accent"
-                  />
+                    accessibilityRole="button"
+                    style={({ pressed }) => (pressed ? { opacity: 0.72 } : null)}
+                    testID={`openings-drift-chip-${index}`}
+                    onPress={() =>
+                      onSelectNode({
+                        color: activeColor,
+                        fenKey: targetFenKey
+                      })
+                    }
+                  >
+                    <Badge
+                      label={t("openings.drift.label", {
+                        from: fromLabel,
+                        to: item.currentTopMoveSan
+                      })}
+                      tone="accent"
+                    />
+                  </Pressable>
                 );
               })}
           </ScrollView>
@@ -1108,6 +1326,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
             {activeLeaksSection}
             {hasBlindSpots ? strengthsSection : null}
             {hasBlindSpots ? resolvedHabitsSection : null}
+            {hasBlindSpots ? dismissedSection : null}
           </View>
           <View style={styles.column} testID="openings-right-column">
             {hasBlindSpots ? (
@@ -1121,6 +1340,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
                 {strengthsSection}
                 {watchlistSection}
                 {resolvedHabitsSection}
+                {dismissedSection}
               </>
             )}
           </View>
@@ -1137,6 +1357,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
           {strengthsSection}
           {watchlistSection}
           {resolvedHabitsSection}
+          {dismissedSection}
         </View>
       )}
     </View>

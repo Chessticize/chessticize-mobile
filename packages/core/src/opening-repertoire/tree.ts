@@ -360,6 +360,7 @@ interface MutableMoveEdge {
   weightedScoreSum: number;
   sampleGameIds: string[];
   gameIds: string[];
+  immediateReplyCounts: Map<string, number>;
 }
 
 interface MutableTreeNode {
@@ -385,6 +386,8 @@ interface MutableTreeNode {
   openings: Map<string, number>;
   moves: Map<string, MutableMoveEdge>;
   gameIds: string[];
+  lossSampleGameIds: string[];
+  winSampleGameIds: string[];
   /** Chronological move UCIs played from this node (newest game first). */
   chronologicalMoveUcis: string[];
 }
@@ -476,6 +479,8 @@ export function buildOpeningRepertoireTree(
         openings: new Map(),
         moves: new Map(),
         gameIds: [],
+        lossSampleGameIds: [],
+        winSampleGameIds: [],
         chronologicalMoveUcis: []
       };
       mutableNodes.set(fenKey, existing);
@@ -526,9 +531,19 @@ export function buildOpeningRepertoireTree(
           node.olderVisits++;
         }
         node.weightedVisits += weight;
-        if (game.outcome === "win") node.wins++;
-        else if (game.outcome === "draw") node.draws++;
-        else node.losses++;
+        if (game.outcome === "win") {
+          node.wins++;
+          if (node.winSampleGameIds.length < 2) {
+            node.winSampleGameIds.push(game.id);
+          }
+        } else if (game.outcome === "draw") {
+          node.draws++;
+        } else {
+          node.losses++;
+          if (node.lossSampleGameIds.length < maxSampleGameIds) {
+            node.lossSampleGameIds.push(game.id);
+          }
+        }
         node.weightedScoreSum += score * weight;
         if (ply < node.minPly) node.minPly = ply;
         node.plySum += ply;
@@ -583,12 +598,20 @@ export function buildOpeningRepertoireTree(
             recentLosses: 0,
             weightedScoreSum: 0,
             sampleGameIds: [],
-            gameIds: []
+            gameIds: [],
+            immediateReplyCounts: new Map()
           };
           node.moves.set(mv.uci, edge);
         }
         edge.count++;
         edge.gameIds.push(game.id);
+        const immediateReply = game.moves[ply + 1];
+        if (immediateReply) {
+          edge.immediateReplyCounts.set(
+            immediateReply.uci,
+            (edge.immediateReplyCounts.get(immediateReply.uci) ?? 0) + 1
+          );
+        }
         if (isRecent) {
           edge.recentCount++;
           if (game.outcome === "win") edge.recentWins++;
@@ -666,7 +689,8 @@ export function buildOpeningRepertoireTree(
           weightedScorePct:
             edge.weightedCount > 0 ? round1((100 * edge.weightedScoreSum) / edge.weightedCount) : 50,
           sampleGameIds: edge.sampleGameIds,
-          gameIds: edge.gameIds
+          gameIds: edge.gameIds,
+          immediateReplyCounts: Object.fromEntries(edge.immediateReplyCounts.entries())
         };
       });
 
@@ -726,7 +750,9 @@ export function buildOpeningRepertoireTree(
       responseEntropy: round3(entropy),
       topMoveShare: round3(topMoveShare),
       moves: sortedEdges,
-      gameIds: node.gameIds
+      gameIds: node.gameIds,
+      ...(node.lossSampleGameIds.length > 0 ? { lossSampleGameIds: node.lossSampleGameIds } : {}),
+      ...(node.winSampleGameIds.length > 0 ? { winSampleGameIds: node.winSampleGameIds } : {})
     };
   }
 
@@ -903,6 +929,17 @@ export function detectRepertoireDrift(tree: OpeningRepertoireTree): RepertoireDr
     if (prevTop.uci === currTop.uci) continue;
     if (shiftMagnitude < 0.35) continue;
 
+    const currentScorePct =
+      currTop.recentCount > 0
+        ? round1((100 * (currTop.recentWins + 0.5 * currTop.recentDraws)) / currTop.recentCount)
+        : currTop.scorePct;
+    const prevOlderWins = Math.max(0, prevTop.wins - prevTop.recentWins);
+    const prevOlderDraws = Math.max(0, prevTop.draws - prevTop.recentDraws);
+    const previousScorePct =
+      prevTop.olderCount > 0
+        ? round1((100 * (prevOlderWins + 0.5 * prevOlderDraws)) / prevTop.olderCount)
+        : prevTop.scorePct;
+
     items.push({
       fenKey: node.fenKey,
       canonicalLine: node.canonicalLine,
@@ -914,8 +951,8 @@ export function detectRepertoireDrift(tree: OpeningRepertoireTree): RepertoireDr
       currentTopMoveSan: currTop.san,
       currentTopSharePct: round1((100 * currTop.recentCount) / node.recentVisits),
       shiftMagnitude,
-      currentScorePct: currTop.scorePct,
-      previousScorePct: prevTop.scorePct
+      currentScorePct,
+      previousScorePct
     });
   }
   return items.sort(
@@ -1321,7 +1358,8 @@ export function computeSubtreeFindingSummary(
   analysis: Pick<
     ColorRepertoireAnalysis,
     "activeLeaks" | "practicalBlindSpots" | "workingTraps" | "coreStrengths"
-  >
+  > &
+    Partial<Pick<ColorRepertoireAnalysis, "resolvedHabits" | "dismissedFindings">>
 ): Record<string, RepertoireSubtreeSummary> {
   const byAnalysis = subtreeFindingSummaryCache.get(tree);
   const cached = byAnalysis?.get(analysis);
@@ -1329,11 +1367,15 @@ export function computeSubtreeFindingSummary(
     return cached;
   }
 
+  const resolvedHabits = analysis.resolvedHabits ?? [];
+  const dismissedFindings = analysis.dismissedFindings ?? [];
   const hasAnyFindings =
     analysis.activeLeaks.length > 0 ||
     analysis.practicalBlindSpots.length > 0 ||
     analysis.workingTraps.length > 0 ||
-    analysis.coreStrengths.length > 0;
+    analysis.coreStrengths.length > 0 ||
+    resolvedHabits.length > 0 ||
+    dismissedFindings.length > 0;
   if (!hasAnyFindings) {
     const empty: Record<string, RepertoireSubtreeSummary> = {};
     let treeMap = byAnalysis;
@@ -1372,20 +1414,22 @@ export function computeSubtreeFindingSummary(
   const registerDirect = (finding: RepertoireFinding) => {
     touchedFens.add(finding.fenKey);
     const existing = directFindingByFen.get(finding.fenKey);
-    const rank = (q: RepertoireFinding["quadrant"]) =>
-      q === "active_leak"
-        ? 4
-        : q === "practical_blind_spot"
-          ? 3
-          : q === "working_trap"
-            ? 2
-            : q === "core_strength"
-              ? 1
-              : 0;
+    const rank = (f: RepertoireFinding) =>
+      f.dismissedFromQuadrant !== undefined
+        ? -1
+        : f.quadrant === "active_leak"
+          ? 4
+          : f.quadrant === "practical_blind_spot"
+            ? 3
+            : f.quadrant === "working_trap"
+              ? 2
+              : f.quadrant === "core_strength"
+                ? 1
+                : 0;
     if (
       !existing ||
-      rank(finding.quadrant) > rank(existing.quadrant) ||
-      (rank(finding.quadrant) === rank(existing.quadrant) && finding.priorityScore > existing.priorityScore)
+      rank(finding) > rank(existing) ||
+      (rank(finding) === rank(existing) && finding.priorityScore > existing.priorityScore)
     ) {
       directFindingByFen.set(finding.fenKey, finding);
     }
@@ -1428,6 +1472,12 @@ export function computeSubtreeFindingSummary(
     propagateUp(f.fenKey, f.id, trapIdsByFen);
   }
   for (const f of analysis.coreStrengths) {
+    registerDirect(f);
+  }
+  for (const f of resolvedHabits) {
+    registerDirect(f);
+  }
+  for (const f of dismissedFindings) {
     registerDirect(f);
   }
 
