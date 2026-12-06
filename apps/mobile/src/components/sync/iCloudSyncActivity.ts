@@ -276,27 +276,28 @@ export function formatSettingsSyncDetail(params: {
   locale?: SupportedLocale;
 }): string {
   const { status, lastSyncedAtMs, pendingUploadCount, nowMs, locale = getActiveLocale() } = params;
+  if (lastSyncedAtMs === null || !Number.isFinite(lastSyncedAtMs)) {
+    return status;
+  }
   const parts: string[] = [status];
   if (pendingUploadCount > 0 && !status.includes(String(pendingUploadCount))) {
     parts.push(translate(locale, "settings.sync.pendingUploads", { count: pendingUploadCount }));
   }
-  if (lastSyncedAtMs !== null && Number.isFinite(lastSyncedAtMs)) {
-    const elapsedSec = Math.max(0, Math.floor((nowMs - lastSyncedAtMs) / 1000));
-    const timeLabel =
-      elapsedSec < 60
-        ? translate(locale, "settings.sync.justNow")
-        : elapsedSec < 3600
-          ? translate(locale, "settings.sync.minutesAgo", {
-              count: Math.floor(elapsedSec / 60)
+  const elapsedSec = Math.max(0, Math.floor((nowMs - lastSyncedAtMs) / 1000));
+  const timeLabel =
+    elapsedSec < 60
+      ? translate(locale, "settings.sync.justNow")
+      : elapsedSec < 3600
+        ? translate(locale, "settings.sync.minutesAgo", {
+            count: Math.floor(elapsedSec / 60)
+          })
+        : elapsedSec < 86_400
+          ? translate(locale, "settings.sync.hoursAgo", {
+              count: Math.floor(elapsedSec / 3600)
             })
-          : elapsedSec < 86_400
-            ? translate(locale, "settings.sync.hoursAgo", {
-                count: Math.floor(elapsedSec / 3600)
-              })
-            : translate(locale, "settings.sync.daysAgo", {
-                count: Math.floor(elapsedSec / 86_400)
-              });
-    parts.push(translate(locale, "settings.sync.lastSyncedAt", { time: timeLabel }));
-  }
+          : translate(locale, "settings.sync.daysAgo", {
+              count: Math.floor(elapsedSec / 86_400)
+            });
+  parts.push(translate(locale, "settings.sync.lastSyncedAt", { time: timeLabel }));
   return parts.join(" · ");
 }

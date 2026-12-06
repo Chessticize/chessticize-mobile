@@ -210,12 +210,22 @@ describe("iCloud sync visibility helpers", () => {
     expect(
       formatSettingsSyncDetail({
         status: "iCloud sync failed",
+        lastSyncedAtMs: nowMs - 10 * 60_000,
+        pendingUploadCount: 7,
+        nowMs,
+        locale: "en"
+      })
+    ).toBe("iCloud sync failed · 7 pending to upload · Last synced 10m ago");
+
+    expect(
+      formatSettingsSyncDetail({
+        status: "Sign in to iCloud to sync",
         lastSyncedAtMs: null,
         pendingUploadCount: 7,
         nowMs,
         locale: "en"
       })
-    ).toBe("iCloud sync failed · 7 pending to upload");
+    ).toBe("Sign in to iCloud to sync");
 
     expect(
       formatCombinedSettingsSyncStatus({
