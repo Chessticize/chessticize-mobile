@@ -78,6 +78,8 @@ import { FilterGlyph } from "../practice/shared/Glyphs.tsx";
 import { customThemeLabel } from "../practice/shared/themeCatalog.ts";
 import { ToolbarIconButton } from "../practice/shared/ToolbarIconButton.tsx";
 import { BatchAnalysisBanner } from "./BatchAnalysisBanner.tsx";
+import { ICloudSyncBanner } from "../sync/ICloudSyncBanner.tsx";
+import type { ICloudSyncActivityState } from "../sync/iCloudSyncActivity.ts";
 import { GamesImportModal, type GamesImportTab } from "./GamesImportModal.tsx";
 import { InGameDiagnosisCard } from "./InGameDiagnosisCard.tsx";
 import {
@@ -205,6 +207,14 @@ export interface GamesHubScreenProps {
   devToolsEnabled?: boolean;
   /** Optional external revision counter (e.g. bumped when iCloud sync finishes) that reloads GamesHub lists. */
   syncRevision?: number;
+  /** True while an iCloud sync pass is actively running (used for empty-state loading hint). */
+  iCloudSyncInProgress?: boolean;
+  /** Transient iCloud sync banner state (syncing/arrived/error). Hidden when idle. */
+  iCloudSyncActivity?: ICloudSyncActivityState;
+  /** Triggers an immediate iCloud sync when the user taps Refresh or Retry in Games. */
+  onSyncICloud?: () => void | Promise<unknown>;
+  onDismissICloudSyncActivity?: () => void;
+  onOpenSettings?: () => void;
   onStoreMutated?: () => void;
   /** Called after discrete user mutations (delete, unlink, import, review enrollment) so iCloud sync can push promptly. */
   onSyncOpportunity?: (
@@ -250,6 +260,11 @@ export function GamesHubScreen({
   autoSyncStaleMs,
   devToolsEnabled = arePracticeTestControlsEnabled(),
   syncRevision,
+  iCloudSyncInProgress = false,
+  iCloudSyncActivity,
+  onSyncICloud,
+  onDismissICloudSyncActivity,
+  onOpenSettings,
   onStoreMutated,
   onSyncOpportunity
 }: GamesHubScreenProps): React.JSX.Element {
@@ -1278,6 +1293,23 @@ export function GamesHubScreen({
     await syncLinkedAccountsList(snapshot.linkedAccounts);
   }, [snapshot.linkedAccounts, syncLinkedAccountsList]);
 
+  const handleHeaderRefresh = useCallback(async (): Promise<void> => {
+    if (syncing || loadingOlder) {
+      return;
+    }
+    if (snapshot.linkedAccounts.length > 0) {
+      await syncLinkedAccountsList(snapshot.linkedAccounts);
+    }
+    if (onSyncICloud) {
+      setSyncing(true);
+      try {
+        await onSyncICloud();
+      } finally {
+        setSyncing(false);
+      }
+    }
+  }, [loadingOlder, onSyncICloud, snapshot.linkedAccounts, syncLinkedAccountsList, syncing]);
+
   const handleAutoSyncStaleLinked = useCallback(async (): Promise<void> => {
     const effectiveStaleMs =
       autoSyncStaleMs !== undefined
@@ -1916,14 +1948,20 @@ export function GamesHubScreen({
         </AppText>
         {!isEmpty ? (
           <View style={styles.headerActions}>
-            {snapshot.linkedAccounts.length > 0 ? (
+            {snapshot.linkedAccounts.length > 0 || onSyncICloud ? (
               <Pressable
-                accessibilityLabel={syncing ? t("games.action.syncing") : t("games.action.sync")}
+                accessibilityLabel={
+                  syncing
+                    ? t("games.action.syncing")
+                    : snapshot.linkedAccounts.length > 0
+                      ? t("games.action.sync")
+                      : t("games.action.syncWithICloud")
+                }
                 accessibilityRole="button"
                 accessibilityState={{ busy: syncing || loadingOlder, disabled: syncing || loadingOlder }}
                 disabled={syncing || loadingOlder}
                 onPress={() => {
-                  void handleSyncAllLinked();
+                  void handleHeaderRefresh();
                 }}
                 style={({ pressed }) => [
                   styles.syncIconButton,
@@ -1996,6 +2034,25 @@ export function GamesHubScreen({
         </View>
       ) : null}
 
+      {iCloudSyncActivity && !(isEmpty && iCloudSyncActivity.status === "syncing") ? (
+        <ICloudSyncBanner
+          state={iCloudSyncActivity}
+          testID="games-icloud-sync-banner"
+          onDismiss={onDismissICloudSyncActivity}
+          onOpenSettings={onOpenSettings}
+          onOpenTarget={(target) => {
+            setHubView(target === "openings" ? "openings" : "games");
+          }}
+          onRetry={
+            onSyncICloud
+              ? () => {
+                  void onSyncICloud();
+                }
+              : undefined
+          }
+        />
+      ) : null}
+
       {isEmpty ? (
         <Section style={styles.emptySection} testID="games-empty-state">
           <View style={styles.emptyContent}>
@@ -2006,6 +2063,14 @@ export function GamesHubScreen({
             <AppText style={styles.emptySubtitle} tone="secondary" variant="subheadline">
               {t("games.empty.subtitle")}
             </AppText>
+            {iCloudSyncInProgress ? (
+              <View style={styles.emptyICloudRow} testID="games-empty-icloud-checking">
+                <ActivityIndicator color={theme.colors.accent.s600} size="small" />
+                <AppText style={styles.emptyICloudText} tone="secondary" variant="footnote">
+                  {t("games.empty.checkingICloud")}
+                </AppText>
+              </View>
+            ) : null}
             {snapshot.linkedAccounts.length > 0 ? (
               <View style={styles.linkedPillsRow}>
                 {snapshot.linkedAccounts.map((account) => (
@@ -3334,6 +3399,18 @@ const useStyles = makeStyles((theme) => ({
     textAlign: "center"
   },
   emptySubtitle: {
+    textAlign: "center"
+  },
+  emptyICloudRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+    justifyContent: "center",
+    maxWidth: "100%",
+    paddingVertical: 4
+  },
+  emptyICloudText: {
+    flexShrink: 1,
     textAlign: "center"
   },
   emptyActions: {

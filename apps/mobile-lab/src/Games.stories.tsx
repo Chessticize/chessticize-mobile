@@ -9,6 +9,7 @@ import { GamesHubScreen, type GamesHubScreenProps } from "../../mobile/src/compo
 import type { GamesBatchAnalysisState } from "../../mobile/src/components/games/useGamesBatchAnalysis.ts";
 import type { GamesImportTab } from "../../mobile/src/components/games/GamesImportModal.tsx";
 import type { OpeningNodeAnalysisState } from "../../mobile/src/components/openings/index.tsx";
+import type { ICloudSyncActivityState } from "../../mobile/src/components/sync/iCloudSyncActivity.ts";
 import { useTheme } from "../../mobile/src/theme/index.ts";
 import { usePracticeViewport } from "../../mobile/src/components/PracticeViewport.tsx";
 
@@ -181,6 +182,8 @@ interface GamesStoryHostProps {
   initialError?: string | null;
   initialBatchState?: GamesBatchAnalysisState;
   openingAnalysisStateOverride?: OpeningNodeAnalysisState;
+  iCloudSyncInProgress?: boolean;
+  iCloudSyncActivity?: ICloudSyncActivityState;
 }
 
 function GamesStoryHost({
@@ -189,7 +192,9 @@ function GamesStoryHost({
   initialImportTab,
   initialError,
   initialBatchState,
-  openingAnalysisStateOverride
+  openingAnalysisStateOverride,
+  iCloudSyncInProgress,
+  iCloudSyncActivity
 }: GamesStoryHostProps): React.JSX.Element {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -208,7 +213,16 @@ function GamesStoryHost({
     ...(initialImportTab !== undefined ? { initialImportTab } : {}),
     ...(initialError !== undefined ? { initialError } : {}),
     ...(initialBatchState !== undefined ? { initialBatchState } : {}),
-    ...(openingAnalysisStateOverride !== undefined ? { openingAnalysisStateOverride } : {})
+    ...(openingAnalysisStateOverride !== undefined ? { openingAnalysisStateOverride } : {}),
+    ...(iCloudSyncInProgress !== undefined ? { iCloudSyncInProgress } : {}),
+    ...(iCloudSyncActivity !== undefined
+      ? {
+          iCloudSyncActivity,
+          onSyncICloud: () => {},
+          onDismissICloudSyncActivity: () => {},
+          onOpenSettings: () => {}
+        }
+      : {})
   };
 
   return (
@@ -314,5 +328,73 @@ export const OfflineAndErrorRecovery: Story = {
   args: {
     mode: "populated",
     initialError: "Unable to reach server. Local games remain available offline."
+  }
+};
+
+export const ICloudSyncUploading: Story = {
+  name: "iCloud sync · uploading",
+  args: {
+    mode: "populated",
+    iCloudSyncInProgress: true,
+    iCloudSyncActivity: {
+      status: "syncing",
+      phase: "pushing",
+      pulledRecords: 0,
+      appliedItems: 0,
+      totalApplyItems: 0,
+      pushedRecords: 24,
+      remainingPushRecords: 18,
+      totalPushRecords: 42,
+      visible: true
+    }
+  }
+};
+
+export const ICloudSyncArrived: Story = {
+  name: "iCloud sync · analysis arrived",
+  args: {
+    mode: "populated",
+    iCloudSyncActivity: {
+      status: "arrived",
+      summary: {
+        newGames: 0,
+        analyzedGames: 15,
+        newPuzzles: 22,
+        openingNodeEvals: 0,
+        progressUpdates: 0,
+        pushedRecords: 0
+      },
+      completedAtMs: STORY_NOW_MS
+    }
+  }
+};
+
+export const ICloudSyncErrorPending: Story = {
+  name: "iCloud sync · error with pending uploads",
+  args: {
+    mode: "populated",
+    iCloudSyncActivity: {
+      status: "error",
+      pendingUploadCount: 12
+    }
+  }
+};
+
+export const EmptyCheckingICloud: Story = {
+  name: "Empty · checking iCloud",
+  args: {
+    mode: "empty",
+    iCloudSyncInProgress: true,
+    iCloudSyncActivity: {
+      status: "syncing",
+      phase: "pulling",
+      pulledRecords: 0,
+      appliedItems: 0,
+      totalApplyItems: 0,
+      pushedRecords: 0,
+      remainingPushRecords: 0,
+      totalPushRecords: 0,
+      visible: true
+    }
   }
 };

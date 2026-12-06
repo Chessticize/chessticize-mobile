@@ -262,6 +262,11 @@ import {
   useOpeningRepertoireController
 } from "./openings/index.tsx";
 import { BatchAnalysisBanner } from "./games/BatchAnalysisBanner.tsx";
+import { ICloudSyncBanner } from "./sync/ICloudSyncBanner.tsx";
+import {
+  TAB_SWITCH_ICLOUD_SYNC_COOLDOWN_MS,
+  type ICloudSyncActivityState
+} from "./sync/iCloudSyncActivity.ts";
 import { useGamesTabController } from "./games/useGamesTabController.tsx";
 import { GameReviewScreen } from "./gameReview/index.tsx";
 import { MaiaPlayScreen, type MaiaOpeningSeed } from "./maiaPlay/index.tsx";
@@ -276,6 +281,7 @@ interface Props {
   debugTrace?: (event: PracticeDebugTraceEvent) => void;
   feedbackIssuesOpener?: (url: string) => Promise<void>;
   historyProgressPresentation?: HistoryProgressPresentation;
+  iCloudSyncActivityOverride?: ICloudSyncActivityState;
   iCloudSyncErrorDetails?: ICloudSyncErrorDetailsPresentation;
   iCloudSyncSupportBundle?: ICloudSyncSupportBundlePresentation;
   currentTimeMs?: () => number;
@@ -390,6 +396,7 @@ export function PracticePocScreen({
   debugTrace,
   feedbackIssuesOpener = openFeedbackIssuesInBrowser,
   historyProgressPresentation,
+  iCloudSyncActivityOverride,
   iCloudSyncErrorDetails,
   iCloudSyncSupportBundle,
   currentTimeMs = Date.now,
@@ -1163,9 +1170,13 @@ export function PracticePocScreen({
   const {
     appearance,
     darkBoardTheme,
+    dismissICloudSyncActivity,
     dismissReviewReminderPermissionPrompt,
     effectiveErrorDetails,
     effectiveSupportBundle,
+    iCloudLastSyncedAtMs,
+    iCloudPendingUploadCount,
+    iCloudSyncActivity,
     iCloudSyncEnabled,
     iCloudSyncInProgress,
     iCloudSyncStatus,
@@ -1218,6 +1229,18 @@ export function PracticePocScreen({
   });
   premoveModeRef.current = premoveMode;
   requestQuietICloudSyncRef.current = requestQuietICloudSync;
+  const effectiveICloudSyncActivity = iCloudSyncActivityOverride ?? iCloudSyncActivity;
+
+  const previousTabForSyncRef = useRef(tab);
+  useEffect(() => {
+    const previousTab = previousTabForSyncRef.current;
+    previousTabForSyncRef.current = tab;
+    if (previousTab !== "games" && tab === "games") {
+      requestQuietICloudSyncRef.current?.("tab-games", {
+        minIntervalMs: TAB_SWITCH_ICLOUD_SYNC_COOLDOWN_MS
+      });
+    }
+  }, [tab]);
 
   useEffect(() => {
     let canceled = false;
@@ -2304,6 +2327,37 @@ export function PracticePocScreen({
                 onRetry={openingNodeAnalysis.retry}
               />
             ) : null}
+            {!isOpenSession &&
+            tab !== "settings" &&
+            !(
+              tab === "games" &&
+              gamePracticeEntries.length === 0 &&
+              activeReviewGame === null &&
+              activeOpeningNode === null
+            ) ? (
+              <ICloudSyncBanner
+                state={effectiveICloudSyncActivity}
+                testID="global-icloud-sync-strip"
+                onDismiss={dismissICloudSyncActivity}
+                onOpenSettings={() => {
+                  setTab("settings");
+                }}
+                onOpenTarget={(target) => {
+                  clearGamesActiveSurface();
+                  const nextView = target === "openings" ? "openings" : "games";
+                  gamesHubViewRef.current = nextView;
+                  setGamesHubView(nextView);
+                  setTab("games");
+                }}
+                onRetry={
+                  iCloudSyncEnabled && iCloudSyncClient
+                    ? () => {
+                        void runICloudProgressSync("manual");
+                      }
+                    : undefined
+                }
+              />
+            ) : null}
             {reviewReminderPermissionPromptVisible ? (
               <ReviewReminderPermissionPrompt
                 onDismiss={dismissReviewReminderPermissionPrompt}
@@ -2800,6 +2854,17 @@ export function PracticePocScreen({
                   service={service}
                   stockfish={stockfish}
                   syncRevision={aggregateRevision}
+                  iCloudSyncActivity={effectiveICloudSyncActivity}
+                  iCloudSyncInProgress={iCloudSyncInProgress}
+                  onDismissICloudSyncActivity={dismissICloudSyncActivity}
+                  onOpenSettings={() => {
+                    setTab("settings");
+                  }}
+                  onSyncICloud={
+                    iCloudSyncEnabled && iCloudSyncClient
+                      ? () => runICloudProgressSync("games-refresh")
+                      : undefined
+                  }
                   onHubViewChange={handleGamesHubViewChange}
                   onOpeningsUiStateChange={setOpeningsHubUiState}
                   onVisibleGamesLimitChange={(next) => {
@@ -2900,11 +2965,14 @@ export function PracticePocScreen({
                 reviewReminderPreference={reviewReminderPreference}
                 showRatingControls={!ratingEditingMovedToHome}
                 captureBottomInset={settingsCaptureBottomInset}
+                iCloudLastSyncedAtMs={iCloudLastSyncedAtMs}
+                iCloudPendingUploadCount={iCloudPendingUploadCount}
                 iCloudSyncEnabled={iCloudSyncEnabled}
                 iCloudSyncErrorDetails={effectiveErrorDetails}
                 iCloudSyncInProgress={iCloudSyncInProgress}
                 iCloudSyncStatus={iCloudSyncErrorDetails ? t("screen.iCloudSyncFailed") : iCloudSyncStatus}
                 iCloudSyncSupportBundle={effectiveSupportBundle}
+                nowMs={nowMs}
                 appearance={appearance}
                 darkBoardTheme={darkBoardTheme}
                 language={language}

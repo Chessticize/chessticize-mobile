@@ -465,6 +465,48 @@ export const ptBRMessages = {
   "settings.sync.statusRestricted": "Sincronização iCloud restrita",
   "settings.sync.statusCouldNotDetermine": "Não foi possível verificar o iCloud",
   "settings.sync.statusUnavailableAccount": "Sincronização iCloud indisponível",
+  "settings.sync.pendingUploads": {
+    one: "{{count}} envio pendente",
+    other: "{{count}} envios pendentes"
+  },
+  "settings.sync.lastSyncedAt": "Última sincronização {{time}}",
+  "settings.sync.justNow": "agora mesmo",
+  "settings.sync.minutesAgo": {
+    one: "há {{count}} min",
+    other: "há {{count}} min"
+  },
+  "settings.sync.hoursAgo": {
+    one: "há {{count}} h",
+    other: "há {{count}} h"
+  },
+  "settings.sync.daysAgo": {
+    one: "há {{count}} d",
+    other: "há {{count}} d"
+  },
+  "sync.banner.syncing": "Sincronizando com o iCloud…",
+  "sync.banner.downloading": "Baixando do iCloud · {{count}}",
+  "sync.banner.applying": "Aplicando atualizações do iCloud · {{applied}}/{{total}}",
+  "sync.banner.uploading": "Enviando ao iCloud · faltam {{count}}",
+  "sync.banner.syncedSummary": "iCloud sincronizado · {{summary}}",
+  "sync.banner.uploaded": "Enviado ao iCloud",
+  "sync.banner.uploadedCount": {
+    one: "{{count}} atualização enviada ao iCloud",
+    other: "{{count}} atualizações enviadas ao iCloud"
+  },
+  "sync.banner.failed": "Falha na sincronização do iCloud",
+  "sync.banner.failedPending": "Falha no iCloud · {{count}} pendentes",
+  "sync.banner.analyzedGamesCount": {
+    one: "{{count}} partida analisada",
+    other: "{{count}} partidas analisadas"
+  },
+  "sync.banner.gamesWithAnalyzed": "{{games}} ({{analyzed}} analisadas)",
+  "sync.banner.openingAnalysis": "análise de aberturas",
+  "sync.banner.progressUpdates": {
+    one: "{{count}} atualização",
+    other: "{{count}} atualizações"
+  },
+  "games.empty.checkingICloud": "Verificando suas partidas no iCloud…",
+  "games.action.syncWithICloud": "Sincronizar com iCloud",
   "settings.androidBackup.section": "Backup do Android",
   "settings.androidBackup.label": "Backup e transferência",
   "settings.androidBackup.value": "Gerenciado pelo Android",
