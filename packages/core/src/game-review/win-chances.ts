@@ -22,6 +22,10 @@ const WIN_CHANCES_MULTIPLIER = -0.00368208;
 const MOVE_ACCURACY_SCALE = 103.1668;
 const MOVE_ACCURACY_DECAY = -0.04354;
 const MOVE_ACCURACY_OFFSET = -3.1669;
+/** Lichess uncertainty bonus (lila AccuracyPercent.scala) accounting for imperfect search depth. */
+const MOVE_ACCURACY_UNCERTAINTY_BONUS = 1;
+/** Lichess harmonic-mean lower clamp (lila AccuracyPercent.scala) avoiding a cliff to 0 on a single blunder. */
+const MIN_HARMONIC_ACCURACY = 1;
 
 const MIN_VOLATILITY_WEIGHT = 0.5;
 const MAX_VOLATILITY_WEIGHT = 12;
@@ -131,10 +135,14 @@ export function computeMoveAccuracy(
   winPercentBefore: number,
   winPercentAfter: number
 ): number {
-  const winDiff = Math.max(0, winPercentBefore - winPercentAfter);
+  if (winPercentAfter >= winPercentBefore) {
+    return 100;
+  }
+  const winDiff = winPercentBefore - winPercentAfter;
   const raw =
     MOVE_ACCURACY_SCALE * Math.exp(MOVE_ACCURACY_DECAY * winDiff) +
-    MOVE_ACCURACY_OFFSET;
+    MOVE_ACCURACY_OFFSET +
+    MOVE_ACCURACY_UNCERTAINTY_BONUS;
   return clamp(0, 100, raw);
 }
 
@@ -284,12 +292,16 @@ function harmonicMean(values: readonly number[]): number {
   if (values.length === 0) {
     return 0;
   }
+  let hasPositive = false;
   let reciprocalSum = 0;
   for (const value of values) {
-    if (value <= 0) {
-      return 0;
+    if (value > 0) {
+      hasPositive = true;
     }
-    reciprocalSum += 1 / value;
+    reciprocalSum += 1 / Math.max(MIN_HARMONIC_ACCURACY, value);
+  }
+  if (!hasPositive) {
+    return 0;
   }
   return reciprocalSum > 0 ? values.length / reciprocalSum : 0;
 }

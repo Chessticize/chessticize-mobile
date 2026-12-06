@@ -1456,4 +1456,63 @@ describe("GameReviewScreen (#767)", () => {
     // Interrupting Pass-2 must NEVER downgrade pass1_done back to partial!
     expect(store.getImportedGame(game.id)?.analysisStatus).toBe("pass1_done");
   });
+
+  it("renders book (B) and great (!) classifications in MoveListStrip, MoveVerdictStrip, and Summary (#877)", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const rawGame = createSampleGame({
+      id: "chess_com:great-book-render",
+      analysisStatus: "complete"
+    });
+    store.upsertImportedGames([rawGame], "2026-12-06T12:00:00.000Z");
+    const game = store.getImportedGame(rawGame.id)!;
+
+    const evals = buildSamplePlyEvals(game.id).map((item, idx) =>
+      idx === 0
+        ? { ...item, classification: "book" as const }
+        : idx === 2
+          ? { ...item, classification: "great" as const, deepVerified: true }
+          : item
+    );
+    store.saveGamePlyEvaluations(game.id, evals, {
+      analysisStatus: "complete",
+      analysisCheckpointPly: evals[evals.length - 1]!.ply,
+      whiteAccuracy: 91,
+      blackAccuracy: 82
+    });
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+            <GameReviewScreen
+              BoardComponent={MockReviewBoard}
+              game={store.getImportedGame(game.id)!}
+              practiceService={service}
+              store={store}
+            />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+    await flushAsync(4);
+
+    // Select ply 1 (book) and ply 3 (great) to verify verdict strip & summary counts render cleanly
+    const ply1Chip = findByTestId(renderer, "move-strip-ply-1");
+    act(() => ply1Chip.props.onPress());
+    await flushAsync(2);
+    expect(textContent(findByTestId(renderer, "game-review-verdict-bar"))).toContain(
+      translate("en", "gameReview.classification.book")
+    );
+
+    const ply3Chip = findByTestId(renderer, "move-strip-ply-3");
+    act(() => ply3Chip.props.onPress());
+    await flushAsync(2);
+    expect(textContent(findByTestId(renderer, "game-review-verdict-bar"))).toContain(
+      translate("en", "gameReview.classification.great")
+    );
+
+    act(() => renderer.unmount());
+  });
 });

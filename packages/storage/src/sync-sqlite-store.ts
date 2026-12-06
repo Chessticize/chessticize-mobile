@@ -198,6 +198,7 @@ import {
   storedUserPuzzleToPuzzle,
   type CompleteGameAnalysisInput,
   type GameAnalysisStatus,
+  type GameClockErrorAggregate,
   type GameListFilter,
   type ImportedGamesSummary,
   type LinkedGameAccount,
@@ -2961,6 +2962,63 @@ export class SyncSQLiteStore implements PracticeStore {
       )
       .all(gameId) as GamePlyEvalRow[];
     return rows.map(gamePlyEvalFromRow);
+  }
+
+  summarizeGamePlyClockErrors(gameIds?: readonly string[]): GameClockErrorAggregate[] {
+    type AggregateRow = {
+      game_id: string;
+      time_trouble_count: number | null;
+      impulsive_count: number | null;
+      deliberate_count: number | null;
+      unknown_count: number | null;
+    };
+    const toAggregate = (row: AggregateRow): GameClockErrorAggregate => ({
+      gameId: row.game_id,
+      counts: {
+        time_trouble: Number(row.time_trouble_count ?? 0),
+        impulsive: Number(row.impulsive_count ?? 0),
+        deliberate: Number(row.deliberate_count ?? 0),
+        unknown: Number(row.unknown_count ?? 0)
+      }
+    });
+
+    const baseSelect = `
+      SELECT
+        e.game_id AS game_id,
+        SUM(CASE WHEN e.color = g.user_color AND e.classification IN ('mistake', 'blunder', 'missed_win') AND e.clock_bucket = 'time_trouble' THEN 1 ELSE 0 END) AS time_trouble_count,
+        SUM(CASE WHEN e.color = g.user_color AND e.classification IN ('mistake', 'blunder', 'missed_win') AND e.clock_bucket = 'impulsive' THEN 1 ELSE 0 END) AS impulsive_count,
+        SUM(CASE WHEN e.color = g.user_color AND e.classification IN ('mistake', 'blunder', 'missed_win') AND e.clock_bucket = 'deliberate' THEN 1 ELSE 0 END) AS deliberate_count,
+        SUM(CASE WHEN e.color = g.user_color AND e.classification IN ('mistake', 'blunder', 'missed_win') AND e.clock_bucket = 'unknown' THEN 1 ELSE 0 END) AS unknown_count
+      FROM game_ply_evals e
+      INNER JOIN imported_games g ON g.id = e.game_id
+      WHERE g.analysis_status IN ('pass1_done', 'complete')
+    `;
+
+    if (gameIds === undefined) {
+      const rows = this.db
+        .prepare(`${baseSelect} GROUP BY e.game_id`)
+        .all() as AggregateRow[];
+      return rows.map(toAggregate);
+    }
+
+    const uniqueIds = [...new Set(gameIds)];
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+
+    const CHUNK_SIZE = 400;
+    const results: GameClockErrorAggregate[] = [];
+    for (let offset = 0; offset < uniqueIds.length; offset += CHUNK_SIZE) {
+      const chunk = uniqueIds.slice(offset, offset + CHUNK_SIZE);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(`${baseSelect} AND e.game_id IN (${placeholders}) GROUP BY e.game_id`)
+        .all(...chunk) as AggregateRow[];
+      for (const row of rows) {
+        results.push(toAggregate(row));
+      }
+    }
+    return results;
   }
 
   replaceGameUserPuzzles(

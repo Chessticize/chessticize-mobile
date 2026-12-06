@@ -9,7 +9,10 @@
  * Chessticize/chessticize-server#629.
  */
 
-import { DEFAULT_MAX_REVIEW_ABOVE_USER_RATING } from "../game-puzzles/difficulty.ts";
+import {
+  computeFilterRatingForDifficulty,
+  DEFAULT_MAX_REVIEW_ABOVE_USER_RATING
+} from "../game-puzzles/difficulty.ts";
 import type { GamePuzzleMomentKind, OwnMomentKind } from "../game-puzzles/types.ts";
 import { SERVER_CURATED_THEMES, curatedPuzzleThemes } from "../theme-catalog.ts";
 import type { UserGamePuzzleRatingSource } from "../types.ts";
@@ -103,10 +106,21 @@ export interface DiagnosisPlyEvalInput {
   timeSpentSec?: number;
 }
 
+/**
+ * Lightweight per-game SQL-aggregated count of the user's own error plies
+ * (`mistake` / `blunder` / `missed_win`) by clock bucket. Lets callers feed
+ * unbiased all-ply clock timing into diagnosis without hydrating every ply row.
+ */
+export interface DiagnosisGameClockAggregateInput {
+  gameId: string;
+  counts: Record<ClockBucket, number>;
+}
+
 export interface InGameWeaknessDiagnosisInput {
   games: readonly DiagnosisAnalyzedGameInput[];
   puzzles: readonly DiagnosisUserPuzzleInput[];
   plyEvaluations?: readonly DiagnosisPlyEvalInput[];
+  clockTimingAggregates?: readonly DiagnosisGameClockAggregateInput[];
   minGames?: number;
   /** Effective Lichess-aligned player rating for baseline band lookup & stretch pre-filtering. */
   userRating?: number;
@@ -353,7 +367,8 @@ export function diagnoseInGameWeaknesses(
   const clockTimingBreakdown = computeClockTimingBreakdown(
     analyzedGameById,
     eligiblePuzzles,
-    input.plyEvaluations
+    input.plyEvaluations,
+    input.clockTimingAggregates
   );
   const ownMistakeSplit = computeOwnMistakeSplit(eligiblePuzzles);
   const topBlindspots = sufficientData
@@ -484,12 +499,14 @@ function filterDiagnosticBlindspotPuzzles(params: {
 
     if (stretchCeiling !== undefined && puzzle.ratingSource !== "game_anchor") {
       const effectiveRating = puzzle.estimatedRating ?? puzzle.rating;
-      if (
-        effectiveRating !== undefined &&
-        Number.isFinite(effectiveRating) &&
-        effectiveRating > stretchCeiling
-      ) {
-        return false;
+      if (effectiveRating !== undefined && Number.isFinite(effectiveRating)) {
+        const filterRating = computeFilterRatingForDifficulty(
+          effectiveRating,
+          puzzle.ratingSource
+        );
+        if (filterRating > stretchCeiling) {
+          return false;
+        }
       }
     }
 
@@ -612,7 +629,8 @@ function computeTimeClassSummaries(
 function computeClockTimingBreakdown(
   analyzedGameById: ReadonlyMap<string, DiagnosisAnalyzedGameInput>,
   puzzles: readonly DiagnosisUserPuzzleInput[],
-  plyEvaluations?: readonly DiagnosisPlyEvalInput[]
+  plyEvaluations?: readonly DiagnosisPlyEvalInput[],
+  clockTimingAggregates?: readonly DiagnosisGameClockAggregateInput[]
 ): ClockTimingBreakdown {
   const counts: Record<ClockBucket, number> = {
     time_trouble: 0,
@@ -651,6 +669,27 @@ function computeClockTimingBreakdown(
             });
       counts[bucket] += 1;
       usedPlyEvals = true;
+    }
+  }
+
+  if (clockTimingAggregates && clockTimingAggregates.length > 0) {
+    for (const aggregate of clockTimingAggregates) {
+      const game = analyzedGameById.get(aggregate.gameId);
+      if (!game || gamesWithPlyEvals.has(game.id)) {
+        continue;
+      }
+      gamesWithPlyEvals.add(game.id);
+      let addedForGame = 0;
+      for (const bucket of CLOCK_BUCKETS) {
+        const value = aggregate.counts[bucket];
+        if (Number.isFinite(value) && value > 0) {
+          counts[bucket] += value;
+          addedForGame += value;
+        }
+      }
+      if (addedForGame > 0) {
+        usedPlyEvals = true;
+      }
     }
   }
 

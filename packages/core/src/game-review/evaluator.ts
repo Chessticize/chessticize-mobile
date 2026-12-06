@@ -114,12 +114,38 @@ export interface FenEvalCache {
 }
 
 /**
- * Strip halfmove clock and fullmove number so transpositions / repeated opening
- * positions share Pass-1 engine evaluations across games in a batch.
+ * Halfmove-clock threshold from which 50-move draw proximity can materially affect
+ * Stockfish's evaluation. Below this threshold we omit the halfmove clock so
+ * opening/middlegame transpositions across games retain full cache reuse; at or
+ * above it we include the exact halfmove clock so endgame 50-move positions never collide.
+ */
+const HALFMOVE_CACHE_BUCKET_THRESHOLD = 40;
+const STANDARD_START_FEN_KEY = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
+
+export const DEFAULT_BOOK_MAX_PLY = 8;
+
+/**
+ * Normalize a FEN into a Pass-1 cross-game evaluation cache key.
+ * Strips fullmove number (and low halfmove clocks < 40) so opening transpositions
+ * share Pass-1 engine evaluations, while preserving the 50-move halfmove clock
+ * once halfmove >= 40 so endgame draw-claim positions never collide.
  */
 export function normalizeEvalFenKey(fen: string): string {
   const parts = fen.trim().split(/\s+/);
-  return parts.slice(0, 4).join(" ");
+  const base = parts.slice(0, 4).join(" ");
+  const halfmove = Number.parseInt(parts[4] ?? "0", 10);
+  if (Number.isFinite(halfmove) && halfmove >= HALFMOVE_CACHE_BUCKET_THRESHOLD) {
+    return `${base} ${halfmove}`;
+  }
+  return base;
+}
+
+function isNonStandardStartFen(fen?: string): boolean {
+  if (!fen) {
+    return false;
+  }
+  const parts = fen.trim().split(/\s+/);
+  return parts.slice(0, 4).join(" ") !== STANDARD_START_FEN_KEY;
 }
 
 export interface EvaluateGamePass1Options {
@@ -356,13 +382,61 @@ export async function evaluateGamePass1({
     });
   }
 
-  // Fast path: hydrate from complete pre-existing PGN [%eval] annotations with zero engine calls.
+  // Fast path: hydrate from complete pre-existing PGN [%eval] annotations with zero engine calls
+  // for standard starting positions. Non-standard [FEN] setup games perform a single root eval
+  // when starting from ply 0 so move 1 compares against the true setup score rather than 0.0.
   if (hasCompletePreExistingEvals) {
     const startIndex = evaluatedPlies.length;
+    let initialScore: AnalysisScore =
+      startIndex > 0 ? inferInitialScore(parsedGame, evaluatedPlies) : EVEN_SCORE;
+
+    if (
+      startIndex === 0 &&
+      isNonStandardStartFen(parsedGame.initialFen ?? parsedGame.plies[0]?.fenBefore) &&
+      parsedGame.plies[0]
+    ) {
+      try {
+        const rootLines = await engine.analyze({
+          fen: parsedGame.plies[0].fenBefore,
+          depth,
+          nodes,
+          ...(options.movetimeMs !== undefined ? { movetimeMs: options.movetimeMs } : {}),
+          multiPv: 1,
+          newGame: true,
+          priority,
+          ...(signal !== undefined ? { signal } : {})
+        });
+        if (signal?.aborted) {
+          return buildReport({
+            parsedGame,
+            ...(userColor !== undefined ? { userColor } : {}),
+            plies: evaluatedPlies,
+            initialScore,
+            isComplete: false
+          });
+        }
+        const sortedRoot = sortLines(rootLines);
+        if (sortedRoot[0]?.score) {
+          initialScore = sortedRoot[0].score;
+        }
+      } catch (error) {
+        if (signal?.aborted || isAbortError(error)) {
+          return buildReport({
+            parsedGame,
+            ...(userColor !== undefined ? { userColor } : {}),
+            plies: evaluatedPlies,
+            initialScore,
+            isComplete: false
+          });
+        }
+        throw error;
+      }
+    }
+
     let prevScore: AnalysisScore =
       startIndex > 0
-        ? (evaluatedPlies[startIndex - 1]?.scoreAfter ?? EVEN_SCORE)
-        : EVEN_SCORE;
+        ? (evaluatedPlies[startIndex - 1]?.scoreAfter ?? initialScore)
+        : initialScore;
 
     for (let index = startIndex; index < totalPlies; index += 1) {
       if (signal?.aborted) {
@@ -370,7 +444,7 @@ export async function evaluateGamePass1({
           parsedGame,
           ...(userColor !== undefined ? { userColor } : {}),
           plies: evaluatedPlies,
-          initialScore: EVEN_SCORE,
+          initialScore,
           isComplete: false
         });
       }
@@ -407,7 +481,7 @@ export async function evaluateGamePass1({
       parsedGame,
       ...(userColor !== undefined ? { userColor } : {}),
       plies: evaluatedPlies,
-      initialScore: EVEN_SCORE,
+      initialScore,
       isComplete: evaluatedPlies.length === totalPlies
     });
   }

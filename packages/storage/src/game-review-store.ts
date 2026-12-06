@@ -177,6 +177,11 @@ export interface ReplaceGameUserPuzzlesMeta {
   nowIso?: string;
 }
 
+export interface GameClockErrorAggregate {
+  gameId: string;
+  counts: Record<ClockBucket, number>;
+}
+
 export interface CompleteGameAnalysisInput {
   plyEvals: readonly StoredGamePlyEval[];
   statusUpdate: Omit<SaveGamePlyEvaluationsStatusUpdate, "analysisStatus"> & {
@@ -208,6 +213,7 @@ export interface GameReviewStore {
   ): void;
   resetGameAnalysis(gameId: string, nowIso?: string): void;
   listGamePlyEvaluations(gameId: string): StoredGamePlyEval[];
+  summarizeGamePlyClockErrors(gameIds?: readonly string[]): GameClockErrorAggregate[];
   replaceGameUserPuzzles(
     gameId: string,
     puzzles: readonly ExtractedGamePuzzle[],

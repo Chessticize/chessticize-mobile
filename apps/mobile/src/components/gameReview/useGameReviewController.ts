@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import {
+  applyPass2ReviewUpdates,
+  DEFAULT_BOOK_MAX_PLY,
   evaluateGamePass1,
   extractGamePuzzles,
   gameReviewReportToPlyEvalInputs,
@@ -318,6 +320,7 @@ export function useGameReviewController({
           options: {
             depth: pass1Depth ?? DEFAULT_MOBILE_PASS1_DEPTH,
             nodes: pass1Nodes ?? DEFAULT_MOBILE_PASS1_NODES,
+            bookMaxPly: DEFAULT_BOOK_MAX_PLY,
             priority: "batch",
             initialEvaluations: cachedEvals,
             signal: controller.signal,
@@ -381,11 +384,13 @@ export function useGameReviewController({
         let extraction;
         try {
           const resolvedGameResult = parsedGame.result;
+          const initialEval = report.evalGraph[0]?.score;
           extraction = await extractGamePuzzles(
             {
               gameId: game.id,
               userColor: game.userColor,
               plies: gameReviewReportToPlyEvalInputs(report),
+              ...(initialEval !== undefined ? { initialEval } : {}),
               ...(game.timeControl ? { timeControl: game.timeControl } : {}),
               ...(resolvedGameResult ? { gameResult: resolvedGameResult } : {})
             },
@@ -406,16 +411,20 @@ export function useGameReviewController({
           return;
         }
 
-        const puzzlePlySet = new Set(extraction.puzzles.map((puzzle) => puzzle.ply));
-        const finalStoredEvals = report.plies.map((item) =>
-          storedGamePlyEvalFromEvaluation(game.id, item, puzzlePlySet.has(item.ply))
+        const reconciled = applyPass2ReviewUpdates(report, extraction);
+        const finalStoredEvals = reconciled.report.plies.map((item) =>
+          storedGamePlyEvalFromEvaluation(
+            game.id,
+            item,
+            reconciled.deepVerifiedPlies.has(item.ply)
+          )
         );
         const savedPuzzles = store.completeGameAnalysis(game.id, {
           plyEvals: finalStoredEvals,
           statusUpdate: {
-            analysisCheckpointPly: report.checkpointPly,
-            whiteAccuracy: report.whiteAccuracy,
-            blackAccuracy: report.blackAccuracy
+            analysisCheckpointPly: reconciled.report.checkpointPly,
+            whiteAccuracy: reconciled.report.whiteAccuracy,
+            blackAccuracy: reconciled.report.blackAccuracy
           },
           puzzles: extraction.puzzles,
           gameMeta: {
@@ -429,6 +438,8 @@ export function useGameReviewController({
           return;
         }
 
+        latestEvalsRef.current = [...reconciled.report.plies];
+        setPlyEvaluations([...reconciled.report.plies]);
         setUserPuzzles(savedPuzzles);
         syncEnrolledIds(savedPuzzles);
         setHighlights(extraction.highlights);

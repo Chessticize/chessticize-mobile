@@ -121,6 +121,7 @@ import {
   puzzleDecisionPositionKey,
   userPuzzleReviewContextFor,
   type CompleteGameAnalysisInput,
+  type GameClockErrorAggregate,
   type GameListFilter,
   type ImportedGamesSummary,
   type GameReviewStore,
@@ -612,6 +613,10 @@ export class PracticeService {
 
   listGamePlyEvaluations(gameId: string): StoredGamePlyEval[] {
     return this.store.listGamePlyEvaluations(gameId);
+  }
+
+  summarizeGamePlyClockErrors(gameIds?: readonly string[]): GameClockErrorAggregate[] {
+    return this.store.summarizeGamePlyClockErrors(gameIds);
   }
 
   replaceGameUserPuzzles(

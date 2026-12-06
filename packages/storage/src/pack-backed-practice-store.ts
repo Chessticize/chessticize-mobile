@@ -35,6 +35,7 @@ import type {
 import { CompositePuzzleSource } from "./composite-puzzle-source.ts";
 import type {
   CompleteGameAnalysisInput,
+  GameClockErrorAggregate,
   GameListFilter,
   ImportedGamesSummary,
   LinkedGameAccount,
@@ -498,6 +499,10 @@ export class PackBackedPracticeStore implements PracticeStore {
 
   listGamePlyEvaluations(gameId: string): StoredGamePlyEval[] {
     return this.userStore.listGamePlyEvaluations(gameId);
+  }
+
+  summarizeGamePlyClockErrors(gameIds?: readonly string[]): GameClockErrorAggregate[] {
+    return this.userStore.summarizeGamePlyClockErrors(gameIds);
   }
 
   replaceGameUserPuzzles(

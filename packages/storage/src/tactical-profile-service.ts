@@ -367,6 +367,9 @@ export class TacticalProfileService {
       return undefined;
     }
     const puzzles = this.progressStore.listUserPuzzles({ includeArchived: false });
+    const clockTimingAggregates = this.progressStore.summarizeGamePlyClockErrors?.(
+      games.map((game) => game.id)
+    );
     const userRating = this.computeEffectiveUserRating(games);
     return diagnoseInGameWeaknesses({
       games: games.map((game) => ({
@@ -394,6 +397,9 @@ export class TacticalProfileService {
         ...(puzzle.ratingSource !== undefined ? { ratingSource: puzzle.ratingSource } : {}),
         archived: puzzle.archived
       })),
+      ...(clockTimingAggregates && clockTimingAggregates.length > 0
+        ? { clockTimingAggregates }
+        : {}),
       ...(userRating !== undefined ? { userRating } : {}),
       ...(previousSignificantThemes !== undefined && previousSignificantThemes.length > 0
         ? { previousSignificantThemes }
