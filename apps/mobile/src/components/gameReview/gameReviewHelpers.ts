@@ -1,8 +1,6 @@
 import { Chess } from "chess.js";
 import type { ThemeColors } from "../../theme/index.ts";
 import {
-  applyMovesToFen,
-  beginArrowDuelPuzzle,
   beginLinePuzzle,
   computeSideAccuracyFromTransitions,
   currentExpectedMove,
@@ -26,7 +24,6 @@ import type {
   GameReviewSummaryData,
   KeyMomentItem,
   KeyMomentPuzzleItem,
-  KeyMomentRetryState,
   SideClassificationCounts
 } from "./gameReviewTypes.ts";
 
@@ -405,135 +402,6 @@ export function buildKeyMoments(
   }
 
   return items.sort((left, right) => left.ply - right.ply || left.id.localeCompare(right.id));
-}
-
-export function createInitialRetryState(moment: KeyMomentItem): KeyMomentRetryState {
-  if (moment.kind === "highlight") {
-    return {
-      momentId: moment.id,
-      status: "highlight",
-      punishmentLine: [],
-      showingRefutation: false,
-      refutationStep: 0,
-      autoEnrolledInReview: false
-    };
-  }
-  if (moment.kind === "swing") {
-    return {
-      momentId: moment.id,
-      status: "swing",
-      punishmentLine: [],
-      showingRefutation: false,
-      refutationStep: 0,
-      autoEnrolledInReview: false
-    };
-  }
-
-  const puzzle = storedUserPuzzleToPuzzle(moment.puzzle);
-  const reviewContext = reviewContextForUserPuzzle(moment.puzzle);
-
-  if (moment.puzzle.puzzleKind === "arrow_duel") {
-    const duelState = beginArrowDuelPuzzle(puzzle, moment.puzzle.id);
-    const blunderMove = moment.puzzle.solutionMoves[0];
-    const punishmentFollowUp =
-      moment.puzzle.punishmentLine && moment.puzzle.punishmentLine.length > 0
-        ? moment.puzzle.punishmentLine
-        : moment.puzzle.solutionMoves.slice(1);
-    const punishmentLine = blunderMove
-      ? [blunderMove, ...punishmentFollowUp]
-      : [...punishmentFollowUp];
-
-    return {
-      momentId: moment.id,
-      status: "prompt",
-      duelState,
-      candidates: [...duelState.candidates],
-      expectedMove: duelState.correctMove,
-      punishmentStartFen: duelState.currentFen,
-      punishmentLine,
-      showingRefutation: false,
-      refutationStep: 0,
-      autoEnrolledInReview: false,
-      reviewContext
-    };
-  }
-
-  const lineState = beginLinePuzzle(puzzle);
-  const remainingSolution = moment.puzzle.solutionMoves.slice(lineState.cursor);
-  const nextExpected = currentExpectedMove(lineState);
-
-  return {
-    momentId: moment.id,
-    status: "prompt",
-    lineState,
-    ...(nextExpected !== undefined ? { expectedMove: nextExpected } : {}),
-    punishmentStartFen: lineState.currentFen,
-    punishmentLine: remainingSolution,
-    showingRefutation: false,
-    refutationStep: 0,
-    autoEnrolledInReview: false,
-    reviewContext
-  };
-}
-
-export function fenForRetryState(
-  moment: KeyMomentItem,
-  retryState: KeyMomentRetryState
-): { fen: string; lastMoveUci: string | null } {
-  if (moment.kind === "highlight") {
-    return {
-      fen: moment.fenAfter,
-      lastMoveUci: moment.highlight.uci
-    };
-  }
-  if (moment.kind === "swing") {
-    return {
-      fen: moment.fenAfter,
-      lastMoveUci: moment.playedMoveUci
-    };
-  }
-
-  if (
-    retryState.showingRefutation &&
-    retryState.punishmentStartFen &&
-    retryState.punishmentLine.length > 0 &&
-    retryState.refutationStep > 0
-  ) {
-    const appliedMoves = retryState.punishmentLine.slice(0, retryState.refutationStep);
-    try {
-      const fen = applyMovesToFen(retryState.punishmentStartFen, appliedMoves);
-      return {
-        fen,
-        lastMoveUci: appliedMoves[appliedMoves.length - 1] ?? null
-      };
-    } catch {
-      return {
-        fen: retryState.punishmentStartFen,
-        lastMoveUci: null
-      };
-    }
-  }
-
-  if (retryState.duelState) {
-    return {
-      fen: retryState.duelState.currentFen,
-      lastMoveUci: null
-    };
-  }
-
-  if (retryState.lineState) {
-    const lastPlayed =
-      retryState.lineState.playedMoves[retryState.lineState.playedMoves.length - 1] ?? null;
-    return {
-      fen: retryState.lineState.currentFen,
-      lastMoveUci: lastPlayed
-    };
-  }
-
-  return {
-    fen: moment.decisionFen,
-    lastMoveUci: null
-  };
 }
 
 export function buildEvalGraphPoints(

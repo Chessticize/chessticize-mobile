@@ -45,8 +45,7 @@ import { GameReviewSummaryCard } from "./GameReviewSummaryCard.tsx";
 import type {
   GameReviewBoardArrow,
   GameReviewBoardComponent,
-  GameReviewLiveEngine,
-  GameReviewMode
+  GameReviewLiveEngine
 } from "./gameReviewTypes.ts";
 import { LiveEngineLinesPanel } from "./LiveEngineLinesPanel.tsx";
 import { MoveListStrip } from "./MoveListStrip.tsx";
@@ -58,7 +57,6 @@ export interface GameReviewScreenProps {
   practiceService: PracticeService;
   engine?: GameReviewLiveEngine | null;
   initialHighlights?: readonly GameHighlightMoment[];
-  initialMode?: GameReviewMode;
   initialPly?: number;
   initialFreeAnalysisOpen?: boolean;
   pass1Depth?: number;
@@ -96,7 +94,6 @@ export function GameReviewScreen({
   practiceService,
   engine = null,
   initialHighlights,
-  initialMode,
   initialPly,
   initialFreeAnalysisOpen,
   pass1Depth,
@@ -140,7 +137,6 @@ export function GameReviewScreen({
     practiceService,
     engine,
     ...(initialHighlights === undefined ? {} : { initialHighlights }),
-    ...(initialMode === undefined ? {} : { initialMode }),
     ...(initialPly === undefined ? {} : { initialPly }),
     ...(initialFreeAnalysisOpen === undefined ? {} : { initialFreeAnalysisOpen }),
     ...(pass1Depth === undefined ? {} : { pass1Depth }),
@@ -318,7 +314,10 @@ export function GameReviewScreen({
               flipped={controller.flipped}
             />
           ) : null}
-          {!controller.whyOpen && controller.currentPlyEval && controller.currentLastMoveUci ? (
+          {!controller.whyOpen &&
+          !controller.bestMoveRevealed &&
+          controller.currentPlyEval &&
+          controller.currentLastMoveUci ? (
             <MoveClassificationBadgeOverlay
               boardSize={boardSize}
               classification={controller.currentPlyEval.classification}
@@ -334,14 +333,17 @@ export function GameReviewScreen({
   const panelsContent = (
     <View style={styles.panelsStack}>
       <MoveVerdictStrip
+        bestMoveRevealed={controller.bestMoveRevealed}
+        canRevealBestMove={controller.canRevealBestMove}
         criticalCount={controller.criticalPlies.length}
         currentPly={activeSelectedPly}
         currentPlyEval={controller.currentPlyEval}
         hasNextCritical={controller.hasNextCritical}
-        isHidingAnswer={false}
         isScanning={isScanning}
         onNextCritical={controller.jumpToNextCriticalPly}
+        onToggleBestMove={controller.toggleBestMoveReveal}
         onToggleWhy={controller.toggleWhyRefutation}
+        revealedBestMoveSan={controller.revealedBestMoveSan}
         whyOpen={controller.whyOpen}
       />
 
@@ -767,6 +769,12 @@ function GameReviewArrowOverlay({
               ? theme.colors.danger.s600
               : theme.colors.accent.s600;
 
+        const opacity = arrow.selected
+          ? 0.86
+          : arrow.role === "blunder"
+            ? 0.68
+            : 0.42;
+
         return (
           <View key={`${arrow.role}-${arrow.move}`} testID={`game-review-arrow-${arrow.role}-${arrow.move}`}>
             <ArrowHint
@@ -774,7 +782,7 @@ function GameReviewArrowOverlay({
               flipped={flipped}
               from={from}
               move={arrow.move}
-              opacity={arrow.selected ? 0.84 : 0.42}
+              opacity={opacity}
               selected={Boolean(arrow.selected)}
               squareSize={squareSize}
               stroke={stroke}
@@ -844,41 +852,41 @@ function MoveClassificationBadgeOverlay({
 }
 
 function MoveVerdictStrip({
+  bestMoveRevealed,
+  canRevealBestMove,
   criticalCount,
   currentPly,
   currentPlyEval,
   hasNextCritical,
-  isHidingAnswer,
   isScanning,
   onNextCritical,
+  onToggleBestMove,
   onToggleWhy,
+  revealedBestMoveSan,
   whyOpen
 }: {
+  bestMoveRevealed: boolean;
+  canRevealBestMove: boolean;
   criticalCount: number;
   currentPly: number;
   currentPlyEval: GamePlyEvaluation | null;
   hasNextCritical: boolean;
-  isHidingAnswer: boolean;
   isScanning: boolean;
   onNextCritical: () => void;
+  onToggleBestMove: () => void;
   onToggleWhy: () => void;
+  revealedBestMoveSan: string | null;
   whyOpen: boolean;
 }): React.JSX.Element {
   const styles = useStyles();
   const theme = useTheme();
   const { t } = useTranslation();
   const canExplainWhy = Boolean(
-    !isHidingAnswer && currentPlyEval && isSuboptimalClassification(currentPlyEval.classification)
+    currentPlyEval && isSuboptimalClassification(currentPlyEval.classification)
   );
 
   let leftContent: React.JSX.Element;
-  if (isHidingAnswer) {
-    leftContent = (
-      <AppText numberOfLines={1} tone="secondary" variant="footnote">
-        {t("gameReview.header.modeKeyMoments")}
-      </AppText>
-    );
-  } else if (currentPly <= 0) {
+  if (currentPly <= 0) {
     leftContent = (
       <AppText numberOfLines={1} tone="secondary" variant="footnote">
         {t("gameReview.verdict.startPosition")}
@@ -910,9 +918,21 @@ function MoveVerdictStrip({
             {meta.glyph}
           </AppText>
         </View>
-        <AppText numberOfLines={2} style={styles.verdictText} variant="footnote">
-          {`${moveTag} · ${classificationLabel} (${evalLabel})`}
-        </AppText>
+        <View style={styles.verdictTextStack}>
+          <AppText numberOfLines={2} style={styles.verdictText} variant="footnote">
+            {`${moveTag} · ${classificationLabel} (${evalLabel})`}
+          </AppText>
+          {bestMoveRevealed && revealedBestMoveSan ? (
+            <AppText
+              numberOfLines={1}
+              style={styles.verdictBestText}
+              testID="game-review-best-move-label"
+              variant="caption"
+            >
+              {t("gameReview.verdict.bestMove", { move: revealedBestMoveSan })}
+            </AppText>
+          ) : null}
+        </View>
       </View>
     );
   }
@@ -921,6 +941,28 @@ function MoveVerdictStrip({
     <View style={styles.verdictBar} testID="game-review-verdict-bar">
       <View style={styles.verdictMain}>{leftContent}</View>
       <View style={styles.criticalNavRow}>
+        {canRevealBestMove ? (
+          <Pressable
+            accessibilityLabel={t("gameReview.verdict.bestA11y")}
+            accessibilityRole="button"
+            accessibilityState={{ selected: bestMoveRevealed }}
+            onPress={onToggleBestMove}
+            style={({ pressed }) => [
+              styles.bestButton,
+              bestMoveRevealed ? styles.bestButtonActive : null,
+              pressed ? styles.pressed : null
+            ]}
+            testID="game-review-best-button"
+          >
+            <AppText
+              maxFontSizeMultiplier={1.2}
+              style={bestMoveRevealed ? styles.bestButtonTextActive : styles.bestButtonText}
+              variant="caption"
+            >
+              {t("gameReview.verdict.best")}
+            </AppText>
+          </Pressable>
+        ) : null}
         {canExplainWhy ? (
           <Pressable
             accessibilityLabel={t("gameReview.verdict.why")}
@@ -1370,16 +1412,27 @@ const useStyles = makeStyles((theme) => ({
     fontWeight: theme.fontWeight.bold,
     lineHeight: 13
   },
+  verdictTextStack: {
+    flex: 1,
+    gap: 1,
+    minWidth: 0
+  },
   verdictText: {
     color: theme.colors.text.primary,
-    flex: 1,
     fontWeight: theme.fontWeight.semibold
+  },
+  verdictBestText: {
+    color: theme.colors.positive.s700,
+    fontWeight: theme.fontWeight.bold
   },
   criticalNavRow: {
     alignItems: "center",
+    columnGap: 4,
     flexDirection: "row",
+    flexShrink: 1,
     flexWrap: "wrap",
-    gap: 4
+    maxWidth: "100%",
+    rowGap: 6
   },
   criticalNavButton: {
     alignItems: "center",
@@ -1429,6 +1482,29 @@ const useStyles = makeStyles((theme) => ({
   analysisToggleLabelActive: {
     color: theme.colors.text.onAccent,
     fontWeight: theme.fontWeight.semibold
+  },
+  bestButton: {
+    alignItems: "center",
+    backgroundColor: theme.colors.success.s50,
+    borderColor: theme.colors.success.s200,
+    borderRadius: theme.shape.capsule,
+    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: 28,
+    paddingHorizontal: 8,
+    paddingVertical: 3
+  },
+  bestButtonActive: {
+    backgroundColor: theme.colors.positive.s600,
+    borderColor: theme.colors.positive.s600
+  },
+  bestButtonText: {
+    color: theme.colors.positive.s700,
+    fontWeight: theme.fontWeight.bold
+  },
+  bestButtonTextActive: {
+    color: theme.colors.text.onTone,
+    fontWeight: theme.fontWeight.bold
   },
   whyButton: {
     alignItems: "center",

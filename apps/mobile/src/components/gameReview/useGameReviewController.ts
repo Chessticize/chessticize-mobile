@@ -9,8 +9,6 @@ import {
   normalizeGameRatingToPuzzleScale,
   parsePgnGame,
   selectRecommendedGamePuzzleIds,
-  submitArrowDuelChoice,
-  submitLineMove,
   type EngineAnalysisLine,
   type GameHighlightMoment,
   type GamePlyEvaluation,
@@ -29,9 +27,7 @@ import {
   buildEvalGraphPoints,
   buildGameReviewSummary,
   buildKeyMoments,
-  createInitialRetryState,
   EVEN_ANALYSIS_SCORE,
-  fenForRetryState,
   isCriticalClassification,
   isSuboptimalClassification,
   normalizeUciMove,
@@ -43,9 +39,7 @@ import {
 import type {
   GameReviewBoardArrow,
   GameReviewController,
-  GameReviewMode,
   GameReviewScanPhase,
-  KeyMomentRetryState,
   UseGameReviewControllerParams
 } from "./gameReviewTypes.ts";
 
@@ -65,7 +59,6 @@ export function useGameReviewController({
   practiceService,
   engine = null,
   initialHighlights = [],
-  initialMode,
   initialPly,
   initialFreeAnalysisOpen = false,
   pass1Depth,
@@ -127,7 +120,6 @@ export function useGameReviewController({
   const [scanTrigger, setScanTrigger] = useState(0);
 
   const [flipped, setFlipped] = useState<boolean>(game.userColor === "b");
-  const [mode, setModeState] = useState<GameReviewMode>(() => initialMode ?? "moves");
   const [currentPly, setCurrentPly] = useState<number>(() => {
     if (initialPly !== undefined && totalPlies > 0) {
       return Math.max(0, Math.min(initialPly, totalPlies));
@@ -135,9 +127,7 @@ export function useGameReviewController({
     return totalPlies > 0 ? Math.min(1, totalPlies) : 0;
   });
   const [activeMomentIndex, setActiveMomentIndex] = useState<number>(0);
-  const [retryStatesByMomentId, setRetryStatesByMomentId] = useState<
-    Record<string, KeyMomentRetryState>
-  >({});
+  const [bestMoveRevealed, setBestMoveRevealed] = useState<boolean>(false);
 
   // Free exploration off the main game line
   const [explorationStartFen, setExplorationStartFen] = useState<string | null>(null);
@@ -214,6 +204,14 @@ export function useGameReviewController({
       whyAbortRef.current = null;
     };
   }, []);
+
+  const closeBestMoveReveal = useCallback(() => {
+    setBestMoveRevealed(false);
+  }, []);
+
+  useEffect(() => {
+    setBestMoveRevealed(false);
+  }, [currentPly]);
 
   const closeWhyRefutation = useCallback(() => {
     whyAbortRef.current?.abort();
@@ -560,31 +558,6 @@ export function useGameReviewController({
     keyMoments.length === 0 ? 0 : Math.min(activeMomentIndex, keyMoments.length - 1);
   const activeMoment = keyMoments[clampedMomentIndex] ?? null;
 
-  // Ensure every key moment has an initialized retry state.
-  useEffect(() => {
-    if (keyMoments.length === 0) {
-      return;
-    }
-    setRetryStatesByMomentId((previous) => {
-      let changed = false;
-      const next = { ...previous };
-      for (const moment of keyMoments) {
-        if (!next[moment.id]) {
-          next[moment.id] = createInitialRetryState(moment);
-          changed = true;
-        }
-      }
-      return changed ? next : previous;
-    });
-  }, [keyMoments]);
-
-  const activeRetryState = useMemo<KeyMomentRetryState | null>(() => {
-    if (!activeMoment) {
-      return null;
-    }
-    return retryStatesByMomentId[activeMoment.id] ?? createInitialRetryState(activeMoment);
-  }, [activeMoment, retryStatesByMomentId]);
-
   const clearExploration = useCallback(() => {
     setExplorationStartFen(null);
     setExplorationMoves([]);
@@ -592,6 +565,48 @@ export function useGameReviewController({
   }, []);
 
   const isExploringOffLine = explorationFen !== null && explorationMoves.length > 0;
+
+  const currentPlyEval = useMemo<GamePlyEvaluation | null>(() => {
+    if (isExploringOffLine || currentPly <= 0) {
+      return null;
+    }
+    return evalByPly.get(currentPly) ?? null;
+  }, [currentPly, evalByPly, isExploringOffLine]);
+
+  const bestMoveRevealInfo = useMemo<{
+    bestMoveUci: string;
+    bestMoveSan: string;
+    playedMoveUci: string;
+    fenBefore: string;
+  } | null>(() => {
+    if (
+      isExploringOffLine ||
+      !currentPlyEval ||
+      !isSuboptimalClassification(currentPlyEval.classification) ||
+      !currentPlyEval.bestMove
+    ) {
+      return null;
+    }
+    const bestUci = normalizeUciMove(currentPlyEval.bestMove);
+    const playedUci = normalizeUciMove(currentPlyEval.uci);
+    if (!bestUci || bestUci === playedUci) {
+      return null;
+    }
+    const applied = tryApplyUciMove(currentPlyEval.fenBefore, bestUci);
+    if (!applied) {
+      return null;
+    }
+    return {
+      bestMoveUci: applied.uci,
+      bestMoveSan: applied.san,
+      playedMoveUci: playedUci,
+      fenBefore: currentPlyEval.fenBefore
+    };
+  }, [currentPlyEval, isExploringOffLine]);
+
+  const canRevealBestMove = bestMoveRevealInfo !== null;
+  const isBestMoveRevealActive = bestMoveRevealed && bestMoveRevealInfo !== null;
+  const revealedBestMoveSan = isBestMoveRevealActive ? bestMoveRevealInfo.bestMoveSan : null;
 
   // Compute the current board position, last move highlight, and evaluation score.
   const { currentFen, currentLastMoveUci, currentScore, currentWhiteWinPercent } = useMemo(() => {
@@ -628,21 +643,15 @@ export function useGameReviewController({
       };
     }
 
-    if (mode === "moments" && activeMoment && activeRetryState) {
-      const momentBoard = fenForRetryState(activeMoment, activeRetryState);
-      const momentEval = evalByPly.get(activeMoment.ply);
-      const score = momentEval?.scoreAfter ?? EVEN_ANALYSIS_SCORE;
+    if (isBestMoveRevealActive && bestMoveRevealInfo && currentPlyEval) {
       return {
-        currentFen: momentBoard.fen,
-        currentLastMoveUci: momentBoard.lastMoveUci,
-        currentScore: score,
-        currentWhiteWinPercent: momentEval
-          ? momentEval.whiteWinPercent
-          : whiteWinPercentForScore(score)
+        currentFen: bestMoveRevealInfo.fenBefore,
+        currentLastMoveUci: null,
+        currentScore: currentPlyEval.scoreAfter,
+        currentWhiteWinPercent: currentPlyEval.whiteWinPercent
       };
     }
 
-    // Moves browsing mode
     if (!parsedGame || currentPly <= 0) {
       const firstEval = plyEvaluations[0];
       const initWin = firstEval
@@ -669,15 +678,15 @@ export function useGameReviewController({
       currentWhiteWinPercent: plyEval ? plyEval.whiteWinPercent : whiteWinPercentForScore(score)
     };
   }, [
-    activeMoment,
-    activeRetryState,
+    bestMoveRevealInfo,
     currentPly,
+    currentPlyEval,
     evalByPly,
     explorationFen,
     explorationMoves,
     freeAnalysisLines,
+    isBestMoveRevealActive,
     isExploringOffLine,
-    mode,
     parsedGame,
     plyEvaluations,
     whyBaseFen,
@@ -686,14 +695,9 @@ export function useGameReviewController({
     whyStep
   ]);
 
-  const isPromptHidingAnswer =
-    mode === "moments" &&
-    activeMoment?.kind === "puzzle" &&
-    activeRetryState?.status === "prompt";
-
   // Live Free Stockfish Analysis (MultiPV=3, priority="interactive" preempts Pass-2 batch work!)
   useEffect(() => {
-    if (!freeAnalysisOpen || !engine || isPromptHidingAnswer || isFastForwarding || whyAutoPlaying) {
+    if (!freeAnalysisOpen || !engine || isFastForwarding || whyAutoPlaying) {
       freeAnalysisAbortRef.current?.abort();
       freeAnalysisAbortRef.current = null;
       setFreeAnalysisLoading(false);
@@ -744,20 +748,7 @@ export function useGameReviewController({
         freeAnalysisAbortRef.current = null;
       }
     };
-  }, [currentFen, engine, freeAnalysisDepth, freeAnalysisOpen, isFastForwarding, isPromptHidingAnswer, whyAutoPlaying]);
-
-  const currentPlyEval = useMemo<GamePlyEvaluation | null>(() => {
-    if (isExploringOffLine) {
-      return null;
-    }
-    if (mode === "moments" && activeMoment) {
-      return evalByPly.get(activeMoment.ply) ?? null;
-    }
-    if (currentPly <= 0) {
-      return null;
-    }
-    return evalByPly.get(currentPly) ?? null;
-  }, [activeMoment, currentPly, evalByPly, isExploringOffLine, mode]);
+  }, [currentFen, engine, freeAnalysisDepth, freeAnalysisOpen, isFastForwarding, whyAutoPlaying]);
 
   const criticalPlies = useMemo<number[]>(() => {
     const plySet = new Set<number>();
@@ -772,47 +763,21 @@ export function useGameReviewController({
     return [...plySet].sort((a, b) => a - b);
   }, [keyMoments, plyEvaluations]);
 
-  // Compute board overlay arrows & Arrow Duel candidates.
-  const { boardArrows, arrowDuelCandidates } = useMemo<{
-    boardArrows: GameReviewBoardArrow[];
-    arrowDuelCandidates: string[] | null;
-  }>(() => {
+  // Compute board overlay arrows (Best move contrastive reveal or live engine MultiPV).
+  const boardArrows = useMemo<GameReviewBoardArrow[]>(() => {
     const arrows: GameReviewBoardArrow[] = [];
-    let candidates: string[] | null = null;
 
-    if (!isExploringOffLine && mode === "moments" && activeMoment && activeRetryState) {
-      if (activeMoment.kind === "highlight") {
-        arrows.push({ move: activeMoment.highlight.uci, role: "highlight", selected: true });
-      } else if (activeMoment.kind === "swing") {
-        if (activeMoment.bestMoveUci) {
-          arrows.push({ move: activeMoment.bestMoveUci, role: "best", selected: true });
-        }
-        arrows.push({ move: activeMoment.playedMoveUci, role: "blunder", selected: false });
-      } else if (activeRetryState.status === "prompt") {
-        if (activeMoment.puzzle.puzzleKind === "arrow_duel" && activeRetryState.candidates) {
-          candidates = activeRetryState.candidates;
-        }
-        // In Line prompt mode, answer is strictly hidden (zero answer arrows).
-      } else if (!activeRetryState.showingRefutation) {
-        if (activeMoment.bestMoveUci) {
-          arrows.push({
-            move: activeMoment.bestMoveUci,
-            role: "best",
-            selected: true
-          });
-        }
-        if (
-          activeMoment.playedMoveUci &&
-          normalizeUciMove(activeMoment.playedMoveUci) !==
-            normalizeUciMove(activeMoment.bestMoveUci ?? "")
-        ) {
-          arrows.push({
-            move: activeMoment.playedMoveUci,
-            role: "blunder",
-            selected: false
-          });
-        }
-      }
+    if (isBestMoveRevealActive && bestMoveRevealInfo) {
+      arrows.push({
+        move: bestMoveRevealInfo.playedMoveUci,
+        role: "blunder",
+        selected: false
+      });
+      arrows.push({
+        move: bestMoveRevealInfo.bestMoveUci,
+        role: "best",
+        selected: true
+      });
     } else if (freeAnalysisOpen && showEngineArrows && freeAnalysisLines.length > 0) {
       for (let index = 0; index < Math.min(3, freeAnalysisLines.length); index += 1) {
         const line = freeAnalysisLines[index];
@@ -826,25 +791,23 @@ export function useGameReviewController({
       }
     }
 
-    return { boardArrows: arrows, arrowDuelCandidates: candidates };
+    return arrows;
   }, [
-    activeMoment,
-    activeRetryState,
+    bestMoveRevealInfo,
     freeAnalysisLines,
     freeAnalysisOpen,
-    isExploringOffLine,
-    mode,
+    isBestMoveRevealActive,
     showEngineArrows
   ]);
 
   const animateToPly = useCallback(
     (targetPly: number, onArrive?: () => void) => {
       cancelFastForward();
+      closeBestMoveReveal();
       closeWhyRefutation();
       clearExploration();
       const clampedTarget = Math.max(0, Math.min(targetPly, totalPlies));
-      const startPly =
-        mode === "moments" && activeMoment ? activeMoment.ply : currentPlyRef.current;
+      const startPly = currentPlyRef.current;
       const distance = Math.abs(clampedTarget - startPly);
 
       if (!animateKeyMomentJump || distance <= 1) {
@@ -859,7 +822,6 @@ export function useGameReviewController({
       // 110ms ceiling for 2-5 ply hops so every move in between is clearly readable.
       const stepMs = Math.max(20, Math.min(110, Math.round(560 / distance)));
 
-      setModeState("moves");
       setIsFastForwarding(true);
       fastForwardTargetPlyRef.current = clampedTarget;
 
@@ -884,53 +846,31 @@ export function useGameReviewController({
       fastForwardTimerRef.current = setTimeout(tick, stepMs);
     },
     [
-      activeMoment,
       animateKeyMomentJump,
       cancelFastForward,
       clearExploration,
+      closeBestMoveReveal,
       closeWhyRefutation,
-      mode,
       totalPlies
     ]
-  );
-
-  const setMode = useCallback(
-    (nextMode: GameReviewMode) => {
-      cancelFastForward();
-      closeWhyRefutation();
-      clearExploration();
-      setModeState(nextMode);
-      if (nextMode === "moments" && keyMoments[clampedMomentIndex]) {
-        const ply = keyMoments[clampedMomentIndex]!.ply;
-        currentPlyRef.current = ply;
-        setCurrentPly(ply);
-      }
-    },
-    [cancelFastForward, clampedMomentIndex, clearExploration, closeWhyRefutation, keyMoments]
   );
 
   const selectPly = useCallback(
     (ply: number) => {
       cancelFastForward();
+      closeBestMoveReveal();
       closeWhyRefutation();
       clearExploration();
       const clamped = Math.max(0, Math.min(ply, totalPlies));
       currentPlyRef.current = clamped;
       setCurrentPly(clamped);
-      setModeState("moves");
     },
-    [cancelFastForward, clearExploration, closeWhyRefutation, totalPlies]
+    [cancelFastForward, clearExploration, closeBestMoveReveal, closeWhyRefutation, totalPlies]
   );
 
   const stepFirst = useCallback(() => selectPly(0), [selectPly]);
-  const stepPrev = useCallback(() => {
-    const anchor = mode === "moments" && activeMoment ? activeMoment.ply : currentPly;
-    selectPly(anchor - 1);
-  }, [activeMoment, currentPly, mode, selectPly]);
-  const stepNext = useCallback(() => {
-    const anchor = mode === "moments" && activeMoment ? activeMoment.ply : currentPly;
-    selectPly(anchor + 1);
-  }, [activeMoment, currentPly, mode, selectPly]);
+  const stepPrev = useCallback(() => selectPly(currentPly - 1), [currentPly, selectPly]);
+  const stepNext = useCallback(() => selectPly(currentPly + 1), [currentPly, selectPly]);
   const stepLast = useCallback(() => selectPly(totalPlies), [selectPly, totalPlies]);
 
   const toggleFlip = useCallback(() => {
@@ -949,7 +889,6 @@ export function useGameReviewController({
       }
       animateToPly(target.ply, () => {
         setActiveMomentIndex(bounded);
-        setModeState("moves");
       });
     },
     [animateToPly, keyMoments]
@@ -962,56 +901,6 @@ export function useGameReviewController({
   const nextKeyMoment = useCallback(() => {
     selectKeyMoment(clampedMomentIndex + 1);
   }, [clampedMomentIndex, selectKeyMoment]);
-
-  const skipActiveKeyMoment = useCallback(() => {
-    if (!activeMoment || activeMoment.kind !== "puzzle") {
-      return;
-    }
-    setRetryStatesByMomentId((previous) => {
-      const current = previous[activeMoment.id] ?? createInitialRetryState(activeMoment);
-      return {
-        ...previous,
-        [activeMoment.id]: {
-          ...current,
-          status: "skipped",
-          showingRefutation: false,
-          refutationStep: 0
-        }
-      };
-    });
-  }, [activeMoment]);
-
-  const retryActiveKeyMoment = useCallback(() => {
-    if (!activeMoment || activeMoment.kind !== "puzzle") {
-      return;
-    }
-    clearExploration();
-    setRetryStatesByMomentId((previous) => ({
-      ...previous,
-      [activeMoment.id]: createInitialRetryState(activeMoment)
-    }));
-  }, [activeMoment, clearExploration]);
-
-  const recordRetryOutcome = useCallback(
-    (puzzle: StoredUserPuzzle, result: "correct" | "wrong"): boolean => {
-      const ctx = reviewContextForUserPuzzle(puzzle);
-      const outcome = practiceService.recordGameReviewRetryOutcome({
-        puzzleId: ctx.puzzleId,
-        mode: ctx.mode,
-        ratingKey: ctx.ratingKey,
-        result
-      });
-      if (outcome.enrolled) {
-        setEnrolledPuzzleIds((previous) => {
-          const next = new Set(previous);
-          next.add(puzzle.id);
-          return next;
-        });
-      }
-      return outcome.enrolled;
-    },
-    [practiceService]
-  );
 
   const handleExplorationMove = useCallback(
     (uci: string) => {
@@ -1035,174 +924,11 @@ export function useGameReviewController({
       if (!uci) {
         return;
       }
-
-      // Interactive Retry mode (Key Moments prompt)
-      if (
-        !isExploringOffLine &&
-        mode === "moments" &&
-        activeMoment?.kind === "puzzle" &&
-        activeRetryState?.status === "prompt"
-      ) {
-        const puzzle = activeMoment.puzzle;
-
-        if (puzzle.puzzleKind === "arrow_duel" && activeRetryState.duelState) {
-          const isCandidate = activeRetryState.duelState.candidates.some(
-            (candidate) => normalizeUciMove(candidate) === uci
-          );
-          if (!isCandidate) {
-            return;
-          }
-          const { state: nextDuel, feedback } = submitArrowDuelChoice(
-            activeRetryState.duelState,
-            uci,
-            { opponentReply: false }
-          );
-          const solved = feedback.result === "correct";
-          const enrolled = recordRetryOutcome(puzzle, solved ? "correct" : "wrong");
-
-          setRetryStatesByMomentId((previous) => ({
-            ...previous,
-            [activeMoment.id]: {
-              ...activeRetryState,
-              duelState: nextDuel,
-              selectedMove: uci,
-              status: solved ? "solved" : "failed",
-              showingRefutation: !solved && activeRetryState.punishmentLine.length > 0,
-              refutationStep: !solved && activeRetryState.punishmentLine.length > 0 ? 1 : 0,
-              autoEnrolledInReview: enrolled
-            }
-          }));
-          return;
-        }
-
-        if (puzzle.puzzleKind === "line" && activeRetryState.lineState) {
-          let result;
-          try {
-            result = submitLineMove(activeRetryState.lineState, uci);
-          } catch {
-            return;
-          }
-          if (result.feedback.result === "wrong") {
-            const enrolled = recordRetryOutcome(puzzle, "wrong");
-            setRetryStatesByMomentId((previous) => ({
-              ...previous,
-              [activeMoment.id]: {
-                ...activeRetryState,
-                selectedMove: uci,
-                expectedMove: result.feedback.expectedMove,
-                status: "failed",
-                showingRefutation: false,
-                refutationStep: 0,
-                autoEnrolledInReview: enrolled
-              }
-            }));
-            return;
-          }
-
-          if (result.feedback.puzzleSolved) {
-            const enrolled = recordRetryOutcome(puzzle, "correct");
-            setRetryStatesByMomentId((previous) => ({
-              ...previous,
-              [activeMoment.id]: {
-                ...activeRetryState,
-                lineState: result.state,
-                selectedMove: uci,
-                status: "solved",
-                showingRefutation: false,
-                refutationStep: 0,
-                autoEnrolledInReview: enrolled
-              }
-            }));
-            return;
-          }
-
-          // Multi-move line: advance cursor and stay in prompt for the next move.
-          setRetryStatesByMomentId((previous) => ({
-            ...previous,
-            [activeMoment.id]: {
-              ...activeRetryState,
-              lineState: result.state,
-              selectedMove: uci
-            }
-          }));
-          return;
-        }
-      }
-
-      // Free exploration move on the board (Moves mode, solved/failed review, or Engine open)
+      closeBestMoveReveal();
       handleExplorationMove(uci);
     },
-    [
-      activeMoment,
-      activeRetryState,
-      handleExplorationMove,
-      isExploringOffLine,
-      mode,
-      recordRetryOutcome
-    ]
+    [closeBestMoveReveal, handleExplorationMove]
   );
-
-  const selectArrowDuelCandidate = useCallback(
-    (uci: string) => {
-      submitBoardMove(uci);
-    },
-    [submitBoardMove]
-  );
-
-  const toggleRefutationPlayback = useCallback(() => {
-    if (!activeMoment || !activeRetryState || activeRetryState.punishmentLine.length === 0) {
-      return;
-    }
-    clearExploration();
-    setRetryStatesByMomentId((previous) => {
-      const current = previous[activeMoment.id] ?? activeRetryState;
-      const nextShowing = !current.showingRefutation;
-      return {
-        ...previous,
-        [activeMoment.id]: {
-          ...current,
-          showingRefutation: nextShowing,
-          refutationStep: nextShowing ? 1 : 0
-        }
-      };
-    });
-  }, [activeMoment, activeRetryState, clearExploration]);
-
-  const stepRefutationForward = useCallback(() => {
-    if (!activeMoment || !activeRetryState) {
-      return;
-    }
-    setRetryStatesByMomentId((previous) => {
-      const current = previous[activeMoment.id] ?? activeRetryState;
-      const nextStep = Math.min(current.punishmentLine.length, current.refutationStep + 1);
-      return {
-        ...previous,
-        [activeMoment.id]: {
-          ...current,
-          showingRefutation: true,
-          refutationStep: nextStep
-        }
-      };
-    });
-  }, [activeMoment, activeRetryState]);
-
-  const stepRefutationBackward = useCallback(() => {
-    if (!activeMoment || !activeRetryState) {
-      return;
-    }
-    setRetryStatesByMomentId((previous) => {
-      const current = previous[activeMoment.id] ?? activeRetryState;
-      const nextStep = Math.max(0, current.refutationStep - 1);
-      return {
-        ...previous,
-        [activeMoment.id]: {
-          ...current,
-          showingRefutation: nextStep > 0,
-          refutationStep: nextStep
-        }
-      };
-    });
-  }, [activeMoment, activeRetryState]);
 
   const togglePuzzleReviewEnrollment = useCallback(
     (puzzle: StoredUserPuzzle) => {
@@ -1303,6 +1029,26 @@ export function useGameReviewController({
     setShowEngineArrows((value) => !value);
   }, []);
 
+  const toggleBestMoveReveal = useCallback(() => {
+    if (bestMoveRevealed) {
+      setBestMoveRevealed(false);
+      return;
+    }
+    if (!bestMoveRevealInfo) {
+      return;
+    }
+    cancelFastForward();
+    closeWhyRefutation();
+    clearExploration();
+    setBestMoveRevealed(true);
+  }, [
+    bestMoveRevealInfo,
+    bestMoveRevealed,
+    cancelFastForward,
+    clearExploration,
+    closeWhyRefutation
+  ]);
+
   const toggleWhyRefutation = useCallback(() => {
     if (whyOpen) {
       closeWhyRefutation();
@@ -1311,6 +1057,7 @@ export function useGameReviewController({
     if (!currentPlyEval || !isSuboptimalClassification(currentPlyEval.classification)) {
       return;
     }
+    closeBestMoveReveal();
     clearExploration();
     whyAbortRef.current?.abort();
     const baseFen = currentPlyEval.fenAfter;
@@ -1397,7 +1144,7 @@ export function useGameReviewController({
         setWhyAutoPlaying(false);
         setWhyError("engine_unavailable");
       });
-  }, [clearExploration, closeWhyRefutation, currentPlyEval, engine, freeAnalysisDepth, userPuzzles, whyOpen]);
+  }, [clearExploration, closeBestMoveReveal, closeWhyRefutation, currentPlyEval, engine, freeAnalysisDepth, userPuzzles, whyOpen]);
 
   const selectWhyStep = useCallback(
     (step: number) => {
@@ -1435,12 +1182,10 @@ export function useGameReviewController({
 
   const playEngineLineMove = useCallback(
     (uci: string) => {
-      if (isPromptHidingAnswer) {
-        return;
-      }
+      closeBestMoveReveal();
       handleExplorationMove(uci);
     },
-    [handleExplorationMove, isPromptHidingAnswer]
+    [closeBestMoveReveal, handleExplorationMove]
   );
 
   const returnToGameLine = useCallback(() => {
@@ -1462,6 +1207,7 @@ export function useGameReviewController({
       scanAbortRef.current.abort();
     }
     scanAbortRef.current = null;
+    closeBestMoveReveal();
     closeWhyRefutation();
     clearExploration();
     store.resetGameAnalysis(game.id);
@@ -1469,25 +1215,21 @@ export function useGameReviewController({
     latestStatusRef.current = "none";
     setPlyEvaluations([]);
     setHighlights([]);
-    setRetryStatesByMomentId({});
     setScanError(null);
     setAnalysisStatus("none");
     setScanPhase(engine && parsedGame && !parseError ? "scanning_pass1" : "idle");
     setScanTrigger((value) => value + 1);
-  }, [clearExploration, closeWhyRefutation, engine, game.id, parseError, parsedGame, store]);
+  }, [clearExploration, closeBestMoveReveal, closeWhyRefutation, engine, game.id, parseError, parsedGame, store]);
 
   const hasNextCritical = useMemo(() => {
-    const anchorPly = mode === "moments" && activeMoment ? activeMoment.ply : currentPly;
-    return criticalPlies.some((ply) => ply > anchorPly);
-  }, [activeMoment, criticalPlies, currentPly, mode]);
+    return criticalPlies.some((ply) => ply > currentPly);
+  }, [criticalPlies, currentPly]);
 
   const jumpToNextCriticalPly = useCallback(() => {
     if (criticalPlies.length === 0) {
       return;
     }
-    const anchorPly =
-      fastForwardTargetPlyRef.current ??
-      (mode === "moments" && activeMoment ? activeMoment.ply : currentPly);
+    const anchorPly = fastForwardTargetPlyRef.current ?? currentPly;
     const nextPly = criticalPlies.find((ply) => ply > anchorPly);
     if (nextPly === undefined) {
       return;
@@ -1497,17 +1239,14 @@ export function useGameReviewController({
       if (matchingMomentIndex >= 0) {
         setActiveMomentIndex(matchingMomentIndex);
       }
-      setModeState("moves");
     });
-  }, [activeMoment, animateToPly, criticalPlies, currentPly, keyMoments, mode]);
+  }, [animateToPly, criticalPlies, currentPly, keyMoments]);
 
   const jumpToPrevCriticalPly = useCallback(() => {
     if (criticalPlies.length === 0) {
       return;
     }
-    const anchorPly =
-      fastForwardTargetPlyRef.current ??
-      (mode === "moments" && activeMoment ? activeMoment.ply : currentPly);
+    const anchorPly = fastForwardTargetPlyRef.current ?? currentPly;
     let prevPly: number | undefined;
     for (let index = criticalPlies.length - 1; index >= 0; index -= 1) {
       if (criticalPlies[index]! < anchorPly) {
@@ -1521,9 +1260,8 @@ export function useGameReviewController({
       if (matchingMomentIndex >= 0) {
         setActiveMomentIndex(matchingMomentIndex);
       }
-      setModeState("moves");
     });
-  }, [activeMoment, animateToPly, criticalPlies, currentPly, keyMoments, mode]);
+  }, [animateToPly, criticalPlies, currentPly, keyMoments]);
 
   const evalGraphPoints = useMemo(
     () => buildEvalGraphPoints(parsedGame, plyEvaluations, keyMoments),
@@ -1558,15 +1296,10 @@ export function useGameReviewController({
     criticalPlies,
     hasNextCritical,
     flipped,
-    mode,
     keyMoments,
     activeMomentIndex: clampedMomentIndex,
     activeMoment,
-    activeRetryState,
-    retryStatesByMomentId,
     boardArrows,
-    arrowDuelCandidates,
-    isPromptHidingAnswer,
     userPuzzles,
     enrolledPuzzleIds,
     removedPuzzleIds,
@@ -1577,6 +1310,9 @@ export function useGameReviewController({
     freeAnalysisLines,
     freeAnalysisError,
     showEngineArrows,
+    bestMoveRevealed: isBestMoveRevealActive,
+    canRevealBestMove,
+    revealedBestMoveSan,
     whyOpen,
     whyLoading,
     whyBaseFen,
@@ -1587,7 +1323,6 @@ export function useGameReviewController({
     isExploringOffLine,
     explorationPliesCount: explorationMoves.length,
     isFastForwarding,
-    setMode,
     selectPly,
     stepFirst,
     stepPrev,
@@ -1599,18 +1334,14 @@ export function useGameReviewController({
     selectKeyMoment,
     prevKeyMoment,
     nextKeyMoment,
-    skipActiveKeyMoment,
-    retryActiveKeyMoment,
     submitBoardMove,
-    selectArrowDuelCandidate,
-    toggleRefutationPlayback,
-    stepRefutationForward,
-    stepRefutationBackward,
     togglePuzzleReviewEnrollment,
     enrollRecommendedPuzzlesInReview,
     enrollAllPuzzlesInReview,
     toggleFreeAnalysis,
     toggleShowEngineArrows,
+    toggleBestMoveReveal,
+    closeBestMoveReveal,
     toggleWhyRefutation,
     closeWhyRefutation,
     selectWhyStep,

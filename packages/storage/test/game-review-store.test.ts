@@ -545,13 +545,14 @@ function runStoreContractSuite(
 
       // Record an attempt & review enrollment on lineStored, then re-analyze replacing it with a different puzzle!
       const service = new PracticeService(store);
-      service.recordGameReviewRetryOutcome({
-        puzzleId: lineStored.id,
-        mode: "standard",
-        ratingKey: "ug_my_game_puzzles:standard",
-        result: "wrong",
-        now: "2026-10-02T12:00:00.000Z"
-      });
+      service.enrollReview(
+        {
+          puzzleId: lineStored.id,
+          mode: "standard",
+          ratingKey: "ug_my_game_puzzles:standard"
+        },
+        "2026-10-02T12:00:00.000Z"
+      );
       service.recordReviewAttempt(
         {
           puzzleId: lineStored.id,
@@ -990,31 +991,19 @@ function runStoreContractSuite(
 
       const service = new PracticeService(store);
 
-      // Tier 2 (passed Retry): does NOT auto-enroll into Review Schedule.
-      const passOutcome = service.recordGameReviewRetryOutcome({
-        puzzleId: lineP1!.id,
-        mode: "standard",
-        ratingKey: "ug_my_game_puzzles:standard",
-        result: "correct",
-        now: "2026-10-01T12:00:00.000Z",
-        timeZone: "America/Los_Angeles"
-      });
-      assert.deepEqual(passOutcome, { enrolled: false });
-      assert.equal(store.listReviewQueue().length, 0);
-
-      // Tier 2 (failed Retry): enrolls exact ReviewContext respecting timezone!
-      const failOutcome = service.recordGameReviewRetryOutcome({
-        puzzleId: lineP1!.id,
-        mode: "standard",
-        ratingKey: "ug_my_game_puzzles:standard",
-        result: "wrong",
-        now: "2026-10-01T23:30:00.000Z",
-        timeZone: "America/Los_Angeles"
-      });
-      assert.equal(failOutcome.enrolled, true);
-      assert.ok(failOutcome.review);
-      assert.equal(failOutcome.review.puzzleId, lineP1!.id);
-      assert.equal(failOutcome.review.dueDay, "2026-10-02");
+      // Enrolling a user game puzzle into Review Schedule respects timezone:
+      const enrolledReview = service.enrollReview(
+        {
+          puzzleId: lineP1!.id,
+          mode: "standard",
+          ratingKey: "ug_my_game_puzzles:standard"
+        },
+        "2026-10-01T23:30:00.000Z",
+        undefined,
+        "America/Los_Angeles"
+      );
+      assert.equal(enrolledReview.puzzleId, lineP1!.id);
+      assert.equal(enrolledReview.dueDay, "2026-10-02");
 
       // Due review items return the real ug_* Puzzle with userGameMeta!
       const dueItems = service.getDueReviewItems("2026-10-02T12:00:00.000Z");
@@ -1030,24 +1019,26 @@ function runStoreContractSuite(
       );
       assert.throws(
         () =>
-          service.recordGameReviewRetryOutcome({
-            puzzleId: lineP1!.id,
-            mode: "standard",
-            ratingKey: "ug_my_game_puzzles:standard",
-            result: "wrong",
-            now: "2026-10-02T14:00:00.000Z"
-          }),
+          service.enrollReview(
+            {
+              puzzleId: lineP1!.id,
+              mode: "standard",
+              ratingKey: "ug_my_game_puzzles:standard"
+            },
+            "2026-10-02T14:00:00.000Z"
+          ),
         /removal/i
       );
       // Re-enrolling AFTER removal succeeds:
-      const reEnrolled = service.recordGameReviewRetryOutcome({
-        puzzleId: lineP1!.id,
-        mode: "standard",
-        ratingKey: "ug_my_game_puzzles:standard",
-        result: "wrong",
-        now: "2026-10-02T16:00:00.000Z"
-      });
-      assert.equal(reEnrolled.enrolled, true);
+      const reEnrolled = service.enrollReview(
+        {
+          puzzleId: lineP1!.id,
+          mode: "standard",
+          ratingKey: "ug_my_game_puzzles:standard"
+        },
+        "2026-10-02T16:00:00.000Z"
+      );
+      assert.equal(reEnrolled.puzzleId, lineP1!.id);
 
       // startMyGamePuzzlesSession (standard, filtered by timeClass, unrated by default):
       const stdRatingBefore = service.getRating("standard 5/20");
@@ -1114,13 +1105,14 @@ function runStoreContractSuite(
       });
       assert.ok(ugPuzzle);
 
-      service.recordGameReviewRetryOutcome({
-        puzzleId: ugPuzzle.id,
-        mode: "standard",
-        ratingKey: "ug_my_game_puzzles:standard",
-        result: "wrong",
-        now: "2026-10-01T12:00:00.000Z"
-      });
+      service.enrollReview(
+        {
+          puzzleId: ugPuzzle.id,
+          mode: "standard",
+          ratingKey: "ug_my_game_puzzles:standard"
+        },
+        "2026-10-01T12:00:00.000Z"
+      );
       service.recordReviewAttempt(
         {
           puzzleId: ugPuzzle.id,
@@ -1401,13 +1393,14 @@ test("CompositePuzzleSource + PackBackedPracticeStore resolve pack and ug_* puzz
 
     // End-to-end via PracticeService on PackBackedPracticeStore:
     const service = new PracticeService(backedStore);
-    service.recordGameReviewRetryOutcome({
-      puzzleId: ugLine1!.id,
-      mode: "standard",
-      ratingKey: "ug_my_game_puzzles:standard",
-      result: "wrong",
-      now: "2026-10-01T12:00:00.000Z"
-    });
+    service.enrollReview(
+      {
+        puzzleId: ugLine1!.id,
+        mode: "standard",
+        ratingKey: "ug_my_game_puzzles:standard"
+      },
+      "2026-10-01T12:00:00.000Z"
+    );
     const due = service.getDueReviewItems("2026-10-02T12:00:00.000Z");
     assert.equal(due.length, 1);
     assert.equal(due[0]!.puzzle.id, ugLine1!.id);

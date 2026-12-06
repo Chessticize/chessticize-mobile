@@ -296,20 +296,6 @@ export interface RecordReviewAttemptCommand extends ReviewContext {
   arrowDuelCandidateOrder?: string[];
 }
 
-export interface RecordGameReviewRetryOutcomeCommand {
-  puzzleId: string;
-  mode: SprintMode;
-  ratingKey: string;
-  result: AttemptResult;
-  now?: string;
-  timeZone?: string;
-}
-
-export interface GameReviewRetryOutcomeResult {
-  enrolled: boolean;
-  review?: ReviewQueueState;
-}
-
 export interface StartMyGamePuzzlesSessionCommand {
   mode?: "standard" | "arrow_duel" | "custom";
   durationSeconds?: number;
@@ -3344,29 +3330,6 @@ export class PracticeService {
       }
       return this.store.enrollReview(context, now, initiatingAttemptId, timeZone);
     });
-  }
-
-  recordGameReviewRetryOutcome(
-    command: RecordGameReviewRetryOutcomeCommand
-  ): GameReviewRetryOutcomeResult {
-    const puzzle = this.store.getPuzzle(command.puzzleId);
-    if (!puzzle) {
-      throw new Error(`User game puzzle ${command.puzzleId} was not found`);
-    }
-    if (command.result !== "wrong") {
-      return { enrolled: false };
-    }
-    const now = command.now ?? new Date().toISOString();
-    const context: ReviewContext = {
-      puzzleId: command.puzzleId,
-      mode: command.mode,
-      ratingKey: command.ratingKey
-    };
-    const review = this.store.transaction(() => {
-      this.store.seedPuzzles([puzzle]);
-      return this.store.enrollReview(context, now, undefined, command.timeZone);
-    });
-    return { enrolled: true, review };
   }
 
   startMyGamePuzzlesSession(
