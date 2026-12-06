@@ -1894,6 +1894,7 @@ export const ptBRMessages = {
   "openings.action.stepBack": "Voltar um lance",
   "openings.badge.transposed": "+{{count}} transposição",
   "openings.loading": "Mapeando seu repertório…",
+  "openings.loadError": "Não foi possível carregar seu repertório de aberturas.",
   "openings.puzzles.title": "Problemas de abertura",
   "openings.puzzles.practice": "Praticar",
   "openings.section.tacticalBlindSpots": "Pontos cegos táticos",

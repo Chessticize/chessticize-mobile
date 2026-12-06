@@ -11,9 +11,14 @@ import {
   type RepertoireEvalTarget,
   type RepertoireNodeEvalInput
 } from "../../../../../packages/core/src/index.ts";
-import type {
-  OpeningNodeEvalPatch,
-  StoredOpeningNodeEval
+import {
+  DEFAULT_OPENING_MAIA_BAND_TOLERANCE,
+  effectiveStoredOpeningEvalMultiPv,
+  evaluateOpeningTargetReadiness,
+  hasPendingOpeningParentInBatch,
+  type OpeningNodeEvalPatch,
+  type OpeningTargetOpponentCheck,
+  type StoredOpeningNodeEval
 } from "../../../../../packages/storage/src/opening-repertoire-store.ts";
 import type { PracticeService } from "../../../../../packages/storage/src/practice-service.ts";
 import { getActiveLocale, translate } from "../../i18n/index.ts";
@@ -96,12 +101,66 @@ const OPENING_SYNC_MIN_NODES = 30;
 const OPENING_SYNC_FORCE_NODES = 100;
 const OPENING_SYNC_INTERVAL_MS = 45_000;
 
-function effectiveCachedMultiPv(cached: StoredOpeningNodeEval | undefined): number {
-  if (!cached) return 0;
-  if (cached.requestedMultiPv !== undefined && cached.requestedMultiPv > 0) {
-    return cached.requestedMultiPv;
+type QueuedOpeningEvalTarget = RepertoireEvalTarget & {
+  opponentChecks?: readonly OpeningTargetOpponentCheck[];
+};
+
+function mergeOpponentChecks(
+  a: readonly OpeningTargetOpponentCheck[],
+  b: readonly OpeningTargetOpponentCheck[]
+): readonly OpeningTargetOpponentCheck[] | undefined {
+  if (a.length === 0 && b.length === 0) {
+    return undefined;
   }
-  return cached.lines.length > 0 ? DEFAULT_OPENING_NODE_MULTIPV : 0;
+  const byColor = new Map<RepertoireColor, { hasUnlinked: boolean; parents: Set<string> }>();
+  for (const check of [...a, ...b]) {
+    let entry = byColor.get(check.color);
+    if (!entry) {
+      entry = { hasUnlinked: false, parents: new Set<string>() };
+      byColor.set(check.color, entry);
+    }
+    if (!check.parentFenKeys || check.parentFenKeys.length === 0) {
+      entry.hasUnlinked = true;
+    } else {
+      for (const pk of check.parentFenKeys) {
+        entry.parents.add(pk);
+      }
+    }
+  }
+  const out: OpeningTargetOpponentCheck[] = [];
+  for (const [color, entry] of byColor.entries()) {
+    if (entry.hasUnlinked && entry.parents.size === 0) {
+      out.push({ color });
+    } else if (entry.hasUnlinked) {
+      // Preserve both unlinked standalone requirement and known parents.
+      out.push({ color });
+      out.push({ color, parentFenKeys: [...entry.parents] });
+    } else {
+      out.push({ color, parentFenKeys: [...entry.parents] });
+    }
+  }
+  return out;
+}
+
+function opponentChecksForTarget(target: QueuedOpeningEvalTarget): readonly OpeningTargetOpponentCheck[] {
+  if (target.opponentChecks !== undefined) {
+    return target.opponentChecks;
+  }
+  if (!target.isUserTurn) {
+    return [
+      {
+        color: target.color,
+        ...(target.parentFenKeys && target.parentFenKeys.length > 0
+          ? { parentFenKeys: target.parentFenKeys }
+          : {})
+      }
+    ];
+  }
+  return [];
+}
+
+function effectiveCachedMultiPv(cached: StoredOpeningNodeEval | undefined): number {
+  return effectiveStoredOpeningEvalMultiPv(cached);
 }
 
 function toEvalInput(record: StoredOpeningNodeEval | undefined): RepertoireNodeEvalInput | undefined {
@@ -130,16 +189,16 @@ function mergeParentFenKeys(
  * become single-item bundles so multi-worker fanout stays saturated.
  */
 function buildAffineTargetBundles(
-  targets: readonly RepertoireEvalTarget[],
+  targets: readonly QueuedOpeningEvalTarget[],
   completedFens: ReadonlySet<string>
-): RepertoireEvalTarget[][] {
+): QueuedOpeningEvalTarget[][] {
   const pendingTargets = targets.filter((t) => !completedFens.has(t.fenKey));
-  const pendingByFen = new Map<string, RepertoireEvalTarget>();
+  const pendingByFen = new Map<string, QueuedOpeningEvalTarget>();
   for (const t of pendingTargets) {
     pendingByFen.set(t.fenKey, t);
   }
 
-  const childrenByParent = new Map<string, RepertoireEvalTarget[]>();
+  const childrenByParent = new Map<string, QueuedOpeningEvalTarget[]>();
   const claimedChildFens = new Set<string>();
   for (const t of pendingTargets) {
     if (t.isUserTurn || !t.parentFenKeys || t.parentFenKeys.length === 0) {
@@ -157,7 +216,7 @@ function buildAffineTargetBundles(
     }
   }
 
-  const bundles: RepertoireEvalTarget[][] = [];
+  const bundles: QueuedOpeningEvalTarget[][] = [];
   for (const t of pendingTargets) {
     if (claimedChildFens.has(t.fenKey)) {
       continue;
@@ -236,7 +295,7 @@ export function useOpeningNodeAnalysis({
     initialState ?? { status: "idle", completed: 0, total: 0 }
   );
 
-  const queueRef = useRef<RepertoireEvalTarget[]>([]);
+  const queueRef = useRef<QueuedOpeningEvalTarget[]>([]);
   const completedFensRef = useRef<Set<string>>(new Set());
   const terminalCacheRef = useRef<Map<string, boolean>>(new Map());
   const flushPendingWritesRef = useRef<(() => void) | null>(null);
@@ -592,8 +651,13 @@ export function useOpeningNodeAnalysis({
       pendingPatchByFen.clear();
       lastWriteMs = now;
       const persisted = service.mergeOpeningNodeEvalPatches(batch);
-      for (const record of persisted) {
-        latestEvalByFen.set(record.fenKey, record);
+      for (const patch of batch) {
+        const authoritative = service.getOpeningNodeEval(patch.fenKey);
+        if (authoritative) {
+          latestEvalByFen.set(patch.fenKey, authoritative);
+        } else {
+          latestEvalByFen.delete(patch.fenKey);
+        }
       }
       if (persisted.length > 0) {
         nodesSavedSinceSyncRef.current += persisted.length;
@@ -612,26 +676,59 @@ export function useOpeningNodeAnalysis({
 
     const enqueuePatch = (patch: OpeningNodeEvalPatch): void => {
       const prev = pendingPatchByFen.get(patch.fenKey);
+      const incomingMaia = patch.maia
+        ? { ...patch.maia, updatedAt: patch.maia.updatedAt ?? patch.updatedAt }
+        : undefined;
+      const coalescedMaia = incomingMaia ?? prev?.maia;
       const combined: OpeningNodeEvalPatch = prev
         ? {
             fenKey: patch.fenKey,
             ...(patch.stockfish ?? prev.stockfish ? { stockfish: patch.stockfish ?? prev.stockfish } : {}),
-            ...(patch.maia ?? prev.maia ? { maia: patch.maia ?? prev.maia } : {}),
+            ...(coalescedMaia ? { maia: coalescedMaia } : {}),
             updatedAt: patch.updatedAt
           }
-        : patch;
+        : {
+            ...patch,
+            ...(coalescedMaia ? { maia: coalescedMaia } : {})
+          };
       pendingPatchByFen.set(patch.fenKey, combined);
 
-      // Keep in-memory latestEvalByFen immediately visible for parent->child guard-band checks.
+      // Keep in-memory latestEvalByFen immediately visible for parent->child guard-band checks
+      // using the same non-regression rules as `PracticeService.mergeOpeningNodeEvalPatches`.
       const existing = getLatestEval(patch.fenKey);
-      const nextDepth = patch.stockfish
-        ? Math.max(existing?.depth ?? 0, patch.stockfish.depth)
-        : (existing?.depth ?? 0);
-      const nextWidth = patch.stockfish?.requestedMultiPv ?? existing?.requestedMultiPv;
-      const nextLines = patch.stockfish?.lines ?? existing?.lines ?? [];
-      const nextMaiaBand = patch.maia?.ratingBand ?? existing?.maiaRatingBand;
-      const nextMaiaProbs = patch.maia?.moveProbabilities ?? existing?.maiaMoveProbabilities;
-      const nextMaiaFullLegal = patch.maia?.fullLegal ?? existing?.maiaFullLegal;
+      let nextDepth = existing?.depth ?? 0;
+      let nextWidth = existing?.requestedMultiPv;
+      let nextLines: readonly RepertoireEngineLine[] = existing?.lines ?? [];
+      if (patch.stockfish) {
+        const existingHasLines = Boolean(existing && existing.lines.length > 0);
+        const patchHasLines = patch.stockfish.lines.length > 0;
+        if (patchHasLines || !existingHasLines) {
+          const prevWidth = effectiveCachedMultiPv(existing);
+          const shouldReplaceSf =
+            !existing ||
+            !existingHasLines ||
+            patch.stockfish.depth > existing.depth ||
+            (patch.stockfish.depth === existing.depth &&
+              patch.stockfish.requestedMultiPv > prevWidth);
+          if (shouldReplaceSf) {
+            nextDepth =
+              patchHasLines && !existingHasLines
+                ? patch.stockfish.depth
+                : Math.max(nextDepth, patch.stockfish.depth);
+            nextWidth = patch.stockfish.requestedMultiPv;
+            nextLines = patch.stockfish.lines;
+          }
+        }
+      }
+      const existingHasMaia = Boolean(
+        existing?.maiaMoveProbabilities && Object.keys(existing.maiaMoveProbabilities).length > 0
+      );
+      const nextMaiaBand = incomingMaia?.ratingBand ?? existing?.maiaRatingBand;
+      const nextMaiaProbs = incomingMaia?.moveProbabilities ?? existing?.maiaMoveProbabilities;
+      const nextMaiaFullLegal = incomingMaia?.fullLegal ?? existing?.maiaFullLegal;
+      const nextMaiaUpdatedAt = incomingMaia
+        ? incomingMaia.updatedAt
+        : (existing?.maiaUpdatedAt ?? (existingHasMaia ? existing!.updatedAt : undefined));
       latestEvalByFen.set(patch.fenKey, {
         fenKey: patch.fenKey,
         depth: nextDepth,
@@ -640,6 +737,7 @@ export function useOpeningNodeAnalysis({
         ...(nextMaiaBand !== undefined ? { maiaRatingBand: nextMaiaBand } : {}),
         ...(nextMaiaProbs !== undefined ? { maiaMoveProbabilities: nextMaiaProbs } : {}),
         ...(nextMaiaFullLegal ? { maiaFullLegal: true } : {}),
+        ...(nextMaiaUpdatedAt !== undefined ? { maiaUpdatedAt: nextMaiaUpdatedAt } : {}),
         updatedAt: patch.updatedAt
       });
 
@@ -686,7 +784,7 @@ export function useOpeningNodeAnalysis({
     // Stockfish search and its required Maia-2 inference (if policy is available) finish.
     const sfDoneFens = new Set<string>();
     const maiaDoneFens = new Set<string>();
-    const maiaTargets: RepertoireEvalTarget[] = [];
+    const maiaTargets: QueuedOpeningEvalTarget[] = [];
 
     for (const target of queueRef.current) {
       if (completedFensRef.current.has(target.fenKey)) {
@@ -694,17 +792,17 @@ export function useOpeningNodeAnalysis({
         maiaDoneFens.add(target.fenKey);
         continue;
       }
-      const cached = getLatestEval(target.fenKey);
       const terminal = isTerminalCached(target.fullFen);
-      const needsMaia = Boolean(
-        activePolicyAtStart &&
-          !target.isUserTurn &&
-          !terminal &&
-          (!cached?.maiaMoveProbabilities ||
-            Object.keys(cached.maiaMoveProbabilities).length === 0 ||
-            cached.maiaRatingBand !== targetBand)
-      );
-      if (needsMaia) {
+      const readiness = evaluateOpeningTargetReadiness({
+        target,
+        getEval: getLatestEval,
+        minDepth: depth,
+        multiPv,
+        ...(activePolicyAtStart ? { targetMaiaBand: targetBand } : {}),
+        maiaBandTolerance: DEFAULT_OPENING_MAIA_BAND_TOLERANCE,
+        isTerminal: terminal
+      });
+      if (readiness.needsMaia) {
         maiaTargets.push(target);
       } else {
         maiaDoneFens.add(target.fenKey);
@@ -722,14 +820,15 @@ export function useOpeningNodeAnalysis({
     const runStockfishSearch = async (
       workerEngine: GameReviewEngine,
       fen: string,
-      requestedWidth: number
-    ): Promise<RepertoireEngineLine[] | null> => {
+      requestedWidth: number,
+      searchDepth = depth
+    ): Promise<{ lines: RepertoireEngineLine[]; achievedDepth: number } | null> => {
       const controller = new AbortController();
       activeAbortControllersRef.current.add(controller);
       try {
         const analyzedLines = await workerEngine.analyze({
           fen,
-          depth,
+          depth: searchDepth,
           multiPv: requestedWidth,
           priority: "batch",
           signal: controller.signal
@@ -738,11 +837,18 @@ export function useOpeningNodeAnalysis({
         if (controller.signal.aborted || shouldStop() || fatalErrorBox.value !== null) {
           return null;
         }
-        return analyzedLines.map((line) => ({
-          move: line.move,
-          score: line.score,
-          ...(line.pv ? { pv: line.pv } : {})
-        }));
+        const lineDepths = analyzedLines
+          .map((line) => line.depth)
+          .filter((d): d is number => typeof d === "number" && Number.isFinite(d) && d > 0);
+        const achievedDepth = lineDepths.length > 0 ? Math.min(...lineDepths) : searchDepth;
+        return {
+          lines: analyzedLines.map((line) => ({
+            move: line.move,
+            score: line.score,
+            ...(line.pv ? { pv: line.pv } : {})
+          })),
+          achievedDepth
+        };
       } catch (error) {
         activeAbortControllersRef.current.delete(controller);
         if (controller.signal.aborted || shouldStop()) {
@@ -773,7 +879,7 @@ export function useOpeningNodeAnalysis({
     };
 
     let nextBundleIndex = 0;
-    const claimNextBundle = (): RepertoireEvalTarget[] | null => {
+    const claimNextBundle = (): QueuedOpeningEvalTarget[] | null => {
       if (nextBundleIndex >= bundles.length) {
         return null;
       }
@@ -782,7 +888,7 @@ export function useOpeningNodeAnalysis({
       return bundle;
     };
 
-    const deferredTranspositionTargets: RepertoireEvalTarget[] = [];
+    const deferredTranspositionTargets: QueuedOpeningEvalTarget[] = [];
     const budgetWaiters = new Set<() => void>();
     const wakeBudgetWaiters = (): void => {
       for (const wake of [...budgetWaiters]) {
@@ -843,41 +949,18 @@ export function useOpeningNodeAnalysis({
           const cached = getLatestEval(target.fenKey);
           const terminal = isTerminalCached(target.fullFen);
           const cachedWidth = effectiveCachedMultiPv(cached);
-          const hasParentLinks = Boolean(target.parentFenKeys && target.parentFenKeys.length > 0);
-          const hasDepthFreshSf = Boolean(
-            cached && cached.depth >= depth && (cached.lines.length > 0 || terminal)
-          );
-
-          // Determine if an already-depth-fresh MultiPV=1 node still needs a MultiPV upgrade:
-          // - Underperforming user-turn blind-spot candidates upgrade to MultiPV=2 so Tactical vs
-          //   Positional Blind Spots are separated accurately.
-          // - Opponent-turn children inside the mistake guard band upgrade to MultiPV=3.
-          const userNeedsMultiPv2 = Boolean(
-            target.isUserTurn && target.needsMultiPv2 && !terminal && multiPv >= 2
-          );
-          let needsOnlyUpgrade = false;
-          if (hasDepthFreshSf && userNeedsMultiPv2 && cachedWidth < 2) {
-            needsOnlyUpgrade = true;
-          } else if (
-            hasDepthFreshSf &&
-            !target.isUserTurn &&
-            !terminal &&
-            multiPv > 1 &&
-            cachedWidth < multiPv
-          ) {
-            if (!hasParentLinks) {
-              needsOnlyUpgrade = true;
-            } else {
-              const { evals: parentEvals, missingAny } = collectAvailableParentEvals(target.parentFenKeys);
-              if (shouldUpgradeOpeningChildMultiPv(parentEvals, toEvalInput(cached), target.color)) {
-                needsOnlyUpgrade = true;
-              } else if (missingAny) {
-                deferredTranspositionTargets.push(target);
-              }
-            }
+          const readiness = evaluateOpeningTargetReadiness({
+            target,
+            getEval: getLatestEval,
+            minDepth: depth,
+            multiPv,
+            isTerminal: terminal
+          });
+          if (readiness.missingParentEval) {
+            deferredTranspositionTargets.push(target);
           }
 
-          if (hasDepthFreshSf && !needsOnlyUpgrade) {
+          if (!readiness.needsStockfish) {
             sfDoneFens.add(target.fenKey);
             maybeMarkTargetComplete(target.fenKey);
             skippedInBurst += 1;
@@ -890,62 +973,74 @@ export function useOpeningNodeAnalysis({
 
           skippedInBurst = 0;
           const nodeStartedAtMs = Date.now();
-          let lines: RepertoireEngineLine[] = hasDepthFreshSf && cached ? [...cached.lines] : [];
-          let achievedWidth = hasDepthFreshSf ? cachedWidth : 0;
+          let lines: RepertoireEngineLine[] = readiness.hasDepthFreshSf && cached ? [...cached.lines] : [];
+          let achievedWidth = readiness.hasDepthFreshSf ? cachedWidth : 0;
+          let achievedDepth = readiness.hasDepthFreshSf && cached ? cached.depth : 0;
 
-          if (!hasDepthFreshSf) {
-            // Role-aware MultiPV:
-            // - Quiet user-turn parents only need lines[0] -> search at MultiPV=1.
-            // - Underperforming user-turn blind-spot candidates search at MultiPV=2.
-            // - Opponent-turn children with known parent(s) screen at MultiPV=1 first, then
-            //   immediately upgrade to MultiPV=3 on the same worker's warm TT if within the
-            //   mistake guard band.
-            // - Standalone opponent-turn children without parent links search at full `multiPv`.
-            const initialWidth =
-              multiPv <= 1
-                ? 1
-                : userNeedsMultiPv2
-                  ? 2
-                  : target.isUserTurn || hasParentLinks
-                    ? 1
-                    : multiPv;
-            const analyzed = await runStockfishSearch(workerEngine, target.fullFen, initialWidth);
+          if (!readiness.hasDepthFreshSf) {
+            const initialWidth = readiness.requiredMultiPv;
+            const analyzed = await runStockfishSearch(workerEngine, target.fullFen, initialWidth, depth);
             if (!analyzed) {
               return;
             }
-            lines = analyzed;
+            lines = analyzed.lines;
             achievedWidth = initialWidth;
-          } else if (userNeedsMultiPv2 && achievedWidth < 2) {
-            const upgraded = await runStockfishSearch(workerEngine, target.fullFen, 2);
+            achievedDepth = analyzed.achievedDepth;
+          } else if (readiness.needsOpponentMultiPvUpgrade && achievedWidth < multiPv) {
+            const upgradeDepth = Math.max(cached?.depth ?? depth, depth);
+            const upgraded = await runStockfishSearch(workerEngine, target.fullFen, multiPv, upgradeDepth);
             if (!upgraded) {
               return;
             }
-            lines = upgraded;
+            lines = upgraded.lines;
+            achievedWidth = multiPv;
+            achievedDepth = upgraded.achievedDepth;
+          } else if (readiness.needsMultiPv2Upgrade && achievedWidth < 2) {
+            const upgradeDepth = Math.max(cached?.depth ?? depth, depth);
+            const upgraded = await runStockfishSearch(workerEngine, target.fullFen, 2, upgradeDepth);
+            if (!upgraded) {
+              return;
+            }
+            lines = upgraded.lines;
             achievedWidth = 2;
+            achievedDepth = upgraded.achievedDepth;
           }
 
-          // Selective warm-TT upgrade for opponent-turn children inside the mistake guard band.
-          if (!target.isUserTurn && !terminal && multiPv > 1 && achievedWidth < multiPv && lines.length > 0) {
+          // Selective warm-TT upgrade for opponent-turn roles inside any color's mistake guard band.
+          const oppChecks = opponentChecksForTarget(target);
+          if (oppChecks.length > 0 && !terminal && multiPv > 1 && achievedWidth < multiPv && lines.length > 0) {
             const childEvalInput: RepertoireNodeEvalInput = {
               fenKey: target.fenKey,
               lines
             };
-            let shouldUpgrade = needsOnlyUpgrade || !hasParentLinks;
-            if (!shouldUpgrade) {
-              const { evals: parentEvals, missingAny } = collectAvailableParentEvals(target.parentFenKeys);
-              if (shouldUpgradeOpeningChildMultiPv(parentEvals, childEvalInput, target.color)) {
+            let shouldUpgrade = false;
+            let missingAnyParent = false;
+            for (const check of oppChecks) {
+              if (!check.parentFenKeys || check.parentFenKeys.length === 0) {
                 shouldUpgrade = true;
-              } else if (missingAny) {
-                deferredTranspositionTargets.push(target);
+                break;
+              }
+              const { evals: parentEvals, missingAny } = collectAvailableParentEvals(check.parentFenKeys);
+              if (missingAny) {
+                missingAnyParent = true;
+              }
+              if (shouldUpgradeOpeningChildMultiPv(parentEvals, childEvalInput, check.color)) {
+                shouldUpgrade = true;
+                break;
               }
             }
+            if (!shouldUpgrade && missingAnyParent) {
+              deferredTranspositionTargets.push(target);
+            }
             if (shouldUpgrade) {
-              const upgraded = await runStockfishSearch(workerEngine, target.fullFen, multiPv);
+              const upgradeDepth = Math.max(achievedDepth, depth);
+              const upgraded = await runStockfishSearch(workerEngine, target.fullFen, multiPv, upgradeDepth);
               if (!upgraded) {
                 return;
               }
-              lines = upgraded;
+              lines = upgraded.lines;
               achievedWidth = multiPv;
+              achievedDepth = upgraded.achievedDepth;
             }
           }
 
@@ -957,7 +1052,7 @@ export function useOpeningNodeAnalysis({
             enqueuePatch({
               fenKey: target.fenKey,
               stockfish: {
-                depth: hasDepthFreshSf && cached ? Math.max(cached.depth, depth) : depth,
+                depth: achievedDepth > 0 ? achievedDepth : depth,
                 requestedMultiPv: Math.max(1, achievedWidth || 1),
                 lines
               },
@@ -990,15 +1085,21 @@ export function useOpeningNodeAnalysis({
       ) {
         return;
       }
-      const upgradeQueue: RepertoireEvalTarget[] = [];
+      const upgradeQueue: QueuedOpeningEvalTarget[] = [];
       const seenUpgrade = new Set<string>();
       for (const target of deferredTranspositionTargets) {
         if (seenUpgrade.has(target.fenKey)) continue;
         seenUpgrade.add(target.fenKey);
         const current = getLatestEval(target.fenKey);
         if (!current || effectiveCachedMultiPv(current) >= multiPv) continue;
-        const { evals: parentEvals } = collectAvailableParentEvals(target.parentFenKeys);
-        if (shouldUpgradeOpeningChildMultiPv(parentEvals, toEvalInput(current), target.color)) {
+        const readiness = evaluateOpeningTargetReadiness({
+          target,
+          getEval: getLatestEval,
+          minDepth: depth,
+          multiPv,
+          isTerminal: isTerminalCached(target.fullFen)
+        });
+        if (readiness.needsOpponentMultiPvUpgrade) {
           upgradeQueue.push(target);
         }
       }
@@ -1011,15 +1112,16 @@ export function useOpeningNodeAnalysis({
           if (nextUpgradeIdx >= upgradeQueue.length) return;
           const target = upgradeQueue[nextUpgradeIdx]!;
           nextUpgradeIdx += 1;
-          const upgraded = await runStockfishSearch(workerEngine, target.fullFen, multiPv);
-          if (!upgraded) return;
           const current = getLatestEval(target.fenKey);
+          const upgradeDepth = Math.max(current?.depth ?? depth, depth);
+          const upgraded = await runStockfishSearch(workerEngine, target.fullFen, multiPv, upgradeDepth);
+          if (!upgraded) return;
           enqueuePatch({
             fenKey: target.fenKey,
             stockfish: {
-              depth: Math.max(current?.depth ?? depth, depth),
+              depth: upgraded.achievedDepth,
               requestedMultiPv: multiPv,
-              lines: upgraded
+              lines: upgraded.lines
             },
             updatedAt: new Date().toISOString()
           });
@@ -1228,11 +1330,15 @@ export function useOpeningNodeAnalysis({
       onBeforeStartOrResumeRef.current?.();
       const activePolicy = resolvePolicyModel();
       const targetBand = clampMaiaRatingBand(userRating);
-      const mergedByFen = new Map<string, RepertoireEvalTarget>();
+      const mergedByFen = new Map<string, QueuedOpeningEvalTarget>();
       for (const t of targets) {
+        const incomingChecks = opponentChecksForTarget(t);
         const existing = mergedByFen.get(t.fenKey);
         if (!existing) {
-          mergedByFen.set(t.fenKey, t);
+          mergedByFen.set(t.fenKey, {
+            ...t,
+            ...(incomingChecks.length > 0 ? { opponentChecks: incomingChecks } : {})
+          });
         } else {
           const mergedReplies =
             existing.observedReplyUcis || t.observedReplyUcis
@@ -1241,49 +1347,49 @@ export function useOpeningNodeAnalysis({
                 )
               : undefined;
           const mergedParents = mergeParentFenKeys(existing.parentFenKeys, t.parentFenKeys);
+          const mergedChecks = mergeOpponentChecks(
+            opponentChecksForTarget(existing),
+            incomingChecks
+          );
+          const mergedNeedsMultiPv2 = Boolean(existing.needsMultiPv2 || t.needsMultiPv2);
           mergedByFen.set(t.fenKey, {
             ...existing,
             isUserTurn: existing.isUserTurn && t.isUserTurn,
+            ...(mergedNeedsMultiPv2 ? { needsMultiPv2: true } : {}),
             priority: Math.max(existing.priority, t.priority),
             ...(mergedReplies && mergedReplies.length > 0 ? { observedReplyUcis: mergedReplies } : {}),
-            ...(mergedParents ? { parentFenKeys: mergedParents } : {})
+            ...(mergedParents ? { parentFenKeys: mergedParents } : {}),
+            ...(mergedChecks ? { opponentChecks: mergedChecks } : {})
           });
         }
       }
       // Single map lookup instead of N+1 cold SQL reads + memoized terminal checks.
       const evalsMap = service.getOpeningNodeEvalsMap();
-      const pending: RepertoireEvalTarget[] = [];
+      const getEval = (fenKey: string) => evalsMap.get(fenKey);
+      const batchFenKeys = new Set(mergedByFen.keys());
+      const pending: QueuedOpeningEvalTarget[] = [];
       for (const t of mergedByFen.values()) {
-        const cached = evalsMap.get(t.fenKey);
         let terminal = terminalCacheRef.current.get(t.fullFen);
         if (terminal === undefined) {
           terminal = isTerminalFen(t.fullFen);
           terminalCacheRef.current.set(t.fullFen, terminal);
         }
-        let needsSf = !cached || cached.depth < depth || (cached.lines.length === 0 && !terminal);
-        if (!needsSf && cached && !t.isUserTurn && !terminal && multiPv > 1 && effectiveCachedMultiPv(cached) < multiPv) {
-          if (!t.parentFenKeys || t.parentFenKeys.length === 0) {
-            needsSf = true;
-          } else {
-            const parentEvals: RepertoireNodeEvalInput[] = [];
-            for (const pk of t.parentFenKeys) {
-              const pEval = toEvalInput(evalsMap.get(pk));
-              if (pEval) parentEvals.push(pEval);
-            }
-            if (shouldUpgradeOpeningChildMultiPv(parentEvals, toEvalInput(cached), t.color)) {
-              needsSf = true;
-            }
-          }
-        }
-        const needsMaia = Boolean(
-          activePolicy &&
-            !t.isUserTurn &&
-            !terminal &&
-            (!cached?.maiaMoveProbabilities ||
-              Object.keys(cached.maiaMoveProbabilities).length === 0 ||
-              cached.maiaRatingBand !== targetBand)
-        );
-        if (needsSf || needsMaia) {
+        const readiness = evaluateOpeningTargetReadiness({
+          target: t,
+          getEval,
+          minDepth: depth,
+          multiPv,
+          ...(activePolicy ? { targetMaiaBand: targetBand } : {}),
+          maiaBandTolerance: DEFAULT_OPENING_MAIA_BAND_TOLERANCE,
+          isTerminal: terminal
+        });
+        const hasPendingParentInBatch = hasPendingOpeningParentInBatch({
+          target: t,
+          readiness,
+          getEval,
+          batchFenKeys
+        });
+        if (readiness.needsStockfish || readiness.needsMaia || hasPendingParentInBatch) {
           pending.push(t);
         }
       }

@@ -49,6 +49,7 @@ import type { AttemptHistoryRow, HistoryFilter, PuzzleSelectionFilter } from "./
 import type {
   ClearSyncedHistoryResult,
   ExportedSprintSession,
+  GamesV1MutationVersions,
   LocalDataImport,
   LocalDataImportObserver,
   LocalDataImportResult,
@@ -649,6 +650,10 @@ export class PackBackedPracticeStore implements PracticeStore {
 
   getOpeningRepertoireFingerprint(): string {
     return this.userStore.getOpeningRepertoireFingerprint();
+  }
+
+  getGamesV1MutationVersions(): GamesV1MutationVersions | undefined {
+    return this.userStore.getGamesV1MutationVersions?.();
   }
 }
 

@@ -1894,6 +1894,7 @@ export const frMessages = {
   "openings.action.stepBack": "Reculer d’un coup",
   "openings.badge.transposed": "+{{count}} transposition",
   "openings.loading": "Préparation du répertoire…",
+  "openings.loadError": "Impossible de charger votre répertoire d'ouvertures.",
   "openings.puzzles.title": "Problèmes d’ouverture",
   "openings.puzzles.practice": "S’entraîner",
   "openings.section.tacticalBlindSpots": "Angles morts tactiques",

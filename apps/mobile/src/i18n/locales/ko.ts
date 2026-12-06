@@ -1856,6 +1856,7 @@ export const koMessages = {
   "openings.action.stepBack": "한 수 뒤로",
   "openings.badge.transposed": "+{{count}}국 수순 전환",
   "openings.loading": "오프닝 레퍼토리를 정리하는 중…",
+  "openings.loadError": "오프닝 레퍼토리를 불러오지 못했습니다.",
   "openings.puzzles.title": "오프닝 퍼즐",
   "openings.puzzles.practice": "연습",
   "openings.section.tacticalBlindSpots": "전술 사각지대",

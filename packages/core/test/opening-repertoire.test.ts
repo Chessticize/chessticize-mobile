@@ -923,3 +923,67 @@ test("analyzeOpeningRepertoire splits Tactical (B) vs Positional (A) Blind Spots
   assert.equal(englundTarget?.needsMultiPv2, true);
   assert.equal(dutchTarget?.needsMultiPv2, true);
 });
+
+test("repertoireGameFromPgn and repertoireGameFromSans preserve legal prefix before an illegal later SAN", () => {
+  const partialPgn = repertoireGameFromPgn({
+    id: "partial-san",
+    pgn: `[Event "Test"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 3. Zx9 Nf6 1-0\n`,
+    userColor: "w",
+    outcome: "win",
+    playedAtMs: BASE_NOW_MS
+  });
+  assert.ok(partialPgn, "expected legal prefix before illegal SAN to be preserved");
+  assert.deepEqual(
+    partialPgn.moves.map((m) => m.san),
+    ["e4", "e5", "Nf3", "Nc6"]
+  );
+
+  const partialSans = repertoireGameFromSans({
+    id: "partial-sans",
+    sans: ["e4", "e5", "Zx9", "Nc6"],
+    userColor: "w",
+    outcome: "win",
+    playedAtMs: BASE_NOW_MS
+  });
+  assert.deepEqual(
+    partialSans.moves.map((m) => m.san),
+    ["e4", "e5"]
+  );
+
+  const illegalFirst = repertoireGameFromPgn({
+    id: "illegal-first",
+    pgn: "1. Zx9 e5 1-0",
+    userColor: "w",
+    outcome: "loss",
+    playedAtMs: BASE_NOW_MS
+  });
+  assert.equal(illegalFirst, undefined);
+});
+
+test("equal-score negative-transfer siblings preserve deterministic traversal-order winner", () => {
+  // Two symmetric winning siblings (both 8/10 wins, same squareDistance=2, same move g4, both engineVerified)
+  const games: RepertoireGameInput[] = [
+    ...makeGames("sib-1", "w", ["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 8, loss: 2 }, 30),
+    ...makeGames("sib-2", "w", ["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "c6", "g4", "Bg6"], { win: 8, loss: 2 }, 25),
+    ...makeGames("fail", "w", ["d4", "d5", "Nc3", "Nc6", "Bf4", "Bf5", "f3", "e6", "g4", "Bg6"], { win: 1, loss: 7 }, 10)
+  ];
+  const nodeEvals: RepertoireNodeEvalInput[] = [
+    makeEval(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6"], [{ move: "g2g4", whiteCp: 60 }]),
+    makeEval(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: 55 }]),
+    makeEval(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "c6"], [{ move: "g2g4", whiteCp: 60 }]),
+    makeEval(["d4", "d5", "Nc3", "Nf6", "Bf4", "Bf5", "f3", "c6", "g4"], [{ move: "f5g6", whiteCp: 55 }]),
+    makeEval(["d4", "d5", "Nc3", "Nc6", "Bf4", "Bf5", "f3", "e6"], [{ move: "e2e4", whiteCp: 40 }]),
+    makeEval(["d4", "d5", "Nc3", "Nc6", "Bf4", "Bf5", "f3", "e6", "g4"], [{ move: "f5g6", whiteCp: -180 }])
+  ];
+  const result = analyzeOpeningRepertoire({
+    games,
+    nodeEvals,
+    options: { referenceTimestampMs: BASE_NOW_MS }
+  });
+  const failLeak = result.white.activeLeaks.find((l) => l.playedSan === "g4");
+  assert.ok(failLeak?.negativeTransferSibling, "expected verified sibling");
+  assert.equal(
+    failLeak.negativeTransferSibling.canonicalLine,
+    "1. d4 d5 2. Nc3 Nf6 3. Bf4 Bf5 4. f3 e6"
+  );
+});

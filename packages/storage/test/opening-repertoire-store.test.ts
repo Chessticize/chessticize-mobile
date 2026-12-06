@@ -1521,3 +1521,614 @@ test("Opening Puzzles use ordinary opening-phase game puzzles, prune legacy synt
   assert.equal(service.getOpeningPuzzle(legacyUnenrolledId)?.archived, true);
   assert.equal(service.getOpeningPuzzle(legacyEnrolledId)?.archived, false);
 });
+
+test("mergeOpeningNodeEvalPatches rejects empty SF overwrites, fixes depth on empty->usable replace, skips true no-ops, and avoids reloading full table on local writes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "chessticize-patch-hardening-"));
+  try {
+    const store = new SQLiteStore(join(dir, "test.sqlite"));
+    store.migrate();
+    const service = new PracticeService(store);
+    const fenA = fenKeyAfter(["e4"]);
+    const fenB = fenKeyAfter(["e4", "e5"]);
+
+    let listEvalCalls = 0;
+    const origListEvals = store.listOpeningNodeEvals.bind(store);
+    store.listOpeningNodeEvals = ((fenKeys?: readonly string[]) => {
+      if (!fenKeys) listEvalCalls += 1;
+      return origListEvals(fenKeys);
+    }) as typeof store.listOpeningNodeEvals;
+
+    // Warm map once
+    service.getOpeningNodeEvalsMap();
+    assert.equal(listEvalCalls, 1);
+
+    // 1. Seed usable depth-13 lines on fenA, then apply an empty depth-16 patch -> MUST reject entire SF lane!
+    service.mergeOpeningNodeEvalPatches([
+      {
+        fenKey: fenA,
+        stockfish: {
+          depth: 13,
+          requestedMultiPv: 2,
+          lines: [
+            { move: "c7c5", score: createRepertoireCpScore(20, "b") },
+            { move: "e7e5", score: createRepertoireCpScore(25, "b") }
+          ]
+        },
+        updatedAt: "2026-12-01T10:00:00.000Z"
+      }
+    ]);
+    service.mergeOpeningNodeEvalPatches([
+      {
+        fenKey: fenA,
+        stockfish: { depth: 16, requestedMultiPv: 3, lines: [] },
+        updatedAt: "2026-12-01T10:05:00.000Z"
+      }
+    ]);
+    const afterEmpty = store.getOpeningNodeEval(fenA);
+    assert.equal(afterEmpty?.depth, 13, "empty SF patch must not bump depth");
+    assert.equal(afterEmpty?.requestedMultiPv, 2, "empty SF patch must not change width");
+    assert.equal(afterEmpty?.lines.length, 2, "empty SF patch must not wipe existing lines");
+    assert.equal(afterEmpty?.updatedAt, "2026-12-01T10:00:00.000Z", "no-op empty patch must not bump updatedAt");
+
+    // 2. Empty depth-20 record replaced by usable depth-13 lines -> depth MUST be 13, not 20!
+    service.saveOpeningNodeEval({
+      fenKey: fenB,
+      depth: 20,
+      lines: [],
+      updatedAt: "2026-12-01T10:00:00.000Z"
+    });
+    service.mergeOpeningNodeEvalPatches([
+      {
+        fenKey: fenB,
+        stockfish: {
+          depth: 13,
+          requestedMultiPv: 1,
+          lines: [{ move: "g1f3", score: createRepertoireCpScore(30, "w") }]
+        },
+        updatedAt: "2026-12-01T10:06:00.000Z"
+      }
+    ]);
+    const afterReplace = store.getOpeningNodeEval(fenB);
+    assert.equal(afterReplace?.depth, 13, "usable depth-13 lines replacing empty depth-20 must record depth 13");
+    assert.equal(afterReplace?.lines.length, 1);
+
+    // 3. True no-op patch (same depth/width/lines) must NOT write to SQLite or stage outbox!
+    store.gamesV1.acknowledgeOutbox(store.gamesV1.listOutbox(), "2026-12-01T10:07:00.000Z");
+    let upsertCalls = 0;
+    const origUpsert = store.upsertOpeningNodeEvals.bind(store);
+    store.upsertOpeningNodeEvals = ((records: readonly StoredOpeningNodeEval[]) => {
+      upsertCalls += 1;
+      return origUpsert(records);
+    }) as typeof store.upsertOpeningNodeEvals;
+
+    service.mergeOpeningNodeEvalPatches([
+      {
+        fenKey: fenB,
+        stockfish: {
+          depth: 13,
+          requestedMultiPv: 1,
+          lines: [{ move: "g1f3", score: createRepertoireCpScore(30, "w") }]
+        },
+        updatedAt: "2026-12-01T11:00:00.000Z"
+      }
+    ]);
+    assert.equal(upsertCalls, 0, "true no-op patch must not write to SQLite");
+    assert.equal(store.getOpeningNodeEval(fenB)?.updatedAt, "2026-12-01T10:06:00.000Z");
+    assert.equal(store.gamesV1.getOutboxStats().pendingCount, 0, "no-op patch must not stage outbox");
+
+    // 4. Multiple local writes must NOT trigger full table reload of opening_node_evals
+    service.getOpeningNodeEvalsMap();
+    assert.equal(listEvalCalls, 1, "local writes must keep openingNodeEvalsCache warm without full reloads");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("evalCoverage, coveredAllCandidates, and listUncoveredDeepOpeningTargets agree on needsMultiPv2 upgrades, forced single-move nodes, and Maia ±100 tolerance", () => {
+  const store = new MemoryStore();
+  const service = new PracticeService(store);
+
+  // Build baseline wins + an underperforming user-turn node (Englund Gambit 1. d4 e5 2. dxe5 d6)
+  const games: ImportedGameDraft[] = [];
+  for (let i = 0; i < 14; i += 1) {
+    games.push(
+      makeImportedGame(
+        `base-${i}`,
+        "w",
+        i < 11 ? "w" : "b",
+        "1. d4 d5 2. c4 e6 3. Nc3 Nf6",
+        `2026-11-${String(10 + (i % 15)).padStart(2, "0")}T12:00:00.000Z`
+      )
+    );
+  }
+  for (let i = 0; i < 5; i += 1) {
+    games.push(
+      makeImportedGame(
+        `englund-${i}`,
+        "w",
+        "b",
+        i < 3 ? "1. d4 e5 2. dxe5 d6 3. exd6 Bxd6" : "1. d4 e5 2. dxe5 d6 3. Nc3 dxe5",
+        `2026-11-${String(20 + i).padStart(2, "0")}T12:00:00.000Z`
+      )
+    );
+  }
+  service.upsertImportedGames(games, "2026-11-26T12:00:00.000Z");
+
+  const englundFen = fenKeyAfter(["d4", "e5", "dxe5", "d6"]);
+  const afterExd6 = fenKeyAfter(["d4", "e5", "dxe5", "d6", "exd6"]);
+  const afterD4 = fenKeyAfter(["d4"]);
+  const afterD4D5 = fenKeyAfter(["d4", "d5"]);
+  const afterD4D5C4 = fenKeyAfter(["d4", "d5", "c4"]);
+  const afterD4D5C4E6 = fenKeyAfter(["d4", "d5", "c4", "e6"]);
+  const afterD4D5C4E6Nc3 = fenKeyAfter(["d4", "d5", "c4", "e6", "Nc3"]);
+
+  // Cache every candidate at depth 13, MultiPV=1 — including englundFen (which now has needsMultiPv2=true!)
+  for (const [fenKey, move, cp] of [
+    [englundFen, "g1f3", 280],
+    [afterExd6, "f8d6", 20],
+    [afterD4, "d7d5", 20],
+    [afterD4D5, "c2c4", 30],
+    [afterD4D5C4, "e7e6", 25],
+    [afterD4D5C4E6, "b1c3", 30],
+    [afterD4D5C4E6Nc3, "g8f6", 25],
+    [fenKeyAfter(["d4", "e5"]), "d4e5", 160],
+    [fenKeyAfter(["d4", "e5", "dxe5"]), "d7d6", 150],
+    [fenKeyAfter(["d4", "e5", "dxe5", "d6", "Nc3"]), "d6e5", 10]
+  ] as const) {
+    service.saveOpeningNodeEval({
+      fenKey,
+      depth: 13,
+      requestedMultiPv: 1,
+      lines: [{ move, score: createRepertoireCpScore(cp, "w") }],
+      // Cache Maia at band 1400 (user rating is 1450 -> targetBand 1500, within ±100!)
+      maiaRatingBand: 1400,
+      maiaMoveProbabilities: { [move]: 0.7 },
+      maiaFullLegal: true,
+      updatedAt: "2026-11-26T12:00:00.000Z"
+    });
+  }
+
+  const snap = service.getOpeningRepertoireSnapshot();
+  // 1. englundFen has needsMultiPv2=true and cached requestedMultiPv=1 -> MUST be in pendingTargets & uncovered deep list!
+  assert.ok(
+    snap.evalCoverage.white.pendingTargets.some((t) => t.fenKey === englundFen),
+    "depth-13 MultiPV=1 node with needsMultiPv2=true must remain in pendingTargets"
+  );
+  const deepUncovered = service.listUncoveredDeepOpeningTargets(snap.trees.white, 13, 300);
+  assert.ok(
+    deepUncovered.some((t) => t.fenKey === englundFen),
+    "listUncoveredDeepOpeningTargets must include depth-13 MultiPV=1 node needing MultiPV=2"
+  );
+  assert.ok(
+    (snap.evalCoverage.white.coveredAllCandidates ?? 0) < (snap.evalCoverage.white.totalCandidates ?? 0),
+    "coveredAllCandidates must stay strictly less than totalCandidates while deep targets need MultiPV upgrades"
+  );
+
+  // 2. Maia cached at band 1400 for 1450-rated user (targetBand 1500, diff = 100 <= 100) -> NO missingMaiaTargets churn!
+  assert.equal(
+    snap.evalCoverage.white.missingMaiaTargets.length,
+    0,
+    "Maia band within ±100 of targetBand must not trigger backfill churn"
+  );
+
+  // 3. Upgrade englundFen to requestedMultiPv=2 (even with 1 returned line, simulating forced single legal move!)
+  service.saveOpeningNodeEval({
+    fenKey: englundFen,
+    depth: 13,
+    requestedMultiPv: 2,
+    lines: [{ move: "g1f3", score: createRepertoireCpScore(280, "w") }],
+    updatedAt: "2026-11-26T12:05:00.000Z"
+  });
+  const snapAfter = service.getOpeningRepertoireSnapshot();
+  assert.ok(
+    !snapAfter.evalCoverage.white.pendingTargets.some((t) => t.fenKey === englundFen),
+    "requestedMultiPv=2 (even with 1 legal line) must satisfy needsMultiPv2 readiness"
+  );
+
+  // 4. Stale persisted v5 snapshot cache (prior cache version) must be invalidated by v6 fingerprint
+  const currentFingerprint = store.getOpeningRepertoireFingerprint();
+  assert.ok(currentFingerprint.startsWith("v6|"), `expected v6 cache fingerprint, got ${currentFingerprint}`);
+});
+
+test("findGamePuzzleForOpeningNode caches user puzzles by decision key and refreshes immediately on mutation", () => {
+  const store = new MemoryStore();
+  const service = new PracticeService(store);
+  const chess = new Chess();
+  for (const san of ["d4", "c6", "Nc3", "d5", "Bf4", "Bf5", "f3", "e6"]) {
+    chess.move(san);
+  }
+  const decisionFen = chess.fen();
+  const decisionFenKey = normalizeRepertoireFenKey(decisionFen);
+  service.upsertImportedGames(
+    [
+      makeImportedGame("idx-g1", "w", "b", "1. d4 c6 2. Nc3 d5 3. Bf4 Bf5 4. f3 e6 5. g4 Bg6"),
+      makeImportedGame("idx-g2", "w", "b", "1. d4 c6 2. Nc3 d5 3. Bf4 Bf5 4. f3 e6 5. g4 Bg6")
+    ],
+    "2026-11-28T12:00:00.000Z"
+  );
+  const [p1] = service.replaceGameUserPuzzles(
+    "idx-g1",
+    [
+      {
+        idSeed: "idx-p1",
+        ply: 9,
+        moveNumber: 5,
+        puzzleKind: "arrow_duel",
+        momentKind: "own_blunder_punished",
+        userColor: "w",
+        puzzleColor: "w",
+        initialFen: decisionFen,
+        solutionMoves: ["g2g4", "f5g6"],
+        arrowDuel: {
+          bestMove: "e2e4",
+          blunderMove: "g2g4",
+          bestEvalWhite: 60,
+          blunderEvalWhite: -220,
+          punishmentLine: ["f5g6"],
+          decisionFen
+        },
+        prevCp: 60,
+        cp: -220,
+        winChanceSwing: 36,
+        themes: ["hangingPiece"],
+        lengthTag: "oneMove",
+        phaseTag: "opening",
+        caliberScore: 80
+      }
+    ],
+    { playedAt: "2026-11-28T12:00:00.000Z", timeClass: "blitz" }
+  );
+  const [p2] = service.replaceGameUserPuzzles(
+    "idx-g2",
+    [
+      {
+        idSeed: "idx-p2",
+        ply: 9,
+        moveNumber: 5,
+        puzzleKind: "arrow_duel",
+        momentKind: "own_blunder_punished",
+        userColor: "w",
+        puzzleColor: "w",
+        initialFen: decisionFen,
+        solutionMoves: ["g2g4", "f5g6"],
+        arrowDuel: {
+          bestMove: "e2e4",
+          blunderMove: "g2g4",
+          bestEvalWhite: 60,
+          blunderEvalWhite: -220,
+          punishmentLine: ["f5g6"],
+          decisionFen
+        },
+        prevCp: 60,
+        cp: -220,
+        winChanceSwing: 36,
+        themes: ["hangingPiece"],
+        lengthTag: "oneMove",
+        phaseTag: "opening",
+        caliberScore: 70
+      }
+    ],
+    { playedAt: "2026-11-28T11:00:00.000Z", timeClass: "blitz" }
+  );
+
+  let listPuzzleCalls = 0;
+  const origList = store.listUserPuzzles.bind(store);
+  store.listUserPuzzles = ((filter) => {
+    listPuzzleCalls += 1;
+    return origList(filter);
+  }) as typeof store.listUserPuzzles;
+
+  // Repeated lookups should scan store.listUserPuzzles only ONCE!
+  assert.equal(
+    service.findGamePuzzleForOpeningNode({ color: "w", fenKey: decisionFenKey, playedUci: "g2g4" })?.id,
+    p1!.id
+  );
+  assert.equal(
+    service.findGamePuzzleForOpeningNode({ color: "w", fenKey: decisionFenKey, playedUci: "g2g4" })?.id,
+    p1!.id
+  );
+  assert.equal(
+    service.findGamePuzzleForOpeningNode({ color: "w", fenKey: decisionFenKey, playedUci: "g2g4" })?.id,
+    p1!.id
+  );
+  assert.equal(listPuzzleCalls, 1, "repeated findGamePuzzleForOpeningNode calls must reuse decision-key index");
+
+  // Enrolling p2 flips the winner WITHOUT changing user_puzzles rows -> must reflect immediately!
+  service.enrollReview(userPuzzleReviewContextFor(p2!));
+  assert.equal(
+    service.findGamePuzzleForOpeningNode({ color: "w", fenKey: decisionFenKey, playedUci: "g2g4" })?.id,
+    p2!.id,
+    "enrolling p2 must immediately elevate p2 as winner"
+  );
+
+  // Archiving p2 must invalidate index and fall back to p1!
+  service.archiveUserPuzzle(p2!.id, true);
+  assert.equal(
+    service.findGamePuzzleForOpeningNode({ color: "w", fenKey: decisionFenKey, playedUci: "g2g4" })?.id,
+    p1!.id,
+    "archiving winner must immediately fall back to p1"
+  );
+});
+
+test("re-indexes legacy empty opening_game_moves rows when a game has a legal prefix before an illegal SAN", () => {
+  const store = new MemoryStore();
+  const service = new PracticeService(store);
+  const game = makeImportedGame(
+    "legacy-empty-san",
+    "w",
+    "w",
+    "1. e4 e5 2. Nf3 Nc6 3. Zx9 Nf6"
+  );
+  // Seed game directly on store + simulate a pre-fix empty opening_game_moves row
+  store.upsertImportedGames([game], "2026-11-20T12:00:00.000Z");
+  store.upsertOpeningGameMoves([
+    {
+      gameId: game.id,
+      pgnSignature: "legacy-sig-without-p2",
+      userColor: "w",
+      playedAtMs: Date.parse(game.playedAt),
+      outcome: "win",
+      timeClass: "blitz",
+      userRating: 1450,
+      moves: [],
+      updatedAt: "2026-11-20T12:00:00.000Z"
+    }
+  ]);
+
+  const snap = service.getOpeningRepertoireSnapshot();
+  assert.equal(snap.analyzedGames, 1, "legacy empty row with valid prefix must be re-indexed and included");
+  const afterNc6 = fenKeyAfter(["e4", "e5", "Nf3", "Nc6"]);
+  assert.equal(snap.trees.white.nodes[afterNc6]?.visits, 1);
+});
+
+test("findOpeningPlyInGame resolves exact ply on transpositions, repeated positions, ply 0, and unindexed PGN fallback", () => {
+  const store = new MemoryStore();
+  const service = new PracticeService(store);
+  // Game 1 reaches 1. d4 d5 2. Nf3 Nf6 at ply 4
+  const g1 = makeImportedGame("tr-1", "w", "w", "1. d4 d5 2. Nf3 Nf6 3. c4 e6");
+  // Game 2 transposes into the same position at ply 6 after a knight shuffle 1. d4 d5 2. Nf3 Nf6 3. Ng1 Ng8 4. Nf3 Nf6 5. Bf4 e6
+  const g2 = makeImportedGame("tr-2", "w", "b", "1. d4 d5 2. Nf3 Nf6 3. Ng1 Ng8 4. Nf3 Nf6 5. Bf4 e6");
+  // Game 3 stored directly without opening_game_moves index (PGN fallback)
+  const g3 = makeImportedGame("tr-3", "w", "w", "1. Nf3 Nf6 2. d4 d5 3. c4 e6");
+  service.upsertImportedGames([g1, g2], "2026-11-20T12:00:00.000Z");
+  store.upsertImportedGames([g3], "2026-11-20T12:00:00.000Z");
+
+  const targetFen = fenKeyAfter(["d4", "d5", "Nf3", "Nf6"]);
+  const startFen = fenKeyAfter([]);
+
+  assert.equal(service.findOpeningPlyInGame("tr-1", targetFen), 4);
+  // In g2, targetFen appears at ply 4 (played Ng1) AND ply 8 (played Bf4)
+  assert.equal(service.findOpeningPlyInGame("tr-2", targetFen), 4);
+  assert.equal(service.findOpeningPlyInGame("tr-2", targetFen, "c1f4"), 8);
+  assert.equal(service.findOpeningPlyInGame("tr-1", startFen), 0);
+  assert.equal(service.findOpeningPlyInGame("tr-3", targetFen, "c2c4"), 4);
+});
+
+test("getOpeningRepertoireSnapshotAsync and persistCachedOpeningRepertoireSnapshot never persist stale snapshots after mid-build or external game mutations", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "chessticize-opening-midbuild-"));
+  const dbPath = join(dir, "practice.sqlite");
+  try {
+    const store = new SQLiteStore(dbPath);
+    store.migrate();
+    const service = new PracticeService(store);
+    const g1 = makeImportedGame("mid-1", "w", "w", "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6");
+    const g2 = makeImportedGame("mid-2", "w", "b", "1. d4 d5 2. c4 e6 3. Nc3 Nf6");
+    service.upsertImportedGames([g1], "2026-11-20T12:00:00.000Z");
+
+    let injectedDuringBuild = false;
+    const midBuildSnap = await service.getOpeningRepertoireSnapshotAsync(
+      undefined,
+      undefined,
+      13,
+      undefined,
+      (progress) => {
+        if (!injectedDuringBuild && progress.stage === "building") {
+          injectedDuringBuild = true;
+          // Simulate a concurrent game write landing while the async builder is yielding
+          service.upsertImportedGames([g2], "2026-11-21T12:00:00.000Z");
+        }
+      },
+      true
+    );
+    assert.equal(injectedDuringBuild, true);
+    assert.equal(midBuildSnap.totalMatchingGames, 1);
+
+    // The stale pre-mutation snapshot MUST NOT have been written to SQLite under the post-mutation fingerprint!
+    const cacheRows = (
+      store.db.prepare("SELECT COUNT(*) AS c FROM opening_repertoire_cache").get() as { c: number }
+    ).c;
+    assert.equal(cacheRows, 0, "mid-build game mutation must block stale SQLite snapshot persistence");
+
+    // A fresh service cold launch must observe both games (never poisoned by stale persistent cache)
+    const freshService = new PracticeService(store);
+    assert.equal(freshService.getOpeningRepertoireSnapshot().totalMatchingGames, 2);
+
+    // Now test explicit persistCachedOpeningRepertoireSnapshot() after an external store mutation:
+    const service2 = new PracticeService(store);
+    await service2.getOpeningRepertoireSnapshotAsync(undefined, undefined, 13, undefined, undefined, false);
+    const g3 = makeImportedGame("mid-3", "w", "w", "1. c4 e5 2. Nc3 Nf6");
+    // Mutate underlying store directly (simulating remote GamesV1 apply)
+    store.gamesV1.applyGamesV1RemoteBatch(
+      {
+        linkedAccounts: [],
+        importedGames: [
+          {
+            game: {
+              ...g3,
+              analysisStatus: "none",
+              analysisCheckpointPly: 0,
+              puzzleCount: 0,
+              createdAt: "2026-11-22T12:00:00.000Z",
+              updatedAt: "2026-11-22T12:00:00.000Z"
+            },
+            plyEvals: []
+          }
+        ],
+        userPuzzles: [],
+        openingPuzzles: [],
+        openingEvalShards: [],
+        ugAttempts: [],
+        ugReviewQueue: [],
+        ugReviewRemovals: [],
+        ugRatings: [],
+        maiaRatedGames: [],
+        maiaRatingAnchors: [],
+        tombstones: []
+      },
+      {},
+      new Map()
+    );
+    assert.equal(
+      service2.persistCachedOpeningRepertoireSnapshot(),
+      false,
+      "explicit persistence must refuse to persist a cached snapshot invalidated by external store mutation"
+    );
+    store.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("mergeOpeningNodeEvalPatches skips equal-depth equal-width live re-toggles with jittery scores to prevent write/sync churn", () => {
+  const store = new MemoryStore();
+  const service = new PracticeService(store);
+  const fenKey = fenKeyAfter(["e4", "e5"]);
+  const first = service.mergeOpeningNodeEvalPatches([
+    {
+      fenKey,
+      stockfish: {
+        depth: 15,
+        requestedMultiPv: 3,
+        lines: [
+          { move: "g1f3", score: createRepertoireCpScore(25, "w"), pv: ["g1f3", "b8c6"] },
+          { move: "f1c4", score: createRepertoireCpScore(15, "w"), pv: ["f1c4", "g8f6"] },
+          { move: "b1c3", score: createRepertoireCpScore(10, "w"), pv: ["b1c3", "g8f6"] }
+        ]
+      },
+      updatedAt: "2026-11-29T10:00:00.000Z"
+    }
+  ]);
+  assert.equal(first.length, 1);
+
+  // Equal depth=15 & equal width=3 with slightly jittery cp score MUST be treated as no-op
+  const second = service.mergeOpeningNodeEvalPatches([
+    {
+      fenKey,
+      stockfish: {
+        depth: 15,
+        requestedMultiPv: 3,
+        lines: [
+          { move: "g1f3", score: createRepertoireCpScore(26, "w"), pv: ["g1f3", "b8c6"] },
+          { move: "f1c4", score: createRepertoireCpScore(14, "w"), pv: ["f1c4", "g8f6"] },
+          { move: "b1c3", score: createRepertoireCpScore(11, "w"), pv: ["b1c3", "g8f6"] }
+        ]
+      },
+      updatedAt: "2026-11-29T10:05:00.000Z"
+    }
+  ]);
+  assert.equal(second.length, 0, "equal-depth equal-width rewrite must not churn SQLite/outbox");
+  const persistedScore = service.getOpeningNodeEval(fenKey)?.lines[0]?.score;
+  assert.equal(persistedScore?.kind === "cp" ? persistedScore.whiteCentipawns : undefined, 25);
+});
+
+test("mergeOpeningNodeEvalPatches preserves maiaUpdatedAt across Stockfish-only updates and SQLite reopen", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "chessticize-maia-ts-"));
+  const dbPath = join(dir, "practice.sqlite");
+  try {
+    const store = new SQLiteStore(dbPath);
+    store.migrate();
+    const service = new PracticeService(store);
+    const fenKey = fenKeyAfter(["e4", "e5"]);
+
+    // Legacy Maia write (no explicit maiaUpdatedAt) at T1
+    service.saveOpeningNodeEval({
+      fenKey,
+      depth: 13,
+      requestedMultiPv: 1,
+      lines: [{ move: "g1f3", score: createRepertoireCpScore(25, "w") }],
+      maiaRatingBand: 1700,
+      maiaMoveProbabilities: { g1f3: 0.6, f1c4: 0.4 },
+      maiaFullLegal: true,
+      updatedAt: "2026-11-01T10:00:00.000Z"
+    });
+
+    // Later Stockfish-only width upgrade at T2 MUST preserve Maia timestamp as T1 (not T2!)
+    service.mergeOpeningNodeEvalPatches([
+      {
+        fenKey,
+        stockfish: {
+          depth: 13,
+          requestedMultiPv: 3,
+          lines: [
+            { move: "g1f3", score: createRepertoireCpScore(25, "w") },
+            { move: "f1c4", score: createRepertoireCpScore(15, "w") },
+            { move: "b1c3", score: createRepertoireCpScore(10, "w") }
+          ]
+        },
+        updatedAt: "2026-12-06T10:00:00.000Z"
+      }
+    ]);
+    store.close();
+
+    const reopened = new SQLiteStore(dbPath);
+    reopened.migrate();
+    const loaded = reopened.getOpeningNodeEval(fenKey);
+    assert.equal(loaded?.maiaUpdatedAt, "2026-11-01T10:00:00.000Z");
+    assert.equal(loaded?.updatedAt, "2026-12-06T10:00:00.000Z");
+    assert.equal(loaded?.requestedMultiPv, 3);
+    reopened.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("PracticeService evalCoverage.pendingTargets and listUncoveredDeepOpeningTargets keep depth-fresh width-1 children attached when their missing parent is pending", () => {
+  const store = new MemoryStore();
+  const service = new PracticeService(store);
+  const games = Array.from({ length: 6 }, (_, i) =>
+    makeImportedGame(
+      `pending-parent-${i}`,
+      "w",
+      "b",
+      "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6"
+    )
+  );
+  service.upsertImportedGames(games, "2026-11-20T12:00:00.000Z");
+
+  // Parent is 1. e4 e5 (White's turn, ply 2) -> leave MISSING.
+  // Child is 1. e4 e5 2. Nf3 (Black's turn, ply 3) -> cached at depth-13 width-1 with fresh Maia!
+  const parentFen = fenKeyAfter(["e4", "e5"]);
+  const childFen = fenKeyAfter(["e4", "e5", "Nf3"]);
+  service.saveOpeningNodeEval({
+    fenKey: childFen,
+    depth: 13,
+    requestedMultiPv: 1,
+    lines: [{ move: "b8c6", score: createRepertoireCpScore(-100, "b") }],
+    maiaRatingBand: 1400,
+    maiaMoveProbabilities: { b8c6: 0.7, g8f6: 0.3 },
+    maiaFullLegal: true,
+    updatedAt: "2026-11-21T12:00:00.000Z"
+  });
+
+  const snap = service.getOpeningRepertoireSnapshot();
+  const pendingFens = new Set(snap.evalCoverage.white.pendingTargets.map((t) => t.fenKey));
+  assert.ok(pendingFens.has(parentFen), "missing parent must be in pendingTargets");
+  assert.ok(
+    pendingFens.has(childFen),
+    "depth-fresh width-1 child with pending parent must be kept in pendingTargets for MultiPV reassessment"
+  );
+
+  const deepTargets = service.listUncoveredDeepOpeningTargets(snap.trees.white, 13, 300);
+  const deepFens = new Set(deepTargets.map((t) => t.fenKey));
+  assert.ok(deepFens.has(parentFen), "missing parent must be in Deep Scan batch");
+  assert.ok(
+    deepFens.has(childFen),
+    "depth-fresh width-1 child with pending parent must be kept in Deep Scan batch"
+  );
+
+  // Strict batchSize boundary: dependent children must NEVER push Deep Scan past its requested cap!
+  const capped1 = service.listUncoveredDeepOpeningTargets(snap.trees.white, 13, 1);
+  assert.equal(capped1.length, 1, "batchSize=1 must not exceed 1 target even with a dependent child");
+  const capped2 = service.listUncoveredDeepOpeningTargets(snap.trees.white, 13, 2);
+  assert.equal(capped2.length, 2, "batchSize=2 must stay within requested cap");
+});

@@ -34,7 +34,12 @@ import {
   type StoredOpeningPuzzle,
   type StoredUserPuzzle
 } from "../src/index.ts";
-import { hashCanonicalValue } from "../src/games-sync-v1.ts";
+import {
+  hashCanonicalValue,
+  mergeOpeningEvalShards,
+  mergeStoredOpeningNodeEvals
+} from "../src/games-sync-v1.ts";
+import { PackBackedPracticeStore } from "../src/pack-backed-practice-store.ts";
 import { ProgressV2SyncCancelledError } from "../src/progress-sync-v2.ts";
 
 interface StoreHarness {
@@ -2054,4 +2059,449 @@ test("GamesV1 distinguishes newGames vs analyzedGames vs newUserPuzzles and emit
       await devB.cleanup();
     }
   }
+});
+
+test("mergeStoredOpeningNodeEvals is associative and commutative across mixed Stockfish/Maia triples and never lets empty deeper rows displace usable lines", () => {
+  const fenKey = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq -";
+  const recA: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 13,
+    requestedMultiPv: 3,
+    lines: [
+      { move: "b8c6", score: { kind: "cp", sideToMoveCentipawns: -20, whiteCentipawns: 20 }, pv: ["b8c6", "f1b5"] }
+    ],
+    updatedAt: "2026-12-01T10:00:00.000Z"
+  };
+  const recB: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 13,
+    requestedMultiPv: 3,
+    lines: [
+      { move: "g8f6", score: { kind: "cp", sideToMoveCentipawns: -20, whiteCentipawns: 20 }, pv: ["g8f6", "f3e5"] }
+    ],
+    updatedAt: "2026-12-01T11:00:00.000Z"
+  };
+  const recC: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 0,
+    lines: [],
+    maiaRatingBand: 1500,
+    maiaMoveProbabilities: { b8c6: 0.62, g8f6: 0.25 },
+    maiaFullLegal: true,
+    updatedAt: "2026-12-01T12:00:00.000Z"
+  };
+
+  // Associativity & commutativity across all 6 triple merge orders:
+  // A(t1, SF LA), B(t2, SF LB), C(t3, Maia-only) MUST yield identical Stockfish lines and Maia probs!
+  const orders = [
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(recA, recC), recB),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(recA, recB), recC),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(recB, recC), recA),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(recB, recA), recC),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(recC, recA), recB),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(recC, recB), recA)
+  ];
+  for (let i = 1; i < orders.length; i += 1) {
+    assert.deepEqual(orders[i], orders[0], `merge order ${i} diverged from order 0`);
+  }
+
+  // Idempotence and shard replay stability
+  const merged = orders[0]!;
+  assert.deepEqual(mergeStoredOpeningNodeEvals(merged, merged), merged);
+  const shardReplay = mergeOpeningEvalShards([merged], [merged]);
+  assert.equal(shardReplay.changedLocal.length, 0, "replaying converged shard must produce 0 local changes");
+
+  // Equal-timestamp commutativity for both Stockfish and Maia lanes
+  const eq1: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 13,
+    requestedMultiPv: 3,
+    lines: [{ move: "b8c6", score: { kind: "cp", sideToMoveCentipawns: -20, whiteCentipawns: 20 } }],
+    maiaRatingBand: 1400,
+    maiaMoveProbabilities: { b8c6: 0.7 },
+    maiaFullLegal: true,
+    updatedAt: "2026-12-01T12:00:00.000Z"
+  };
+  const eq2: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 13,
+    requestedMultiPv: 3,
+    lines: [{ move: "d7d6", score: { kind: "cp", sideToMoveCentipawns: -25, whiteCentipawns: 25 } }],
+    maiaRatingBand: 1600,
+    maiaMoveProbabilities: { d7d6: 0.5 },
+    maiaFullLegal: true,
+    updatedAt: "2026-12-01T12:00:00.000Z"
+  };
+  assert.deepEqual(
+    mergeStoredOpeningNodeEvals(eq1, eq2),
+    mergeStoredOpeningNodeEvals(eq2, eq1),
+    "equal-timestamp merge must be strictly commutative"
+  );
+
+  // Two-Maia + later Stockfish-only triple MUST be strictly associative & commutative across all 6 orders
+  const maiaA: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 0,
+    lines: [],
+    maiaRatingBand: 1500,
+    maiaMoveProbabilities: { b8c6: 0.61, g8f6: 0.29 },
+    maiaFullLegal: true,
+    updatedAt: "2026-12-01T10:00:00.000Z"
+  };
+  const maiaB: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 0,
+    lines: [],
+    maiaRatingBand: 1700,
+    maiaMoveProbabilities: { b8c6: 0.55, g8f6: 0.35 },
+    maiaFullLegal: true,
+    updatedAt: "2026-12-01T11:00:00.000Z"
+  };
+  const sfOnlyC: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 13,
+    requestedMultiPv: 3,
+    lines: [{ move: "b8c6", score: { kind: "cp", sideToMoveCentipawns: -20, whiteCentipawns: 20 } }],
+    updatedAt: "2026-12-01T12:00:00.000Z"
+  };
+  const twoMaiaOrders = [
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(maiaA, sfOnlyC), maiaB),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(maiaA, maiaB), sfOnlyC),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(maiaB, sfOnlyC), maiaA),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(maiaB, maiaA), sfOnlyC),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(sfOnlyC, maiaA), maiaB),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(sfOnlyC, maiaB), maiaA)
+  ];
+  for (let i = 1; i < twoMaiaOrders.length; i += 1) {
+    assert.deepEqual(
+      twoMaiaOrders[i],
+      twoMaiaOrders[0],
+      `two-Maia + SF-only merge order ${i} diverged from order 0`
+    );
+  }
+  assert.equal(twoMaiaOrders[0]!.maiaRatingBand, 1700);
+  assert.equal(twoMaiaOrders[0]!.lines.length, 1);
+
+  // Pure Maia triple mixing fullLegal & non-fullLegal with later non-fullLegal timestamp MUST be associative
+  const maiaFull1500: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 0,
+    lines: [],
+    maiaRatingBand: 1500,
+    maiaMoveProbabilities: { b8c6: 0.6, g8f6: 0.3 },
+    maiaFullLegal: true,
+    updatedAt: "2026-12-01T10:00:00.000Z"
+  };
+  const maiaPartial1600: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 0,
+    lines: [],
+    maiaRatingBand: 1600,
+    maiaMoveProbabilities: { b8c6: 0.58 },
+    maiaFullLegal: false,
+    updatedAt: "2026-12-01T15:00:00.000Z"
+  };
+  const maiaFull1700: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 0,
+    lines: [],
+    maiaRatingBand: 1700,
+    maiaMoveProbabilities: { b8c6: 0.52, g8f6: 0.38 },
+    maiaFullLegal: true,
+    updatedAt: "2026-12-01T13:00:00.000Z"
+  };
+  const pureMaiaOrders = [
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(maiaFull1500, maiaPartial1600), maiaFull1700),
+    mergeStoredOpeningNodeEvals(maiaFull1500, mergeStoredOpeningNodeEvals(maiaPartial1600, maiaFull1700)),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(maiaPartial1600, maiaFull1700), maiaFull1500),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(maiaFull1700, maiaFull1500), maiaPartial1600),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(maiaFull1700, maiaPartial1600), maiaFull1500),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(maiaPartial1600, maiaFull1500), maiaFull1700)
+  ];
+  for (let i = 1; i < pureMaiaOrders.length; i += 1) {
+    assert.deepEqual(
+      pureMaiaOrders[i],
+      pureMaiaOrders[0],
+      `pure-Maia mixed fullLegal merge order ${i} diverged from order 0`
+    );
+  }
+  assert.equal(pureMaiaOrders[0]!.maiaRatingBand, 1700);
+  assert.equal(pureMaiaOrders[0]!.maiaFullLegal, true);
+
+  // Downward rating-band backfill: newer lower band 1400 MUST defeat older higher band 1700
+  // even when older 1700 previously merged with a later Stockfish-only update!
+  const oldMaia1700: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 0,
+    lines: [],
+    maiaRatingBand: 1700,
+    maiaMoveProbabilities: { b8c6: 0.5, g8f6: 0.4 },
+    maiaFullLegal: true,
+    maiaUpdatedAt: "2026-11-01T10:00:00.000Z",
+    updatedAt: "2026-11-01T10:00:00.000Z"
+  };
+  const newerLowerMaia1400: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 0,
+    lines: [],
+    maiaRatingBand: 1400,
+    maiaMoveProbabilities: { b8c6: 0.65, g8f6: 0.25 },
+    maiaFullLegal: true,
+    maiaUpdatedAt: "2026-12-05T10:00:00.000Z",
+    updatedAt: "2026-12-05T10:00:00.000Z"
+  };
+  const laterSfOnly: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 15,
+    requestedMultiPv: 3,
+    lines: [{ move: "b8c6", score: { kind: "cp", sideToMoveCentipawns: -22, whiteCentipawns: 22 } }],
+    updatedAt: "2026-12-06T10:00:00.000Z"
+  };
+  const downwardOrders = [
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(oldMaia1700, laterSfOnly), newerLowerMaia1400),
+    mergeStoredOpeningNodeEvals(oldMaia1700, mergeStoredOpeningNodeEvals(laterSfOnly, newerLowerMaia1400)),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(newerLowerMaia1400, oldMaia1700), laterSfOnly),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(newerLowerMaia1400, laterSfOnly), oldMaia1700),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(laterSfOnly, oldMaia1700), newerLowerMaia1400),
+    mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(laterSfOnly, newerLowerMaia1400), oldMaia1700)
+  ];
+  for (let i = 1; i < downwardOrders.length; i += 1) {
+    assert.deepEqual(
+      downwardOrders[i],
+      downwardOrders[0],
+      `downward band-change merge order ${i} diverged from order 0`
+    );
+  }
+  assert.equal(downwardOrders[0]!.maiaRatingBand, 1400, "newer lower band 1400 must beat older 1700");
+  assert.equal(downwardOrders[0]!.maiaUpdatedAt, "2026-12-05T10:00:00.000Z");
+  assert.equal(downwardOrders[0]!.depth, 15);
+
+  // Randomized algebraic property check (3,000 triples) across legacy/explicit maiaUpdatedAt,
+  // mixed fullLegal, SF-only, Maia-only, and equal-timestamp records.
+  let seed = 0x9e3779b9;
+  const nextInt = (max: number): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % max;
+  };
+  const times = [
+    "2026-11-01T10:00:00.000Z",
+    "2026-11-15T10:00:00.000Z",
+    "2026-12-01T10:00:00.000Z",
+    "2026-12-05T10:00:00.000Z"
+  ];
+  const bands = [1200, 1400, 1500, 1700];
+  const moves = ["b8c6", "g8f6", "d7d6"];
+  const randomRecord = (): StoredOpeningNodeEval => {
+    const hasSf = nextInt(3) !== 0;
+    const hasMaia = nextInt(3) !== 0;
+    const updatedAt = times[nextInt(times.length)]!;
+    const maiaAt = times[nextInt(times.length)]!;
+    const explicitMaiaTs = hasMaia && nextInt(2) === 1;
+    const widthChoice = nextInt(4);
+    const move = moves[nextInt(moves.length)]!;
+    return {
+      fenKey,
+      depth: hasSf ? [0, 13, 15][nextInt(3)]! : nextInt(2) === 0 ? 0 : 14,
+      ...(widthChoice === 0 ? {} : { requestedMultiPv: widthChoice }),
+      lines: hasSf
+        ? [
+            {
+              move,
+              score: { kind: "cp", sideToMoveCentipawns: -20, whiteCentipawns: 20 }
+            }
+          ]
+        : [],
+      ...(hasMaia
+        ? {
+            maiaRatingBand: bands[nextInt(bands.length)]!,
+            maiaMoveProbabilities: { [move]: 0.5 + nextInt(4) * 0.1 },
+            ...(nextInt(2) === 1 ? { maiaFullLegal: true } : {}),
+            ...(explicitMaiaTs ? { maiaUpdatedAt: maiaAt <= updatedAt ? maiaAt : updatedAt } : {})
+          }
+        : {}),
+      updatedAt
+    };
+  };
+  for (let i = 0; i < 3000; i += 1) {
+    const a = randomRecord();
+    const b = randomRecord();
+    const c = randomRecord();
+    assert.deepEqual(mergeStoredOpeningNodeEvals(a, a), a, `idempotence failed at ${i}`);
+    assert.deepEqual(
+      mergeStoredOpeningNodeEvals(a, b),
+      mergeStoredOpeningNodeEvals(b, a),
+      `commutativity failed at ${i}`
+    );
+    assert.deepEqual(
+      mergeStoredOpeningNodeEvals(mergeStoredOpeningNodeEvals(a, b), c),
+      mergeStoredOpeningNodeEvals(a, mergeStoredOpeningNodeEvals(b, c)),
+      `associativity failed at ${i}`
+    );
+  }
+
+  // Legacy requestedMultiPv: undefined vs 3 commutativity
+  const legacyUndef: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 13,
+    lines: [{ move: "b8c6", score: { kind: "cp", sideToMoveCentipawns: -20, whiteCentipawns: 20 } }],
+    updatedAt: "2026-12-01T12:00:00.000Z"
+  };
+  const explicit3: StoredOpeningNodeEval = {
+    ...legacyUndef,
+    requestedMultiPv: 3
+  };
+  assert.deepEqual(
+    mergeStoredOpeningNodeEvals(legacyUndef, explicit3),
+    mergeStoredOpeningNodeEvals(explicit3, legacyUndef),
+    "legacy undefined vs explicit requestedMultiPv=3 must be commutative"
+  );
+
+  // Deeper empty record must NEVER displace usable Stockfish lines
+  const deeperEmpty: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 20,
+    lines: [],
+    updatedAt: "2026-12-01T15:00:00.000Z"
+  };
+  const usable: StoredOpeningNodeEval = {
+    fenKey,
+    depth: 13,
+    requestedMultiPv: 3,
+    lines: [{ move: "b8c6", score: { kind: "cp", sideToMoveCentipawns: -20, whiteCentipawns: 20 } }],
+    updatedAt: "2026-12-01T10:00:00.000Z"
+  };
+  for (const res of [
+    mergeStoredOpeningNodeEvals(usable, deeperEmpty),
+    mergeStoredOpeningNodeEvals(deeperEmpty, usable)
+  ]) {
+    assert.equal(res.lines.length, 1);
+    assert.equal(res.depth, 13);
+    assert.equal(res.requestedMultiPv, 3);
+  }
+});
+
+test("PackBackedPracticeStore invalidates PracticeService opening caches on remote GamesV1 apply before any UI callback so local Maia patch preserves remote MultiPV=3 lines", async () => {
+  const dirA = await mkdtemp(join(tmpdir(), "chessticize-pack-sync-a-"));
+  const dirB = await mkdtemp(join(tmpdir(), "chessticize-pack-sync-b-"));
+  try {
+    const sqliteA = new SQLiteStore(join(dirA, "a.sqlite"));
+    sqliteA.migrate();
+    const sqliteB = new SQLiteStore(join(dirB, "b.sqlite"));
+    sqliteB.migrate();
+    const packStoreA = new PackBackedPracticeStore(sqliteA, new MemoryStore());
+    const packStoreB = new PackBackedPracticeStore(sqliteB, new MemoryStore());
+    const serviceA = new PracticeService(packStoreA);
+    const serviceB = new PracticeService(packStoreB);
+    serviceA.saveSettings({ ...serviceA.getSettings(), sync: { iCloudEnabled: true } });
+    serviceB.saveSettings({ ...serviceB.getSettings(), sync: { iCloudEnabled: true } });
+
+    const zone = new FakeGamesV1ZoneTransport();
+    const fenKey = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -";
+
+    // Device A starts with a local depth-13 MultiPV=1 eval and warms all PracticeService RAM caches
+    serviceA.saveOpeningNodeEval({
+      fenKey,
+      depth: 13,
+      requestedMultiPv: 1,
+      lines: [{ move: "g1f3", score: { kind: "cp", sideToMoveCentipawns: 25, whiteCentipawns: 25 } }],
+      updatedAt: "2026-12-01T10:00:00.000Z"
+    });
+    serviceA.upsertImportedGames([sampleGameDraft("chess_com:sync-cache-a1")], "2026-12-01T10:00:00.000Z");
+    const preSyncSnap = serviceA.getOpeningRepertoireSnapshot();
+    assert.equal(preSyncSnap.totalMatchingGames, 1);
+    assert.equal(serviceA.getOpeningNodeEvalsMap().get(fenKey)?.requestedMultiPv, 1);
+
+    // Device B pushes a richer depth-15 MultiPV=3 eval and a new game
+    serviceB.saveOpeningNodeEval({
+      fenKey,
+      depth: 15,
+      requestedMultiPv: 3,
+      lines: [
+        { move: "g1f3", score: { kind: "cp", sideToMoveCentipawns: 30, whiteCentipawns: 30 }, pv: ["g1f3", "b8c6"] },
+        { move: "f1c4", score: { kind: "cp", sideToMoveCentipawns: 20, whiteCentipawns: 20 }, pv: ["f1c4", "g8f6"] },
+        { move: "b1c3", score: { kind: "cp", sideToMoveCentipawns: 15, whiteCentipawns: 15 }, pv: ["b1c3", "g8f6"] }
+      ],
+      updatedAt: "2026-12-01T10:05:00.000Z"
+    });
+    serviceB.upsertImportedGames([sampleGameDraft("chess_com:sync-cache-b2")], "2026-12-01T10:05:00.000Z");
+    await syncGamesV1(serviceB, zone, { now: () => "2026-12-01T10:06:00.000Z" });
+
+    // Device A pulls from iCloud WITHOUT calling any UI callback (simulating 350ms throttle window / !isCurrent drop)
+    await syncGamesV1(serviceA, zone, { now: () => "2026-12-01T10:07:00.000Z" });
+
+    // Even before any UI callback, PracticeService MUST immediately see the synced depth-15 MultiPV=3 eval & 2nd game!
+    assert.equal(serviceA.getOpeningNodeEval(fenKey)?.depth, 15);
+    assert.equal(serviceA.getOpeningNodeEval(fenKey)?.requestedMultiPv, 3);
+    assert.equal(serviceA.getOpeningNodeEval(fenKey)?.lines.length, 3);
+    assert.equal(serviceA.peekInMemoryOpeningRepertoireSnapshot(), null, "stale RAM snapshot must be invalidated");
+    assert.equal(serviceA.getOpeningRepertoireSnapshot().totalMatchingGames, 2);
+
+    // Now commit a local Maia-only patch immediately after sync: MUST preserve remote depth-15 MultiPV=3 lines!
+    serviceA.mergeOpeningNodeEvalPatches([
+      {
+        fenKey,
+        maia: {
+          ratingBand: 1500,
+          moveProbabilities: { g1f3: 0.72, f1c4: 0.18 },
+          fullLegal: true
+        },
+        updatedAt: "2026-12-01T10:08:00.000Z"
+      }
+    ]);
+    const freshRead = sqliteA.getOpeningNodeEval(fenKey);
+    assert.equal(freshRead?.depth, 15, "remote depth-15 must survive local Maia patch");
+    assert.equal(freshRead?.requestedMultiPv, 3, "remote MultiPV=3 must survive local Maia patch");
+    assert.equal(freshRead?.lines.length, 3, "remote 3 lines must survive local Maia patch");
+    assert.deepEqual(freshRead?.maiaMoveProbabilities, { g1f3: 0.72, f1c4: 0.18 });
+
+    // Remote metadata-only cohort change (marking black opponent as AI bot) MUST invalidate
+    // Device A's warm default repertoire snapshot (which excludes bot games by default).
+    const warmBeforeBotUpdate = serviceA.getOpeningRepertoireSnapshot();
+    assert.equal(warmBeforeBotUpdate.totalMatchingGames, 2);
+    const updatedBotDraft = {
+      ...sampleGameDraft("chess_com:sync-cache-b2"),
+      black: { ...sampleGameDraft("chess_com:sync-cache-b2").black, isAi: true }
+    };
+    serviceB.upsertImportedGames([updatedBotDraft], "2026-12-01T10:09:00.000Z");
+    await syncGamesV1(serviceB, zone, { now: () => "2026-12-01T10:10:00.000Z" });
+    await syncGamesV1(serviceA, zone, { now: () => "2026-12-01T10:11:00.000Z" });
+    assert.equal(
+      serviceA.peekInMemoryOpeningRepertoireSnapshot(),
+      null,
+      "remote isAi metadata change must invalidate warm opening snapshot"
+    );
+    assert.equal(
+      serviceA.getOpeningRepertoireSnapshot().totalMatchingGames,
+      1,
+      "bot-flagged game must be excluded from default excludeBotGames cohort after sync"
+    );
+  } finally {
+    await rm(dirA, { recursive: true, force: true });
+    await rm(dirB, { recursive: true, force: true });
+  }
+});
+
+test("MemoryStore invalidates PracticeService opening caches on remote isAi cohort metadata update", async () => {
+  const storeA = new MemoryStore();
+  const storeB = new MemoryStore();
+  const serviceA = new PracticeService(storeA);
+  const serviceB = new PracticeService(storeB);
+  serviceA.saveSettings({ ...serviceA.getSettings(), sync: { iCloudEnabled: true } });
+  serviceB.saveSettings({ ...serviceB.getSettings(), sync: { iCloudEnabled: true } });
+  const zone = new FakeGamesV1ZoneTransport();
+
+  const game = sampleGameDraft("chess_com:mem-bot-flag");
+  serviceB.upsertImportedGames([game], "2026-12-01T10:00:00.000Z");
+  await syncGamesV1(serviceB, zone, { now: () => "2026-12-01T10:01:00.000Z" });
+  await syncGamesV1(serviceA, zone, { now: () => "2026-12-01T10:02:00.000Z" });
+  assert.equal(serviceA.getOpeningRepertoireSnapshot().totalMatchingGames, 1);
+
+  serviceB.upsertImportedGames(
+    [{ ...game, black: { ...game.black, isAi: true } }],
+    "2026-12-01T10:03:00.000Z"
+  );
+  await syncGamesV1(serviceB, zone, { now: () => "2026-12-01T10:04:00.000Z" });
+  await syncGamesV1(serviceA, zone, { now: () => "2026-12-01T10:05:00.000Z" });
+  assert.equal(serviceA.peekInMemoryOpeningRepertoireSnapshot(), null);
+  assert.equal(serviceA.getOpeningRepertoireSnapshot().totalMatchingGames, 0);
 });

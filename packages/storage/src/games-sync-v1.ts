@@ -624,66 +624,119 @@ export function mergeStoredUserPuzzles(
   };
 }
 
+function canonicalOpeningSfLaneKey(record: StoredOpeningNodeEval): string {
+  return JSON.stringify({
+    depth: record.depth,
+    requestedMultiPv: record.requestedMultiPv ?? null,
+    lines: record.lines.map((line) => ({
+      move: line.move,
+      score: line.score,
+      pv: line.pv ?? null
+    }))
+  });
+}
+
+function canonicalOpeningMaiaLaneKey(record: StoredOpeningNodeEval): string {
+  const probs = record.maiaMoveProbabilities;
+  const sortedEntries = probs
+    ? Object.keys(probs)
+        .sort()
+        .map((k) => [k, probs[k]])
+    : null;
+  return JSON.stringify({
+    band: record.maiaRatingBand ?? null,
+    fullLegal: Boolean(record.maiaFullLegal),
+    probs: sortedEntries
+  });
+}
+
+/**
+ * Pure Stockfish-lane total order (completely decoupled from shared record `updatedAt` and
+ * Maia fields so mixed-lane 3-device merges are strictly associative, commutative, and idempotent).
+ * Returns > 0 if `a` beats `b`, < 0 if `b` beats `a`, 0 if equal.
+ */
+function compareOpeningSfLane(a: StoredOpeningNodeEval, b: StoredOpeningNodeEval): number {
+  const aHasLines = a.lines.length > 0 ? 1 : 0;
+  const bHasLines = b.lines.length > 0 ? 1 : 0;
+  if (aHasLines !== bHasLines) return aHasLines - bHasLines;
+  if (a.depth !== b.depth) return a.depth - b.depth;
+  const aWidth = aHasLines ? (a.requestedMultiPv ?? 3) : 0;
+  const bWidth = bHasLines ? (b.requestedMultiPv ?? 3) : 0;
+  if (aWidth !== bWidth) return aWidth - bWidth;
+  if (a.lines.length !== b.lines.length) return a.lines.length - b.lines.length;
+  const aExplicitWidth = a.requestedMultiPv !== undefined ? 1 : 0;
+  const bExplicitWidth = b.requestedMultiPv !== undefined ? 1 : 0;
+  if (aExplicitWidth !== bExplicitWidth) return aExplicitWidth - bExplicitWidth;
+  const keyA = canonicalOpeningSfLaneKey(a);
+  const keyB = canonicalOpeningSfLaneKey(b);
+  if (keyA === keyB) return 0;
+  return keyA > keyB ? 1 : -1;
+}
+
+function effectiveOpeningMaiaUpdatedAt(record: StoredOpeningNodeEval): string {
+  return record.maiaUpdatedAt ?? record.updatedAt;
+}
+
+/**
+ * Pure Maia-lane total order (completely decoupled from Stockfish-only writes via
+ * `maiaUpdatedAt`, falling back to `updatedAt` on legacy records). Preserves newer
+ * rating-band backfills in either direction (upward OR downward) while staying strictly
+ * associative, commutative, and idempotent across mixed-lane and mixed-`fullLegal` triples.
+ */
+function compareOpeningMaiaLane(a: StoredOpeningNodeEval, b: StoredOpeningNodeEval): number {
+  const aHasMaia =
+    a.maiaMoveProbabilities && Object.keys(a.maiaMoveProbabilities).length > 0 ? 1 : 0;
+  const bHasMaia =
+    b.maiaMoveProbabilities && Object.keys(b.maiaMoveProbabilities).length > 0 ? 1 : 0;
+  if (aHasMaia !== bHasMaia) return aHasMaia - bHasMaia;
+  if (!aHasMaia) return 0;
+  const aFullLegal = a.maiaFullLegal ? 1 : 0;
+  const bFullLegal = b.maiaFullLegal ? 1 : 0;
+  if (aFullLegal !== bFullLegal) return aFullLegal - bFullLegal;
+  const aMaiaAt = effectiveOpeningMaiaUpdatedAt(a);
+  const bMaiaAt = effectiveOpeningMaiaUpdatedAt(b);
+  if (aMaiaAt !== bMaiaAt) return aMaiaAt > bMaiaAt ? 1 : -1;
+  const keyA = canonicalOpeningMaiaLaneKey(a);
+  const keyB = canonicalOpeningMaiaLaneKey(b);
+  if (keyA !== keyB) return keyA > keyB ? 1 : -1;
+  const aExplicitMaiaTs = a.maiaUpdatedAt !== undefined ? 1 : 0;
+  const bExplicitMaiaTs = b.maiaUpdatedAt !== undefined ? 1 : 0;
+  return aExplicitMaiaTs - bExplicitMaiaTs;
+}
+
 /**
  * Deterministic, monotonic merge for two `StoredOpeningNodeEval` entries for the same `fenKey`.
- * Prefers deeper Stockfish searches, preserves non-empty PV lines, and carries over Maia-2
- * move probabilities so two devices analyzing overlapping opening trees never regress each other.
+ * Stockfish and Maia lanes are merged independently with total orders so multi-device
+ * convergence is associative, commutative, idempotent, and immune to cross-lane timestamp inflation.
  */
 export function mergeStoredOpeningNodeEvals(
   local: StoredOpeningNodeEval,
   incoming: StoredOpeningNodeEval
 ): StoredOpeningNodeEval {
-  const localHasLines = local.lines.length > 0;
-  const incomingHasLines = incoming.lines.length > 0;
-  const localEffectiveWidth = localHasLines ? (local.requestedMultiPv ?? 3) : 0;
-  const incomingEffectiveWidth = incomingHasLines ? (incoming.requestedMultiPv ?? 3) : 0;
-  let linesWinner: StoredOpeningNodeEval;
-  let linesOther: StoredOpeningNodeEval;
-  if (incoming.depth !== local.depth) {
-    linesWinner = incoming.depth > local.depth ? incoming : local;
-    linesOther = incoming.depth > local.depth ? local : incoming;
-  } else if (incomingHasLines !== localHasLines) {
-    linesWinner = incomingHasLines ? incoming : local;
-    linesOther = incomingHasLines ? local : incoming;
-  } else if (incomingEffectiveWidth !== localEffectiveWidth) {
-    linesWinner = incomingEffectiveWidth > localEffectiveWidth ? incoming : local;
-    linesOther = incomingEffectiveWidth > localEffectiveWidth ? local : incoming;
-  } else if (incoming.updatedAt !== local.updatedAt) {
-    linesWinner = incoming.updatedAt > local.updatedAt ? incoming : local;
-    linesOther = linesWinner === incoming ? local : incoming;
-  } else {
-    linesWinner = incoming.lines.length >= local.lines.length ? incoming : local;
-    linesOther = linesWinner === incoming ? local : incoming;
-  }
-
-  const winnerHasMaia = Boolean(
-    linesWinner.maiaMoveProbabilities && Object.keys(linesWinner.maiaMoveProbabilities).length > 0
-  );
-  const otherHasMaia = Boolean(
-    linesOther.maiaMoveProbabilities && Object.keys(linesOther.maiaMoveProbabilities).length > 0
-  );
-  let maiaSource: StoredOpeningNodeEval | undefined;
-  if (winnerHasMaia && otherHasMaia) {
-    const localFullLegal = Boolean(local.maiaFullLegal);
-    const incomingFullLegal = Boolean(incoming.maiaFullLegal);
-    if (incomingFullLegal !== localFullLegal) {
-      maiaSource = incomingFullLegal ? incoming : local;
-    } else {
-      maiaSource = incoming.updatedAt >= local.updatedAt ? incoming : local;
-    }
-  } else if (winnerHasMaia) {
-    maiaSource = linesWinner;
-  } else if (otherHasMaia) {
-    maiaSource = linesOther;
-  }
+  const sfWinner = compareOpeningSfLane(incoming, local) > 0 ? incoming : local;
+  const maiaCmp = compareOpeningMaiaLane(incoming, local);
+  const maiaWinner = maiaCmp > 0 ? incoming : local;
+  const maiaSource =
+    maiaWinner.maiaMoveProbabilities && Object.keys(maiaWinner.maiaMoveProbabilities).length > 0
+      ? maiaWinner
+      : undefined;
+  const mergedUpdatedAt =
+    local.updatedAt >= incoming.updatedAt ? local.updatedAt : incoming.updatedAt;
+  const mergedMaiaUpdatedAt = maiaSource
+    ? maiaSource.maiaUpdatedAt !== undefined
+      ? maiaSource.maiaUpdatedAt
+      : maiaSource.updatedAt !== mergedUpdatedAt
+        ? maiaSource.updatedAt
+        : undefined
+    : undefined;
 
   return {
     fenKey: local.fenKey,
-    depth: linesWinner.depth,
-    ...(linesWinner.requestedMultiPv !== undefined
-      ? { requestedMultiPv: linesWinner.requestedMultiPv }
+    depth: sfWinner.depth,
+    ...(sfWinner.requestedMultiPv !== undefined
+      ? { requestedMultiPv: sfWinner.requestedMultiPv }
       : {}),
-    lines: linesWinner.lines.map((line) => ({
+    lines: sfWinner.lines.map((line) => ({
       move: line.move,
       score: { ...line.score },
       ...(line.pv ? { pv: [...line.pv] } : {})
@@ -693,7 +746,8 @@ export function mergeStoredOpeningNodeEvals(
       ? { maiaMoveProbabilities: { ...maiaSource.maiaMoveProbabilities } }
       : {}),
     ...(maiaSource?.maiaFullLegal ? { maiaFullLegal: true } : {}),
-    updatedAt: local.updatedAt >= incoming.updatedAt ? local.updatedAt : incoming.updatedAt
+    ...(mergedMaiaUpdatedAt !== undefined ? { maiaUpdatedAt: mergedMaiaUpdatedAt } : {}),
+    updatedAt: mergedUpdatedAt
   };
 }
 
