@@ -153,6 +153,7 @@ export { MAIA2_MOVE_TO_INDEX, MAIA2_MOVE_VOCAB } from "./maia2-vocab.ts";
 export {
   computeEffectiveReviewBenchmarkRating,
   isEligibleForRecommendedGamePuzzleReview,
+  isPuzzlePedagogyEligibleForReview,
   selectRecommendedGamePuzzleIds
 } from "./recommended-review.ts";
 export { orderUserPuzzlesForPractice } from "./practice-ordering.ts";

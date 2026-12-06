@@ -5,10 +5,8 @@ import {
   EngineSearchAbortedError,
   normalizeGameRatingToPuzzleScale,
   runFullGameReviewPipeline,
-  type CachedFenEval,
   type EvaluateGamePass1Options,
   type ExtractGamePuzzlesOptions,
-  type FenEvalCache,
   type GamePlyEvaluation,
   type GameReviewEngine,
   type ManagedHumanPolicyModel,
@@ -24,6 +22,7 @@ import {
 import { getActiveLocale, translate } from "../../i18n/index.ts";
 import type { PracticeService } from "../../../../../packages/storage/src/practice-service.ts";
 import { autoEnrollRecommendedPuzzlesForGame } from "./autoEnrollRecommended.ts";
+import { getSharedFenEvalCacheForStore } from "./sharedFenEvalCache.ts";
 import {
   gamePlyEvaluationFromStored,
   inferUserGameMetaFromStoredGame,
@@ -112,24 +111,15 @@ const DEFAULT_MOBILE_BATCH_PASS2_DEEP_LIMIT = {
   nodes: 250_000
 } as const;
 
-const MAX_BATCH_FEN_CACHE_ENTRIES = 10_000;
+const DEFAULT_MOBILE_BATCH_MATE_DEFENSE_LIMIT = {
+  depth: 14,
+  nodes: 150_000
+} as const;
+
 const PROGRESS_UI_THROTTLE_MS = 200;
 const SYNC_CHECKPOINT_MIN_GAMES = 5;
 const SYNC_CHECKPOINT_FORCE_GAMES = 15;
 const SYNC_CHECKPOINT_INTERVAL_MS = 45_000;
-
-function createBoundedFenEvalCache(): FenEvalCache {
-  const map = new Map<string, CachedFenEval>();
-  return {
-    get: (key) => map.get(key),
-    set: (key, value) => {
-      if (map.size >= MAX_BATCH_FEN_CACHE_ENTRIES && !map.has(key)) {
-        map.clear();
-      }
-      map.set(key, value);
-    }
-  };
-}
 
 type PauseReason = "none" | "user" | "background" | "lock" | "interactive" | "cancel";
 
@@ -162,7 +152,6 @@ export function useGamesBatchAnalysis({
   const generatedPuzzlesRef = useRef(0);
   const runningRef = useRef(false);
   const abortControllersRef = useRef<Set<AbortController>>(new Set());
-  const batchFenEvalCacheRef = useRef<FenEvalCache>(createBoundedFenEvalCache());
   const lastUiProgressAtMsRef = useRef(0);
   const pauseReasonRef = useRef<PauseReason>("none");
   const pausedByBackgroundRef = useRef(Boolean(initialState.pausedByBackground));
@@ -454,7 +443,8 @@ export function useGamesBatchAnalysis({
     }
 
     nextClaimIndexRef.current = 0;
-    const sharedFenEvalCache = pass1OptionsRef.current?.fenEvalCache ?? batchFenEvalCacheRef.current;
+    const sharedFenEvalCache =
+      pass1OptionsRef.current?.fenEvalCache ?? getSharedFenEvalCacheForStore(store);
     const fatalErrorBox: {
       value: { gameId: string; index: number; ply: number; message: string } | null;
     } = { value: null };
@@ -640,6 +630,7 @@ export function useGamesBatchAnalysis({
             },
             extractionOptions: {
               deepLimit: DEFAULT_MOBILE_BATCH_PASS2_DEEP_LIMIT,
+              mateDefenseLimit: DEFAULT_MOBILE_BATCH_MATE_DEFENSE_LIMIT,
               ...extractionOptionsRef.current,
               ...(extractionOptionsRef.current?.humanPolicy === undefined && resolveHumanPolicy()
                 ? { humanPolicy: resolveHumanPolicy()! }

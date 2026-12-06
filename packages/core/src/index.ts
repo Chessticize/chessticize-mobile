@@ -88,6 +88,7 @@ export {
   isAutoReviewCaliberEligible,
   isCuratedTheme,
   isEligibleForRecommendedGamePuzzleReview,
+  isPuzzlePedagogyEligibleForReview,
   isForcedMateWithin,
   isIrreversibleMove,
   isLegalUci,

@@ -27,7 +27,17 @@ function makeCandidate(
     ...(timeSpentSec !== undefined ? { timeSpentSec } : {}),
     timeClass: overrides.timeClass ?? "blitz",
     caliberScore: overrides.caliberScore ?? 80,
-    archived: overrides.archived ?? false
+    archived: overrides.archived ?? false,
+    ...(overrides.puzzleKind !== undefined ? { puzzleKind: overrides.puzzleKind } : {}),
+    ...(overrides.momentKind !== undefined ? { momentKind: overrides.momentKind } : {}),
+    ...(overrides.themes !== undefined ? { themes: overrides.themes } : {}),
+    ...(overrides.lengthTag !== undefined ? { lengthTag: overrides.lengthTag } : {}),
+    ...(overrides.solutionMoves !== undefined ? { solutionMoves: overrides.solutionMoves } : {}),
+    ...(overrides.cp !== undefined ? { cp: overrides.cp } : {}),
+    ...(overrides.stockfishBestMove !== undefined
+      ? { stockfishBestMove: overrides.stockfishBestMove }
+      : {}),
+    ...(overrides.arrowDuel !== undefined ? { arrowDuel: overrides.arrowDuel } : {})
   };
 }
 
@@ -235,14 +245,22 @@ test("enforces minimum caliber floor (60) for recommended puzzles while keeping 
   );
 });
 
-test("excludes 15-30s blitz impulsive moves (<=2s spent) while keeping deliberate 15-30s blitz moves and bullet quick moves", () => {
-  // Blitz with 15 < remaining < 30 and spent <= 2s -> impulsive -> excluded
+test("excludes 15-30s blitz impulsive moves (<=1s spent) while keeping normal 1.5s blitz, deliberate moves, and bullet quick moves (#875)", () => {
+  // Blitz with 15 < remaining < 30 and spent <= 1s -> impulsive -> excluded
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(
+      makeCandidate({ clockRemainingSec: 21, timeSpentSec: 0.8, timeClass: "blitz" }),
+      { userRating: 1500 }
+    ),
+    false
+  );
+  // Blitz with 15 < remaining < 30 and spent 1.5s -> normal blitz pace -> kept
   assert.equal(
     isEligibleForRecommendedGamePuzzleReview(
       makeCandidate({ clockRemainingSec: 21, timeSpentSec: 1.5, timeClass: "blitz" }),
       { userRating: 1500 }
     ),
-    false
+    true
   );
   // Blitz with 15 < remaining < 30 and spent > 2s (deliberate thought) -> kept
   assert.equal(
@@ -275,5 +293,61 @@ test("excludes 15-30s blitz impulsive moves (<=2s spent) while keeping deliberat
       { userRating: 1500 }
     ),
     false
+  );
+});
+
+test("hard pedagogy gate excludes veryLong, mateIn4+, and motif-less multi-move lines regardless of caliberScore, while allowing thrown-win Arrow Duels down to -150 cp (#875)", () => {
+  // High-swing veryLong line with caliberScore >= 60 MUST still be excluded!
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(
+      makeCandidate({
+        puzzleKind: "line",
+        lengthTag: "veryLong",
+        themes: ["fork", "veryLong"],
+        solutionMoves: ["a1a2", "b1b2", "c1c2", "d1d2", "e1e2", "f1f2", "g1g2", "h1h2"],
+        caliberScore: 95
+      }),
+      { userRating: 1500 }
+    ),
+    false
+  );
+  // mateIn5 line with high caliberScore MUST be excluded!
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(
+      makeCandidate({
+        puzzleKind: "line",
+        themes: ["mate", "mateIn5"],
+        solutionMoves: ["a1a2", "b1b2", "c1c2", "d1d2", "e1e2", "f1f2"],
+        caliberScore: 90
+      }),
+      { userRating: 1500 }
+    ),
+    false
+  );
+  // Motif-less multi-move line MUST be excluded!
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(
+      makeCandidate({
+        puzzleKind: "line",
+        themes: ["advantage", "short", "middlegame"],
+        solutionMoves: ["a1a2", "b1b2", "c1c2", "d1d2"],
+        caliberScore: 85
+      }),
+      { userRating: 1500 }
+    ),
+    false
+  );
+  // Thrown-win Arrow Duel at -120 cp (within [-150, -75)) MUST be eligible!
+  assert.equal(
+    isEligibleForRecommendedGamePuzzleReview(
+      makeCandidate({
+        puzzleKind: "arrow_duel",
+        cp: -120,
+        themes: ["advantage"],
+        caliberScore: 78
+      }),
+      { userRating: 1500 }
+    ),
+    true
   );
 });

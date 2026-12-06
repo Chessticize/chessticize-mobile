@@ -18,6 +18,7 @@ import {
 } from "../../../../../packages/core/src/index.ts";
 import { createNativeHumanPolicyModel } from "../../platform/nativeHumanPolicy.ts";
 import { autoEnrollRecommendedPuzzlesForGame } from "../games/autoEnrollRecommended.ts";
+import { getSharedFenEvalCacheForStore } from "../games/sharedFenEvalCache.ts";
 import {
   gamePlyEvaluationFromStored,
   storedGamePlyEvalFromEvaluation,
@@ -52,6 +53,8 @@ const DEFAULT_CHECKPOINT_INTERVAL_PLIES = 6;
 const DEFAULT_MOBILE_PASS1_DEPTH = 10;
 const DEFAULT_MOBILE_PASS1_NODES = 40_000;
 const DEFAULT_MOBILE_PASS2_DEEP_LIMIT = { depth: 16, nodes: 250_000 } as const;
+const DEFAULT_MOBILE_MATE_DEFENSE_LIMIT = { depth: 14, nodes: 150_000 } as const;
+const PASS1_UI_THROTTLE_MS = 200;
 const DEFAULT_FREE_ANALYSIS_DEPTH = 16;
 const DEFAULT_FREE_ANALYSIS_MULTIPV = 3;
 const WHY_AUTOPLAY_STEP_MS = 850;
@@ -311,6 +314,7 @@ export function useGameReviewController({
           .map(gamePlyEvaluationFromStored);
         const streamedEvals = [...cachedEvals];
         let unsavedCount = 0;
+        let lastUiPushAtMs = 0;
 
         setScanPhase("scanning_pass1");
         const report = await evaluateGamePass1({
@@ -321,16 +325,23 @@ export function useGameReviewController({
             depth: pass1Depth ?? DEFAULT_MOBILE_PASS1_DEPTH,
             nodes: pass1Nodes ?? DEFAULT_MOBILE_PASS1_NODES,
             bookMaxPly: DEFAULT_BOOK_MAX_PLY,
+            fenEvalCache: getSharedFenEvalCacheForStore(store),
             priority: "batch",
             initialEvaluations: cachedEvals,
             signal: controller.signal,
-            onPlyEvaluated: (plyEval) => {
+            onPlyEvaluated: (plyEval, progress) => {
               if (cancelled || controller.signal.aborted) {
                 return;
               }
               streamedEvals.push(plyEval);
               latestEvalsRef.current = [...streamedEvals];
-              setPlyEvaluations([...streamedEvals]);
+              const nowMs = Date.now();
+              const isEdge =
+                progress.completedPlies <= 1 || progress.completedPlies >= progress.totalPlies;
+              if (isEdge || nowMs - lastUiPushAtMs >= PASS1_UI_THROTTLE_MS) {
+                lastUiPushAtMs = nowMs;
+                setPlyEvaluations([...streamedEvals]);
+              }
               unsavedCount += 1;
               if (unsavedCount >= checkpointIntervalPlies) {
                 unsavedCount = 0;
@@ -397,6 +408,7 @@ export function useGameReviewController({
             engine,
             {
               deepLimit: DEFAULT_MOBILE_PASS2_DEEP_LIMIT,
+              mateDefenseLimit: DEFAULT_MOBILE_MATE_DEFENSE_LIMIT,
               estimateDifficulty: true,
               ...(userRating !== undefined && Number.isFinite(userRating) ? { userRating } : {}),
               ...(humanPolicy ? { humanPolicy } : {}),

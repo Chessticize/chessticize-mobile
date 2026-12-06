@@ -153,10 +153,11 @@ export function classifyClockBucket({
   if (clockRemainingSec <= timeTroubleThreshold) {
     return "time_trouble";
   }
+  const impulsiveThreshold = timeClass === "blitz" ? 1 : 2;
   if (
     timeSpentSec !== undefined &&
     Number.isFinite(timeSpentSec) &&
-    timeSpentSec <= 2 &&
+    timeSpentSec <= impulsiveThreshold &&
     (clockRemainingSec >= 30 || timeClass !== "bullet")
   ) {
     return "impulsive";
@@ -454,13 +455,32 @@ function parseSinglePgnGame(chunk: string): ParsedGame {
       if (prevClock !== undefined) {
         const inc = parsedTimeControl?.incrementSec ?? 0;
         timeSpentSec = Math.max(0, roundSeconds(prevClock + inc - clockRemainingSec));
-      } else if (parsedTimeControl !== undefined) {
-        timeSpentSec = Math.max(
-          0,
-          roundSeconds(parsedTimeControl.baseSec - clockRemainingSec)
-        );
+      } else if (parsedTimeControl !== undefined && index < 2) {
+        if (clockRemainingSec > parsedTimeControl.baseSec) {
+          // Sites like Chess.com may credit the move-1 increment immediately before writing [%clk].
+          if (
+            parsedTimeControl.incrementSec > 0 &&
+            clockRemainingSec <= parsedTimeControl.baseSec + parsedTimeControl.incrementSec
+          ) {
+            timeSpentSec = Math.max(
+              0,
+              roundSeconds(
+                parsedTimeControl.baseSec + parsedTimeControl.incrementSec - clockRemainingSec
+              )
+            );
+          }
+        } else {
+          timeSpentSec = Math.max(
+            0,
+            roundSeconds(parsedTimeControl.baseSec - clockRemainingSec)
+          );
+        }
       }
       prevClockByColor[color] = clockRemainingSec;
+    } else {
+      // Missing [%clk] gap: clear prior clock for this color so the next annotated ply
+      // does not accumulate multiple moves of elapsed time into a single move.
+      delete prevClockByColor[color];
     }
 
     const clockBucket = classifyClockBucket({
