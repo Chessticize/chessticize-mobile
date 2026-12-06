@@ -1294,13 +1294,21 @@ export function GamesHubScreen({
   }, [snapshot.linkedAccounts, syncLinkedAccountsList]);
 
   const handleHeaderRefresh = useCallback(async (): Promise<void> => {
+    if (syncing || loadingOlder) {
+      return;
+    }
     if (snapshot.linkedAccounts.length > 0) {
       await syncLinkedAccountsList(snapshot.linkedAccounts);
     }
     if (onSyncICloud) {
-      await onSyncICloud();
+      setSyncing(true);
+      try {
+        await onSyncICloud();
+      } finally {
+        setSyncing(false);
+      }
     }
-  }, [onSyncICloud, snapshot.linkedAccounts, syncLinkedAccountsList]);
+  }, [loadingOlder, onSyncICloud, snapshot.linkedAccounts, syncLinkedAccountsList, syncing]);
 
   const handleAutoSyncStaleLinked = useCallback(async (): Promise<void> => {
     const effectiveStaleMs =

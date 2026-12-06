@@ -12,6 +12,7 @@ import {
   formatICloudSyncBannerHeadline,
   formatSettingsSyncDetail,
   isICloudSyncBannerVisible,
+  SYNC_BANNER_REVEAL_DELAY_MS,
   syncProgressFraction,
   type ICloudSyncActivityState
 } from "../src/components/sync/iCloudSyncActivity.ts";
@@ -28,11 +29,7 @@ function findByTestId(
   const matches = renderer.root.findAll(
     (node) => node.props?.testID === testID && typeof node.type === "string"
   );
-  if (matches.length > 0) {
-    return matches[0]!;
-  }
-  const anyMatches = renderer.root.findAll((node) => node.props?.testID === testID);
-  return anyMatches[0] ?? null;
+  return matches[0] ?? null;
 }
 
 function textContent(node: ReactTestInstance | null): string {
@@ -46,6 +43,7 @@ function textContent(node: ReactTestInstance | null): string {
 
 describe("iCloud sync visibility helpers", () => {
   it("stays invisible when idle or before a background check crosses the reveal threshold", () => {
+    expect(SYNC_BANNER_REVEAL_DELAY_MS).toBe(3_000);
     expect(isICloudSyncBannerVisible({ status: "idle" })).toBe(false);
     expect(
       isICloudSyncBannerVisible({
@@ -479,5 +477,74 @@ describe("PracticePocScreen end-to-end iCloud arrival visibility", () => {
     await act(async () => {
       renderer.unmount();
     });
+  });
+
+  it("keeps syncs shorter than 3 seconds completely silent during upload and reveals after 3 seconds", async () => {
+    jest.useFakeTimers();
+    try {
+      const cloudClient = new FakeICloudProgressSyncClient({ legacy: "missing" }, "available");
+      let resolveFetch!: () => void;
+      const slowFetchGate = new Promise<void>((resolve) => {
+        resolveFetch = resolve;
+      });
+      const baseZone = cloudClient.getZoneTransport(GAMES_V1_ZONE_NAME);
+      cloudClient.createZoneTransport = () => ({
+        ensureZone: () => baseZone.ensureZone(),
+        fetchZoneChanges: async (token) => {
+          await slowFetchGate;
+          return baseZone.fetchZoneChanges(token);
+        },
+        modifyRecords: (input) => baseZone.modifyRecords(input)
+      });
+
+      const service = new PracticeService(new MemoryStore());
+      service.saveSettings({
+        ...service.getSettings(),
+        sync: { iCloudEnabled: true }
+      });
+      const capabilities = createTestMobilePlatformCapabilities({
+        practiceService: service,
+        iCloudProgressSyncClient: cloudClient
+      });
+
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<PracticePocScreen platformCapabilities={capabilities} />);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(2_900);
+        await Promise.resolve();
+      });
+      // Still under 3s -> syncing strip remains completely hidden.
+      expect(findByTestId(renderer, "global-icloud-sync-strip")).toBeNull();
+
+      await act(async () => {
+        jest.advanceTimersByTime(150);
+        await Promise.resolve();
+      });
+      // Crossed 3s -> syncing strip appears.
+      expect(findByTestId(renderer, "global-icloud-sync-strip")).not.toBeNull();
+
+      resolveFetch();
+      for (let i = 0; i < 6; i += 1) {
+        await act(async () => {
+          await Promise.resolve();
+        });
+      }
+      // After a >3s sync with initial uploads, shows brief upload completion (no Dismiss button)
+      // and auto-dismisses after 3 seconds.
+      expect(findByTestId(renderer, "global-icloud-sync-strip-dismiss")).toBeNull();
+      await act(async () => {
+        jest.advanceTimersByTime(3_100);
+        await Promise.resolve();
+      });
+      expect(findByTestId(renderer, "global-icloud-sync-strip")).toBeNull();
+
+      await act(async () => {
+        renderer.unmount();
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

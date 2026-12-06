@@ -2,7 +2,7 @@ import type { GamesV1ApplyResult } from "../../../../../packages/storage/src/gam
 import type { ProgressV2SyncResult } from "../../../../../packages/storage/src/progress-sync-v2.ts";
 import { getActiveLocale, translate, type SupportedLocale } from "../../i18n/index.ts";
 
-export const SYNC_BANNER_REVEAL_DELAY_MS = 900;
+export const SYNC_BANNER_REVEAL_DELAY_MS = 3_000;
 export const SYNC_ARRIVAL_DISPLAY_MS = 4_500;
 export const SYNC_UPLOAD_COMPLETE_DISPLAY_MS = 3_000;
 export const SYNC_BULK_PUSH_THRESHOLD = 5;

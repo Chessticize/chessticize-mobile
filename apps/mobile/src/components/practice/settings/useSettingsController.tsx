@@ -66,8 +66,6 @@ import {
   IDLE_ICLOUD_SYNC_ACTIVITY,
   SYNC_ARRIVAL_DISPLAY_MS,
   SYNC_BANNER_REVEAL_DELAY_MS,
-  SYNC_BULK_PULL_THRESHOLD,
-  SYNC_BULK_PUSH_THRESHOLD,
   SYNC_UPLOAD_COMPLETE_DISPLAY_MS,
   type ICloudSyncActivityState
 } from "../../sync/iCloudSyncActivity.ts";
@@ -559,12 +557,6 @@ export function useSettingsController({
       if (reason === "app-background" || reason === "manual" || reason === "games-refresh") {
         pendingFollowUpSyncReasonRef.current = reason;
       }
-      if (reason === "manual" || reason === "games-refresh") {
-        syncBannerWasVisibleRef.current = true;
-        setICloudSyncActivity((current) =>
-          current.status === "syncing" ? { ...current, visible: true } : current
-        );
-      }
       return iCloudSyncInFlightRef.current;
     }
 
@@ -583,24 +575,18 @@ export function useSettingsController({
       setICloudSyncInProgress(true);
       const initialPendingCount = readPendingUploadCount();
       setICloudPendingUploadCount(initialPendingCount);
-      const startVisibleImmediately =
-        reason === "manual" ||
-        reason === "games-refresh" ||
-        initialPendingCount >= SYNC_BULK_PUSH_THRESHOLD;
-      syncBannerWasVisibleRef.current = startVisibleImmediately;
-      setICloudSyncActivity(createInitialSyncingActivity(startVisibleImmediately));
-      if (!startVisibleImmediately) {
-        syncBannerRevealTimerRef.current = setTimeout(() => {
-          syncBannerRevealTimerRef.current = null;
-          if (!isCurrent()) {
-            return;
-          }
-          syncBannerWasVisibleRef.current = true;
-          setICloudSyncActivity((current) =>
-            current.status === "syncing" ? { ...current, visible: true } : current
-          );
-        }, SYNC_BANNER_REVEAL_DELAY_MS);
-      }
+      syncBannerWasVisibleRef.current = false;
+      setICloudSyncActivity(createInitialSyncingActivity(false));
+      syncBannerRevealTimerRef.current = setTimeout(() => {
+        syncBannerRevealTimerRef.current = null;
+        if (!isCurrent()) {
+          return;
+        }
+        syncBannerWasVisibleRef.current = true;
+        setICloudSyncActivity((current) =>
+          current.status === "syncing" ? { ...current, visible: true } : current
+        );
+      }, SYNC_BANNER_REVEAL_DELAY_MS);
 
       let backgroundTaskAcquired = false;
       if (iCloudSyncClient.beginSyncBackgroundTask) {
@@ -657,10 +643,6 @@ export function useSettingsController({
             return;
           }
           const nowMs = currentTimeMs();
-          const hasSubstantiveTransfer =
-            (progress.phase === "pulling" && progress.pulledRecords >= SYNC_BULK_PULL_THRESHOLD) ||
-            (progress.phase === "applying" && progress.totalItems >= SYNC_BULK_PULL_THRESHOLD) ||
-            (progress.phase === "pushing" && progress.totalRecords >= SYNC_BULK_PUSH_THRESHOLD);
           const isTerminalStep =
             (progress.phase === "pushing" && progress.remainingRecords === 0) ||
             (progress.phase === "applying" && progress.appliedItems >= progress.totalItems);
@@ -672,9 +654,6 @@ export function useSettingsController({
             return;
           }
           lastProgressUiAtMs = nowMs;
-          if (hasSubstantiveTransfer) {
-            syncBannerWasVisibleRef.current = true;
-          }
           if (progress.phase === "pushing") {
             setICloudPendingUploadCount(progress.remainingRecords);
           }
@@ -682,13 +661,11 @@ export function useSettingsController({
             if (current.status !== "syncing") {
               return current;
             }
-            const visible = current.visible || hasSubstantiveTransfer;
             if (progress.phase === "pulling") {
               return {
                 ...current,
                 phase: "pulling",
-                pulledRecords: progress.pulledRecords,
-                visible
+                pulledRecords: progress.pulledRecords
               };
             }
             if (progress.phase === "applying") {
@@ -696,8 +673,7 @@ export function useSettingsController({
                 ...current,
                 phase: "applying",
                 appliedItems: progress.appliedItems,
-                totalApplyItems: progress.totalItems,
-                visible
+                totalApplyItems: progress.totalItems
               };
             }
             return {
@@ -705,8 +681,7 @@ export function useSettingsController({
               phase: "pushing",
               pushedRecords: progress.pushedRecords,
               remainingPushRecords: progress.remainingRecords,
-              totalPushRecords: progress.totalRecords,
-              visible
+              totalPushRecords: progress.totalRecords
             };
           });
         };
@@ -810,10 +785,7 @@ export function useSettingsController({
                 : current
             );
           }, SYNC_ARRIVAL_DISPLAY_MS);
-        } else if (
-          arrivalSummary.pushedRecords > 0 &&
-          (syncBannerWasVisibleRef.current || reason === "manual" || reason === "games-refresh")
-        ) {
+        } else if (arrivalSummary.pushedRecords > 0 && syncBannerWasVisibleRef.current) {
           setICloudSyncActivity({
             status: "arrived",
             summary: arrivalSummary,
