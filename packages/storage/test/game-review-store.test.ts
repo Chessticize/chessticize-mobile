@@ -565,6 +565,7 @@ function runStoreContractSuite(
       );
 
       // Archive arrowStored, then re-analyze keeping arrowStored + adding a new line puzzle (dropping old lineStored).
+      // Because lineStored already has historical attempts & review enrollment, reanalysis MUST preserve it active!
       store.archiveUserPuzzle(arrowStored.id, true);
       const replacementLine = makeExtractedLinePuzzle(g1.id, {
         idSeed: `${g1.id}:5:line:opponent_mistake_missed:pos2`,
@@ -578,15 +579,21 @@ function runStoreContractSuite(
         [arrowExtracted, replacementLine],
         { nowIso: "2026-10-04T00:00:00.000Z" }
       );
-      assert.equal(reanalyzed.length, 2);
+      assert.equal(reanalyzed.length, 3);
       // Preserves createdAt and archived flag on unchanged ID:
       const keptArrow = reanalyzed.find((p) => p.id === arrowStored.id)!;
       assert.equal(keptArrow.createdAt, "2026-10-02T00:00:00.000Z");
       assert.equal(keptArrow.archived, true);
-      assert.equal(store.getImportedGame(g1.id)?.puzzleCount, 1);
-      // Old lineStored has historical attempts so it is archived (hidden from active lists) so GamesV1
-      // fresh restores preserve historical Replay attempts without FK errors!
-      assert.equal(store.getUserPuzzle(lineStored.id)?.archived, true);
+      assert.equal(store.getImportedGame(g1.id)?.puzzleCount, 2);
+      // Old lineStored has historical attempts & Review enrollment so it stays active and enrolled!
+      assert.equal(store.getUserPuzzle(lineStored.id)?.archived, false);
+      assert.ok(
+        service.getReviewQueueState({
+          puzzleId: lineStored.id,
+          mode: "standard",
+          ratingKey: "ug_my_game_puzzles:standard"
+        })
+      );
       assert.ok(store.getPuzzle(lineStored.id));
       assert.equal(store.countAttempts({ puzzleId: lineStored.id }), 1);
 
@@ -595,7 +602,7 @@ function runStoreContractSuite(
         store = await ctx.reopen();
         assert.equal(store.listGamePlyEvaluations(g1.id).length, 3);
         assert.equal(store.countUserPuzzles({ gameId: g1.id, includeArchived: true }), 3);
-        assert.equal(store.countUserPuzzles({ gameId: g1.id, includeArchived: false }), 1);
+        assert.equal(store.countUserPuzzles({ gameId: g1.id, includeArchived: false }), 2);
       }
 
       // resetGameAnalysis clears cached ply evals and resets analysis metadata while preserving the game and puzzles:
@@ -1540,3 +1547,191 @@ test("SQLite v34 indexes eliminate temp B-tree sorts on hot Games/Puzzles querie
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+for (const factory of [
+  {
+    name: "MemoryStore",
+    create: async () => ({
+      store: new MemoryStore(),
+      cleanup: async () => {}
+    })
+  },
+  {
+    name: "SQLiteStore",
+    create: async () => {
+      const directory = await mkdtemp(join(tmpdir(), "chessticize-872-880-"));
+      const dbPath = join(directory, "test.sqlite");
+      const store = new SQLiteStore(dbPath);
+      store.migrate();
+      return {
+        store,
+        reopen: async () => {
+          store.close();
+          const reopened = new SQLiteStore(dbPath);
+          reopened.migrate();
+          return reopened;
+        },
+        cleanup: async () => {
+          await rm(directory, { recursive: true, force: true });
+        }
+      };
+    }
+  }
+]) {
+  test(`${factory.name}: atomic completeGameAnalysis, monotonic status guard, -M0 round-trip, and review/attempt preservation (#872, #880)`, async () => {
+    const ctx = await factory.create();
+    let store: MemoryStore | SQLiteStore = ctx.store;
+    try {
+      const g1 = makeImportedGame({ id: "chess_com:atomic-872" });
+      store.upsertImportedGames([g1], "2026-12-06T00:00:00.000Z");
+
+      // Terminal Black checkmate (-M0) and White checkmate (M0) plies:
+      const blackMateStored = storedGamePlyEvalFromEvaluation(
+        g1.id,
+        {
+          ply: 4,
+          moveNumber: 2,
+          color: "b",
+          uci: "d8h4",
+          san: "Qh4#",
+          fenBefore: "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3",
+          fenAfter: "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3",
+          scoreAfter: { kind: "mate", whiteMate: -0, sideToMoveMate: -0 },
+          whiteWinPercent: 0,
+          moverWinPercentBefore: 50,
+          moverWinPercentAfter: 100,
+          winPercentLoss: 0,
+          classification: "best",
+          clockBucket: "unknown",
+          isKeyMomentCandidate: false,
+          fromPreExistingEval: false
+        },
+        false
+      );
+      const whiteMateStored = storedGamePlyEvalFromEvaluation(
+        g1.id,
+        {
+          ply: 5,
+          moveNumber: 3,
+          color: "w",
+          uci: "d1h5",
+          san: "Qh5#",
+          fenBefore: "rnbqkbnr/pppp1ppp/8/4p3/8/8/PPPPPPPP/RNBQKBNR b KQkq - 1 3",
+          fenAfter: "rnbqkbnr/pppp1ppp/8/4p3/8/8/PPPPPPPP/RNBQKBNR b KQkq - 1 3",
+          scoreAfter: { kind: "mate", whiteMate: 0, sideToMoveMate: -0 },
+          whiteWinPercent: 100,
+          moverWinPercentBefore: 50,
+          moverWinPercentAfter: 100,
+          winPercentLoss: 0,
+          classification: "best",
+          clockBucket: "unknown",
+          isKeyMomentCandidate: false,
+          fromPreExistingEval: false
+        },
+        false
+      );
+
+      // Save Pass-1 done, then verify attempting to save "partial" NEVER downgrades pass1_done:
+      store.saveGamePlyEvaluations(g1.id, [blackMateStored, whiteMateStored], {
+        analysisStatus: "pass1_done",
+        analysisCheckpointPly: 5,
+        whiteAccuracy: 72,
+        blackAccuracy: 88,
+        updatedAt: "2026-12-06T00:01:00.000Z"
+      });
+      store.saveGamePlyEvaluations(g1.id, [blackMateStored], {
+        analysisStatus: "partial",
+        analysisCheckpointPly: 4,
+        updatedAt: "2026-12-06T00:02:00.000Z"
+      });
+      assert.equal(store.getImportedGame(g1.id)?.analysisStatus, "pass1_done");
+      assert.equal(store.getImportedGame(g1.id)?.analysisCheckpointPly, 5);
+
+      // Atomic completeGameAnalysis writes puzzles + plies + complete together:
+      const enrolledOnlyExtracted = makeExtractedLinePuzzle(g1.id, {
+        idSeed: `${g1.id}:enrolled-only`,
+        ply: 3
+      });
+      const unattemptedExtracted = makeExtractedArrowDuelPuzzle(g1.id, {
+        idSeed: `${g1.id}:unattempted`,
+        ply: 5
+      });
+      const completedPuzzles = store.completeGameAnalysis(g1.id, {
+        plyEvals: [blackMateStored, whiteMateStored],
+        statusUpdate: {
+          analysisCheckpointPly: 5,
+          whiteAccuracy: 72,
+          blackAccuracy: 88
+        },
+        puzzles: [enrolledOnlyExtracted, unattemptedExtracted],
+        gameMeta: { nowIso: "2026-12-06T00:03:00.000Z" }
+      });
+      assert.equal(store.getImportedGame(g1.id)?.analysisStatus, "complete");
+      assert.equal(completedPuzzles.length, 2);
+
+      // Enroll first puzzle in Review (without recording an attempt), leave second unattempted/unenrolled:
+      const service = new PracticeService(store);
+      const enrolledPuzzle = completedPuzzles.find((p) => p.puzzleKind === "line")!;
+      const unattemptedPuzzle = completedPuzzles.find((p) => p.puzzleKind === "arrow_duel")!;
+      const enrolledCtx = {
+        puzzleId: enrolledPuzzle.id,
+        mode: "standard" as const,
+        ratingKey: "ug_my_game_puzzles:standard"
+      };
+      service.enrollReview(enrolledCtx, "2026-12-06T00:04:00.000Z");
+
+      // Re-analyze returning a brand-new puzzle at a different decision (dropping both previous puzzles):
+      const freshPuzzle = makeExtractedLinePuzzle(g1.id, {
+        idSeed: `${g1.id}:fresh-reanalysis`,
+        ply: 9,
+        initialFen: LINE_PUZZLE_2_INITIAL_FEN,
+        solutionMoves: [...LINE_PUZZLE_2_MOVES]
+      });
+      const afterReanalysis = store.replaceGameUserPuzzles(g1.id, [freshPuzzle], {
+        nowIso: "2026-12-06T00:05:00.000Z"
+      });
+      // Review-enrolled puzzle MUST remain active and enrolled; unattempted/unenrolled puzzle retires!
+      assert.equal(afterReanalysis.length, 2);
+      assert.equal(store.getUserPuzzle(enrolledPuzzle.id)?.archived, false);
+      assert.ok(service.getReviewQueueState(enrolledCtx));
+      assert.equal(store.getUserPuzzle(unattemptedPuzzle.id)?.archived, true);
+      assert.equal(store.getUserPuzzle(unattemptedPuzzle.id)?.archiveReason, "retired");
+
+      // Reopen SQLite and verify -M0 / M0 sign survives persistence intact:
+      if ("reopen" in ctx && ctx.reopen) {
+        store = await ctx.reopen();
+      }
+      const hydrated = store.listGamePlyEvaluations(g1.id).map(gamePlyEvaluationFromStored);
+      const hydratedBlackMate = hydrated.find((p) => p.ply === 4)!;
+      const hydratedWhiteMate = hydrated.find((p) => p.ply === 5)!;
+      assert.equal(hydratedBlackMate.scoreAfter.kind, "mate");
+      assert.equal(Object.is(hydratedBlackMate.scoreAfter.whiteMate, -0), true);
+      assert.equal(hydratedWhiteMate.scoreAfter.kind, "mate");
+      assert.equal(Object.is(hydratedWhiteMate.scoreAfter.whiteMate, 0), true);
+
+      // SQLite rollback atomicity check: if completeGameAnalysis fails mid-transaction, game stays pass1_done:
+      if (store instanceof SQLiteStore) {
+        const g2 = makeImportedGame({ id: "chess_com:atomic-rollback" });
+        store.upsertImportedGames([g2], "2026-12-06T00:00:00.000Z");
+        store.saveGamePlyEvaluations(g2.id, [{ ...blackMateStored, gameId: g2.id }], {
+          analysisStatus: "pass1_done",
+          analysisCheckpointPly: 4
+        });
+        assert.throws(() => {
+          store.completeGameAnalysis("chess_com:nonexistent-game", {
+            plyEvals: [],
+            statusUpdate: { analysisCheckpointPly: 4 },
+            puzzles: [],
+            gameMeta: {}
+          });
+        });
+        assert.equal(store.getImportedGame(g2.id)?.analysisStatus, "pass1_done");
+      }
+    } finally {
+      if (store instanceof SQLiteStore) {
+        store.close();
+      }
+      await ctx.cleanup();
+    }
+  });
+}

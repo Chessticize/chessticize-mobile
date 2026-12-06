@@ -339,7 +339,11 @@ export function useGameReviewController({
         });
 
         if (cancelled || controller.signal.aborted || !report.isComplete) {
-          if (report.plies.length > 0 && latestStatusRef.current !== "complete") {
+          if (
+            report.plies.length > 0 &&
+            latestStatusRef.current !== "complete" &&
+            latestStatusRef.current !== "pass1_done"
+          ) {
             persistCheckpoint(report.plies, "partial", {
               whiteAccuracy: report.whiteAccuracy,
               blackAccuracy: report.blackAccuracy
@@ -348,6 +352,8 @@ export function useGameReviewController({
               setAnalysisStatus("partial");
               setScanPhase("paused");
             }
+          } else if (!cancelled) {
+            setScanPhase("paused");
           }
           return;
         }
@@ -359,6 +365,7 @@ export function useGameReviewController({
           whiteAccuracy: report.whiteAccuracy,
           blackAccuracy: report.blackAccuracy
         });
+        latestStatusRef.current = "pass1_done";
         setAnalysisStatus("pass1_done");
         setScanPhase("extracting_pass2");
 
@@ -399,15 +406,24 @@ export function useGameReviewController({
           return;
         }
 
-        const savedPuzzles = store.replaceGameUserPuzzles(game.id, extraction.puzzles, {
-          ...(game.playedAt ? { playedAt: game.playedAt } : {}),
-          ...(game.timeClass ? { timeClass: game.timeClass } : {})
+        const puzzlePlySet = new Set(extraction.puzzles.map((puzzle) => puzzle.ply));
+        const finalStoredEvals = report.plies.map((item) =>
+          storedGamePlyEvalFromEvaluation(game.id, item, puzzlePlySet.has(item.ply))
+        );
+        const savedPuzzles = store.completeGameAnalysis(game.id, {
+          plyEvals: finalStoredEvals,
+          statusUpdate: {
+            analysisCheckpointPly: report.checkpointPly,
+            whiteAccuracy: report.whiteAccuracy,
+            blackAccuracy: report.blackAccuracy
+          },
+          puzzles: extraction.puzzles,
+          gameMeta: {
+            ...(game.playedAt ? { playedAt: game.playedAt } : {}),
+            ...(game.timeClass ? { timeClass: game.timeClass } : {})
+          }
         });
         autoEnrollRecommendedPuzzlesForGame(practiceService, game.id);
-        persistCheckpoint(report.plies, "complete", {
-          whiteAccuracy: report.whiteAccuracy,
-          blackAccuracy: report.blackAccuracy
-        });
 
         if (cancelled) {
           return;
@@ -428,7 +444,11 @@ export function useGameReviewController({
         }
         setScanError("engine_analysis_failed");
         setScanPhase("error");
-        if (latestEvalsRef.current.length > 0) {
+        if (
+          latestStatusRef.current !== "complete" &&
+          latestStatusRef.current !== "pass1_done" &&
+          latestEvalsRef.current.length > 0
+        ) {
           persistCheckpoint(latestEvalsRef.current, "partial");
         }
       } finally {
@@ -446,7 +466,11 @@ export function useGameReviewController({
       if (scanAbortRef.current === controller) {
         scanAbortRef.current = null;
       }
-      if (latestStatusRef.current !== "complete" && latestEvalsRef.current.length > 0) {
+      if (
+        latestStatusRef.current !== "complete" &&
+        latestStatusRef.current !== "pass1_done" &&
+        latestEvalsRef.current.length > 0
+      ) {
         persistCheckpoint(latestEvalsRef.current, "partial");
       }
     };
@@ -466,7 +490,10 @@ export function useGameReviewController({
         ) {
           pausedByBackgroundRef.current = true;
           scanAbortRef.current.abort();
-          if (latestEvalsRef.current.length > 0) {
+          if (
+            latestStatusRef.current !== "pass1_done" &&
+            latestEvalsRef.current.length > 0
+          ) {
             persistCheckpoint(latestEvalsRef.current, "partial");
             setAnalysisStatus("partial");
           }

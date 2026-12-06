@@ -79,11 +79,14 @@ import {
   isUserGameSprintSession,
   matchesGameAnalysisStatusFilter,
   matchesUserPuzzleFilter,
+  maxGameAnalysisStatus,
   maxIsoTimestamp,
   nextIsoMillisecond,
+  normalizeStoredGamePlyEvalMateSign,
   sameImportedGameDraft,
   storedUserPuzzleToPuzzle,
   USER_PUZZLE_CONTENT_REVISION,
+  type CompleteGameAnalysisInput,
   type GameListFilter,
   type ImportedGamesSummary,
   type LinkedGameAccount,
@@ -1483,12 +1486,20 @@ export class MemoryStore implements PracticeStore {
       this.gamePlyEvals.set(gameId, gameEvals);
     }
     for (const item of evals) {
-      gameEvals.set(item.ply, { ...item, gameId });
+      gameEvals.set(item.ply, normalizeStoredGamePlyEvalMateSign({ ...item, gameId }));
     }
+    const effectiveStatus = maxGameAnalysisStatus(
+      game.analysisStatus,
+      statusUpdate.analysisStatus
+    );
+    const effectiveCheckpointPly = Math.max(
+      game.analysisCheckpointPly,
+      statusUpdate.analysisCheckpointPly
+    );
     const nextGame: StoredImportedGame = {
       ...game,
-      analysisStatus: statusUpdate.analysisStatus,
-      analysisCheckpointPly: statusUpdate.analysisCheckpointPly,
+      analysisStatus: effectiveStatus,
+      analysisCheckpointPly: effectiveCheckpointPly,
       ...(statusUpdate.whiteAccuracy === undefined
         ? game.whiteAccuracy === undefined
           ? {}
@@ -1669,34 +1680,79 @@ export class MemoryStore implements PracticeStore {
       }
     }
 
+    const activeReviewPuzzleIds = new Set<string>();
+    for (const item of this.reviewQueue.values()) {
+      activeReviewPuzzleIds.add(item.puzzleId);
+    }
+    const attemptedPuzzleIds = new Set<string>();
+    for (const attempt of this.attempts) {
+      attemptedPuzzleIds.add(attempt.puzzleId);
+    }
+
     const retiredPuzzleIds: string[] = [];
+    const preservedPriors: StoredUserPuzzle[] = [];
     for (const [decisionKey, stalePriors] of staleByDecisionKey) {
       const winner = winnerByDecisionKey.get(decisionKey);
-      this.migrateUserPuzzleReviews(stalePriors, winner, nowIso);
+      if (winner) {
+        this.migrateUserPuzzleReviews(stalePriors, winner, nowIso);
+        for (const prior of stalePriors) {
+          if (!prior.archived) {
+            this.userPuzzles.set(
+              prior.id,
+              cloneStoredUserPuzzle({
+                ...prior,
+                archived: true,
+                archiveReason: "retired",
+                contentRevision: Math.max(
+                  USER_PUZZLE_CONTENT_REVISION,
+                  (prior.contentRevision ?? 1) + 1
+                )
+              })
+            );
+            retiredPuzzleIds.push(prior.id);
+          }
+        }
+        continue;
+      }
+      const retirablePriors: StoredUserPuzzle[] = [];
       for (const prior of stalePriors) {
-        // Always archive retired puzzles on reanalysis rather than tombstoning them so attempts
-        // recorded offline on another device remain Replay-readable on every device & fresh restore.
-        if (!prior.archived) {
-          this.userPuzzles.set(
-            prior.id,
-            cloneStoredUserPuzzle({
-              ...prior,
-              archived: true,
-              archiveReason: "retired",
-              contentRevision: Math.max(
-                USER_PUZZLE_CONTENT_REVISION,
-                (prior.contentRevision ?? 1) + 1
-              )
-            })
-          );
-          retiredPuzzleIds.push(prior.id);
+        const isProtected =
+          !prior.archived &&
+          (activeReviewPuzzleIds.has(prior.id) || attemptedPuzzleIds.has(prior.id));
+        if (isProtected) {
+          preservedPriors.push(prior);
+        } else {
+          retirablePriors.push(prior);
+        }
+      }
+      if (retirablePriors.length > 0) {
+        this.migrateUserPuzzleReviews(retirablePriors, undefined, nowIso);
+        for (const prior of retirablePriors) {
+          // Always archive retired puzzles on reanalysis rather than tombstoning them so attempts
+          // recorded offline on another device remain Replay-readable on every device & fresh restore.
+          if (!prior.archived) {
+            this.userPuzzles.set(
+              prior.id,
+              cloneStoredUserPuzzle({
+                ...prior,
+                archived: true,
+                archiveReason: "retired",
+                contentRevision: Math.max(
+                  USER_PUZZLE_CONTENT_REVISION,
+                  (prior.contentRevision ?? 1) + 1
+                )
+              })
+            );
+            retiredPuzzleIds.push(prior.id);
+          }
         }
       }
     }
 
     this.importedGames.set(gameId, {
       ...game,
-      puzzleCount: nextStored.filter((item) => !item.archived).length,
+      puzzleCount:
+        nextStored.filter((item) => !item.archived).length + preservedPriors.length,
       updatedAt: nowIso
     });
 
@@ -1710,7 +1766,33 @@ export class MemoryStore implements PracticeStore {
     );
     this.gamesV1MutationVersions.userPuzzles += 1;
 
-    return nextStored.map(cloneStoredUserPuzzle);
+    if (preservedPriors.length === 0) {
+      return nextStored.map(cloneStoredUserPuzzle);
+    }
+    return [...nextStored, ...preservedPriors]
+      .sort((left, right) => left.gamePly - right.gamePly || left.id.localeCompare(right.id))
+      .map(cloneStoredUserPuzzle);
+  }
+
+  completeGameAnalysis(
+    gameId: string,
+    input: CompleteGameAnalysisInput
+  ): StoredUserPuzzle[] {
+    const game = this.importedGames.get(gameId);
+    if (!game) {
+      throw new Error(`Imported game ${gameId} was not found`);
+    }
+    const nowIso = input.gameMeta.nowIso ?? input.statusUpdate.updatedAt ?? new Date().toISOString();
+    const savedPuzzles = this.replaceGameUserPuzzles(gameId, input.puzzles, {
+      ...input.gameMeta,
+      nowIso
+    });
+    this.saveGamePlyEvaluations(gameId, input.plyEvals, {
+      ...input.statusUpdate,
+      analysisStatus: "complete",
+      updatedAt: nowIso
+    });
+    return savedPuzzles;
   }
 
   private migrateUserPuzzleReviews(
