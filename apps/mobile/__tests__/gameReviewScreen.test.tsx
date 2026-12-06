@@ -498,7 +498,6 @@ describe("GameReviewScreen (#767)", () => {
               BoardComponent={MockReviewBoard}
               engine={engine}
               game={game}
-              initialMode="moves"
               practiceService={service}
               store={store}
             />
@@ -714,7 +713,6 @@ describe("GameReviewScreen (#767)", () => {
               animateKeyMomentJump={false}
               BoardComponent={MockReviewBoard}
               game={store.getImportedGame(game.id)!}
-              initialMode="moves"
               practiceService={service}
               store={store}
             />
@@ -830,7 +828,6 @@ describe("GameReviewScreen (#767)", () => {
               animateKeyMomentJump={false}
               BoardComponent={MockReviewBoard}
               game={game}
-              initialMode="moves"
               moveFeedbackClient={moveFeedback}
               practiceService={service}
               store={store}
@@ -880,7 +877,6 @@ describe("GameReviewScreen (#767)", () => {
                 animateKeyMomentJump={true}
                 BoardComponent={MockReviewBoard}
                 game={game}
-                initialMode="moves"
                 practiceService={service}
                 store={store}
               />
@@ -1387,7 +1383,6 @@ describe("GameReviewScreen (#767)", () => {
                 engine={failingEngine}
                 game={okGame}
                 initialFreeAnalysisOpen
-                initialMode="moves"
                 practiceService={okService}
                 store={okStore}
               />
@@ -1512,6 +1507,120 @@ describe("GameReviewScreen (#767)", () => {
     expect(textContent(findByTestId(renderer, "game-review-verdict-bar"))).toContain(
       translate("en", "gameReview.classification.great")
     );
+
+    act(() => renderer.unmount());
+  });
+
+  it("reveals stored Best move with contrastive green/red board arrows on tap at zero engine cost (#879)", async () => {
+    const { store, service, game } = setupAnalyzedStore();
+    const existingEvals = store.listGamePlyEvaluations(game.id);
+    const updatedEvals = existingEvals.map((item) => {
+      if (item.ply === 7) {
+        return { ...item, bestMove: "h5f7" };
+      }
+      if (item.ply === 9) {
+        return { ...item, bestMove: "f3d1" };
+      }
+      return item;
+    });
+    store.saveGamePlyEvaluations(game.id, updatedEvals, {
+      analysisStatus: "complete",
+      analysisCheckpointPly: PARSED_SAMPLE.plies.length
+    });
+
+    let analyzeCalls = 0;
+    const trackingEngine: GameReviewLiveEngine = {
+      analyze: async () => {
+        analyzeCalls += 1;
+        return [];
+      }
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+            <GameReviewScreen
+              animateKeyMomentJump={false}
+              BoardComponent={MockReviewBoard}
+              engine={trackingEngine}
+              game={store.getImportedGame(game.id)!}
+              practiceService={service}
+              store={store}
+            />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+
+    // Ply 1 is "best": Best reveal button is hidden.
+    expect(queryByTestId(renderer, "game-review-best-button")).toBeNull();
+    expect(queryByTestId(renderer, "game-review-best-move-label")).toBeNull();
+
+    // Ply 6 is "blunder" without a stored bestMove: Best button stays hidden.
+    act(() => {
+      findByTestId(renderer, "move-strip-ply-6").props.onPress();
+    });
+    expect(queryByTestId(renderer, "game-review-best-button")).toBeNull();
+
+    // Ply 9 is "blunder" (Qc3) with bestMove "f3d1" (Qd1): non-spoiler default hides answer & arrows.
+    act(() => {
+      findByTestId(renderer, "move-strip-ply-9").props.onPress();
+    });
+    const ply9 = PARSED_SAMPLE.plies[8]!;
+    expect(textContent(findByTestId(renderer, "mock-board-fen"))).toBe(ply9.fenAfter);
+    expect(findByTestId(renderer, "game-review-best-button")).toBeTruthy();
+    expect(queryByTestId(renderer, "game-review-best-move-label")).toBeNull();
+    expect(queryByTestId(renderer, "game-review-arrow-overlay")).toBeNull();
+    expect(findByTestId(renderer, "game-review-square-badge-blunder")).toBeTruthy();
+
+    // Tap Best -> shows fenBefore, green best arrow (f3d1), red blunder arrow (f3c3), Best: Qd1, zero engine calls.
+    act(() => {
+      findByTestId(renderer, "game-review-best-button").props.onPress();
+    });
+    expect(textContent(findByTestId(renderer, "mock-board-fen"))).toBe(ply9.fenBefore);
+    expect(textContent(findByTestId(renderer, "game-review-best-move-label"))).toContain("Qd1");
+    expect(findByTestId(renderer, "game-review-arrow-best-f3d1")).toBeTruthy();
+    expect(findByTestId(renderer, "game-review-arrow-blunder-f3c3")).toBeTruthy();
+    expect(queryByTestId(renderer, "game-review-square-badge-blunder")).toBeNull();
+    expect(queryByTestId(renderer, "game-review-engine-panel")).toBeNull();
+    expect(analyzeCalls).toBe(0);
+
+    // Tap Best again -> collapses back to fenAfter and removes arrows.
+    act(() => {
+      findByTestId(renderer, "game-review-best-button").props.onPress();
+    });
+    expect(textContent(findByTestId(renderer, "mock-board-fen"))).toBe(ply9.fenAfter);
+    expect(queryByTestId(renderer, "game-review-best-move-label")).toBeNull();
+    expect(queryByTestId(renderer, "game-review-arrow-overlay")).toBeNull();
+    expect(findByTestId(renderer, "game-review-square-badge-blunder")).toBeTruthy();
+
+    // Mutual exclusivity with Why?: opening Why? dismisses Best, and opening Best dismisses Why?.
+    act(() => {
+      findByTestId(renderer, "game-review-best-button").props.onPress();
+    });
+    expect(findByTestId(renderer, "game-review-arrow-best-f3d1")).toBeTruthy();
+    act(() => {
+      findByTestId(renderer, "game-review-why-button").props.onPress();
+    });
+    expect(findByTestId(renderer, "game-review-why-panel")).toBeTruthy();
+    expect(queryByTestId(renderer, "game-review-best-move-label")).toBeNull();
+    expect(queryByTestId(renderer, "game-review-arrow-best-f3d1")).toBeNull();
+
+    act(() => {
+      findByTestId(renderer, "game-review-best-button").props.onPress();
+    });
+    expect(queryByTestId(renderer, "game-review-why-panel")).toBeNull();
+    expect(findByTestId(renderer, "game-review-arrow-best-f3d1")).toBeTruthy();
+
+    // Stepping to another ply resets Best reveal cleanly.
+    act(() => {
+      findByTestId(renderer, "game-review-step-prev").props.onPress();
+    });
+    expect(queryByTestId(renderer, "game-review-best-move-label")).toBeNull();
+    expect(queryByTestId(renderer, "game-review-arrow-overlay")).toBeNull();
+    expect(analyzeCalls).toBe(0);
 
     act(() => renderer.unmount());
   });

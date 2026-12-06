@@ -18,8 +18,7 @@ import { PracticeService } from "../../../packages/storage/src/practice-service.
 import {
   GameReviewScreen,
   type GameReviewBoardComponent,
-  type GameReviewLiveEngine,
-  type GameReviewMode
+  type GameReviewLiveEngine
 } from "../../mobile/src/components/gameReview/index.tsx";
 import { usePracticeViewport } from "../../mobile/src/components/PracticeViewport.tsx";
 import { useTheme } from "../../mobile/src/theme/index.ts";
@@ -48,16 +47,21 @@ type GameReviewStoryFixtureKind =
   | "end_summary";
 
 function buildStoryPlyEvals(gameId: string, count = PARSED_STORY_GAME.plies.length): StoredGamePlyEval[] {
-  const entries: Array<{ cp: number; cls: StoredGamePlyEval["classification"]; win: number }> = [
+  const entries: Array<{
+    cp: number;
+    cls: StoredGamePlyEval["classification"];
+    win: number;
+    bestMove?: string;
+  }> = [
     { cp: 20, cls: "book", win: 52 },
     { cp: 15, cls: "book", win: 51 },
-    { cp: -30, cls: "inaccuracy", win: 47 },
+    { cp: -30, cls: "inaccuracy", win: 47, bestMove: "g1f3" },
     { cp: -20, cls: "best", win: 48 },
     { cp: -25, cls: "good", win: 48 },
-    { cp: 900, cls: "blunder", win: 96 },
-    { cp: -40, cls: "missed_win", win: 46 },
+    { cp: 900, cls: "blunder", win: 96, bestMove: "g7g6" },
+    { cp: -40, cls: "missed_win", win: 46, bestMove: "h5f7" },
     { cp: -60, cls: "best", win: 44 },
-    { cp: -350, cls: "blunder", win: 21 },
+    { cp: -350, cls: "blunder", win: 21, bestMove: "f3d1" },
     { cp: -360, cls: "best", win: 20 }
   ];
 
@@ -83,6 +87,7 @@ function buildStoryPlyEvals(gameId: string, count = PARSED_STORY_GAME.plies.leng
       moverWinPercentAfter: moverAfter,
       winPercentLoss: Math.max(0, moverBefore - moverAfter),
       classification: item.cls,
+      ...(item.bestMove ? { bestMove: item.bestMove } : {}),
       clockBucket: "unknown",
       isKeyMomentCandidate: item.cls === "blunder" || item.cls === "missed_win",
       fromPreExistingEval: false,
@@ -193,11 +198,11 @@ function createStoryEngine(kind: GameReviewStoryFixtureKind): GameReviewLiveEngi
 
 function GameReviewStoryFrame({
   fixture,
-  initialMode,
+  initialPly,
   initialFreeAnalysisOpen
 }: {
   fixture: GameReviewStoryFixtureKind;
-  initialMode?: GameReviewMode;
+  initialPly?: number;
   initialFreeAnalysisOpen?: boolean;
 }): React.JSX.Element {
   const viewport = usePracticeViewport();
@@ -305,7 +310,7 @@ function GameReviewStoryFrame({
         game={game}
         initialFreeAnalysisOpen={initialFreeAnalysisOpen}
         initialHighlights={highlights}
-        initialMode={initialMode}
+        initialPly={initialPly}
         onBack={() => undefined}
         onPracticeGamePuzzles={() => undefined}
         practiceService={service}
@@ -325,7 +330,7 @@ type Story = StoryObj<typeof meta>;
 
 export const Scanning: Story = {
   name: "Scanning (Pass 1 live)",
-  args: { fixture: "scanning", initialMode: "moves" },
+  args: { fixture: "scanning" },
   play: async ({ canvasElement }) => {
     await waitForTestId(canvasElement, "game-review-scan-banner");
     await waitForTestId(canvasElement, "game-review-eval-graph");
@@ -334,55 +339,27 @@ export const Scanning: Story = {
 };
 
 export const KeyMomentArrowDuel: Story = {
-  name: "Key Moment · Arrow Duel prompt",
-  args: { fixture: "arrow_duel_prompt", initialMode: "moments" },
+  name: "Key Moment · Blunder review",
+  args: { fixture: "arrow_duel_prompt", initialPly: 9 },
   play: async ({ canvasElement }) => {
     await waitForTestId(canvasElement, "game-review-board-frame");
     await waitForTestId(canvasElement, "game-review-eval-graph");
     await waitForTestId(canvasElement, "game-review-verdict-bar");
+    await waitForTestId(canvasElement, "game-review-best-button");
+    await waitForTestId(canvasElement, "game-review-why-button");
     await waitForTestId(canvasElement, "game-review-summary-puzzles");
   }
 };
 
-export const KeyMomentLine: Story = {
-  name: "Key Moment · Line prompt",
-  args: { fixture: "line_prompt", initialMode: "moments" },
+export const BestMoveReveal: Story = {
+  name: "Best Move Reveal (Green & Red arrows)",
+  args: { fixture: "arrow_duel_prompt", initialPly: 9 },
   play: async ({ canvasElement }) => {
-    await waitForTestId(canvasElement, "key-moment-prompt-cue");
-    await waitForText(canvasElement, "Line");
-  }
-};
-
-export const RetrySolved: Story = {
-  name: "Retry · Solved",
-  args: { fixture: "arrow_duel_prompt", initialMode: "moments" },
-  play: async ({ canvasElement }) => {
-    await waitForTestId(canvasElement, "key-moment-candidate-f3d1");
-    await clickTestId(canvasElement, "key-moment-candidate-f3d1");
-    await waitForTestId(canvasElement, "key-moment-solved-state");
-    await waitForText(canvasElement, "Great find!");
-    await waitForText(canvasElement, "Add to Review");
-  }
-};
-
-export const RetryFailedAutoEnrolled: Story = {
-  name: "Retry · Failed (Auto-enrolled)",
-  args: { fixture: "arrow_duel_prompt", initialMode: "moments" },
-  play: async ({ canvasElement }) => {
-    await waitForTestId(canvasElement, "key-moment-candidate-f3c3");
-    await clickTestId(canvasElement, "key-moment-candidate-f3c3");
-    await waitForTestId(canvasElement, "key-moment-failed-state");
-    await waitForTestId(canvasElement, "key-moment-auto-enrolled-badge");
-    await waitForTestId(canvasElement, "key-moment-punishment-line");
-  }
-};
-
-export const HighlightCaught: Story = {
-  name: "Highlight · Opponent blunder caught",
-  args: { fixture: "highlight_caught", initialMode: "moments" },
-  play: async ({ canvasElement }) => {
-    await waitForTestId(canvasElement, "key-moment-highlight-badge");
-    await waitForText(canvasElement, "Great catch!");
+    await waitForTestId(canvasElement, "game-review-best-button");
+    await clickTestId(canvasElement, "game-review-best-button");
+    await waitForTestId(canvasElement, "game-review-best-move-label");
+    await waitForTestId(canvasElement, "game-review-arrow-best-f3d1");
+    await waitForTestId(canvasElement, "game-review-arrow-blunder-f3c3");
   }
 };
 
@@ -390,7 +367,6 @@ export const FreeEngineAnalysis: Story = {
   name: "Free Stockfish analysis",
   args: {
     fixture: "end_summary",
-    initialMode: "moves",
     initialFreeAnalysisOpen: true
   },
   play: async ({ canvasElement }) => {
@@ -402,7 +378,7 @@ export const FreeEngineAnalysis: Story = {
 
 export const EndSummary: Story = {
   name: "End Summary",
-  args: { fixture: "end_summary", initialMode: "moves" },
+  args: { fixture: "end_summary" },
   play: async ({ canvasElement }) => {
     await waitForTestId(canvasElement, "game-review-summary-card");
     await waitForText(canvasElement, "74%");
@@ -413,7 +389,7 @@ export const EndSummary: Story = {
 
 export const AccessibilityLargeText: Story = {
   name: "Accessibility large text",
-  args: { fixture: "arrow_duel_prompt", initialMode: "moments" },
+  args: { fixture: "arrow_duel_prompt", initialPly: 9 },
   render: (args) => (
     <LabTextSize fontScale={ACCESSIBILITY_LARGE_FONT_SCALE}>
       <GameReviewStoryFrame {...args} />
@@ -421,6 +397,8 @@ export const AccessibilityLargeText: Story = {
   ),
   play: async ({ canvasElement }) => {
     await waitForTestId(canvasElement, "game-review-screen");
-    await waitForTestId(canvasElement, "key-moment-candidate-f3d1");
+    await waitForTestId(canvasElement, "game-review-best-button");
+    await clickTestId(canvasElement, "game-review-best-button");
+    await waitForTestId(canvasElement, "game-review-best-move-label");
   }
 };

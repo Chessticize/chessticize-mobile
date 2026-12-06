@@ -2,7 +2,6 @@ import type React from "react";
 import type { MoveResult } from "react-native-chessboard";
 import type {
   AnalysisScore,
-  ArrowDuelState,
   EngineAnalysisLine,
   EngineSearchRequest,
   GameHighlightMoment,
@@ -10,9 +9,7 @@ import type {
   GameReviewEngine,
   MoveClassification,
   ParsedGame,
-  PuzzleExtractionEngine,
-  PuzzleLineState,
-  ReviewContext
+  PuzzleExtractionEngine
 } from "../../../../../packages/core/src/index.ts";
 import type {
   GameAnalysisStatus,
@@ -25,8 +22,6 @@ import type { PracticeService } from "../../../../../packages/storage/src/practi
 export interface GameReviewLiveEngine extends GameReviewEngine, PuzzleExtractionEngine {
   analyze(request: EngineSearchRequest): Promise<EngineAnalysisLine[]>;
 }
-
-export type GameReviewMode = "moments" | "moves";
 
 export type GameReviewScanPhase =
   | "idle"
@@ -95,24 +90,6 @@ export type KeyMomentSwingItem = {
 
 export type KeyMomentItem = KeyMomentPuzzleItem | KeyMomentHighlightItem | KeyMomentSwingItem;
 
-export type KeyMomentRetryStatus = "prompt" | "solved" | "failed" | "skipped" | "highlight" | "swing";
-
-export type KeyMomentRetryState = {
-  momentId: string;
-  status: KeyMomentRetryStatus;
-  lineState?: PuzzleLineState;
-  duelState?: ArrowDuelState;
-  candidates?: string[];
-  selectedMove?: string;
-  expectedMove?: string;
-  punishmentStartFen?: string;
-  punishmentLine: string[];
-  showingRefutation: boolean;
-  refutationStep: number;
-  autoEnrolledInReview: boolean;
-  reviewContext?: ReviewContext;
-};
-
 export type GameReviewBoardArrow = {
   move: string;
   role: "candidate" | "best" | "blunder" | "engine" | "highlight";
@@ -153,7 +130,6 @@ export interface UseGameReviewControllerParams {
   practiceService: PracticeService;
   engine?: GameReviewLiveEngine | null;
   initialHighlights?: readonly GameHighlightMoment[];
-  initialMode?: GameReviewMode;
   initialPly?: number;
   initialFreeAnalysisOpen?: boolean;
   pass1Depth?: number;
@@ -183,15 +159,10 @@ export interface GameReviewController {
   criticalPlies: number[];
   hasNextCritical: boolean;
   flipped: boolean;
-  mode: GameReviewMode;
   keyMoments: KeyMomentItem[];
   activeMomentIndex: number;
   activeMoment: KeyMomentItem | null;
-  activeRetryState: KeyMomentRetryState | null;
-  retryStatesByMomentId: Readonly<Record<string, KeyMomentRetryState>>;
   boardArrows: GameReviewBoardArrow[];
-  arrowDuelCandidates: string[] | null;
-  isPromptHidingAnswer: boolean;
   userPuzzles: StoredUserPuzzle[];
   enrolledPuzzleIds: ReadonlySet<string>;
   removedPuzzleIds: ReadonlySet<string>;
@@ -202,6 +173,9 @@ export interface GameReviewController {
   freeAnalysisLines: EngineAnalysisLine[];
   freeAnalysisError: string | null;
   showEngineArrows: boolean;
+  bestMoveRevealed: boolean;
+  canRevealBestMove: boolean;
+  revealedBestMoveSan: string | null;
   whyOpen: boolean;
   whyLoading: boolean;
   whyBaseFen: string | null;
@@ -212,7 +186,6 @@ export interface GameReviewController {
   isExploringOffLine: boolean;
   explorationPliesCount: number;
   isFastForwarding: boolean;
-  setMode: (mode: GameReviewMode) => void;
   selectPly: (ply: number) => void;
   stepFirst: () => void;
   stepPrev: () => void;
@@ -224,18 +197,14 @@ export interface GameReviewController {
   selectKeyMoment: (index: number) => void;
   prevKeyMoment: () => void;
   nextKeyMoment: () => void;
-  skipActiveKeyMoment: () => void;
-  retryActiveKeyMoment: () => void;
   submitBoardMove: (uci: string) => void;
-  selectArrowDuelCandidate: (uci: string) => void;
-  toggleRefutationPlayback: () => void;
-  stepRefutationForward: () => void;
-  stepRefutationBackward: () => void;
   togglePuzzleReviewEnrollment: (puzzle: StoredUserPuzzle) => void;
   enrollRecommendedPuzzlesInReview: () => void;
   enrollAllPuzzlesInReview: () => void;
   toggleFreeAnalysis: () => void;
   toggleShowEngineArrows: () => void;
+  toggleBestMoveReveal: () => void;
+  closeBestMoveReveal: () => void;
   toggleWhyRefutation: () => void;
   closeWhyRefutation: () => void;
   selectWhyStep: (step: number) => void;
