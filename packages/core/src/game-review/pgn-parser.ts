@@ -59,6 +59,7 @@ export interface ParsedGame {
   opening?: string;
   termination?: string;
   initialFen?: string;
+  initialEval?: AnalysisScore;
   plies: ParsedGamePly[];
 }
 
@@ -402,10 +403,18 @@ function parseSinglePgnGame(chunk: string): ParsedGame {
   }
 
   const movetext = movetextLines.join("\n");
-  const { moves: moveTokens, resultToken } = tokenizeMainlineMovetext(movetext);
+  const { moves: moveTokens, leadingComments, resultToken } =
+    tokenizeMainlineMovetext(movetext);
 
   const initialFen = nonEmptyHeader(headers["FEN"]);
   const chess = initialFen ? new Chess(initialFen) : new Chess();
+  const leadingComment = leadingComments
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+    .join(" ");
+  const initialEval = leadingComment
+    ? parseEvalComment(leadingComment, chess.fen())
+    : undefined;
 
   const timeControl = nonEmptyHeader(headers["TimeControl"]);
   const timeClass = normalizeTimeClass(timeControl);
@@ -514,15 +523,18 @@ function parseSinglePgnGame(chunk: string): ParsedGame {
     ...(opening !== undefined ? { opening } : {}),
     ...(termination !== undefined ? { termination } : {}),
     ...(initialFen !== undefined ? { initialFen } : {}),
+    ...(initialEval !== undefined ? { initialEval } : {}),
     plies
   };
 }
 
 function tokenizeMainlineMovetext(movetext: string): {
   moves: MainlineMoveToken[];
+  leadingComments: string[];
   resultToken?: string;
 } {
   const moves: MainlineMoveToken[] = [];
+  const leadingComments: string[] = [];
   let resultToken: string | undefined;
   let index = 0;
   let variationDepth = 0;
@@ -550,10 +562,14 @@ function tokenizeMainlineMovetext(movetext: string): {
       if (index < movetext.length && movetext[index] === "}") {
         index += 1;
       }
-      if (variationDepth === 0 && moves.length > 0) {
-        const lastMove = moves[moves.length - 1];
-        if (lastMove) {
-          lastMove.comments.push(commentBody);
+      if (variationDepth === 0) {
+        if (moves.length > 0) {
+          const lastMove = moves[moves.length - 1];
+          if (lastMove) {
+            lastMove.comments.push(commentBody);
+          }
+        } else {
+          leadingComments.push(commentBody);
         }
       }
       continue;
@@ -566,10 +582,14 @@ function tokenizeMainlineMovetext(movetext: string): {
         index += 1;
       }
       const commentBody = movetext.slice(start, index);
-      if (variationDepth === 0 && moves.length > 0) {
-        const lastMove = moves[moves.length - 1];
-        if (lastMove) {
-          lastMove.comments.push(commentBody);
+      if (variationDepth === 0) {
+        if (moves.length > 0) {
+          const lastMove = moves[moves.length - 1];
+          if (lastMove) {
+            lastMove.comments.push(commentBody);
+          }
+        } else {
+          leadingComments.push(commentBody);
         }
       }
       continue;
@@ -636,6 +656,7 @@ function tokenizeMainlineMovetext(movetext: string): {
 
   return {
     moves,
+    leadingComments,
     ...(resultToken !== undefined ? { resultToken } : {})
   };
 }

@@ -120,7 +120,6 @@ export interface FenEvalCache {
  * above it we include the exact halfmove clock so endgame 50-move positions never collide.
  */
 const HALFMOVE_CACHE_BUCKET_THRESHOLD = 40;
-const STANDARD_START_FEN_KEY = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
 
 export const DEFAULT_BOOK_MAX_PLY = 8;
 
@@ -140,14 +139,6 @@ export function normalizeEvalFenKey(fen: string): string {
   return base;
 }
 
-function isNonStandardStartFen(fen?: string): boolean {
-  if (!fen) {
-    return false;
-  }
-  const parts = fen.trim().split(/\s+/);
-  return parts.slice(0, 4).join(" ") !== STANDARD_START_FEN_KEY;
-}
-
 export interface EvaluateGamePass1Options {
   depth?: number;
   nodes?: number;
@@ -155,6 +146,8 @@ export interface EvaluateGamePass1Options {
   multiPv?: number;
   priority?: "interactive" | "batch";
   usePreExistingEvals?: boolean;
+  /** Optional root position evaluation before ply 1 (e.g. non-standard [FEN] setup). */
+  initialEval?: AnalysisScore;
   initialEvaluations?: readonly GamePlyEvaluation[];
   /** Optional cross-game FEN evaluation cache (e.g. shared opening positions across a batch). */
   fenEvalCache?: FenEvalCache;
@@ -382,56 +375,15 @@ export async function evaluateGamePass1({
     });
   }
 
-  // Fast path: hydrate from complete pre-existing PGN [%eval] annotations with zero engine calls
-  // for standard starting positions. Non-standard [FEN] setup games perform a single root eval
-  // when starting from ply 0 so move 1 compares against the true setup score rather than 0.0.
+  // Fast path: hydrate from complete pre-existing PGN [%eval] annotations with zero engine calls.
+  // Preserves any explicit `options.initialEval` or leading root `{ [%eval ...] }` comment on
+  // non-standard `[FEN]` setup games while keeping the zero-engine fast-path contract intact.
   if (hasCompletePreExistingEvals) {
     const startIndex = evaluatedPlies.length;
-    let initialScore: AnalysisScore =
-      startIndex > 0 ? inferInitialScore(parsedGame, evaluatedPlies) : EVEN_SCORE;
-
-    if (
-      startIndex === 0 &&
-      isNonStandardStartFen(parsedGame.initialFen ?? parsedGame.plies[0]?.fenBefore) &&
-      parsedGame.plies[0]
-    ) {
-      try {
-        const rootLines = await engine.analyze({
-          fen: parsedGame.plies[0].fenBefore,
-          depth,
-          nodes,
-          ...(options.movetimeMs !== undefined ? { movetimeMs: options.movetimeMs } : {}),
-          multiPv: 1,
-          newGame: true,
-          priority,
-          ...(signal !== undefined ? { signal } : {})
-        });
-        if (signal?.aborted) {
-          return buildReport({
-            parsedGame,
-            ...(userColor !== undefined ? { userColor } : {}),
-            plies: evaluatedPlies,
-            initialScore,
-            isComplete: false
-          });
-        }
-        const sortedRoot = sortLines(rootLines);
-        if (sortedRoot[0]?.score) {
-          initialScore = sortedRoot[0].score;
-        }
-      } catch (error) {
-        if (signal?.aborted || isAbortError(error)) {
-          return buildReport({
-            parsedGame,
-            ...(userColor !== undefined ? { userColor } : {}),
-            plies: evaluatedPlies,
-            initialScore,
-            isComplete: false
-          });
-        }
-        throw error;
-      }
-    }
+    const initialScore: AnalysisScore =
+      options.initialEval ??
+      parsedGame.initialEval ??
+      (startIndex > 0 ? inferInitialScore(parsedGame, evaluatedPlies) : EVEN_SCORE);
 
     let prevScore: AnalysisScore =
       startIndex > 0

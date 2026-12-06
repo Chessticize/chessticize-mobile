@@ -819,31 +819,46 @@ test("normalizeEvalFenKey shares opening transpositions but separates 50-move en
   assert.notEqual(normalizeEvalFenKey(endgameHalf98), normalizeEvalFenKey(endgameHalf99));
 });
 
-test("non-standard [FEN] pre-evaluated PGN evaluates root setup score instead of assuming 0.0 (#874)", async () => {
+test("non-standard [FEN] preserves root initialEval in both pre-evaluated PGN and engine paths (#874)", async () => {
   // White is up a full queen (+900 cp) in the setup FEN, then blunders Qxe2? giving away the queen (0.0).
   const setupFen = "4k3/8/8/8/8/8/4r3/3QK3 w - - 0 1";
-  const pgn = [
+  const preEvalPgn = [
     '[SetUp "1"]',
     `[FEN "${setupFen}"]`,
     '[Result "1/2-1/2"]',
     "",
-    "1. Qxe2+ { [%eval 0.00] } 1... Kf8 { [%eval 0.00] } 1/2-1/2"
+    "{ [%eval +9.00] } 1. Qxe2+ { [%eval 0.00] } 1... Kf8 { [%eval 0.00] } 1/2-1/2"
   ].join("\n");
 
-  const { engine, requests } = createFakeEngine(
-    new Map([[setupFen, { score: cpScore(900, "w") }]])
-  );
-  const report = await evaluateGamePass1({ pgn, engine });
+  const preEvalRun = createFakeEngine(new Map());
+  const preEvalReport = await evaluateGamePass1({ pgn: preEvalPgn, engine: preEvalRun.engine });
 
-  // Single root engine call on setupFen so ply 1 compares against +900 cp, NOT 0.0!
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0]?.fen, setupFen);
-  assert.equal(report.evalGraph[0]?.score.kind, "cp");
-  if (report.evalGraph[0]?.score.kind === "cp") {
-    assert.equal(report.evalGraph[0].score.whiteCentipawns, 900);
+  // Zero engine calls on pre-evaluated PGN while preserving leading root [%eval +9.00]:
+  assert.equal(preEvalRun.requests.length, 0);
+  assert.equal(preEvalReport.evalGraph[0]?.score.kind, "cp");
+  if (preEvalReport.evalGraph[0]?.score.kind === "cp") {
+    assert.equal(preEvalReport.evalGraph[0].score.whiteCentipawns, 900);
   }
-  assert.equal(report.plies[0]?.classification, "missed_win");
-  assert.ok((report.plies[0]?.winPercentLoss ?? 0) > 40);
+  assert.equal(preEvalReport.plies[0]?.classification, "missed_win");
+  assert.ok((preEvalReport.plies[0]?.winPercentLoss ?? 0) > 40);
+
+  // Engine path (no [%eval] tags) evaluates setupFen directly and preserves initialScore:
+  const rawPgn = [
+    '[SetUp "1"]',
+    `[FEN "${setupFen}"]`,
+    '[Result "1/2-1/2"]',
+    "",
+    "1. Qxe2+ Kf8 1/2-1/2"
+  ].join("\n");
+  const engineRun = createFakeEngine(
+    new Map([[setupFen, { score: cpScore(900, "w"), bestMove: "d1d8" }]])
+  );
+  const engineReport = await evaluateGamePass1({ pgn: rawPgn, engine: engineRun.engine });
+  assert.equal(engineReport.evalGraph[0]?.score.kind, "cp");
+  if (engineReport.evalGraph[0]?.score.kind === "cp") {
+    assert.equal(engineReport.evalGraph[0].score.whiteCentipawns, 900);
+  }
+  assert.equal(engineReport.plies[0]?.classification, "missed_win");
 });
 
 test("bookMaxPly: DEFAULT_BOOK_MAX_PLY (8) activates book moves for equal ECO openings without hiding early blunders (#877)", async () => {
