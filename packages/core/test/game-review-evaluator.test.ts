@@ -7,6 +7,7 @@ import {
   classifyMove,
   computeMoveAccuracy,
   computeSideAccuracy,
+  createBoundedFenEvalCache,
   DEFAULT_BOOK_MAX_PLY,
   evaluateGamePass1,
   isKeyMomentCandidatePly,
@@ -885,4 +886,46 @@ test("bookMaxPly: DEFAULT_BOOK_MAX_PLY (8) activates book moves for equal ECO op
   assert.equal(report.plies[5]?.classification, "blunder");
   assert.equal(report.summaryBySide.w.classifications.book, 3);
   assert.equal(report.summaryBySide.b.classifications.book, 2);
+});
+
+test("PGN clock parsing handles move-1 increment and missing [%clk] gaps without leaking elapsed time (#875)", () => {
+  // 60+5 game: White spends 4s on move 1 -> remaining 61s (> base 60s) must compute 4s, NOT 0s/impulsive!
+  // Move 2 omits [%clk], move 3 has [%clk 0:00:40] -> timeSpentSec must be undefined (not 26s!).
+  const pgn = [
+    '[TimeControl "60+5"]',
+    '[Result "*"]',
+    "",
+    "1. e4 {[%clk 0:01:01]} e5 {[%clk 0:01:03]}",
+    "2. Nf3 Nc6 {[%clk 0:01:00]}",
+    "3. Bb5 {[%clk 0:00:40]} a6 {[%clk 0:00:55]} *"
+  ].join("\n");
+
+  const parsed = parsePgnGame(pgn);
+  // Ply 1 (White 1. e4): 60 + 5 - 61 = 4s spent -> NOT impulsive!
+  assert.equal(parsed.plies[0]?.timeSpentSec, 4);
+  assert.notEqual(parsed.plies[0]?.clockBucket, "impulsive");
+  // Ply 2 (Black 1... e5): 60 + 5 - 63 = 2s spent
+  assert.equal(parsed.plies[1]?.timeSpentSec, 2);
+  // Ply 3 (White 2. Nf3): missing [%clk] -> undefined
+  assert.equal(parsed.plies[2]?.clockRemainingSec, undefined);
+  assert.equal(parsed.plies[2]?.timeSpentSec, undefined);
+  // Ply 5 (White 3. Bb5): follows missing [%clk] gap -> timeSpentSec must be undefined!
+  assert.equal(parsed.plies[4]?.clockRemainingSec, 40);
+  assert.equal(parsed.plies[4]?.timeSpentSec, undefined);
+});
+
+test("createBoundedFenEvalCache uses oldest-half eviction instead of cold-clearing all entries (#881)", () => {
+  const cache = createBoundedFenEvalCache(4);
+  const dummy = { lines: [{ move: "e2e4", pv: ["e2e4"], multipv: 1, depth: 10, score: cpScore(20) }] };
+  cache.set("k1", dummy);
+  cache.set("k2", dummy);
+  cache.set("k3", dummy);
+  cache.set("k4", dummy);
+  // Inserting k5 triggers oldest-half eviction (evicts k1, k2; retains k3, k4, k5!)
+  cache.set("k5", dummy);
+  assert.equal(cache.get("k1"), undefined);
+  assert.equal(cache.get("k2"), undefined);
+  assert.ok(cache.get("k3"));
+  assert.ok(cache.get("k4"));
+  assert.ok(cache.get("k5"));
 });

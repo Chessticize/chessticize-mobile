@@ -8,8 +8,39 @@ import {
   isWithinReviewDifficultyBand,
   normalizeGameRatingToPuzzleScale
 } from "./difficulty.ts";
+import type { GamePuzzleMomentKind } from "./types.ts";
 
 export const MIN_RECOMMENDED_CALIBER_SCORE = 60;
+
+export const AUTO_REVIEW_REGULAR_MAX_PLIES = 6;
+export const AUTO_REVIEW_LINE_MIN_CP = -75;
+export const AUTO_REVIEW_ARROW_DUEL_MIN_CP = -150;
+
+export const NON_SPECIFIC_AUTO_REVIEW_TAGS: ReadonlySet<string> = new Set<string>([
+  "advantage",
+  "crushing",
+  "equality",
+  "short",
+  "long",
+  "verylong",
+  "onemove",
+  "one_move",
+  "mate",
+  "quietmove",
+  "quiet_move",
+  "opening",
+  "middlegame",
+  "endgame"
+]);
+
+export const HARD_DISQUALIFYING_AUTO_REVIEW_TAGS: ReadonlySet<string> = new Set<string>([
+  "matein4",
+  "matein5",
+  "mate_in_4",
+  "mate_in_5",
+  "verylong",
+  "very_long"
+]);
 
 export interface ExternalGameRatingSignal {
   rating: number;
@@ -93,6 +124,127 @@ export interface RecommendedGamePuzzleCandidate {
   timeClass?: string;
   caliberScore?: number;
   archived?: boolean;
+  /** Optional structural fields shared with `StoredUserPuzzle` and `ExtractedGamePuzzle` for hard pedagogy gating. */
+  puzzleKind?: "line" | "arrow_duel";
+  momentKind?: GamePuzzleMomentKind;
+  themes?: readonly string[];
+  lengthTag?: string;
+  solutionMoves?: readonly string[];
+  cp?: number;
+  stockfishBestMove?: string;
+  arrowDuel?: {
+    decisionFen: string;
+    bestMove: string;
+    blunderMove: string;
+  };
+}
+
+/**
+ * Shared hard pedagogy & caliber eligibility predicate used by extraction,
+ * Games Hub recommendations, and auto-enrollment.
+ *
+ * Hard-excludes:
+ * - Caught highlights (`opponent_*_caught`)
+ * - Severe time-trouble / impulsive blunders (using `classifyClockBucket`)
+ * - `veryLong` / `mateIn4` / `mateIn5` / >6-ply lines and motif-less multi-move lines
+ * - Thrown-win Arrow Duels below `-150 cp` (aligned with `THROWN_WIN_OPPONENT_MIN_CP`)
+ *   and `line` puzzles below `-75 cp` (`MIN_OPPORTUNITY_SCORE_CP`).
+ */
+export function isPuzzlePedagogyEligibleForReview(
+  puzzle: Pick<
+    RecommendedGamePuzzleCandidate,
+    | "puzzleKind"
+    | "momentKind"
+    | "themes"
+    | "lengthTag"
+    | "solutionMoves"
+    | "cp"
+    | "stockfishBestMove"
+    | "arrowDuel"
+    | "clockRemainingSec"
+    | "timeSpentSec"
+    | "timeClass"
+  >
+): boolean {
+  if (
+    puzzle.momentKind === "opponent_mistake_caught" ||
+    puzzle.momentKind === "opponent_blunder_caught"
+  ) {
+    return false;
+  }
+
+  const bucket = classifyClockBucket({
+    ...(puzzle.clockRemainingSec !== undefined
+      ? { clockRemainingSec: puzzle.clockRemainingSec }
+      : {}),
+    ...(puzzle.timeSpentSec !== undefined ? { timeSpentSec: puzzle.timeSpentSec } : {}),
+    timeClass: normalizeTimeClassForClock(puzzle.timeClass)
+  });
+  if (bucket === "time_trouble" || bucket === "impulsive") {
+    return false;
+  }
+
+  if (puzzle.cp !== undefined && Number.isFinite(puzzle.cp)) {
+    const minCp =
+      puzzle.puzzleKind === "arrow_duel"
+        ? AUTO_REVIEW_ARROW_DUEL_MIN_CP
+        : AUTO_REVIEW_LINE_MIN_CP;
+    if (puzzle.cp < minCp) {
+      return false;
+    }
+  }
+
+  if (puzzle.puzzleKind === "arrow_duel") {
+    if (puzzle.arrowDuel) {
+      if (
+        puzzle.arrowDuel.decisionFen.length === 0 ||
+        puzzle.arrowDuel.bestMove.trim().toLowerCase() ===
+          puzzle.arrowDuel.blunderMove.trim().toLowerCase()
+      ) {
+        return false;
+      }
+    } else if (puzzle.stockfishBestMove && puzzle.solutionMoves?.[0]) {
+      if (
+        puzzle.stockfishBestMove.trim().toLowerCase() ===
+        puzzle.solutionMoves[0].trim().toLowerCase()
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  if (puzzle.puzzleKind === "line") {
+    if (puzzle.solutionMoves !== undefined) {
+      if (
+        puzzle.solutionMoves.length < 2 ||
+        puzzle.solutionMoves.length > AUTO_REVIEW_REGULAR_MAX_PLIES
+      ) {
+        return false;
+      }
+    }
+    if (puzzle.lengthTag === "veryLong") {
+      return false;
+    }
+    if (puzzle.themes !== undefined) {
+      let hasSpecificMotif = false;
+      for (const rawTag of puzzle.themes) {
+        const normalized = rawTag.trim().toLowerCase();
+        if (!normalized) continue;
+        if (HARD_DISQUALIFYING_AUTO_REVIEW_TAGS.has(normalized)) {
+          return false;
+        }
+        if (!NON_SPECIFIC_AUTO_REVIEW_TAGS.has(normalized)) {
+          hasSpecificMotif = true;
+        }
+      }
+      if ((puzzle.solutionMoves?.length ?? 0) > 2 && !hasSpecificMotif) {
+        return false;
+      }
+    }
+  }
+
+  return true;
 }
 
 export interface RecommendedGamePuzzleEligibilityOptions {
@@ -137,22 +289,15 @@ export function isEligibleForRecommendedGamePuzzleReview(
     return false;
   }
 
+  if (!isPuzzlePedagogyEligibleForReview(puzzle)) {
+    return false;
+  }
+
   if (
     puzzle.caliberScore !== undefined &&
     Number.isFinite(puzzle.caliberScore) &&
     puzzle.caliberScore < MIN_RECOMMENDED_CALIBER_SCORE
   ) {
-    return false;
-  }
-
-  const bucket = classifyClockBucket({
-    ...(puzzle.clockRemainingSec !== undefined
-      ? { clockRemainingSec: puzzle.clockRemainingSec }
-      : {}),
-    ...(puzzle.timeSpentSec !== undefined ? { timeSpentSec: puzzle.timeSpentSec } : {}),
-    timeClass: normalizeTimeClassForClock(puzzle.timeClass)
-  });
-  if (bucket === "time_trouble" || bucket === "impulsive") {
     return false;
   }
 

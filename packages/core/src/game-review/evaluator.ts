@@ -114,6 +114,37 @@ export interface FenEvalCache {
 }
 
 /**
+ * Bounded cross-game FEN evaluation cache using oldest-half eviction (preserving `Map`
+ * insertion order) instead of cold-clearing all entries when full, so frequently hit
+ * opening transpositions survive across large batches and single-game reviews.
+ */
+export function createBoundedFenEvalCache(maxEntries = 10_000): FenEvalCache {
+  const limit = Math.max(2, Math.floor(maxEntries));
+  const map = new Map<string, CachedFenEval>();
+  return {
+    get(key: string): CachedFenEval | undefined {
+      return map.get(key);
+    },
+    set(key: string, value: CachedFenEval): void {
+      if (map.has(key)) {
+        map.delete(key);
+      } else if (map.size >= limit) {
+        const evictCount = Math.max(1, Math.floor(limit / 2));
+        let evicted = 0;
+        for (const oldestKey of map.keys()) {
+          map.delete(oldestKey);
+          evicted += 1;
+          if (evicted >= evictCount) {
+            break;
+          }
+        }
+      }
+      map.set(key, value);
+    }
+  };
+}
+
+/**
  * Halfmove-clock threshold from which 50-move draw proximity can materially affect
  * Stockfish's evaluation. Below this threshold we omit the halfmove clock so
  * opening/middlegame transpositions across games retain full cache reuse; at or

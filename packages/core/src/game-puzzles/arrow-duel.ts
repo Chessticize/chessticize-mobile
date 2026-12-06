@@ -52,9 +52,53 @@ export interface VerifyArrowDuelPairParams {
   maxPunishmentPlies?: number;
   /** Optional already-computed top line on `decisionFen` at `limit` to avoid redundant deep search. */
   precomputedBestLine?: EngineAnalysisLine;
+  /** Optional already-computed top refutation line on `fenAfterBlunder` at `limit` to avoid redundant deep search. */
+  precomputedAfterBlunderLine?: EngineAnalysisLine;
   /** Optional already-computed refutation PV on `fenAfterBlunder` at `limit` to avoid redundant TT-clearing search. */
   precomputedAfterBlunderPv?: readonly string[];
   signal?: AbortSignal;
+}
+
+export type ArrowDuelRejectionReason =
+  | "invalid"
+  | "best_equals_blunder"
+  | "best_already_losing"
+  | "blunder_still_winning"
+  | "insufficient_swing"
+  | "recheck_failed";
+
+export type VerifyArrowDuelPairDetailedResult =
+  | { duel: ExtractedArrowDuelMeta }
+  | { duel: null; rejectionReason: ArrowDuelRejectionReason };
+
+function synthesizeBlunderLineFromAfterReply(
+  blunderMove: string,
+  mover: "w" | "b",
+  afterLine: EngineAnalysisLine
+): EngineAnalysisLine {
+  const afterScore = afterLine.score;
+  const score =
+    afterScore.kind === "mate"
+      ? {
+          kind: "mate" as const,
+          whiteMate: afterScore.whiteMate,
+          sideToMoveMate: mover === "w" ? afterScore.whiteMate : -afterScore.whiteMate
+        }
+      : {
+          kind: "cp" as const,
+          whiteCentipawns: afterScore.whiteCentipawns,
+          sideToMoveCentipawns:
+            mover === "w" ? afterScore.whiteCentipawns : -afterScore.whiteCentipawns
+        };
+  const replyPv = afterLine.pv.length > 0 ? afterLine.pv : afterLine.move ? [afterLine.move] : [];
+  return {
+    move: blunderMove,
+    pv: [blunderMove, ...replyPv],
+    multipv: 1,
+    depth: afterLine.depth,
+    ...(afterLine.nodes !== undefined ? { nodes: afterLine.nodes } : {}),
+    score
+  };
 }
 
 /**
@@ -65,6 +109,13 @@ export interface VerifyArrowDuelPairParams {
 export async function verifyArrowDuelPair(
   params: VerifyArrowDuelPairParams
 ): Promise<ExtractedArrowDuelMeta | null> {
+  const result = await verifyArrowDuelPairDetailed(params);
+  return result.duel;
+}
+
+export async function verifyArrowDuelPairDetailed(
+  params: VerifyArrowDuelPairParams
+): Promise<VerifyArrowDuelPairDetailedResult> {
   const { engine, decisionFen, expectedUserColor, signal } = params;
   const limit = params.limit ?? DEFAULT_ARROW_DUEL_LIMIT;
 
@@ -72,32 +123,32 @@ export async function verifyArrowDuelPair(
   try {
     board = new Chess(decisionFen);
   } catch {
-    return null;
+    return { duel: null, rejectionReason: "invalid" };
   }
 
   if (board.isGameOver()) {
-    return null;
+    return { duel: null, rejectionReason: "invalid" };
   }
 
   const mover = board.turn();
   if (expectedUserColor !== undefined && mover !== expectedUserColor) {
-    return null;
+    return { duel: null, rejectionReason: "invalid" };
   }
 
   const normalizedBlunder = normalizeUci(params.blunderMove);
   const parsedBlunder = parseUciMove(normalizedBlunder);
   if (!parsedBlunder) {
-    return null;
+    return { duel: null, rejectionReason: "invalid" };
   }
   const blunderOriginPiece = board.get(parsedBlunder.from);
   if (!blunderOriginPiece || blunderOriginPiece.color !== mover) {
-    return null;
+    return { duel: null, rejectionReason: "invalid" };
   }
 
   const blunderCheckBoard = new Chess(decisionFen);
   const playedBlunder = tryPlayUci(blunderCheckBoard, normalizedBlunder);
   if (!playedBlunder) {
-    return null;
+    return { duel: null, rejectionReason: "invalid" };
   }
 
   const bestLine =
@@ -112,38 +163,53 @@ export async function verifyArrowDuelPair(
       })
     );
   if (!bestLine) {
-    return null;
+    return { duel: null, rejectionReason: "invalid" };
   }
 
   const normalizedBest = normalizeUci(bestLine.move);
   const parsedBest = parseUciMove(normalizedBest);
   if (!parsedBest) {
-    return null;
+    return { duel: null, rejectionReason: "invalid" };
   }
   const bestOriginPiece = board.get(parsedBest.from);
   if (!bestOriginPiece || bestOriginPiece.color !== mover) {
-    return null;
+    return { duel: null, rejectionReason: "invalid" };
   }
   const bestCheckBoard = new Chess(decisionFen);
   if (!tryPlayUci(bestCheckBoard, normalizedBest)) {
-    return null;
+    return { duel: null, rejectionReason: "invalid" };
   }
 
   if (normalizedBest === normalizedBlunder) {
-    return null;
+    return { duel: null, rejectionReason: "best_equals_blunder" };
   }
 
-  const blunderLines = await engine.analyze({
-    fen: decisionFen,
-    ...limit,
-    multiPv: 1,
-    searchMoves: [normalizedBlunder],
-    priority: "batch",
-    ...(signal !== undefined ? { signal } : {})
-  });
-  const blunderLine = pickLineForMove(blunderLines, normalizedBlunder);
+  // Fast-reject already-losing decision positions BEFORE spending a second deep search on `blunderMove`.
+  const preBestCp = relativeScoreToCp(scoreForPov(bestLine.score, mover), ARROW_DUEL_MATE_SCORE);
+  if (preBestCp < ARROW_DUEL_MIN_BEST_CP) {
+    return { duel: null, rejectionReason: "best_already_losing" };
+  }
+
+  let blunderLine: EngineAnalysisLine | undefined;
+  if (params.precomputedAfterBlunderLine && !blunderCheckBoard.isGameOver()) {
+    blunderLine = synthesizeBlunderLineFromAfterReply(
+      normalizedBlunder,
+      mover,
+      params.precomputedAfterBlunderLine
+    );
+  } else {
+    const blunderLines = await engine.analyze({
+      fen: decisionFen,
+      ...limit,
+      multiPv: 1,
+      searchMoves: [normalizedBlunder],
+      priority: "batch",
+      ...(signal !== undefined ? { signal } : {})
+    });
+    blunderLine = pickLineForMove(blunderLines, normalizedBlunder);
+  }
   if (!blunderLine) {
-    return null;
+    return { duel: null, rejectionReason: "invalid" };
   }
 
   let verifiedBestLine = bestLine;
@@ -154,27 +220,31 @@ export async function verifyArrowDuelPair(
     (bCp >= ARROW_DUEL_THROWN_WIN_BEST_CP && blCp <= ARROW_DUEL_THROWN_WIN_MAX_BLUNDER_CP) ||
     bCp - blCp >= ARROW_DUEL_LARGE_SWING_CP;
 
-  const passesArrowDuelThresholds = (
+  const evaluateArrowDuelThresholds = (
     bLine: EngineAnalysisLine,
     blLine: EngineAnalysisLine
-  ): boolean => {
+  ): ArrowDuelRejectionReason | null => {
     const bScore = scoreForPov(bLine.score, mover);
     const blScore = scoreForPov(blLine.score, mover);
     const bCp = relativeScoreToCp(bScore, ARROW_DUEL_MATE_SCORE);
     const blCp = relativeScoreToCp(blScore, ARROW_DUEL_MATE_SCORE);
     const wcGap = winChances(bScore) - winChances(blScore);
-    if (bCp < ARROW_DUEL_MIN_BEST_CP) return false;
-    if (blCp >= ARROW_DUEL_MAX_STILL_WINNING_BLUNDER_CP) return false;
-    if (bCp - blCp < ARROW_DUEL_MIN_CP_SWING) return false;
-    if (wcGap < ARROW_DUEL_MIN_WIN_CHANCE_SWING) return false;
-    return (
+    if (bCp < ARROW_DUEL_MIN_BEST_CP) return "best_already_losing";
+    if (blCp >= ARROW_DUEL_MAX_STILL_WINNING_BLUNDER_CP) return "blunder_still_winning";
+    if (bCp - blCp < ARROW_DUEL_MIN_CP_SWING) return "insufficient_swing";
+    if (wcGap < ARROW_DUEL_MIN_WIN_CHANCE_SWING) return "insufficient_swing";
+    if (
       passesStrictArrowDuelOutcome(bCp, blCp) ||
       wcGap >= ARROW_DUEL_DECISIVE_WIN_CHANCE_SWING
-    );
+    ) {
+      return null;
+    }
+    return "insufficient_swing";
   };
 
-  if (!passesArrowDuelThresholds(verifiedBestLine, verifiedBlunderLine)) {
-    return null;
+  const initialRejection = evaluateArrowDuelThresholds(verifiedBestLine, verifiedBlunderLine);
+  if (initialRejection !== null) {
+    return { duel: null, rejectionReason: initialRejection };
   }
 
   // Matched-budget deeper recheck on two fragile boundary regimes:
@@ -225,12 +295,13 @@ export async function verifyArrowDuelPair(
       recheckedBlunder = soloBlunder.find((l) => normalizeUci(l.move) === normalizedBlunder);
     }
     if (!recheckedBest || !recheckedBlunder) {
-      return null;
+      return { duel: null, rejectionReason: "recheck_failed" };
     }
     verifiedBestLine = recheckedBest;
     verifiedBlunderLine = recheckedBlunder;
-    if (!passesArrowDuelThresholds(verifiedBestLine, verifiedBlunderLine)) {
-      return null;
+    const recheckRejection = evaluateArrowDuelThresholds(verifiedBestLine, verifiedBlunderLine);
+    if (recheckRejection !== null) {
+      return { duel: null, rejectionReason: recheckRejection };
     }
   }
 
@@ -264,13 +335,16 @@ export async function verifyArrowDuelPair(
   }
   // If `searchMoves` from `decisionFen` returned a TT-truncated short PV (< 5 plies)
   // while the game continues after the blunder, search directly from `blunderCheckBoard`
-  // with a fresh hash so Stockfish produces the full forcing refutation PV instead of a TT cutoff.
-  if (punishmentLine.length < 5 && !blunderCheckBoard.isGameOver()) {
+  // WITHOUT sending `newGame: true` so transposition table warmth is preserved across the game.
+  if (
+    punishmentLine.length < 5 &&
+    !blunderCheckBoard.isGameOver() &&
+    !hasSettledTacticalPayoff(blunderCheckBoard.fen(), punishmentLine)
+  ) {
     const replyLines = await engine.analyze({
       fen: blunderCheckBoard.fen(),
       ...limit,
       multiPv: 1,
-      newGame: true,
       priority: "batch",
       ...(signal !== undefined ? { signal } : {})
     });
@@ -293,12 +367,18 @@ export async function verifyArrowDuelPair(
   );
   const punishingSide = blunderCheckBoard.turn();
   const baselineMat = materialBalanceFor(blunderCheckBoard, punishingSide);
+  const tacticalTargetCap = Math.min(maxPunishmentPlies, ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES);
   let extraSearches = 0;
   while (
     punishmentLine.length > 0 &&
     punishmentLine.length < maxPunishmentPlies &&
     extraSearches < MAX_PV_CONTINUATION_SEARCHES
   ) {
+    // Trim-before-extend: if the existing PV already proves a decisive tactical payoff
+    // (checkmate or >= +2 settled pawns) within the tactical display cap, stop extending.
+    if (hasSettledTacticalPayoff(blunderCheckBoard.fen(), punishmentLine)) {
+      break;
+    }
     const tailState = replayMoveSequence(blunderCheckBoard.fen(), punishmentLine);
     if (!tailState || tailState.board.isGameOver()) {
       break;
@@ -310,6 +390,9 @@ export async function verifyArrowDuelPair(
           .some((candidate) => candidate.to === tailState.lastMove!.to && Boolean(candidate.captured))
       : false;
     const matGainSoFar = materialBalanceFor(tailState.board, punishingSide) - baselineMat;
+    if (punishmentLine.length >= tacticalTargetCap && matGainSoFar >= 2 && !endsOnDefenderMove) {
+      break;
+    }
     // Only extend quiet pushes (e.g. unstoppable passed pawns) when the blunder is genuinely losing,
     // never on thrown-win duels hovering around 0.00 where continuation drifts into aimless checks.
     const unresolvedQuietPush =
@@ -348,13 +431,59 @@ export async function verifyArrowDuelPair(
   }
 
   return {
-    bestMove: normalizedBest,
-    blunderMove: normalizedBlunder,
-    bestEvalWhite,
-    blunderEvalWhite,
-    punishmentLine,
-    decisionFen
+    duel: {
+      bestMove: normalizedBest,
+      blunderMove: normalizedBlunder,
+      bestEvalWhite,
+      blunderEvalWhite,
+      punishmentLine,
+      decisionFen
+    }
   };
+}
+
+function hasSettledTacticalPayoff(fenAfterBlunder: string, line: readonly string[]): boolean {
+  if (line.length === 0) {
+    return false;
+  }
+  const trimmed = trimPunishmentLineToTacticalPayoff(
+    fenAfterBlunder,
+    line,
+    ARROW_DUEL_MAX_TACTICAL_PUNISHMENT_PLIES
+  );
+  if (trimmed.length === 0) {
+    return false;
+  }
+  const replayed = replayMoveSequence(fenAfterBlunder, trimmed);
+  if (!replayed) {
+    return false;
+  }
+  if (replayed.board.isCheckmate()) {
+    return true;
+  }
+  if (replayed.board.inCheck()) {
+    return false;
+  }
+  // Check whether the defender has an immediate recapture on the last destination square.
+  if (
+    replayed.lastMove &&
+    replayed.board
+      .moves({ verbose: true })
+      .some((candidate) => candidate.to === replayed.lastMove!.to && Boolean(candidate.captured))
+  ) {
+    return false;
+  }
+  let startBoard: Chess;
+  try {
+    startBoard = new Chess(fenAfterBlunder);
+  } catch {
+    return false;
+  }
+  const punishingSide = startBoard.turn();
+  const gain =
+    materialBalanceFor(replayed.board, punishingSide) -
+    materialBalanceFor(startBoard, punishingSide);
+  return gain >= 2;
 }
 
 function pickTopLine(lines: readonly EngineAnalysisLine[]): EngineAnalysisLine | undefined {

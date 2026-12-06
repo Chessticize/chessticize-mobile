@@ -534,21 +534,18 @@ test("garbage-time positions (+6 -> +4 and -6 -> -9) are rejected, while forced 
   assert.equal(res2.puzzles.length, 0);
   assert.equal(engineCalls, 0);
 
-  // Case 4: Forced Mate in 1 IS extracted even when prevScore > ALREADY_WINNING_CP (+500)
+  // Case 4: Already-winning (+500) missed mate where user's reply STAYS winning (+500)
+  // is rejected as a pile-on (#871 1.1), while throwing away the win (+50) IS extracted!
   const mateSetupFen = "6k1/5ppp/8/8/8/8/5PPP/3R2K1 b - - 0 1";
-  const matePlies = buildPliesFromStart(mateSetupFen, [
-    { uci: "g8h8" },
-    { uci: "d1d8" } // White misses? Let's make White play a non-mate move h2h3 so it's opponent_mistake_missed
-  ]);
-  const missedMatePlies = buildPliesFromStart(mateSetupFen, [
+  const stillWinningMatePlies = buildPliesFromStart(mateSetupFen, [
     { uci: "g8h8" },
     { uci: "h2h3" }
   ]);
-  missedMatePlies[0]!.evalAfter = whiteMate(1, missedMatePlies[0]!.fenAfter);
-  missedMatePlies[1]!.evalAfter = whiteCp(500, missedMatePlies[1]!.fenAfter);
+  stillWinningMatePlies[0]!.evalAfter = whiteMate(1, stillWinningMatePlies[0]!.fenAfter);
+  stillWinningMatePlies[1]!.evalAfter = whiteCp(500, stillWinningMatePlies[1]!.fenAfter);
 
   const mateEngine = createScriptedEngine((req) => {
-    if (fenPositionKey(req.fen) === fenPositionKey(missedMatePlies[0]!.fenAfter)) {
+    if (fenPositionKey(req.fen) === fenPositionKey(stillWinningMatePlies[0]!.fenAfter)) {
       return [
         line(req.fen, "d1d8", whiteMate(1, req.fen), { multipv: 1 }),
         line(req.fen, "h2h3", whiteCp(500, req.fen), { multipv: 2 })
@@ -557,10 +554,27 @@ test("garbage-time positions (+6 -> +4 and -6 -> -9) are rejected, while forced 
     return [line(req.fen, "a7a6", whiteCp(500, req.fen))];
   });
 
+  const resPileOn = await extractGamePuzzles(
+    {
+      userColor: "w",
+      plies: stillWinningMatePlies,
+      initialEval: whiteCp(ALREADY_WINNING_CP + 200, mateSetupFen)
+    },
+    mateEngine
+  );
+  assert.equal(resPileOn.puzzles.length, 0, "Already-winning missed mate that stays winning (+500) must not emit a pile-on puzzle");
+
+  const thrownMatePlies = buildPliesFromStart(mateSetupFen, [
+    { uci: "g8h8" },
+    { uci: "h2h3" }
+  ]);
+  thrownMatePlies[0]!.evalAfter = whiteMate(1, thrownMatePlies[0]!.fenAfter);
+  thrownMatePlies[1]!.evalAfter = whiteCp(50, thrownMatePlies[1]!.fenAfter);
+
   const resMate = await extractGamePuzzles(
     {
       userColor: "w",
-      plies: missedMatePlies,
+      plies: thrownMatePlies,
       initialEval: whiteCp(ALREADY_WINNING_CP + 200, mateSetupFen)
     },
     mateEngine
@@ -1908,4 +1922,169 @@ test("extractGamePuzzles uses MultiPV=2 in getNextMoves and reuses cookMate root
   assert.equal(rootSearchCalls.length, 1, "mate fallback must reuse cookMate root getNextMoves result");
   assert.equal(rootSearchCalls[0]?.multiPv, 2, "getNextMoves must request multiPv: 2");
   assert.equal(rootSearchCalls[0]?.nodes, 150_000, "getNextMoves must apply matched 0.6x node budget");
+});
+
+test("#871: isValidAttack guards missing second line by legalMoveCount, user-side multi-route missed mate falls through to Arrow Duel, and 0.32-0.40 playable->losing collapse is extracted", async () => {
+  // 1.5: Missing MultiPV line (`!second`) is rejected when legalMoveCount > 1, accepted only when forced (<= 1).
+  assert.equal(isValidAttack({ move: "e2e4", score: cpScore(400) }, undefined, 2), false);
+  assert.equal(isValidAttack({ move: "e2e4", score: cpScore(400) }, undefined, 1), true);
+
+  // 1.1: User-side multi-route missed mate from equal position (prevScore <= +300) falls through
+  // to opponent_blunder_missed Arrow Duel when user plays a move that drops below +200.
+  const startFen = "4k3/6pp/8/8/8/8/4Q1PP/3R2K1 b - - 0 1";
+  const missedPlies = buildPliesFromStart(startFen, [
+    { uci: "e8f8" }, // opponent blunders into multi-route mate (Rd8+ and Qe8+ / Qf3+)
+    { uci: "g1h1" }  // user misses mate and drops to 0.0
+  ]);
+  missedPlies[0]!.evalAfter = whiteMate(2, missedPlies[0]!.fenAfter);
+  missedPlies[1]!.evalAfter = whiteCp(20, missedPlies[1]!.fenAfter);
+
+  const missedMateEngine = createScriptedEngine((req) => {
+    const key = fenPositionKey(req.fen);
+    if (key === fenPositionKey(missedPlies[0]!.fenAfter)) {
+      if (req.searchMoves?.[0] === "g1h1") {
+        return [line(req.fen, "g1h1", whiteCp(20, req.fen), { pv: ["g1h1", "f8f7"] })];
+      }
+      // Two mating moves -> cookMate rejects -> falls through to Arrow Duel!
+      return [
+        line(req.fen, "d1d8", whiteMate(2, req.fen), { multipv: 1, pv: ["d1d8", "f8f7", "e2e8"] }),
+        line(req.fen, "e2e6", whiteMate(2, req.fen), { multipv: 2, pv: ["e2e6", "g7g6", "d1d8"] })
+      ];
+    }
+    return [line(req.fen, "f8f7", whiteCp(20, req.fen), { pv: ["f8f7"] })];
+  });
+
+  const missedRes = await extractGamePuzzles(
+    {
+      gameId: "user-missed-multi-mate",
+      userColor: "w",
+      plies: missedPlies,
+      initialEval: whiteCp(30, startFen)
+    },
+    missedMateEngine
+  );
+  assert.equal(missedRes.puzzles.length, 1);
+  assert.equal(missedRes.puzzles[0]!.puzzleKind, "arrow_duel");
+  assert.equal(missedRes.puzzles[0]!.momentKind, "opponent_blunder_missed");
+  assert.equal(missedRes.puzzles[0]!.arrowDuel?.bestMove, "d1d8");
+  assert.equal(missedRes.puzzles[0]!.arrowDuel?.blunderMove, "g1h1");
+
+  // 1.2: Playable -> losing collapse in 0.32..0.40 win-chance swing band (0.0 -> -2.2, Δwc = 0.384)
+  const midFen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+  const collapsePlies = buildPliesFromStart(midFen, [{ uci: "f3e5" }, { uci: "c6e5" }]);
+  collapsePlies[0]!.evalAfter = whiteCp(-220, collapsePlies[0]!.fenAfter);
+  collapsePlies[1]!.evalAfter = whiteCp(-220, collapsePlies[1]!.fenAfter);
+
+  const collapseEngine = createScriptedEngine((req) => {
+    const key = fenPositionKey(req.fen);
+    if (key === fenPositionKey(midFen)) {
+      if (req.searchMoves?.[0] === "f3e5") {
+        return [line(req.fen, "f3e5", whiteCp(-220, req.fen), { pv: ["f3e5", "c6e5"] })];
+      }
+      return [
+        line(req.fen, "f1b5", whiteCp(10, req.fen), { multipv: 1, pv: ["f1b5", "a7a6"] }),
+        line(req.fen, "f3e5", whiteCp(-220, req.fen), { multipv: 2, pv: ["f3e5", "c6e5"] })
+      ];
+    }
+    if (key === fenPositionKey(collapsePlies[0]!.fenAfter)) {
+      return [
+        line(req.fen, "c6e5", whiteCp(-220, req.fen), { multipv: 1, pv: ["c6e5", "d2d4", "e5g6"] }),
+        line(req.fen, "d7d6", whiteCp(-10, req.fen), { multipv: 2, pv: ["d7d6"] })
+      ];
+    }
+    return [line(req.fen, "d2d4", whiteCp(-220, req.fen))];
+  });
+
+  const collapseRes = await extractGamePuzzles(
+    {
+      gameId: "playable-to-losing-038",
+      userColor: "w",
+      plies: collapsePlies,
+      initialEval: whiteCp(10, midFen)
+    },
+    collapseEngine
+  );
+  assert.equal(collapseRes.puzzles.length, 1);
+  assert.equal(collapseRes.puzzles[0]!.puzzleKind, "arrow_duel");
+  assert.equal(collapseRes.puzzles[0]!.arrowDuel?.bestMove, "f1b5");
+  assert.equal(collapseRes.puzzles[0]!.arrowDuel?.blunderMove, "f3e5");
+});
+
+test("#871 1.3 + #875 2.5 + #881: delayed-exposure ply-2 lookback, stalemate non-empty tags, and Pass-2 blunder score reuse", async () => {
+  // 1.3: Pass-1 depth-10 missed blunder at ply 1 (eval stayed 0.0), then surfaced at ply 3 (0.0 -> -4.5),
+  // where deep Pass-2 sees ply 3 was ALREADY lost (-4.0 even for bestMove) -> lookback catches ply 1!
+  const fen0 = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+  const plies = buildPliesFromStart(fen0, [
+    { uci: "f3e5" }, // ply 1 (index 0): actual blunder, but Pass-1 missed it (0.0)
+    { uci: "d8e7" }, // ply 2 (index 1): Pass-1 still says 0.0
+    { uci: "d2d3" }, // ply 3 (index 2): Pass-1 finally sees -450 cp
+    { uci: "c6e5" }  // ply 4 (index 3)
+  ]);
+  plies[0]!.evalAfter = whiteCp(0, plies[0]!.fenAfter);
+  plies[1]!.evalAfter = whiteCp(0, plies[1]!.fenAfter);
+  plies[2]!.evalAfter = whiteCp(-450, plies[2]!.fenAfter);
+  plies[3]!.evalAfter = whiteCp(-450, plies[3]!.fenAfter);
+
+  const lookbackEngine = createScriptedEngine((req) => {
+    const key = fenPositionKey(req.fen);
+    // Ply 3 decisionFen: ALREADY lost even for bestMove (-400 cp) -> rejects as best_already_losing!
+    if (key === fenPositionKey(plies[2]!.fenBefore)) {
+      return [line(req.fen, "e5f3", whiteCp(-400, req.fen), { pv: ["e5f3", "e7e4"] })];
+    }
+    if (key === fenPositionKey(plies[2]!.fenAfter)) {
+      return [
+        line(req.fen, "c6e5", whiteCp(-450, req.fen), { multipv: 1, pv: ["c6e5"] }),
+        line(req.fen, "e7e5", whiteCp(-430, req.fen), { multipv: 2, pv: ["e7e5"] })
+      ];
+    }
+    // Ply 1 (lookback index 0) decisionFen: f1b5 is +20, f3e5 is -320 -> caught by lookback!
+    if (key === fenPositionKey(plies[0]!.fenBefore)) {
+      if (req.searchMoves?.[0] === "f3e5") {
+        return [line(req.fen, "f3e5", whiteCp(-320, req.fen), { pv: ["f3e5", "c6e5", "d2d4"] })];
+      }
+      return [line(req.fen, "f1b5", whiteCp(20, req.fen), { pv: ["f1b5", "a7a6"] })];
+    }
+    if (key === fenPositionKey(plies[0]!.fenAfter)) {
+      return [line(req.fen, "c6e5", whiteCp(-320, req.fen), { pv: ["c6e5", "d2d4", "e5g6"] })];
+    }
+    return [line(req.fen, "d2d4", whiteCp(-320, req.fen))];
+  });
+
+  const lbRes = await extractGamePuzzles(
+    {
+      gameId: "delayed-exposure-lookback",
+      userColor: "w",
+      plies,
+      initialEval: whiteCp(20, fen0)
+    },
+    lookbackEngine
+  );
+  assert.equal(lbRes.puzzles.length, 1);
+  assert.equal(lbRes.puzzles[0]!.ply, 1, "Lookback must attribute the puzzle to ply 1 (the true blunder)");
+  assert.equal(lbRes.puzzles[0]!.arrowDuel?.bestMove, "f1b5");
+  assert.equal(lbRes.puzzles[0]!.arrowDuel?.blunderMove, "f3e5");
+
+  // #875 2.5: Stalemate Arrow Duel produces non-empty themes (endgame + oneMove)
+  const stalemateDecisionFen = "7k/8/5Q1K/8/8/8/8/8 w - - 0 60";
+  const stalePlies = buildPliesFromStart(stalemateDecisionFen, [{ uci: "f6g6" }], 119);
+  stalePlies[0]!.evalAfter = whiteCp(0, stalePlies[0]!.fenAfter);
+  const stalemateEngine = createScriptedEngine((req) => {
+    if (req.searchMoves?.[0] === "f6g6") {
+      return [line(req.fen, "f6g6", whiteCp(0, req.fen), { pv: ["f6g6"] })];
+    }
+    return [line(req.fen, "f6g7", whiteMate(1, req.fen), { pv: ["f6g7"] })];
+  });
+  const staleRes = await extractGamePuzzles(
+    {
+      gameId: "stalemate-tags",
+      userColor: "w",
+      plies: stalePlies,
+      timeControl: "300+0",
+      initialEval: whiteMate(1, stalemateDecisionFen)
+    },
+    stalemateEngine
+  );
+  assert.equal(staleRes.puzzles.length, 1);
+  assert.ok(staleRes.puzzles[0]!.themes.length > 0, "Stalemate Arrow Duel must have non-empty themes");
+  assert.ok(staleRes.puzzles[0]!.themes.includes("endgame"));
 });
