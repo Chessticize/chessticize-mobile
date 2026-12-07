@@ -1,6 +1,6 @@
 # Android Play Listing and Declarations
 
-Status date: 2026-11-29
+Status date: 2026-12-06
 
 This is the English source of truth for the Android Play listing. The
 machine-readable contract is
@@ -17,55 +17,46 @@ in the owner evidence described by `docs/ANDROID_PLAY_RELEASE.md`.
 - App or game: Game
 - Category: Board
 - Pricing: Free
-- Short description: `Solve chess puzzles offline. In Arrow Duel, pick the stronger of two moves.`
+- Short description: `Offline chess tactics trainer, checkmate puzzles & Stockfish analysis. No ads.`
 - Full description:
 
 ```text
-Two candidate moves. One is strong, one is a tempting blunder. Choose fast.
+Chessticize: Chess Puzzles is a free, offline chess tactics trainer and game analysis app for players who want to spot blunders faster, solve checkmate and endgame problems, sharpen pattern recognition, and build lasting tactical intuition.
 
-Solve short, rating-matched chess puzzles against the clock, compare two moves in Arrow Duel, and bring every miss back in scheduled Review. Turn real mistakes from your own games into personal puzzles—completely free, offline, and without ads or an account.
+Train with focused Puzzle Sprints and Arrow Duel, turn real mistakes from your own games into personal puzzles, and revisit missed tactics in scheduled Review—with offline Stockfish Game Review and Maia play built in. Free, open source, offline first, with no ads, subscriptions, or Chessticize account required.
 
-Puzzle Sprints & Arrow Duel
+Train tactics with intent
 
-Solve short, rating-matched puzzle sets against the clock to build fast pattern recognition. In Arrow Duel, compare two candidate moves marked with arrows, reject the tempting blunder, and practice the opponent's reply.
+• Puzzle Sprint: solve short, rating-matched chess puzzle sets against the clock to build fast pattern recognition and practice checkmates, forks, pins, and endgames.
+• Arrow Duel: compare two candidate moves marked with arrows, reject the tempting blunder, and practice the opponent's reply.
+• Custom Practice & Survival: choose tactical themes, pace, duration, and difficulty, or test your streak in Survival.
+• Scheduled Review & Replay: missed and unclear puzzles return when due. Replay any completed position freely with on-device Stockfish analysis without affecting your rating or review schedule.
 
-Custom Practice & Survival
+Learn from your own games
 
-Create Custom Runs with the themes, pace, duration, and difficulty you want to train—or test your streak in Survival.
+• Import PGN files completely offline, or link your public online chess username to fetch your public games directly.
+• Automatically turn blunders and missed tactics from your real games into personal Standard and Arrow Duel puzzles.
+• Practice My Game Puzzles directly, or send them into scheduled Review so you stop repeating the same mistakes.
 
-Review what you miss
-
-Missed and unclear puzzles enter scheduled Review so they return when due. Replay completed puzzles and explore positions with on-device Stockfish analysis—without changing your Rating or Review schedule.
-
-Turn your own games into puzzles
-
-Import PGN files completely offline, or link your public Chess.com or Lichess username to fetch public games directly from that service. Chessticize extracts Standard and Arrow Duel puzzles straight from your own mistakes so you can practice My Game Puzzles or add them to scheduled Review.
-
-Built-in offline extras: Game Review & Maia play
+Offline game analysis, play & openings
 
 • Offline Game Review: embedded Stockfish analyzes your imported games locally with no daily limits—jump between Key Moments and tap "Why?" to play out refutations on the board.
 • Play with Maia (Early preview): play full offline games against human-like on-device Maia-2 opponents across Blitz, Rapid, and Classical time controls, then review finished games right away.
-• Opening Repertoire (Early preview): explore opening trees built from your imported games to spot recurring mistakes and practice them offline.
+• Opening Repertoire (Early preview): explore opening trees built from your imported games to spot recurring opening mistakes and practice them offline.
 
 Completely free & private
 
 • No ads, subscriptions, paid unlocks, or paywalls
 • No Chessticize account required, and no analytics or tracking
-• Bundled puzzles, PGN import, Stockfish Game Review, and Maia play work 100% offline on your device
-• Once you link a public Chess.com or Lichess username, Games can refresh it automatically when opened (turn auto-refresh off anytime in Settings). Requests go directly from your device with your public username and standard HTTPS request info—no password, cookies, or Chessticize servers
+• Bundled puzzles, PGN import, Stockfish Game Review, and Play with Maia work 100% offline on your device
+• If you link a public username, Games can refresh automatically when opened (turn auto-refresh off anytime in Settings); requests go straight from your device with only your public username and standard HTTPS request info—no password, no cookies, and no Chessticize server
 • Progress and imported games are stored locally, with Android-managed backup available for eligible restore or device transfer when Android backup is enabled
 
-Open source & independence
+Open source & thoughtful details
 
-Chessticize is published under GPL-3.0-or-later. Source code, Stockfish, Maia-2 (MIT), puzzle-data attribution, and licenses are available from Settings. Chessticize is independent and not affiliated with or endorsed by Chess.com or Lichess.
+Chessticize: Chess Puzzles is an independent, open-source app published under GPL-3.0-or-later, bundling open puzzle data, embedded Stockfish, and on-device Maia-2 (MIT). Source code and licenses are available in Settings and on the public project page.
 
-Also included
-
-• 9 languages with in-app language switching
-• Separate Light and Dark board themes plus classic chess piece sets
-• On-device puzzle difficulty ratings
-• Optional move sounds and haptic feedback
-• Phone, tablet, foldable, and compatible Chromebook layouts
+Also included: 9 languages with in-app language switching, separate Light and Dark board themes plus classic chess piece sets, on-device puzzle difficulty ratings, optional move sounds and haptic feedback, and phone, tablet, foldable, and compatible Chromebook layouts.
 ```
 
 - Support email: `support@chessticize.com`
