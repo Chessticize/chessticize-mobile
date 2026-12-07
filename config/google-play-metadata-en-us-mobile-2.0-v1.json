@@ -32,24 +32,9 @@
       ],
       "frames": [
         {
-          "id": "practice-home",
-          "headline": "Build Tactical Intuition",
-          "altText": "Practice screen with Standard and Arrow Duel runs, ratings, a Start button, and weekly puzzle progress."
-        },
-        {
           "id": "dark-arrow-duel",
           "headline": "Two Arrows. One Blunder.",
           "altText": "Dark mode Arrow Duel chessboard showing two candidate move arrows to compare, live progress, and puzzle timer."
-        },
-        {
-          "id": "review",
-          "headline": "Revisit Every Missed Tactic",
-          "altText": "Scheduled Review queue showing 19 puzzles ready to review, two completed today, and a forecast of upcoming reviews."
-        },
-        {
-          "id": "games-hub",
-          "headline": "Your Blunders, Now Puzzles",
-          "altText": "Games tab listing opponent names, accuracy scores, and personal puzzle counts, including a local game against Maia."
         },
         {
           "id": "game-review",
@@ -58,8 +43,23 @@
         },
         {
           "id": "maia-play",
-          "headline": "Face a Human-Like Opponent",
+          "headline": "Face Human-Like Opponents",
           "altText": "Dark mode timed game against Maia 1200 with both chess clocks and the Human and Instant pace toggle."
+        },
+        {
+          "id": "games-hub",
+          "headline": "Turn Blunders Into Puzzles",
+          "altText": "Games tab listing opponent names, accuracy scores, and personal puzzle counts, including a local game against Maia."
+        },
+        {
+          "id": "practice-home",
+          "headline": "Build Tactical Intuition",
+          "altText": "Practice screen with Standard and Arrow Duel runs, ratings, a Start button, and weekly puzzle progress."
+        },
+        {
+          "id": "review",
+          "headline": "Master Every Missed Tactic",
+          "altText": "Scheduled Review queue showing 19 puzzles ready to review, two completed today, and a forecast of upcoming reviews."
         }
       ]
     }
