@@ -44,18 +44,12 @@ const DUO_FOLDED_H = 2034;
 const DUO_UNFOLDED_W = 2853;
 const DUO_UNFOLDED_H = 2007;
 
-// 10-frame alternating iPhone Duo sequence (5 Folded 1398x2034 + 5 Unfolded 2853x2007),
-// following the 2.0 Puzzle & Arrow Duel first -> Review & My Game Puzzles -> Offline Extras arc.
+// 10-frame chessboard-first iPhone Duo sequence (5 Unfolded 2853x2007 + 5 Folded 1398x2034),
+// leading with Arrow Duel, Offline Stockfish Game Review, and Maia Play chessboards before
+// Practice, Games Hub, and Spaced Review.
 const DUO_10_FRAMES = [
   {
     num: "01",
-    mode: "folded",
-    id: "folded-practice-home",
-    frameId: "practice-home",
-    plate: "photo-studio-background-01-android-phone-v1.png",
-  },
-  {
-    num: "02",
     mode: "unfolded",
     id: "unfolded-dark-arrow-duel",
     frameId: "dark-arrow-duel",
@@ -63,51 +57,21 @@ const DUO_10_FRAMES = [
     customHeadlineKey: "unfold-calculate",
   },
   {
-    num: "03",
+    num: "02",
     mode: "folded",
     id: "folded-dark-arrow-duel",
     frameId: "dark-arrow-duel",
     plate: "photo-studio-background-02-android-phone-v1.png",
   },
   {
-    num: "04",
-    mode: "unfolded",
-    id: "unfolded-practice-home",
-    frameId: "practice-home",
-    plate: "photo-studio-frame-16-01-ipad-landscape-v3.png",
-    customHeadlineKey: "expand-practice",
-  },
-  {
-    num: "05",
-    mode: "folded",
-    id: "folded-review",
-    frameId: "review",
-    plate: "photo-studio-background-04-android-phone-v1.png",
-  },
-  {
-    num: "06",
-    mode: "unfolded",
-    id: "unfolded-review",
-    frameId: "review",
-    plate: "photo-studio-frame-04-ipad-landscape-v2.png",
-    customHeadlineKey: "unfolded-review",
-  },
-  {
-    num: "07",
-    mode: "folded",
-    id: "folded-games-hub",
-    frameId: "games-hub",
-    plate: "photo-studio-background-03-android-phone-v1.png",
-  },
-  {
-    num: "08",
+    num: "03",
     mode: "unfolded",
     id: "unfolded-game-review",
     frameId: "game-review",
     plate: "photo-studio-frame-16-04-ipad-landscape-v3.png",
   },
   {
-    num: "09",
+    num: "04",
     mode: "folded",
     id: "folded-game-review",
     frameId: "game-review",
@@ -115,11 +79,48 @@ const DUO_10_FRAMES = [
     customHeadlineKey: "folded-game-review",
   },
   {
-    num: "10",
+    num: "05",
     mode: "unfolded",
     id: "unfolded-maia-play",
     frameId: "maia-play",
     plate: "photo-studio-frame-16-05-ipad-landscape-v3.png",
+  },
+  {
+    num: "06",
+    mode: "folded",
+    id: "folded-games-hub",
+    frameId: "games-hub",
+    plate: "photo-studio-background-03-android-phone-v1.png",
+  },
+  {
+    num: "07",
+    mode: "unfolded",
+    id: "unfolded-practice-home",
+    frameId: "practice-home",
+    plate: "photo-studio-frame-16-01-ipad-landscape-v3.png",
+    customHeadlineKey: "expand-practice",
+  },
+  {
+    num: "08",
+    mode: "folded",
+    id: "folded-practice-home",
+    frameId: "practice-home",
+    plate: "photo-studio-background-01-android-phone-v1.png",
+  },
+  {
+    num: "09",
+    mode: "unfolded",
+    id: "unfolded-review",
+    frameId: "review",
+    plate: "photo-studio-frame-04-ipad-landscape-v2.png",
+    customHeadlineKey: "unfolded-review",
+  },
+  {
+    num: "10",
+    mode: "folded",
+    id: "folded-review",
+    frameId: "review",
+    plate: "photo-studio-background-04-android-phone-v1.png",
   },
 ];
 
@@ -181,12 +182,12 @@ const DUO_EXTRA_HEADLINES = {
 };
 
 const FRAME_ORDER = [
-  "practice-home",
   "dark-arrow-duel",
-  "review",
-  "games-hub",
   "game-review",
   "maia-play",
+  "games-hub",
+  "practice-home",
+  "review",
 ];
 
 // Each 2.0 frame pairs with a distinct Photo Studio A template & clean sky/chess-prop plate.
@@ -223,79 +224,79 @@ const TEMPLATES = {
   },
 };
 
-// Localized V2 PPO category eyebrow pills for all 9 locales (zero price words per Apple 2.3.7).
+// Localized V2.1 chessboard-first category eyebrow pills for all 9 locales (zero price words per Apple 2.3.7).
 const CATEGORY_PILLS = {
   en: {
-    "practice-home": "PUZZLE SPRINTS",
     "dark-arrow-duel": "ARROW DUEL",
-    review: "SPACED REVIEW",
+    "game-review": "OFFLINE STOCKFISH",
+    "maia-play": "PLAY MAIA OFFLINE",
     "games-hub": "MY GAME PUZZLES",
-    "game-review": "OFFLINE GAME REVIEW",
-    "maia-play": "EARLY PREVIEW",
+    "practice-home": "PUZZLE SPRINTS",
+    review: "SPACED REVIEW · OFFLINE",
   },
   "zh-Hans": {
-    "practice-home": "战术冲刺",
     "dark-arrow-duel": "箭头对决",
-    review: "定时复习",
+    "game-review": "离线 Stockfish 复盘",
+    "maia-play": "离线 Maia 对弈",
     "games-hub": "我的实战题",
-    "game-review": "离线对局复盘",
-    "maia-play": "抢先体验",
+    "practice-home": "战术冲刺",
+    review: "定时复习 · 100% 离线",
   },
   "zh-Hant": {
-    "practice-home": "戰術衝刺",
     "dark-arrow-duel": "箭頭對決",
-    review: "定時複習",
+    "game-review": "離線 Stockfish 覆盤",
+    "maia-play": "離線 Maia 對弈",
     "games-hub": "我的實戰題",
-    "game-review": "離線對局覆盤",
-    "maia-play": "搶先體驗",
+    "practice-home": "戰術衝刺",
+    review: "定時複習 · 100% 離線",
   },
   ja: {
-    "practice-home": "パズルスプリント",
     "dark-arrow-duel": "アローデュエル",
-    review: "間隔復習",
+    "game-review": "オフライン Stockfish 解析",
+    "maia-play": "オフライン Maia 対局",
     "games-hub": "自分の対局問題",
-    "game-review": "オフライン対局振り返り",
-    "maia-play": "早期プレビュー",
+    "practice-home": "パズルスプリント",
+    review: "間隔復習 · オフライン",
   },
   ko: {
-    "practice-home": "퍼즐 스프린트",
     "dark-arrow-duel": "화살표 대결",
-    review: "예약 복습",
+    "game-review": "오프라인 Stockfish 복기",
+    "maia-play": "오프라인 Maia 대국",
     "games-hub": "내 대국 문제",
-    "game-review": "오프라인 대국 복기",
-    "maia-play": "얼리 프리뷰",
+    "practice-home": "퍼즐 스프린트",
+    review: "예약 복습 · 오프라인",
   },
   es: {
-    "practice-home": "SPRINTS TÁCTICOS",
     "dark-arrow-duel": "DUELO DE FLECHAS",
-    review: "REPASO ESPACIADO",
+    "game-review": "STOCKFISH SIN CONEXIÓN",
+    "maia-play": "JUEGA CONTRA MAIA",
     "games-hub": "MIS PARTIDAS",
-    "game-review": "ANÁLISIS DE PARTIDAS",
-    "maia-play": "VISTA PREVIA",
+    "practice-home": "SPRINTS TÁCTICOS",
+    review: "REPASO · SIN CONEXIÓN",
   },
   de: {
-    "practice-home": "TAKTIK-SPRINTS",
     "dark-arrow-duel": "PFEILDUELL",
-    review: "WIEDERHOLUNG",
+    "game-review": "OFFLINE STOCKFISH",
+    "maia-play": "MAIA OFFLINE",
     "games-hub": "PARTIE-AUFGABEN",
-    "game-review": "PARTIEANALYSE",
-    "maia-play": "VORABVERSION",
+    "practice-home": "TAKTIK-SPRINTS",
+    review: "WIEDERHOLUNG · OFFLINE",
   },
   fr: {
-    "practice-home": "SPRINTS TACTIQUES",
     "dark-arrow-duel": "DUEL DE FLÈCHES",
-    review: "RÉVISION",
+    "game-review": "STOCKFISH HORS LIGNE",
+    "maia-play": "MAIA HORS LIGNE",
     "games-hub": "MES PARTIES",
-    "game-review": "ANALYSE DE PARTIES",
-    "maia-play": "APERÇU",
+    "practice-home": "SPRINTS TACTIQUES",
+    review: "RÉVISION · HORS LIGNE",
   },
   "pt-BR": {
-    "practice-home": "SPRINTS TÁTICOS",
     "dark-arrow-duel": "DUELO DE SETAS",
-    review: "REVISÃO",
+    "game-review": "STOCKFISH OFFLINE",
+    "maia-play": "MAIA OFFLINE",
     "games-hub": "MINHAS PARTIDAS",
-    "game-review": "ANÁLISE DE PARTIDAS",
-    "maia-play": "PRÉVIA",
+    "practice-home": "SPRINTS TÁTICOS",
+    review: "REVISÃO · OFFLINE",
   },
 };
 
@@ -2384,7 +2385,13 @@ async function main() {
 
 export {
   ASSETS_DIR,
+  CATEGORY_PILLS,
+  DUO_10_FRAMES,
+  DUO_EXTRA_HEADLINES,
+  FRAME_ORDER,
   TEMPLATES,
+  buildV2HeaderSvg,
+  cleanSkyAndOldIpadForDuo,
   prepareZoomedIOSFrameTemplate,
   prepareZoomedIPadTemplate,
   buildFoldedDuoTemplate,

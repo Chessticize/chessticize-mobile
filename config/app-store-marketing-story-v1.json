@@ -677,23 +677,6 @@
       "frames": [
         {
           "order": 1,
-          "id": "practice-home",
-          "headline": "Find Your Next Puzzle",
-          "appearance": "light",
-          "highlights": [
-            "practice-home",
-            "puzzle-sprint",
-            "five-tab-navigation"
-          ],
-          "storyId": "practice--home",
-          "requiredVisibleTestIds": [
-            "practice-home",
-            "practice-run-start"
-          ],
-          "captureAnchorTestId": "practice-home"
-        },
-        {
-          "order": 2,
           "id": "dark-arrow-duel",
           "headline": "Choose the Best Move",
           "appearance": "dark",
@@ -710,39 +693,7 @@
           "captureAnchorTestId": "active-session-shell"
         },
         {
-          "order": 3,
-          "id": "review",
-          "headline": "Make Every Mistake Count",
-          "appearance": "light",
-          "highlights": [
-            "scheduled-review",
-            "origin-filter"
-          ],
-          "storyId": "review--due-queue",
-          "requiredVisibleTestIds": [
-            "review-due-card",
-            "review-start-due",
-            "review-forecast"
-          ],
-          "captureAnchorTestId": "review-panel"
-        },
-        {
-          "order": 4,
-          "id": "games-hub",
-          "headline": "Puzzles From Your Games",
-          "appearance": "light",
-          "highlights": [
-            "games-hub",
-            "my-game-puzzles"
-          ],
-          "storyId": "games--hub",
-          "requiredVisibleTestIds": [
-            "games-hub-screen"
-          ],
-          "captureAnchorTestId": "games-hub-screen"
-        },
-        {
-          "order": 5,
+          "order": 2,
           "id": "game-review",
           "headline": "Free Offline Game Review",
           "appearance": "light",
@@ -758,9 +709,9 @@
           "captureAnchorTestId": "game-review-screen"
         },
         {
-          "order": 6,
+          "order": 3,
           "id": "maia-play",
-          "headline": "Play Maia Offline",
+          "headline": "Face Human-Like Opponents",
           "appearance": "dark",
           "highlights": [
             "play-with-maia",
@@ -771,6 +722,55 @@
             "maia-play-board"
           ],
           "captureAnchorTestId": "maia-play-screen"
+        },
+        {
+          "order": 4,
+          "id": "games-hub",
+          "headline": "Turn Blunders Into Puzzles",
+          "appearance": "light",
+          "highlights": [
+            "games-hub",
+            "my-game-puzzles"
+          ],
+          "storyId": "games--hub",
+          "requiredVisibleTestIds": [
+            "games-hub-screen"
+          ],
+          "captureAnchorTestId": "games-hub-screen"
+        },
+        {
+          "order": 5,
+          "id": "practice-home",
+          "headline": "Find Your Next Puzzle",
+          "appearance": "light",
+          "highlights": [
+            "practice-home",
+            "puzzle-sprint",
+            "five-tab-navigation"
+          ],
+          "storyId": "practice--home",
+          "requiredVisibleTestIds": [
+            "practice-home",
+            "practice-run-start"
+          ],
+          "captureAnchorTestId": "practice-home"
+        },
+        {
+          "order": 6,
+          "id": "review",
+          "headline": "Master Every Missed Tactic",
+          "appearance": "light",
+          "highlights": [
+            "scheduled-review",
+            "origin-filter"
+          ],
+          "storyId": "review--due-queue",
+          "requiredVisibleTestIds": [
+            "review-due-card",
+            "review-start-due",
+            "review-forecast"
+          ],
+          "captureAnchorTestId": "review-panel"
         }
       ]
     }
