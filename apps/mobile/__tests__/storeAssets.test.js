@@ -68,9 +68,9 @@ describe("App Store assets document", () => {
   it("tracks the current release without marketing inferred weaknesses", () => {
     expect(storeAssetsDoc).toContain("2.0 preparation source of truth");
     expect(appStoreMetadata.issue).toBe(413);
-    expect(appStoreMetadata.description).toContain("SOLVE PUZZLES WITH INTENT");
-    expect(appStoreMetadata.description).toContain("REINFORCE INTUITION WITH YOUR OWN GAMES");
-    expect(appStoreMetadata.description).toContain("BUILT-IN OFFLINE EXTRAS");
+    expect(appStoreMetadata.description).toContain("TRAIN TACTICS WITH INTENT");
+    expect(appStoreMetadata.description).toContain("LEARN FROM YOUR OWN GAMES");
+    expect(appStoreMetadata.description).toContain("OFFLINE ANALYSIS, PLAY & OPENINGS");
     expect(appStoreMetadata.description).toContain("Custom Runs");
     expect(appStoreMetadata.description).toContain("Play with Maia");
     expect(appStoreMetadata.description).not.toContain("Tactical Profile");
@@ -95,13 +95,13 @@ describe("App Store assets document", () => {
     expect(appName.evaluatedCandidates).toContain("Chessticize: Chess Puzzles");
     expect(Array.from(appName.value)).toHaveLength(26);
     expect(Array.from(appName.value).length).toBeLessThanOrEqual(limits.appNameCharacters);
-    expect(subtitle).toBe("Build Tactical Intuition");
+    expect(subtitle).toBe("Tactics Trainer & Analysis");
     expect(Array.from(subtitle).length).toBeLessThanOrEqual(limits.subtitleCharacters);
     expect(Array.from(promotionalText).length).toBeLessThanOrEqual(
       limits.promotionalTextCharacters
     );
     expect(promotionalText).toBe(
-      "Two arrows, one blunder: train the instinct that tells them apart. Puzzle Sprints, Arrow Duel, and spaced Review, plus puzzles from your own games. Free, offline, no ads."
+      "Train tactical intuition offline: Puzzle Sprints, Arrow Duel, scheduled Review, and puzzles from your own blunders, plus Stockfish analysis. Free, no ads."
     );
     expect(Array.from(description).length).toBeLessThanOrEqual(limits.descriptionCharacters);
     expect(Buffer.byteLength(keywords, "utf8")).toBeLessThanOrEqual(limits.keywordsBytes);
@@ -117,21 +117,21 @@ describe("App Store assets document", () => {
     const keywords = appStoreMetadata.keywords.split(",");
 
     expect(appStoreMetadata.promotionalText).toContain("Arrow Duel");
-    expect(appStoreMetadata.description).toContain("chess puzzle trainer");
+    expect(appStoreMetadata.description).toContain("tactics trainer");
     expect(keywords).toEqual([
-      "tactics",
-      "trainer",
-      "arrow duel",
-      "sprint",
-      "analysis",
-      "stockfish",
-      "maia",
-      "pgn",
-      "blunder",
-      "training",
-      "elo",
       "offline",
-      "mate"
+      "tactical",
+      "build",
+      "intuition",
+      "improve",
+      "skills",
+      "practice",
+      "training",
+      "checkmate",
+      "blunder",
+      "sprint",
+      "elo",
+      "pgn"
     ]);
     expect(new Set(keywords).size).toBe(keywords.length);
     expect(keywords.every((keyword) => keyword.length >= 2)).toBe(true);

@@ -267,7 +267,7 @@ check(
   "English App Store metadata fits the current field limits",
   appStoreMetadata.appName?.value === "Chessticize: Chess Puzzles" &&
     appStoreMetadata.appName?.decision === "expand" &&
-    appStoreMetadata.subtitle === "Build Tactical Intuition" &&
+    appStoreMetadata.subtitle === "Tactics Trainer & Analysis" &&
     Array.from(appStoreMetadata.appName.value).length <= appStoreMetadata.limits.appNameCharacters &&
     Array.from(appStoreMetadata.subtitle).length <= appStoreMetadata.limits.subtitleCharacters &&
     Array.from(appStoreMetadata.promotionalText).length <= appStoreMetadata.limits.promotionalTextCharacters &&
@@ -276,10 +276,10 @@ check(
     !appStoreMetadata.keywords.includes(", ") &&
     appStoreMetadata.promotionalText.includes("Arrow Duel") &&
     appStoreMetadata.promotionalText.includes("Review") &&
-    appStoreMetadata.description.startsWith("Two candidate moves.") &&
-    appStoreMetadata.description.includes("SOLVE PUZZLES WITH INTENT") &&
-    appStoreMetadata.description.includes("REINFORCE INTUITION WITH YOUR OWN GAMES") &&
-    appStoreMetadata.description.includes("BUILT-IN OFFLINE EXTRAS") &&
+    appStoreMetadata.description.startsWith("Chessticize: Chess Puzzles") &&
+    appStoreMetadata.description.includes("TRAIN TACTICS WITH INTENT") &&
+    appStoreMetadata.description.includes("LEARN FROM YOUR OWN GAMES") &&
+    appStoreMetadata.description.includes("OFFLINE ANALYSIS, PLAY & OPENINGS") &&
     !appStoreMetadata.description.includes("Tactical Profile") &&
     !appStoreMetadata.description.includes("weakness") &&
     appStoreMetadata.currentVersionWhatsNew?.sourceTag === iosReleaseTag &&
@@ -303,7 +303,7 @@ check(
 check(
   "Store metadata document contains upload-ready public fields",
   storeAssets.includes("| App name | `Chessticize: Chess Puzzles` |") &&
-    storeAssets.includes("| Subtitle | `Build Tactical Intuition` |") &&
+    storeAssets.includes("| Subtitle | `Tactics Trainer & Analysis` |") &&
     storeAssets.includes("config/app-store-metadata-en-us-v1.json") &&
     storeAssets.includes("| Support URL | `https://chessticize.com/support/` |") &&
     storeAssets.includes("| Marketing URL | `https://chessticize.com/` |") &&

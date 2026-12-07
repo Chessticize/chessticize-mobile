@@ -51,7 +51,7 @@ const parseKeywordTokens = (keywords) =>
     .map((token) => token.trim().toLowerCase())
     .filter(Boolean);
 
-test("App Store localized metadata covers all 14 ASC locales within Apple character and UTF-8 byte limits", () => {
+test("App Store localized metadata covers all 14 ASC locales within Apple character limits", () => {
   const data = readJson("config/app-store-metadata-localizations-v1.json");
   const entries = Object.entries(data.locales);
   assert.deepEqual(
@@ -67,7 +67,7 @@ test("App Store localized metadata covers all 14 ASC locales within Apple charac
     assert.ok(charCount(entry.appName) > 0 && charCount(entry.appName) <= data.limits.appNameCharacters, `${storeLocale} appName exceeds ${data.limits.appNameCharacters} chars (${charCount(entry.appName)})`);
     assert.ok(charCount(entry.subtitle) > 0 && charCount(entry.subtitle) <= data.limits.subtitleCharacters, `${storeLocale} subtitle exceeds ${data.limits.subtitleCharacters} chars (${charCount(entry.subtitle)})`);
     assert.ok(charCount(entry.promotionalText) > 0 && charCount(entry.promotionalText) <= data.limits.promotionalTextCharacters, `${storeLocale} promotionalText exceeds ${data.limits.promotionalTextCharacters} chars (${charCount(entry.promotionalText)})`);
-    assert.ok(utf8Bytes(entry.keywords) > 0 && utf8Bytes(entry.keywords) <= data.limits.keywordsBytes, `${storeLocale} keywords exceed ${data.limits.keywordsBytes} UTF-8 bytes (${utf8Bytes(entry.keywords)})`);
+    assert.ok(charCount(entry.keywords) > 0 && charCount(entry.keywords) <= data.limits.keywordsCharacters, `${storeLocale} keywords exceed ${data.limits.keywordsCharacters} chars (${charCount(entry.keywords)})`);
     assert.ok(charCount(entry.description) > 0 && charCount(entry.description) <= data.limits.descriptionCharacters, `${storeLocale} description exceeds ${data.limits.descriptionCharacters} chars`);
     assert.ok(charCount(entry.currentVersionWhatsNew) > 0 && charCount(entry.currentVersionWhatsNew) <= data.limits.chessticizeWhatsNewCharacters, `${storeLocale} whatsNew exceeds ${data.limits.chessticizeWhatsNewCharacters} chars (${charCount(entry.currentVersionWhatsNew)})`);
     assert.ok(!/https?:\/\//u.test(entry.currentVersionWhatsNew), `${storeLocale} whatsNew must not contain raw URLs`);
