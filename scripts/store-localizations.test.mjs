@@ -86,13 +86,30 @@ test("App Store localized metadata covers all 14 ASC locales within Apple charac
   }
 });
 
-test("Google Play localized metadata covers all 9 locales within limits and respects Android prohibited claims", () => {
+const EXPECTED_GOOGLE_PLAY_LOCALES = [
+  "en-US",
+  "en-GB",
+  "zh-CN",
+  "zh-TW",
+  "ja-JP",
+  "ko-KR",
+  "es-ES",
+  "es-419",
+  "de-DE",
+  "fr-FR",
+  "pt-BR"
+];
+
+test("Google Play localized metadata covers all 11 locales within limits and respects Android prohibited claims", () => {
   const data = readJson("config/google-play-metadata-localizations-v1.json");
   const entries = Object.entries(data.locales);
-  assert.equal(entries.length, 9);
+  assert.deepEqual(
+    entries.map(([storeLocale]) => storeLocale).sort(),
+    [...EXPECTED_GOOGLE_PLAY_LOCALES].sort()
+  );
 
-  const appLocales = entries.map(([, entry]) => entry.appLocale).sort();
-  assert.deepEqual(appLocales, [...EXPECTED_APP_LOCALES].sort());
+  const uniqueAppLocales = [...new Set(entries.map(([, entry]) => entry.appLocale))].sort();
+  assert.deepEqual(uniqueAppLocales, [...EXPECTED_APP_LOCALES].sort());
 
   for (const [storeLocale, entry] of entries) {
     assert.ok(charCount(entry.appName) > 0 && charCount(entry.appName) <= data.limits.appNameCharacters, `${storeLocale} appName exceeds limit (${charCount(entry.appName)})`);

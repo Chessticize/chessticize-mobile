@@ -60,15 +60,15 @@ test("Google Play en-US copy is canonical, paste-ready, and within Unicode limit
   assert.notEqual(metadata.fullDescription.trim(), "");
   assert.equal(
     metadata.shortDescription,
-    "Solve chess puzzles offline. In Arrow Duel, pick the stronger of two moves.",
+    "Offline chess tactics trainer, checkmate puzzles & Stockfish analysis. No ads.",
   );
-  assert.ok(metadata.fullDescription.startsWith("Two candidate moves."));
+  assert.ok(metadata.fullDescription.startsWith("Chessticize: Chess Puzzles"));
   for (const requiredCopy of [
-    "Puzzle Sprints & Arrow Duel",
+    "Train tactics with intent",
     "Custom Practice & Survival",
-    "Review what you miss",
-    "Turn your own games into puzzles",
-    "Built-in offline extras: Game Review & Maia play",
+    "Scheduled Review & Replay",
+    "Learn from your own games",
+    "Offline game analysis, play & openings",
     "Offline Game Review",
     "Play with Maia (Early preview)",
     "Completely free & private",
