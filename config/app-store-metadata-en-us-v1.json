@@ -48,8 +48,8 @@
     ]
   },
   "currentVersionWhatsNew": {
-    "sourceTag": "ios-v2.1.1-build-1",
+    "sourceTag": "ios-v2.1.2-build-1",
     "status": "release-candidate",
-    "storeCopy": "• Tap to reveal the engine's best move directly in Game Review Key Moments.\n• Sharper game-turning personal puzzles, faster extraction, and Lichess accuracy & clock fixes.\n• Smarter Opening Repertoire diagnosis plus visible iCloud Sync progress in Games."
+    "storeCopy": "• Tap Best to find a better move even when an imported game has only scores.\n• See opening names based on the moves you played and study tips that match the available drills.\n• Know when a puzzle asks you to play the other side."
   }
 }
