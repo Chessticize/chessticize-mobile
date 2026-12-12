@@ -48,7 +48,7 @@
     ]
   },
   "currentVersionWhatsNew": {
-    "sourceTag": "ios-v2.1.2-build-1",
+    "sourceTag": "ios-v2.1.2-build-2",
     "status": "release-candidate",
     "storeCopy": "• Tap Best to find a better move even when an imported game has only scores.\n• See opening names based on the moves you played and study tips that match the available drills.\n• Know when a puzzle asks you to play the other side."
   }
