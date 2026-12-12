@@ -21,6 +21,20 @@ describe("native review request boundary", () => {
     await expect(client?.requestReview()).resolves.toBe(false);
   });
 
+  it("retains a local study timestamp and cancels pending native preparation", () => {
+    const rememberStudy = jest.fn();
+    const cancelReview = jest.fn();
+    const client = createNativeAppStoreReviewRequestClient({
+      requestReview: async () => true, firstStudyMs: 123, rememberStudy, cancelReview
+    });
+    expect(client?.firstStudyMs).toBe(123);
+    client?.rememberStudy?.(456);
+    expect(rememberStudy).toHaveBeenCalledWith(456);
+    expect(client?.firstStudyMs).toBe(456);
+    client?.cancelReview?.();
+    expect(cancelReview).toHaveBeenCalledTimes(1);
+  });
+
   it("fails closed when the native module is unavailable", () => {
     expect(createNativeAppStoreReviewRequestClient(undefined)).toBeNull();
     expect(createNativeAppStoreReviewRequestClient({})).toBeNull();

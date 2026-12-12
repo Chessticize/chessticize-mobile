@@ -17399,6 +17399,26 @@ describe("App Store review request scheduling", () => {
     expect(findByTestId(renderer, "back-practice-button")).toBeTruthy();
   });
 
+  it("cancels pending Play preparation after the timer when navigation stays in MainActivity", async () => {
+    const { current, service } = createAppReviewEligibleService();
+    let resolve: (requested: boolean) => void = () => {};
+    const requestReview = jest.fn(() => new Promise<boolean>(done => { resolve = done; }));
+    const cancelReview = jest.fn(() => resolve(false));
+    const renderer = renderScreen({
+      appStoreReviewRequestClient: { requestReview, cancelReview },
+      applicationMetadata: { versionName: "2.1.2" },
+      currentTimeMs: () => Date.parse("2026-07-29T12:00:00.000Z"),
+      practiceService: service,
+      sprintRulesDesignPreview: { initialResultState: current }
+    });
+    act(() => { jest.advanceTimersByTime(1000); });
+    expect(requestReview).toHaveBeenCalledTimes(1);
+    press(renderer, "sprint-result-history-button");
+    await act(async () => {});
+    expect(cancelReview).toHaveBeenCalledTimes(1);
+    expect(service.getAppReviewRequestAttempt()).toBeUndefined();
+  });
+
   it("cancels the result attempt when navigation leaves the result", async () => {
     const { current, service } = createAppReviewEligibleService();
     const appStoreReviewRequestClient = new FakeAppStoreReviewRequestClient();
@@ -17451,13 +17471,13 @@ describe("App Store review request scheduling", () => {
     const service = createMobilePracticeService("random1000");
     const store = (service as unknown as { store: MemoryStore }).store;
     store.createSprintSession(
-      completedRatingSprintState({
+      { ...completedRatingSprintState({
         id: "app-review-prior",
         mode: "standard",
         completedAt: "2026-07-28T12:00:00.000Z",
         ratingBefore: 600,
         ratingAfter: 610
-      })
+      }), correctCount: 10 }
     );
     const appStoreReviewRequestClient = new FakeAppStoreReviewRequestClient();
     const renderer = renderScreen({
@@ -18582,6 +18602,7 @@ function createAppReviewEligibleService(store: MemoryStore = new MemoryStore()):
     })
   ];
   for (const session of sessions) {
+    session.correctCount = 10;
     store.createSprintSession(session);
   }
   return {

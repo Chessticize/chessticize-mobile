@@ -1306,9 +1306,7 @@ export function PracticePocScreen({
       }
       if (nextState === "background" || nextState === "inactive") {
         const currentSession = stateRef.current;
-        if (currentSession && currentSession.status === "won") {
-          cancelAppReviewSession(currentSession.id);
-        }
+        cancelAppReviewSession(currentSession?.status === "won" ? currentSession.id : undefined);
         refreshReviewReminder("app-background", true);
         if (service.getSettings().sync.iCloudEnabled) {
           void runICloudProgressSync("app-background");
@@ -1761,7 +1759,8 @@ export function PracticePocScreen({
     cancel: cancelDeferredBackTransition,
     defer: deferBackRelevantTransition
   };
-  const { cancelAppReviewSession } = useAppReviewPrompt({
+  const { cancelAppReviewSession, completeStudy } = useAppReviewPrompt({
+    gamesHubVisible: gamesHubVisibleInMainScroll && !maiaPlayOpen,
     appStoreReviewRequestClient,
     appVersion: platformCapabilities.applicationMetadata.versionName,
     currentTimeMs,
@@ -2142,6 +2141,7 @@ export function PracticePocScreen({
               moveFeedbackClient={moveFeedbackClient}
               practiceService={service}
               store={service.gameReviewStore}
+              onStudyFinished={count => completeStudy({ kind: "game", count })}
               onBack={handleCloseGameReviewWithScroll}
               onDeleteGame={(gameId) => {
                 service.deleteImportedGame(gameId);
@@ -2894,6 +2894,7 @@ export function PracticePocScreen({
                   systemBackCommand={reviewBackCommand}
                   onAnalysisActiveChange={setReviewAnalysisOpen}
                   onBoardTouchActiveChange={setReviewBoardTouchActive}
+                  onStudyFinished={count => completeStudy({ kind: "personal", count })}
                   onComplete={exitGamePractice}
                   onOpenSourceGame={openGamePracticeSourceGame}
                   onReviewEnrollmentChanged={reviewScheduleChanged}

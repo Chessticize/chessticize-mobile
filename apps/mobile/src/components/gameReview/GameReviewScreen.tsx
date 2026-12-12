@@ -68,6 +68,7 @@ export interface GameReviewScreenProps {
   moveFeedbackClient?: MoveFeedbackClient | null;
   BoardComponent?: GameReviewBoardComponent;
   onBack?: () => void;
+  onStudyFinished?: (count: number) => void;
   onDeleteGame?: (gameId: string) => void;
   onPracticeGamePuzzles?: (
     gameId: string,
@@ -105,6 +106,7 @@ export function GameReviewScreen({
   moveFeedbackClient = null,
   BoardComponent = Chessboard as unknown as GameReviewBoardComponent,
   onBack,
+  onStudyFinished,
   onDeleteGame,
   onPracticeGamePuzzles
 }: GameReviewScreenProps): React.JSX.Element {
@@ -253,6 +255,15 @@ export function GameReviewScreen({
     t
   });
 
+  const studied = useMemo(() => new Set<number>(), [game.id]);
+  const previousPly = useRef(controller.currentPly);
+  useEffect(() => {
+    if (controller.isFastForwarding) return;
+    if (controller.currentPly !== previousPly.current && controller.currentPlyEval) {
+      studied.add(controller.currentPly);
+    }
+    previousPly.current = controller.currentPly;
+  }, [controller.currentPly, controller.currentPlyEval, controller.isFastForwarding, studied]);
   const activeSelectedPly = controller.currentPly;
 
   const boardStage = (
@@ -582,7 +593,10 @@ export function GameReviewScreen({
           <Button
             icon="chevronLeft"
             label={t("gameReview.header.back")}
-            onPress={onBack}
+            onPress={() => {
+              onStudyFinished?.(studied.size);
+              onBack();
+            }}
             size="compact"
             testID="game-review-back"
             variant="plain"

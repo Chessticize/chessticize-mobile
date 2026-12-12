@@ -321,8 +321,8 @@ export class PackBackedPracticeStore implements PracticeStore {
     return this.userStore.hasPlayedRatingKey(ratingKey);
   }
 
-  listSprintSessions(): ExportedSprintSession[] {
-    return this.userStore.listSprintSessions();
+  listSprintSessions(options?: { includeEndReason?: boolean }): ExportedSprintSession[] {
+    return this.userStore.listSprintSessions(options);
   }
 
   listSurvivalSessions(): ExportedSprintSession[] {

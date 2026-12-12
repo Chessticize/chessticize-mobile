@@ -396,6 +396,7 @@ interface AppReviewRequestStateRow {
 
 interface SprintSessionExportRow {
   id: string;
+  endReason?: SprintState["endReason"] | null;
   mode: SprintMode;
   ratingKey: string;
   ratingGeneration: number | null;
@@ -5380,7 +5381,7 @@ export class SyncSQLiteStore implements PracticeStore {
     return orderReviewQueue(rows.map(reviewFromRow));
   }
 
-  listSprintSessions(): ExportedSprintSession[] {
+  listSprintSessions(options?: { includeEndReason?: boolean }): ExportedSprintSession[] {
     const rows = this.db
       .prepare(
         `SELECT
@@ -5394,6 +5395,7 @@ export class SyncSQLiteStore implements PracticeStore {
           run_name AS runName,
           started_at AS startedAt,
           completed_at AS completedAt,
+          ${options?.includeEndReason ? "end_reason AS endReason," : ""}
           status,
           correct_count AS correctCount,
           mistake_count AS mistakeCount,
@@ -8492,6 +8494,7 @@ function exportedSprintSessionFromRow(row: SprintSessionExportRow): ExportedSpri
     ...(row.ratingGeneration === null ? {} : { ratingGeneration: row.ratingGeneration }),
     startedAt: row.startedAt,
     ...(row.completedAt === null ? {} : { completedAt: row.completedAt }),
+    ...(row.endReason ? { endReason: row.endReason } : {}),
     status: row.status,
     correctCount: row.correctCount,
     mistakeCount: row.mistakeCount,

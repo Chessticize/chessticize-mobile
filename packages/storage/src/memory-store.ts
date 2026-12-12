@@ -692,9 +692,12 @@ export class MemoryStore implements PracticeStore {
     });
   }
 
-  listSprintSessions(): ExportedSprintSession[] {
+  listSprintSessions(options?: { includeEndReason?: boolean }): ExportedSprintSession[] {
     return [...this.sessions.values()]
-      .map(exportedSprintSessionFromState)
+      .map(session => ({
+        ...exportedSprintSessionFromState(session),
+        ...(options?.includeEndReason && session.endReason ? { endReason: session.endReason } : {})
+      }))
       .sort((left, right) => right.startedAt.localeCompare(left.startedAt) || right.id.localeCompare(left.id));
   }
 

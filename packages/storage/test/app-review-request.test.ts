@@ -52,7 +52,7 @@ test("PracticeService derives eligibility from local Sprint history and records 
     "1.4.0",
     NOW + APP_REVIEW_REQUEST_COOLDOWN_MS,
     "UTC"
-  ).eligible, true);
+  ).eligible, false);
 
   assert.equal(
     "appReviewRequestAttempt" in service.exportLocalData(),
@@ -156,11 +156,11 @@ test("PracticeService maps Focused and Survival counts into review eligibility",
     "1.4.0",
     NOW,
     "UTC"
-  ).eligible, true);
+  ).eligible, false);
   assert.equal(service.getAppReviewRequestEligibility(
     "focused-strong",
     "1.4.0",
-    NOW,
+    NOW + 7200000,
     "UTC"
   ).eligible, true);
   assert.equal(service.getAppReviewRequestEligibility(
@@ -233,7 +233,7 @@ function successfulSprint(
     deadlineAt: completedAt,
     completedAt,
     endReason: "target_reached",
-    correctCount: 1,
+    correctCount: 10,
     mistakeCount: 0,
     currentStreak: 1,
     bestStreak: 1,
@@ -244,3 +244,32 @@ function successfulSprint(
     ratingAfter: 620
   };
 }
+
+test("SQLite recognises a cleared Survival pool with mistakes but suppresses a last-life loss", () => {
+  const store = new SQLiteStore(":memory:");
+  try {
+    store.migrate();
+    const service = new PracticeService(store);
+    for (const [correct, mistakes, total] of [[8, 2, 10], [10, 3, 100]] as const) {
+      const id = String(total);
+      const state = successfulSprint(id, new Date(NOW).toISOString(), "standard");
+      if (total === 10) {
+        const prior = successfulSprint("prior", new Date(NOW - 86400000).toISOString(), "standard");
+        store.createSprintSession(prior);
+        store.updateSprintSession(prior);
+      }
+      state.config = { ...state.config, targetCorrect: total, maxMistakes: 3, ratingPolicy: "unrated",
+        survival: { challengeType: "puzzle", ruleVersion: 1, minRating: 1000, maxRating: 1100,
+          ratingSourceRunId: "standard", ratingSourceRating: 1050, ratingSourceGeneration: 0,
+          packVersion: 1, packHash: "hash", eligibleCount: total, selectionSeed: "seed" } };
+      state.correctCount = correct;
+      state.mistakeCount = mistakes;
+      state.endReason = mistakes === 3 ? "max_mistakes" : "pool_cleared";
+      store.createSprintSession(state);
+      store.updateSprintSession(state);
+      assert.equal(service.getAppReviewRequestEligibility(id, "2.1.2", NOW, "UTC").eligible, mistakes < 3);
+    }
+  } finally {
+    store.close();
+  }
+});

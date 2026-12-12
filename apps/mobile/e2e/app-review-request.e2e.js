@@ -10,8 +10,8 @@ const {
 const fixture = require('../../../fixtures/puzzles/android-standard-practice.fixture.json');
 
 describe('Native app-review milestone acceptance', () => {
-  it('reaches two successful Sprints over two local dates using public UI', async () => {
-    for (let index = 0; index < 2; index += 1) {
+  it('reaches ten solved puzzles over two local dates using public UI', async () => {
+    for (let index = 0; index < 10; index += 1) {
       if (index > 0) {
         await device.terminateApp();
       }
@@ -23,10 +23,10 @@ describe('Native app-review milestone acceptance', () => {
           chessticizePuzzleSelectionId: fixture.puzzle.id,
           chessticizePuzzleSelectionSeed: fixture.puzzleSelectionSeed,
           chessticizeStandardTargetCorrect: '1',
-          // Keep the real review milestone (2 successes across 2 dates). Only
+          // Keep the real review milestone (10 solves across 2 dates). Only
           // the existing puzzle-length and clock test controls shorten this run.
           chessticizeTestNowMs: String(Date.parse('2026-11-08T12:00:00Z')
-            + (index === 1 ? 86400000 : 0)),
+            + (index >= 5 ? 86400000 : 0)),
         },
       });
       await waitFor(element(by.id('practice-home'))).toExist().withTimeout(180000);
@@ -51,6 +51,7 @@ describe('Native app-review milestone acceptance', () => {
       await playBoardMove('session-board', fixture.userMoves[1], true);
       await waitFor(element(by.id('sprint-result-outcome'))).toBeVisible().withTimeout(30000);
       await waitForElementTextContaining('sprint-result-solved', '1 / ', 10000);
+      if (index !== 4 && index !== 9) continue;
       await sleep(5000);
       const screenshot = await device.takeScreenshot(`app-review-after-success-${index + 1}`);
       console.log(`[app-review-acceptance] ${device.getPlatform()} success=${index + 1} screenshot=${screenshot}`);

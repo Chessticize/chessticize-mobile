@@ -46,6 +46,7 @@ export interface ExportedSprintSession {
   ratingGeneration?: number;
   startedAt: string;
   completedAt?: string;
+  endReason?: SprintState["endReason"];
   status: SprintState["status"];
   correctCount: number;
   mistakeCount: number;
@@ -268,7 +269,7 @@ export interface PracticeStore
   getSprintSessions(ids: readonly string[]): ExportedSprintSession[];
   listLatestTerminalFocusedSprintSessions(): ExportedSprintSession[];
   listSprintAttemptUtcDays(sessionIds: readonly string[]): string[];
-  listSprintSessions(): ExportedSprintSession[];
+  listSprintSessions(options?: { includeEndReason?: boolean }): ExportedSprintSession[];
   listSurvivalSessions(): ExportedSprintSession[];
   getTacticalProfileSourceRevision(): number;
   getGamesV1MutationVersions?(): GamesV1MutationVersions | undefined;

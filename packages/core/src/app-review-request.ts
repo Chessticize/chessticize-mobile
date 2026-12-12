@@ -1,9 +1,21 @@
 import type { SprintEndReason, SprintStatus } from "./types.ts";
+import { SURVIVAL_MAX_MISTAKES } from "./survival.ts";
 import { localCalendarDateKey } from "./local-date.ts";
 
-export const APP_REVIEW_REQUEST_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
+export const APP_REVIEW_REQUEST_COOLDOWN_MS = 90 * 24 * 60 * 60 * 1000;
 export const APP_REVIEW_REQUEST_MIN_SESSIONS_MULTI_DATE = 2;
-export const APP_REVIEW_REQUEST_MIN_SESSIONS_SINGLE_DATE = 3;
+const MIN_ACTIVITY_SPAN_MS = 12 * 60 * 60 * 1000;
+const MIN_SOLVED = 10;
+
+export type ReviewStudy = { kind: "game" | "personal"; count: number };
+export function qualifiesReviewStudy(study: ReviewStudy): boolean {
+  return Number.isSafeInteger(study.count) && study.count >= 3;
+}
+
+export interface AppReviewActivity {
+  firstStudyMs?: number;
+  currentStudyMs?: number;
+}
 export const APP_REVIEW_REQUEST_MIN_SURVIVAL_CORRECT = 10;
 
 export interface AppReviewRequestAttempt {
@@ -46,7 +58,8 @@ export type AppReviewRequestEligibility =
 
 export interface EvaluateAppReviewRequestEligibilityInput {
   appVersion: string;
-  currentSessionId: string;
+  currentSessionId: string | null;
+  activity?: AppReviewActivity;
   lastAttempt?: AppReviewRequestAttempt;
   nowMs: number;
   sessions: readonly AppReviewSprintRecord[];
@@ -61,47 +74,59 @@ export function evaluateAppReviewRequestEligibility(
     return ineligible("invalid_app_version");
   }
 
-  const current = input.sessions.find(
-    (session) => session.id === input.currentSessionId
-  );
-  if (!current || !isPositiveCompletedPuzzleSession(current)) {
+  const { nowMs, activity = {} } = input;
+  let since = 0;
+  if (input.lastAttempt) {
+    since = Date.parse(input.lastAttempt.attemptedAt);
+    if (!input.lastAttempt.appVersion.trim() || !Number.isFinite(since)) {
+      return ineligible("invalid_last_attempt");
+    }
+    if (nowMs - since < APP_REVIEW_REQUEST_COOLDOWN_MS) {
+      return ineligible("cooldown_active");
+    }
+  }
+  const current = input.sessions.find(s => s.id === input.currentSessionId);
+  const studying = input.currentSessionId === null;
+  const currentMs = studying ? activity.currentStudyMs : Date.parse(current?.completedAt ?? "");
+  if (
+    !Number.isFinite(nowMs) || currentMs === undefined || !Number.isFinite(currentMs) ||
+    currentMs <= since || currentMs > nowMs ||
+    (!studying && (!current || !isPositiveCompletedPuzzleSession(current) ||
+      current.endReason === "max_mistakes" ||
+      (current.survival && (current.mistakeCount ?? 0) >= SURVIVAL_MAX_MISTAKES)))
+  ) {
     return ineligible("current_sprint_not_successful");
   }
 
-  const successfulSessions = [
-    ...new Map(
-      input.sessions
-        .filter(isPositiveCompletedPuzzleSession)
-        .map((session) => [session.id, session] as const)
-    ).values()
-  ];
-  const successfulSprintCount = successfulSessions.length;
-  const successfulLocalDateCount = new Set(
-    successfulSessions.map((session) =>
-      localCalendarDateKey(session.completedAt, input.timeZone)
-    )
-  ).size;
-  const counts = { successfulSprintCount, successfulLocalDateCount };
-
-  const meetsMilestone =
-    successfulSprintCount >= APP_REVIEW_REQUEST_MIN_SESSIONS_SINGLE_DATE ||
-    (successfulSprintCount >= APP_REVIEW_REQUEST_MIN_SESSIONS_MULTI_DATE &&
-      successfulLocalDateCount >= 2);
-  if (!meetsMilestone) {
-    return ineligible("not_enough_successful_sprints", counts);
+  const sessions = new Map<string, AppReviewSprintRecord & { completedAt: string }>();
+  for (const session of input.sessions) {
+    if (!isPositiveCompletedPuzzleSession(session)) continue;
+    const at = Date.parse(session.completedAt);
+    if (at > since && at <= currentMs) sessions.set(session.id, session);
   }
-
-  if (input.lastAttempt) {
-    const attemptedAtMs = Date.parse(input.lastAttempt.attemptedAt);
-    if (
-      input.lastAttempt.appVersion.trim().length === 0 ||
-      !Number.isFinite(attemptedAtMs)
-    ) {
-      return ineligible("invalid_last_attempt", counts);
-    }
-    if (input.nowMs - attemptedAtMs < APP_REVIEW_REQUEST_COOLDOWN_MS) {
-      return ineligible("cooldown_active", counts);
-    }
+  const dates = new Set<string>();
+  let earliest = currentMs;
+  let solved = 0;
+  function countActivity(at: number) {
+    dates.add(localCalendarDateKey(new Date(at).toISOString(), input.timeZone));
+    earliest = Math.min(earliest, at);
+  }
+  for (const session of sessions.values()) {
+    countActivity(Date.parse(session.completedAt));
+    solved += session.correctCount ?? 0;
+  }
+  // Only the first deliberate study session after the last request is retained.
+  // The current one may still be on the same date. Never count it twice.
+  const first = activity.firstStudyMs;
+  const priorStudy = first !== undefined && first > since && first < currentMs;
+  if (priorStudy) countActivity(first);
+  if (studying) countActivity(currentMs);
+  const studies = Number(priorStudy) + Number(studying);
+  const counts = { successfulSprintCount: sessions.size, successfulLocalDateCount: dates.size };
+  if (dates.size < APP_REVIEW_REQUEST_MIN_SESSIONS_MULTI_DATE ||
+      currentMs - earliest < MIN_ACTIVITY_SPAN_MS ||
+      (studies < 2 && solved < (studies === 1 ? 5 : MIN_SOLVED))) {
+    return ineligible("not_enough_successful_sprints", counts);
   }
 
   return {
@@ -121,6 +146,9 @@ function isPositiveCompletedPuzzleSession(
     return false;
   }
 
+  if (!Number.isSafeInteger(session.correctCount) || (session.correctCount ?? 0) < 1) {
+    return false;
+  }
   if (session.survival) {
     if (session.endReason === "pool_cleared") {
       return true;
@@ -136,7 +164,9 @@ function isPositiveCompletedPuzzleSession(
       typeof session.targetCorrect === "number" &&
       Number.isFinite(session.targetCorrect) &&
       session.targetCorrect > 0 &&
-      correct >= session.targetCorrect
+      // Legacy history records omit endReason. Each mistake also consumes a puzzle.
+      (session.mistakeCount ?? 0) < SURVIVAL_MAX_MISTAKES &&
+      correct + (session.mistakeCount ?? 0) >= session.targetCorrect
     );
   }
 
