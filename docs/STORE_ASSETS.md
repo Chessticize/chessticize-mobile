@@ -41,9 +41,9 @@ Connect's stricter 100-byte reference.
 | Field | Value | Release rule |
 | --- | --- | --- |
 | App name | `Chessticize: Chess Puzzles` | Preserve the brand while making the product category explicit; 26 / 30 characters. |
-| Subtitle | `Tactics Trainer & Analysis` | Target high-demand tactics trainer and analysis terms without repeating the app name; 26 / 30 characters. |
+| Subtitle | `Chess Tactics & Game Analysis` | 29 / 30 characters. Test the full phrases Chess Tactics and Game Analysis in the US. |
 | Promotional text | `Train tactical intuition offline: Puzzle Sprints, Arrow Duel, scheduled Review, and puzzles from your own blunders, plus Stockfish analysis. Free, no ads.` | 154 / 170 characters. |
-| Keywords | `offline,tactical,build,intuition,improve,skills,practice,training,checkmate,blunder,sprint,elo,pgn` | 98 / 100 characters; owner-approved search terms with no spaces after commas, repeated name/subtitle words, or unrelated competitor marks. |
+| Keywords | `offline,trainer,review,openings,mistakes,endgame,repertoire,practice,training,checkmate,blunder,pgn` | 99 / 100 bytes. Retain trainer and add review, openings, mistakes, endgame and repertoire. |
 | Support URL | `https://chessticize.com/support/` | Stable public support, bug-report, feature-request, and private-contact entry point. |
 | Marketing URL | `https://chessticize.com/` | Stable public product page with iOS and Android install paths. |
 | Accessibility URL | `https://chessticize.com/accessibility/` | Current support and known limitations; do not use this page to imply an undeclared feature. |
@@ -58,8 +58,9 @@ Use `Chessticize: Chess Puzzles` for the App Store product name. It preserves
 the distinctive brand while telling first-time visitors what the app is, and
 its 26 characters remain within Apple's limit. `Chess Puzzles` describes the
 product more concretely than the evaluated `Chess Tactics` alternative. Use
-`Tactics Trainer & Analysis` as the complementary subtitle targeting tactics
-training and game analysis. The installed iOS display name remains `Chessticize`.
+`Chess Tactics & Game Analysis` as the US subtitle to test both search phrases.
+This US listing change was submitted separately after the iOS 2.1.2 build 2
+source tag was created. The installed iOS display name remains `Chessticize`.
 
 ### Description
 
