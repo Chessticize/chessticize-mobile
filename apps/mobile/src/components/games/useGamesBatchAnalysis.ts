@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import {
   DEFAULT_BOOK_MAX_PLY,
+  REVIEW_VERIFICATION_LIMIT,
   EngineSearchAbortedError,
   normalizeGameRatingToPuzzleScale,
   runFullGameReviewPipeline,
@@ -590,6 +591,7 @@ export function useGamesBatchAnalysis({
               depth: DEFAULT_MOBILE_BATCH_PASS1_LIMIT.depth,
               nodes: DEFAULT_MOBILE_BATCH_PASS1_LIMIT.nodes,
               bookMaxPly: DEFAULT_BOOK_MAX_PLY,
+              repetitionLimit: REVIEW_VERIFICATION_LIMIT,
               ...pass1OptionsRef.current,
               fenEvalCache: sharedFenEvalCache,
               initialEvaluations,

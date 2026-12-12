@@ -9,6 +9,8 @@ export type EngineSearchPriority = "interactive" | "batch";
 
 export interface EngineSearchRequest {
   fen: string;
+  /** Optional path to fen, so Stockfish can account for repetitions. */
+  history?: { initialFen: string; moves: readonly string[] };
   depth?: number;
   nodes?: number;
   movetimeMs?: number;
@@ -644,7 +646,10 @@ export class UciEngineArbiter {
       if (item.request.newGame === true) {
         this.transport.send("ucinewgame");
       }
-      this.transport.send(`position fen ${item.request.fen}`);
+      const history = item.request.history;
+      this.transport.send(history?.moves.length
+        ? `position fen ${history.initialFen} moves ${history.moves.join(" ")}`
+        : `position fen ${item.request.fen}`);
       this.transport.send(buildUciGoCommand(item.request, this.defaultDepth));
     } catch (error) {
       if (this.activeWork === work) {

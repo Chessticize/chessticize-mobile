@@ -17,6 +17,7 @@ import {
   parseEvalComment,
   parsePgnGame,
   parsePgnGames,
+  resolveReviewBestMove,
   scoreToCentipawns,
   winChances,
   winPercent,
@@ -939,5 +940,72 @@ test("book recognition needs an actual opening position, not a PGN tag", async (
     });
     assert.equal(report.plies[1]?.classification, "book");
     assert.notEqual(report.plies[4]?.classification, "book");
+  }
+});
+
+const cycle = "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8";
+const repetitionPgn = cycle.replace(/N\w\d/g, move => move + " { [%eval 0.0] }")
+  .replace(/0.0\] \}$/, "#4] }") + " 1/2-1/2";
+
+test("a drawn third occurrence includes the initial position and overrides stale PGN or checkpoint scores", async () => {
+  const { engine, requests } = createFakeEngine(new Map());
+  const unfinished = repetitionPgn.replace("1/2-1/2", "*");
+  const stale = await evaluateGamePass1({ pgn: unfinished, engine });
+  assert.equal(stale.plies[7]?.classification, "blunder");
+  for (const initialEvaluations of [[], stale.plies]) {
+    const report = await evaluateGamePass1({ pgn: repetitionPgn, engine, options: { initialEvaluations } });
+    const last = report.plies[7]!;
+    assert.equal(last.whiteWinPercent, 50);
+    assert.equal(last.winPercentLoss, 0);
+    assert.equal(last.isKeyMomentCandidate, false);
+    assert.equal(report.summaryBySide.b.classifications.blunder, 0);
+    assert.equal(report.evalGraph.at(-1)?.whiteWinPercent, 50);
+  }
+  assert.equal(requests.length, 0);
+});
+
+test("engine evaluation stops before a drawn repetition, preserving nonterminal and twofold scores", async () => {
+  const { engine, requests } = createFakeEngine(new Map(), { defaultScore: cpScore(80) });
+  const report = await evaluateGamePass1({ pgn: cycle + " 1/2-1/2", engine,
+    options: { repetitionLimit: { depth: 22, nodes: 1_500_000, multiPv: 2 } } });
+  assert.equal(requests.at(-1)?.nodes, 1_500_000);
+  assert.equal(requests[0]?.history, undefined);
+  assert.ok(report.plies[3]!.whiteWinPercent > 50);
+  assert.equal(report.plies[7]!.whiteWinPercent, 50);
+  assert.equal(requests.length, 8);
+  assert.deepEqual(requests.at(-1)?.history?.moves, ["g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1"]);
+  const agreed = await evaluateGamePass1({ pgn: "1. Nf3 Nf6 2. Ng1 Ng8 1/2-1/2", engine });
+  assert.ok(agreed.plies.at(-1)!.whiteWinPercent > 50);
+});
+
+test("Best rechecks only conflicts and never confirms cancelled or invalid results", async () => {
+  const { engine } = createFakeEngine(new Map());
+  const report = await evaluateGamePass1({ pgn: "1. e4 { [%eval -4.0] } *", engine });
+  const ply = report.plies[0]!;
+  for (const second of ["e2e4", "d2d4", "a1a8", "abort"]) {
+    const cache = createBoundedFenEvalCache();
+    const controller = new AbortController();
+    const requests: GameReviewEngineRequest[] = [];
+    const probe: GameReviewEngine = {
+      async analyze(request) {
+        requests.push(request);
+        if (requests.length === 2 && second === "abort") controller.abort();
+        const move = requests.length === 1 || second === "abort" ? "e2e4" : second;
+        return [{ move, pv: [move], multipv: 1, depth: request.depth!, score: cpScore(20) }];
+      }
+    };
+    const result = await resolveReviewBestMove(ply, probe, cache, controller.signal);
+    assert.deepEqual(requests.map(r => [r.multiPv, r.nodes]), [[1, 250000], [2, 1500000]]);
+    if (second === "e2e4") {
+      assert.equal(result?.correction?.classification, "best");
+      assert.equal(result?.correction?.isKeyMomentCandidate, false);
+    } else if (second === "d2d4") {
+      assert.deepEqual(result, { move: second });
+      assert.deepEqual(await resolveReviewBestMove(ply, probe, cache, controller.signal), result);
+      assert.equal(requests.length, 2);
+    } else {
+      assert.equal(result, undefined);
+      assert.equal(cache.get(normalizeEvalFenKey(ply.fenBefore)), undefined);
+    }
   }
 });

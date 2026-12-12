@@ -1512,6 +1512,52 @@ describe("GameReviewScreen (#767)", () => {
     act(() => renderer.unmount());
   });
 
+  it("retains a verified Best verdict when the ongoing puzzle scan completes", async () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const draft = createSampleGame({ id: "lichess:best-during-scan" });
+    store.upsertImportedGames([draft], draft.playedAt);
+    store.saveGamePlyEvaluations(draft.id, buildSamplePlyEvals(draft.id), {
+      analysisStatus: "pass1_done", analysisCheckpointPly: PARSED_SAMPLE.plies.length
+    });
+    const game = store.getImportedGame(draft.id)!;
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const engine: GameReviewLiveEngine = {
+      async analyze(req) {
+        if (req.priority !== "interactive") {
+          await gate;
+          return [];
+        }
+        return [{ move: "g8f6", pv: ["g8f6"], multipv: 1, depth: req.depth ?? 16,
+          score: { kind: "cp", sideToMoveCentipawns: 25, whiteCentipawns: -25 } }];
+      }
+    };
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+            <GameReviewScreen BoardComponent={MockReviewBoard} initialPly={6}
+              engine={engine} game={game} practiceService={service} store={store} />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+    await flushAsync(4);
+    act(() => { findByTestId(renderer, "game-review-best-button").props.onPress(); });
+    await flushAsync(4);
+    expect(store.getImportedGame(game.id)?.analysisStatus).toBe("pass1_done");
+    expect(queryByTestId(renderer, "game-review-best-button")).toBeNull();
+    finish();
+    await flushAsync(12);
+    expect(store.getImportedGame(game.id)?.analysisStatus).toBe("complete");
+    expect(store.listGamePlyEvaluations(game.id).find(row => row.ply === 6)).toMatchObject({
+      classification: "best", bestMove: "g8f6", deepVerified: true
+    });
+    act(() => renderer.unmount());
+  });
+
   it.each([["g7g6", "g6"], ["g8f6", "Nf6"]])("looks up missing Best %s, retries and reuses the position", async (move, san) => {
     const { store, service, game } = setupAnalyzedStore();
     const analyze = jest.fn(async (req: EngineSearchRequest): Promise<EngineAnalysisLine[]> => {
@@ -1537,8 +1583,19 @@ describe("GameReviewScreen (#767)", () => {
     expect(textContent(findByTestId(renderer, "game-review-best-button"))).toContain("Retry");
     tap();
     await flushAsync(4);
+    if (move === "g8f6") {
+      expect(analyze).toHaveBeenCalledTimes(3);
+      expect(analyze.mock.calls[2]?.[0]).toMatchObject({ depth: 22, nodes: 1500000, multiPv: 2 });
+      expect(textContent(findByTestId(renderer, "game-review-verdict-bar"))).toContain(
+        translate("en", "gameReview.classification.best")
+      );
+      expect(queryByTestId(renderer, "game-review-best-button")).toBeNull();
+      expect(queryByTestId(renderer, "game-review-why-button")).toBeNull();
+      expect(store.listGamePlyEvaluations(game.id).find(row => row.ply === 6)?.classification).toBe("best");
+      act(() => renderer.unmount());
+      return;
+    }
     expect(textContent(findByTestId(renderer, "game-review-best-move-label"))).toContain(san);
-    if (move === "g8f6") expect(queryByTestId(renderer, "game-review-arrow-blunder-g8f6")).toBeNull();
     expect(findByTestId(renderer, "game-review-eval-bar").props.accessibilityLabel).toContain("48");
     tap();
     expect(findByTestId(renderer, "game-review-eval-bar").props.accessibilityLabel).toContain("96");

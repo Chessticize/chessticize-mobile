@@ -780,3 +780,21 @@ test("toggles SilentInfo when advertised by UCI handshake and honors initialThre
   await interactivePromise;
   assert.deepEqual(updates, [1]);
 });
+
+test("repetition-aware evaluation sends the move history and scores from the current FEN", async () => {
+  const transport = new ControlledUciTransport();
+  const arbiter = new UciEngineArbiter(transport);
+  const job = arbiter.analyze({
+    fen: "rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R b KQkq - 1 1",
+    history: { initialFen: START_FEN, moves: ["g1f3"] }
+  });
+  await flushMicrotasks();
+  transport.emit("uciok");
+  transport.emit("readyok");
+  await flushMicrotasks();
+  transport.emit("info depth 10 multipv 1 score cp 35 nodes 5000 pv g8f6");
+  transport.emit("bestmove g8f6");
+  const lines = await job;
+  assert.ok(transport.commands.includes(`position fen ${START_FEN} moves g1f3`));
+  assert.equal(lines[0]?.score.kind === "cp" && lines[0].score.whiteCentipawns, -35);
+});

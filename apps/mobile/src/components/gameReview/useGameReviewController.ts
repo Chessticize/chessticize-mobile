@@ -3,10 +3,12 @@ import { AppState, type AppStateStatus } from "react-native";
 import {
   applyPass2ReviewUpdates,
   DEFAULT_BOOK_MAX_PLY,
+  REVIEW_VERIFICATION_LIMIT,
   evaluateGamePass1,
   extractGamePuzzles,
   gameReviewReportToPlyEvalInputs,
-  normalizeEvalFenKey,
+  repairRepetitionDraw,
+  resolveReviewBestMove,
   inferInitialScore,
   normalizeGameRatingToPuzzleScale,
   parsePgnGame,
@@ -93,8 +95,11 @@ export function useGameReviewController({
 
   // Hydrate any cached ply evaluations and puzzles immediately from the store.
   const initialStoredEvals = useMemo(
-    () => store.listGamePlyEvaluations(game.id).map(gamePlyEvaluationFromStored),
-    [game.id, store]
+    () => {
+      const plies = store.listGamePlyEvaluations(game.id).map(gamePlyEvaluationFromStored);
+      return parsedGame ? repairRepetitionDraw(parsedGame, plies) : plies;
+    },
+    [game.id, parsedGame, store]
   );
   const initialStoredPuzzles = useMemo(
     () => store.listUserPuzzles({ gameId: game.id }),
@@ -209,6 +214,13 @@ export function useGameReviewController({
 
   const [lookupState, setLookupState] = useState<"idle" | "loading" | "failed">("idle");
   const lookupRef = useRef<AbortController | null>(null);
+  // A tap can finish while the second pass is still extracting puzzles.
+  const pendingVerdicts = useRef(new Map<number, GamePlyEvaluation>());
+  const withVerifiedVerdict = useCallback((item: GamePlyEvaluation) => {
+    const pending = pendingVerdicts.current.get(item.ply);
+    return pending && !item.bestMove && item.fenBefore === pending.fenBefore &&
+      item.uci === pending.uci ? pending : item;
+  }, []);
   const closeBestMoveReveal = useCallback(() => {
     lookupRef.current?.abort();
     lookupRef.current = null;
@@ -331,6 +343,7 @@ export function useGameReviewController({
             depth: pass1Depth ?? DEFAULT_MOBILE_PASS1_DEPTH,
             nodes: pass1Nodes ?? DEFAULT_MOBILE_PASS1_NODES,
             bookMaxPly: DEFAULT_BOOK_MAX_PLY,
+            repetitionLimit: REVIEW_VERIFICATION_LIMIT,
             fenEvalCache: getSharedFenEvalCacheForStore(store),
             priority: "batch",
             initialEvaluations: cachedEvals,
@@ -346,7 +359,7 @@ export function useGameReviewController({
                 progress.completedPlies <= 1 || progress.completedPlies >= progress.totalPlies;
               if (isEdge || nowMs - lastUiPushAtMs >= PASS1_UI_THROTTLE_MS) {
                 lastUiPushAtMs = nowMs;
-                setPlyEvaluations([...streamedEvals]);
+                setPlyEvaluations(streamedEvals.map(withVerifiedVerdict));
               }
               unsavedCount += 1;
               if (unsavedCount >= checkpointIntervalPlies) {
@@ -380,7 +393,7 @@ export function useGameReviewController({
 
         // Persist completed Pass-1 report before entering Pass-2 extraction.
         latestEvalsRef.current = [...report.plies];
-        setPlyEvaluations([...report.plies]);
+        setPlyEvaluations(report.plies.map(withVerifiedVerdict));
         persistCheckpoint(report.plies, "pass1_done", {
           whiteAccuracy: report.whiteAccuracy,
           blackAccuracy: report.blackAccuracy
@@ -430,11 +443,12 @@ export function useGameReviewController({
         }
 
         const reconciled = applyPass2ReviewUpdates(report, extraction);
-        const finalStoredEvals = reconciled.report.plies.map((item) =>
+        const finalPlies = reconciled.report.plies.map(withVerifiedVerdict);
+        const finalStoredEvals = finalPlies.map((item) =>
           storedGamePlyEvalFromEvaluation(
             game.id,
             item,
-            reconciled.deepVerifiedPlies.has(item.ply)
+            reconciled.deepVerifiedPlies.has(item.ply) || pendingVerdicts.current.get(item.ply) === item
           )
         );
         const savedPuzzles = store.completeGameAnalysis(game.id, {
@@ -456,8 +470,9 @@ export function useGameReviewController({
           return;
         }
 
-        latestEvalsRef.current = [...reconciled.report.plies];
-        setPlyEvaluations([...reconciled.report.plies]);
+        pendingVerdicts.current.clear();
+        latestEvalsRef.current = finalPlies;
+        setPlyEvaluations(finalPlies);
         setUserPuzzles(savedPuzzles);
         syncEnrolledIds(savedPuzzles);
         setHighlights(extraction.highlights);
@@ -581,7 +596,7 @@ export function useGameReviewController({
     return evalByPly.get(currentPly) ?? null;
   }, [currentPly, evalByPly, isExploringOffLine]);
 
-  const [resolvedBest, setResolvedBest] = useState<{ fen: string; move: string } | null>(null);
+  const [resolvedBest, setResolvedBest] = useState<{ ply: number; move: string } | null>(null);
   const bestMoveRevealInfo = useMemo<{
     bestMoveUci: string;
     bestMoveSan: string;
@@ -596,7 +611,7 @@ export function useGameReviewController({
       return null;
     }
     const bestUci = normalizeUciMove(currentPlyEval.bestMove ??
-      (resolvedBest?.fen === currentPlyEval.fenBefore ? resolvedBest.move : ""));
+      (resolvedBest?.ply === currentPlyEval.ply ? resolvedBest.move : ""));
     const playedUci = normalizeUciMove(currentPlyEval.uci);
     if (!bestUci || !playedUci) {
       return null;
@@ -1056,32 +1071,40 @@ export function useGameReviewController({
     }
     if (!canLookup || !engine) return;
 
-    // PGNs with [%eval] often carry a score but no PV. Resolve only the requested
-    // decision, without restarting either pass or checkpointing a partial game.
-    const { fenBefore, ply } = currentPlyEval;
+    // A PGN with [%eval] can carry a score without a recommended move.
+    const { ply } = currentPlyEval;
     const cache = getSharedFenEvalCacheForStore(store);
-    const key = normalizeEvalFenKey(fenBefore);
-    const cached = cache.get(key);
     const controller = new AbortController();
     lookupRef.current = controller;
     setLookupState("loading");
     try {
-      const depth = DEFAULT_MOBILE_PASS2_DEEP_LIMIT.depth;
-      const lines = cached && (cached.depth ?? 0) >= depth ? cached.lines :
-        await engine.analyze({
-          fen: fenBefore, multiPv: 1, ...DEFAULT_MOBILE_PASS2_DEEP_LIMIT,
-          priority: "interactive", signal: controller.signal
-        });
+      const result = await resolveReviewBestMove(currentPlyEval, engine, cache, controller.signal, parsedGame);
       if (controller.signal.aborted || currentPlyRef.current !== ply) return;
-      const move = normalizeUciMove(lines[0]?.move ?? "");
-      if (!move || !tryApplyUciMove(fenBefore, move)) {
+      if (!result) {
         setLookupState("failed");
         return;
       }
-      if (!cached || (cached.multiPv === 1 && (cached.depth ?? 0) < depth)) {
-        cache.set(key, { lines, depth, multiPv: 1 });
+      const { correction, move } = result;
+      if (correction) {
+        const latest = latestEvalsRef.current.find(item => item.ply === ply);
+        if (latest?.bestMove || latest?.fenBefore !== correction.fenBefore) {
+          setLookupState("idle");
+          return;
+        }
+        if (latestStatusRef.current === "complete") {
+          store.saveGamePlyEvaluations(game.id, [storedGamePlyEvalFromEvaluation(game.id, correction, true)], {
+            analysisStatus: "complete",
+            analysisCheckpointPly: totalPlies
+          });
+        } else {
+          pendingVerdicts.current.set(ply, correction);
+        }
+        setPlyEvaluations(prev => prev.map(item => item.ply === ply ? correction : item));
+        setResolvedBest(null);
+        setLookupState("idle");
+        return;
       }
-      setResolvedBest({ fen: fenBefore, move });
+      setResolvedBest({ ply, move });
       setLookupState("idle");
       setBestMoveRevealed(true);
     } catch {
@@ -1090,7 +1113,7 @@ export function useGameReviewController({
       if (lookupRef.current === controller) lookupRef.current = null;
     }
   }, [
-    currentPlyEval, engine, store, canLookup,
+    currentPlyEval, engine, store, canLookup, game.id, totalPlies, parsedGame,
     bestMoveRevealInfo,
     bestMoveRevealed,
     cancelFastForward,
@@ -1259,6 +1282,8 @@ export function useGameReviewController({
     closeBestMoveReveal();
     closeWhyRefutation();
     clearExploration();
+    setResolvedBest(null);
+    pendingVerdicts.current.clear();
     store.resetGameAnalysis(game.id);
     latestEvalsRef.current = [];
     latestStatusRef.current = "none";

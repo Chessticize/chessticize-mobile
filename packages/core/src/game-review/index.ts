@@ -6,3 +6,4 @@ export * from "./beta-math.ts";
 export * from "./theme-baselines.ts";
 export * from "./diagnosis.ts";
 export * from "./tactical-focus-fusion.ts";
+export * from "./best-move.ts";
