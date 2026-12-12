@@ -2,9 +2,10 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
   type MutableRefObject
 } from "react";
-import type { SprintState } from "../../../../../../packages/core/src/index.ts";
+import { qualifiesReviewStudy, type ReviewStudy, type SprintState } from "../../../../../../packages/core/src/index.ts";
 import type { PracticeService } from "../../../../../../packages/storage/src/practice-service.ts";
 import type { MobilePlatformCapabilities } from "../../../platform/mobilePlatformCapabilities.ts";
 
@@ -33,6 +34,7 @@ interface UseAppReviewPromptInput {
   hasNavigationPreview: boolean;
   isAnalysisOpen: boolean;
   isFinished: boolean;
+  gamesHubVisible: boolean;
   isPracticeTab: boolean;
   isShowingFeedbackSnapshot: boolean;
   service: PracticeService;
@@ -41,7 +43,7 @@ interface UseAppReviewPromptInput {
 }
 
 // Schedules the native in-app review prompt after a short idle period on a
-// completed won sprint result when no competing surface blocks it.
+// successful result or after returning to Games from deliberate study.
 export function useAppReviewPrompt({
   appStoreReviewRequestClient,
   appVersion,
@@ -51,104 +53,97 @@ export function useAppReviewPrompt({
   hasNavigationPreview,
   isAnalysisOpen,
   isFinished,
+  gamesHubVisible,
   isPracticeTab,
   isShowingFeedbackSnapshot,
   service,
   state,
   stateRef
 }: UseAppReviewPromptInput) {
-  const appReviewCancelledSessionIdsRef = useRef(new Set<string>());
-  const cancelAppReviewSession = useCallback((sessionId: string) => {
-    appReviewCancelledSessionIdsRef.current.add(sessionId);
-  }, []);
-  const appReviewRequestBlocked = isAppReviewRequestSurfaceBlocked({
+  const [studyMs, setStudyMs] = useState<number | null>(null);
+  const cancelled = useRef(new Set<string>());
+  const cancelAppReviewSession = useCallback((id?: string) => {
+    if (id) cancelled.current.add(id);
+    setStudyMs(null);
+    appStoreReviewRequestClient?.cancelReview?.();
+  }, [appStoreReviewRequestClient]);
+
+  function completeStudy(study: ReviewStudy) {
+    if (!appStoreReviewRequestClient || !qualifiesReviewStudy(study)) return;
+    const now = currentTimeMs();
+    try {
+      const previous = service.getAppReviewRequestAttempt();
+      const anchor = appStoreReviewRequestClient.firstStudyMs ?? 0;
+      if (!anchor || anchor > now || (previous && anchor <= Date.parse(previous.attemptedAt))) {
+        appStoreReviewRequestClient.rememberStudy?.(now);
+      }
+      setStudyMs(now);
+    } catch {
+      // Optional review state must never interfere with leaving Games.
+    }
+  }
+
+  const blocked = isAppReviewRequestSurfaceBlocked({
     hasError,
     hasModalOrGuide,
     hasNavigationPreview,
     isAnalysisOpen,
-    isPracticeTab
+    isPracticeTab: studyMs === null ? isPracticeTab : gamesHubVisible
   });
 
   useEffect(() => {
-    const current = state;
-    const cancelledSessionIds = appReviewCancelledSessionIdsRef.current;
-    if (
-      !appStoreReviewRequestClient ||
-      !current ||
-      current.status !== "won" ||
-      !isFinished ||
-      isShowingFeedbackSnapshot ||
-      appReviewRequestBlocked ||
-      cancelledSessionIds.has(current.id)
-    ) {
-      return undefined;
+    const client = appStoreReviewRequestClient;
+    const id = studyMs === null ? state?.id : null;
+    if (blocked || !client) {
+      if (studyMs !== null) setStudyMs(null);
+      return;
+    }
+    if (studyMs === null && (!state || state.status !== "won" || !isFinished ||
+      isShowingFeedbackSnapshot || state.endReason === "max_mistakes" ||
+      (state.mistakeCount > 0 && state.currentStreak === 0))) return;
+    const key = id ?? `study:${studyMs}`;
+    const cancelledIds = cancelled.current;
+    if (cancelledIds.has(key)) return;
+
+    function eligible(now: number) {
+      try {
+        return service.getAppReviewRequestEligibility(id ?? null, appVersion, now, undefined, {
+          firstStudyMs: client?.firstStudyMs ?? 0,
+          ...(studyMs === null ? {} : { currentStudyMs: studyMs })
+        }).eligible;
+      } catch {
+        return false;
+      }
+    }
+    if (!eligible(currentTimeMs())) {
+      if (studyMs !== null) setStudyMs(null);
+      return;
     }
 
-    if (!service.getAppReviewRequestEligibility(
-      current.id,
-      appVersion,
-      currentTimeMs()
-    ).eligible) {
-      return undefined;
-    }
-
-    let requestStarted = false;
-    const sessionId = current.id;
+    let pending = false;
     const timer = setTimeout(() => {
-      const currentState = stateRef.current;
-      if (
-        cancelledSessionIds.has(sessionId) ||
-        currentState?.id !== sessionId ||
-        currentState.status !== "won"
-      ) {
-        return;
-      }
-      const attemptedAtMs = currentTimeMs();
-      if (!service.getAppReviewRequestEligibility(
-        sessionId,
-        appVersion,
-        attemptedAtMs
-      ).eligible) {
-        return;
-      }
-
-      requestStarted = true;
-      void appStoreReviewRequestClient.requestReview().then((requested) => {
-        if (!requested) {
-          return;
-        }
-        try {
-          service.recordAppReviewRequestAttempt(
-            appVersion,
-            new Date(attemptedAtMs).toISOString()
-          );
-        } catch {
-          // The native request already happened. Local suppression failure must
-          // not alter or block the completed puzzle result.
-        }
-      }).catch(() => {});
+      if (cancelledIds.has(key) || (id && (stateRef.current?.id !== id ||
+          stateRef.current.status !== "won"))) return;
+      const now = currentTimeMs();
+      if (!eligible(now)) return;
+      cancelledIds.add(key);
+      pending = true;
+      void client.requestReview().then(requested => {
+        if (requested) service.recordAppReviewRequestAttempt(appVersion, new Date(now).toISOString());
+      }).catch(() => {
+        // Platform and local storage failures must not block the next action.
+      }).finally(() => {
+        pending = false;
+        if (studyMs !== null) setStudyMs(previous => previous === studyMs ? null : previous);
+      });
     }, APP_REVIEW_REQUEST_IDLE_MS);
-
     return () => {
       clearTimeout(timer);
-      if (!requestStarted) {
-        cancelledSessionIds.add(sessionId);
-      }
+      cancelledIds.add(key);
+      if (pending) client.cancelReview?.();
     };
-  }, [
-    appReviewRequestBlocked,
-    appStoreReviewRequestClient,
-    appVersion,
-    currentTimeMs,
-    isFinished,
-    isShowingFeedbackSnapshot,
-    service,
-    state,
-    stateRef
-  ]);
+  }, [appStoreReviewRequestClient, appVersion, blocked, currentTimeMs, isFinished,
+    isShowingFeedbackSnapshot, service, state, stateRef, studyMs]);
 
-  return {
-    cancelAppReviewSession
-  };
+  return { cancelAppReviewSession, completeStudy };
 }
-

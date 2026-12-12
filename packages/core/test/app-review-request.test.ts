@@ -27,7 +27,7 @@ test("the second successful puzzle Sprint across a second local date is eligible
   });
 });
 
-test("the third successful puzzle Sprint on a single local date is eligible", () => {
+test("the third successful puzzle Sprint on a single local date remains ineligible", () => {
   const sessions = [
     successfulSprint("one", "2026-07-29T01:00:00.000Z"),
     successfulSprint("two", "2026-07-29T02:00:00.000Z"),
@@ -41,7 +41,8 @@ test("the third successful puzzle Sprint on a single local date is eligible", ()
     sessions,
     timeZone: "UTC"
   }), {
-    eligible: true,
+    eligible: false,
+    reason: "not_enough_successful_sprints",
     successfulSprintCount: 3,
     successfulLocalDateCount: 1
   });
@@ -112,15 +113,6 @@ test("unrated Sprints, high-accuracy Focused Runs, and strong Survival Runs are 
       endReason: "attempt_limit"
     },
     {
-      ...successfulSprint("survival-10", "2026-07-29T12:00:00.000Z"),
-      rated: false,
-      survival: true,
-      correctCount: 10,
-      mistakeCount: 3,
-      targetCorrect: 200,
-      endReason: "max_mistakes"
-    },
-    {
       ...successfulSprint("survival-pool-cleared", "2026-07-29T12:00:00.000Z"),
       rated: false,
       survival: true,
@@ -152,6 +144,16 @@ test("failed, timed-out, abandoned, active, low-accuracy Focused, and low-score 
     successfulSprint("two", "2026-07-28T12:00:00.000Z")
   ];
   const cases: AppReviewSprintRecord[] = [
+    {
+      ...successfulSprint("survival-10", "2026-07-29T12:00:00.000Z"),
+      rated: false,
+      survival: true,
+      correctCount: 10,
+      mistakeCount: 3,
+      targetCorrect: 200,
+      endReason: "max_mistakes"
+    },
+
     { ...successfulSprint("failed", "2026-07-29T12:00:00.000Z"), status: "failed" },
     {
       ...successfulSprint("timed-out", "2026-07-29T12:00:00.000Z"),
@@ -169,7 +171,7 @@ test("failed, timed-out, abandoned, active, low-accuracy Focused, and low-score 
       endReason: "attempt_limit"
     },
     {
-      ...successfulSprint("focused-missing-counts", "2026-07-29T12:00:00.000Z"),
+      id: "focused-missing-counts", status: "won", completedAt: "2026-07-29T12:00:00.000Z",
       focused: true,
       rated: false
     },
@@ -204,8 +206,8 @@ test("failed, timed-out, abandoned, active, low-accuracy Focused, and low-score 
   }
 });
 
-test("30-day cooldown gate suppresses before 30 days and allows again at 30 days", () => {
-  assert.equal(APP_REVIEW_REQUEST_COOLDOWN_MS, 30 * 24 * 60 * 60 * 1000);
+test("90-day cooldown gate suppresses before 90 days and allows again at 90 days", () => {
+  assert.equal(APP_REVIEW_REQUEST_COOLDOWN_MS, 90 * 24 * 60 * 60 * 1000);
 
   const sessions = [
     successfulSprint("one", "2026-07-28T12:00:00.000Z"),
@@ -271,6 +273,7 @@ function successfulSprint(
     endReason: "target_reached",
     focused: false,
     rated: true,
+    correctCount: 10,
     status: "won"
   };
 }
@@ -281,3 +284,33 @@ function ineligibleReason(
   assert.equal(result.eligible, false);
   return result.eligible ? "unexpectedly_eligible" : result.reason;
 }
+
+test("crossing midnight, too little practice, and stale history cannot trigger a request", () => {
+  const check = (hours: number, count: number) => evaluateAppReviewRequestEligibility({
+    appVersion: "2.1.2", currentSessionId: "b", nowMs: NOW, timeZone: "UTC",
+    sessions: [
+      { ...successfulSprint("a", new Date(NOW - 11 * 3600000 - hours * 3600000).toISOString()), correctCount: count },
+      { ...successfulSprint("b", new Date(NOW - 11 * 3600000).toISOString()), correctCount: 1 }
+    ]
+  }).eligible;
+  assert.equal(check(2, 10), false);
+  assert.equal(check(12, 8), false);
+  assert.equal(check(12, 9), true);
+  assert.equal(evaluateAppReviewRequestEligibility({
+    appVersion: "2.1.2", currentSessionId: "b", nowMs: NOW, timeZone: "UTC",
+    sessions: [successfulSprint("a", "2025-01-01T12:00:00Z"), successfulSprint("b", new Date(NOW).toISOString())],
+    lastAttempt: { attemptedAt: "2025-01-02T12:00:00Z", appVersion: "1.0" }
+  }).eligible, false);
+});
+
+test("deliberate study can qualify on its own or with Sprint history", () => {
+  const input = { appVersion: "2.1.2", currentSessionId: null, nowMs: NOW, timeZone: "UTC", sessions: [] };
+  const day = 86400000;
+  const activity = { firstStudyMs: NOW - day, currentStudyMs: NOW };
+  assert.equal(evaluateAppReviewRequestEligibility({ ...input, activity }).eligible, true);
+  assert.equal(evaluateAppReviewRequestEligibility({ ...input, activity: { ...activity, firstStudyMs: NOW } }).eligible, false);
+  assert.equal(evaluateAppReviewRequestEligibility({ ...input, activity: { currentStudyMs: NOW },
+    sessions: [successfulSprint("s", new Date(NOW - day).toISOString())] }).eligible, true);
+  assert.equal(evaluateAppReviewRequestEligibility({ ...input, activity: { firstStudyMs: NOW - day },
+    currentSessionId: "s", sessions: [successfulSprint("s", new Date(NOW).toISOString())] }).eligible, true);
+});

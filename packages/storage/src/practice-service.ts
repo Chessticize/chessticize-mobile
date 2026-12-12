@@ -67,6 +67,7 @@ import {
 } from "../../core/src/index.ts";
 import type {
   AppReviewRequestAttempt,
+  AppReviewActivity,
   AppReviewRequestEligibility,
   AttemptEvent,
   AttemptResult,
@@ -3726,18 +3727,21 @@ export class PracticeService {
   }
 
   getAppReviewRequestEligibility(
-    currentSessionId: string,
+    currentSessionId: string | null,
     appVersion: string,
     nowMs: number,
-    timeZone?: string
+    timeZone?: string,
+    activity?: AppReviewActivity
   ): AppReviewRequestEligibility {
     const lastAttempt = this.store.getAppReviewRequestAttempt();
     return evaluateAppReviewRequestEligibility({
       appVersion,
       currentSessionId,
+      ...(activity ? { activity } : {}),
       nowMs,
-      sessions: this.store.listSprintSessions().map((session) => ({
+      sessions: this.store.listSprintSessions({ includeEndReason: true }).map((session) => ({
         id: session.id,
+        ...(session.endReason ? { endReason: session.endReason } : {}),
         ...(session.completedAt === undefined
           ? {}
           : { completedAt: session.completedAt }),

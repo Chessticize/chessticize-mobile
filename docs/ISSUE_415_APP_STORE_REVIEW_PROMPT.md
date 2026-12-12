@@ -7,20 +7,18 @@ production review-request wiring.
 
 ## Product decision
 
-The in-app review prompt uses a positive puzzle milestone:
+A request may follow a successful Sprint or a return to Games after study.
+A study session requires three distinct evaluated positions visited in Game
+Review or three distinct personal puzzles solved correctly. Importing games
+and running analysis in the background do not count. The app stores one local
+study timestamp, without game IDs, moves or puzzle content.
 
-- the current result is a positive completed puzzle session:
-  - a won Standard, Blitz, Arrow Duel, or Custom Sprint (rated or unrated),
-  - a completed Focused Run with at least 60% accuracy (`correct >= 1` and
-    `correct / (correct + mistakes) >= 0.6`), or
-  - a completed Survival Run that either solved at least 10 puzzles or cleared
-    the band's eligible pool;
-- the user has reached at least **2** positive completed sessions across at
-  least **2** distinct local calendar dates, **or** at least **3** positive
-  completed sessions (including on a single date);
-- the completed result screen has remained stable for **1 second**;
-- no guide, confirmation, analysis, other modal, or active puzzle timer is
-  present.
+Count activity since the last request across at least two local dates, at least
+12 hours apart. Require ten solved puzzles in successful Sprints, one study
+session plus five Sprint solves, or two study sessions. Focused Runs require
+at least 60% accuracy. Survival counts after ten solves or a cleared pool.
+Never ask immediately after the last mistake. Wait one second on the settled
+result or Games hub and cancel pending Play preparation on navigation.
 
 The app must not request a review after a failed Sprint, wrong move, timeout,
 abandon action, low-accuracy Focused Run, low-score Survival Run, error, crash
@@ -54,13 +52,13 @@ Stable story:
 ## Local eligibility and cooldown
 
 Production derives successful Sprint counts and distinct local dates from
-existing on-device history. It adds only the local suppression state needed
+existing on-device history. It also records the local suppression state needed
 for respectful request attempts:
 
 - the app version for the last platform review request attempt;
 - the local timestamp of that attempt.
 
-An eligible request requires at least 30 elapsed days since the previous
+An eligible request requires at least 90 elapsed days since the previous
 request attempt (platform APIs enforce their own additional per-version and
 annual display quotas). The app records an attempt when it invokes the platform
 flow because neither platform guarantees that a sheet appears.
@@ -71,16 +69,14 @@ needed.
 
 The implementation phase must cover:
 
-- the second positive completed session across a second local date becomes
-  eligible;
-- the third positive completed session on a single local date becomes eligible;
+- a second positive date qualifies only with sufficient activity and a 12-hour span;
+- three positive sessions on a single local date remain ineligible;
 - one positive session or two on a single local date remains ineligible;
 - unrated Custom Sprints, high-accuracy Focused Runs (≥ 60%), and strong
   Survival Runs (≥ 10 solved or pool cleared) are eligible;
 - failed, timed-out, abandoned, low-accuracy Focused, low-score Survival,
   onboarding, and active-modal states remain suppressed;
-- the 30-day cooldown gate remains suppressed before 30 days and re-opens after
-  30 days;
+- the 90-day cooldown requires new activity since the previous attempt;
 - the one-second request is cancelled by navigation, backgrounding on the
   result screen, or a new modal, while backgrounding mid-sprint does not cancel
   a later win;

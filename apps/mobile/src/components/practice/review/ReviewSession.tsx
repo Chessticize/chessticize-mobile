@@ -231,6 +231,7 @@ export function ReviewSession({
   onOpenSourceGame,
   onReviewEnrollmentChanged,
   onReturnToOwner,
+  onStudyFinished,
   replayControlsOnly = false,
   replayTerminology = false,
   reviewScheduleControlVisible = false,
@@ -257,6 +258,7 @@ export function ReviewSession({
   onComplete: (source: ReviewEntry["source"]) => void;
   onOpenSourceGame?: (gameId: string, gamePly?: number) => void;
   onReviewEnrollmentChanged?: (clearedAttemptId?: string) => void;
+  onStudyFinished?: (count: number) => void;
   onReturnToOwner: (source: ReviewEntry["source"]) => void;
   replayControlsOnly?: boolean;
   replayTerminology?: boolean;
@@ -322,6 +324,14 @@ export function ReviewSession({
     return () => onBoardTouchActiveChange?.(false);
   }, [onBoardTouchActiveChange]);
 
+  const solvedPersonal = useRef(new Set<string>());
+  function returnToOwner() {
+    if (!wrongSeen && !analysisEnabled && !boardLocked && feedback?.result === "correct" && feedback.puzzleSolved) {
+      onStudyFinished?.(solvedPersonal.current.size);
+    }
+    onReturnToOwner(currentEntry.source);
+  }
+
   function playReviewMoveFeedback(
     actor: MoveFeedbackActor,
     move: string,
@@ -352,7 +362,7 @@ export function ReviewSession({
       closeAnalysis();
       return;
     }
-    onReturnToOwner(currentEntry.source);
+    returnToOwner();
     // closeAnalysis and onReturnToOwner are render-local commands intentionally selected
     // by the shell's typed Back resolver for this exact command id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -645,6 +655,9 @@ export function ReviewSession({
   }
 
   function advanceReview(result: "correct" | "wrong", reviewMove?: { submittedMove: string; expectedMove: string }): void {
+    if (onStudyFinished && result === "correct" && !wrongSeen) {
+      solvedPersonal.current.add(currentEntry.puzzle.id);
+    }
     recordCurrentReviewResult(result, reviewMove);
     if (currentEntry.source !== "due") {
       setBoardLocked(false);
@@ -1321,7 +1334,7 @@ export function ReviewSession({
             testID="review-exit"
             onPress={analysisEnabled
               ? closeAnalysis
-              : () => onReturnToOwner(currentEntry.source)}
+              : () => returnToOwner()}
           />
         </View>
         <View style={styles.editorRowLabel}>

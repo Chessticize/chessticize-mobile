@@ -14,6 +14,18 @@ RCT_EXPORT_MODULE();
   return NO;
 }
 
+- (NSDictionary *)constantsToExport
+{
+  return @{@"firstStudyMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"appReview.firstStudyMs"])};
+}
+
+RCT_EXPORT_METHOD(rememberStudy:(double)atMs)
+{
+  if (isfinite(atMs) && atMs > 0) {
+    [[NSUserDefaults standardUserDefaults] setDouble:atMs forKey:@"appReview.firstStudyMs"];
+  }
+}
+
 RCT_EXPORT_METHOD(requestReview:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {

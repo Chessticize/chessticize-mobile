@@ -95,7 +95,7 @@ describe("App Store assets document", () => {
     expect(appName.evaluatedCandidates).toContain("Chessticize: Chess Puzzles");
     expect(Array.from(appName.value)).toHaveLength(26);
     expect(Array.from(appName.value).length).toBeLessThanOrEqual(limits.appNameCharacters);
-    expect(subtitle).toBe("Tactics Trainer & Analysis");
+    expect(subtitle).toBe("Chess Tactics & Game Analysis");
     expect(Array.from(subtitle).length).toBeLessThanOrEqual(limits.subtitleCharacters);
     expect(Array.from(promotionalText).length).toBeLessThanOrEqual(
       limits.promotionalTextCharacters
@@ -119,19 +119,8 @@ describe("App Store assets document", () => {
     expect(appStoreMetadata.promotionalText).toContain("Arrow Duel");
     expect(appStoreMetadata.description).toContain("tactics trainer");
     expect(keywords).toEqual([
-      "offline",
-      "tactical",
-      "build",
-      "intuition",
-      "improve",
-      "skills",
-      "practice",
-      "training",
-      "checkmate",
-      "blunder",
-      "sprint",
-      "elo",
-      "pgn"
+      "offline", "trainer", "review", "openings", "mistakes", "endgame",
+      "repertoire", "practice", "training", "checkmate", "blunder", "pgn"
     ]);
     expect(new Set(keywords).size).toBe(keywords.length);
     expect(keywords.every((keyword) => keyword.length >= 2)).toBe(true);

@@ -142,6 +142,27 @@ class AppStoreReviewRequestModule(
 
   override fun getName(): String = "AppStoreReviewRequest"
 
+  private val preferences by lazy {
+    reactApplicationContext.getSharedPreferences("appReview", Context.MODE_PRIVATE)
+  }
+
+  override fun getConstants(): Map<String, Any> = mapOf(
+    "firstStudyMs" to preferences.getLong("firstStudyMs", 0L).toDouble(),
+  )
+
+  @ReactMethod
+  fun rememberStudy(atMs: Double) {
+    if (atMs.isFinite() && atMs > 0) {
+      preferences.edit().putLong("firstStudyMs", atMs.toLong()).apply()
+    }
+  }
+
+  // React navigation can change screens without pausing MainActivity.
+  @ReactMethod
+  fun cancelReview() {
+    runOnUiThread { coordinator?.cancel() }
+  }
+
   @ReactMethod
   fun requestReview(promise: Promise) {
     runOnUiThread {

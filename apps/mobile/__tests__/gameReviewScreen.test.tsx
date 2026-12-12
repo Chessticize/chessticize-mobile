@@ -1181,6 +1181,28 @@ describe("GameReviewScreen (#767)", () => {
     act(() => renderer.unmount());
   });
 
+  it("counts distinct evaluated positions visited before leaving Game Review", () => {
+    const { store, service, game } = setupAnalyzedStore();
+    const onStudyFinished = jest.fn();
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <GameReviewScreen BoardComponent={MockReviewBoard} game={game} initialPly={0}
+            onBack={jest.fn()} onStudyFinished={onStudyFinished}
+            practiceService={service} store={store} />
+        </ThemeProvider>
+      );
+    });
+    expect(onStudyFinished).not.toHaveBeenCalled();
+    for (const ply of [1, 2, 3, 2]) {
+      act(() => { findByTestId(renderer, `move-strip-ply-${ply}`).props.onPress(); });
+    }
+    act(() => { findByTestId(renderer, "game-review-back").props.onPress(); });
+    expect(onStudyFinished).toHaveBeenCalledWith(3);
+    act(() => renderer.unmount());
+  });
+
   it("uses Puzzle-style centered full-height landscape rail with header inside the rail on iPad landscape", () => {
     const { store, service, game } = setupAnalyzedStore();
 
