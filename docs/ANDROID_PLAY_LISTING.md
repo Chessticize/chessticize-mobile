@@ -96,6 +96,48 @@ full description. Google Play has no Apple-style keyword field. Keep the copy
 plain, accurate, and evergreen; do not add repetitive search terms, rankings,
 pricing promotions, or time-sensitive calls to action.
 
+## India custom store listing
+
+The Play Console listing `India English - Offline tactics and game review`
+targets India only. Its initial rollout is 50% with no scheduled end date.
+It uses the default listing's name, icon, feature graphic and phone screenshots.
+The text below applies to en-IN and en-GB within this custom listing. Its en-US
+fallback uses the same short description and replaces “practise” with “practice”
+and “straight away” with “right away” in the full description. The other nine
+translations were copied unchanged. The global listing remains separate.
+
+- App name: `Chessticize: Chess Puzzles`
+- Short description: `Turn mistakes into chess puzzles. Review your games offline with Stockfish.`
+
+Full description:
+
+```text
+Missed a fork in a blitz game? Turn that position into a chess puzzle and try again. Chessticize helps you spot tactics, review your games and practise the moves you missed, even without an internet connection.
+
+From a rapid game to your next practice session
+
+• Import a PGN file offline or use a public chess username to fetch games when you’re online.
+• Review key moments with Stockfish on your device. Explore a better move and play out the reply. There’s no daily analysis limit.
+• Solve personal puzzles from your blunders and missed chances. Bring difficult positions back for another try with scheduled Review.
+
+A few minutes between games
+
+• Start a Puzzle Sprint for a timed set of puzzles matched to your rating.
+• In Arrow Duel, compare two moves. Can you spot the one that lets your opponent win material or deliver checkmate?
+• Choose a theme such as forks, pins or endgames, or test how long you can keep a streak going in Survival.
+
+Prepare for your next match
+
+• Explore the openings you actually play and practise positions where you often go wrong in Opening Repertoire (early preview).
+• Play a blitz, rapid or classical game against Maia (early preview), then review it straight away.
+
+Offline chess training
+
+The puzzle collection, PGN import, Stockfish analysis and games against Maia work offline. Fetching public games requires internet access. Your games and progress stay on your device, with Android backup available if enabled.
+
+Chessticize is free and open source. No ads, subscriptions or Chessticize account required.
+```
+
 ## Data safety
 
 The intended answers for the exact local-first artifact are:
