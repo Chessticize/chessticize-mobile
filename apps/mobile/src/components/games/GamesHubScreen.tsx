@@ -107,6 +107,7 @@ import {
   gameResultLabel,
   gameResultShortLabel,
   gameTimeClassLabel,
+  gameOpeningLabel,
   gameUserAccuracy,
   matchesGamesTimeClassFilter,
   type GamesStatusFilter,
@@ -1034,7 +1035,7 @@ export function GamesHubScreen({
     }
     const visibleGames = service.listImportedGames({
       ...activeGamesSqlFilter,
-      omitPgn: true,
+      omitPgn: false,
       limit: visibleGamesLimit
     });
     const totalCount =
@@ -2715,7 +2716,7 @@ export function GamesHubScreen({
                       : undefined;
                     const sourceGame = snapshot.gameById.get(puzzle.gameId);
                     const openingLabel = customThemeLabel("opening", locale);
-                    const openingTitle = sourceGame?.opening?.split(":")[0]?.trim();
+                    const openingTitle = sourceGame ? gameOpeningLabel(sourceGame)?.split(":")[0]?.trim() : undefined;
                     const openingLine = openingRecord?.canonicalLine ?? puzzle.opponentName;
                     const opponentName =
                       puzzle.opponentName ??
@@ -3308,6 +3309,7 @@ function GameRow({
   const opponentLine = opponent.rating !== undefined
     ? `${opponentDisplayName} (${opponent.rating})`
     : opponentDisplayName;
+  const opening = useMemo(() => gameOpeningLabel({ pgn: game.pgn })?.split(":")[0], [game.pgn]);
   const metaLine = [colorLabel, timeClass, dateLabel].filter(Boolean).join(" · ");
 
   const badgeTone =
@@ -3362,7 +3364,7 @@ function GameRow({
       accessibilityLabel={t("games.row.openA11y", {
         result: gameResultLabel(outcome, locale),
         opponent: opponentLine,
-        meta: metaLine
+        meta: [metaLine, opening].filter(Boolean).join(" · ")
       })}
       accessibilityRole={selectMode ? "checkbox" : "button"}
       accessibilityState={selectMode ? { checked: selected } : undefined}
@@ -3405,6 +3407,11 @@ function GameRow({
             {metaLine}
           </AppText>
         </View>
+        {opening ? (
+          <AppText numberOfLines={1} tone="secondary" variant="caption" testID={`game-opening-${game.id}`}>
+            {opening}
+          </AppText>
+        ) : null}
       </View>
       <View style={styles.gameRowTrailing}>{statusSlot}</View>
     </Pressable>

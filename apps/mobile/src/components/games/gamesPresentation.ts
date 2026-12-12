@@ -1,5 +1,6 @@
 import {
   GameImportError,
+  openingNameFromPgn,
   type GameTimeClass,
   type SupportedLocale
 } from "../../../../../packages/core/src/index.ts";
@@ -149,7 +150,8 @@ export function gameRelativeDateLabel(
   return formatLocalDateLabelForLocale(playedAt, nowMs, locale);
 }
 
-export function gameOpeningLabel(game: Pick<StoredImportedGame, "eco" | "opening">): string | null {
+export function gameOpeningLabel(game: Pick<StoredImportedGame, "eco" | "opening"> & { pgn?: string }): string | null {
+  if (game.pgn) return openingNameFromPgn(game.pgn) ?? null;
   if (game.opening && game.opening.trim().length > 0) {
     return game.opening.trim();
   }

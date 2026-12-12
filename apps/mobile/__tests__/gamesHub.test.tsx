@@ -49,7 +49,7 @@ const SAMPLE_PGN_1 = `[Event "Live Chess"]
 [BlackElo "1595"]
 [TimeControl "300+0"]
 [ECO "C50"]
-[Opening "Italian Game"]
+[Opening "Later Variation"]
 
 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 1-0`;
 
@@ -286,6 +286,7 @@ describe("GamesHubScreen", () => {
     expect(hasTestID(renderer, "games-empty-state")).toBe(false);
     expect(hasTestID(renderer, "games-list")).toBe(true);
     expect(hasTestID(renderer, "game-row-https://www.chess.com/game/live/1001")).toBe(true);
+    expect(textContent(findByTestID(renderer, "game-opening-https://www.chess.com/game/live/1001"))).toContain("Italian Game");
     expect(service.listImportedGames()).toHaveLength(1);
     expect(hasTestID(renderer, "games-sync-summary")).toBe(false);
 

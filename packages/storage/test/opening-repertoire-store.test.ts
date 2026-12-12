@@ -1725,9 +1725,9 @@ test("evalCoverage, coveredAllCandidates, and listUncoveredDeepOpeningTargets ag
     "requestedMultiPv=2 (even with 1 legal line) must satisfy needsMultiPv2 readiness"
   );
 
-  // 4. Stale persisted pre-v7 snapshot cache (prior cache version) must be invalidated by v7 fingerprint
+  // 4. Stale persisted pre-v8 snapshot cache (prior cache version) must be invalidated by v8 fingerprint
   const currentFingerprint = store.getOpeningRepertoireFingerprint();
-  assert.ok(currentFingerprint.startsWith("v7|"), `expected v7 cache fingerprint, got ${currentFingerprint}`);
+  assert.ok(currentFingerprint.startsWith("v8|"), `expected v8 cache fingerprint, got ${currentFingerprint}`);
 });
 
 test("findGamePuzzleForOpeningNode caches user puzzles by decision key and refreshes immediately on mutation", () => {
