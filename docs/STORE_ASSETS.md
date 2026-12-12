@@ -110,23 +110,23 @@ model-derived improvement.
 
 ### What's New
 
-For iOS 2.1.1, use the ready-to-paste copy (matching `currentVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json` and `docs/releases/ios-v2.1.1-build-1.md`):
+For iOS 2.1.2, use the ready-to-paste copy (matching `currentVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json` and `docs/releases/ios-v2.1.2-build-1.md`):
 
 ```text
-• Tap to reveal the engine's best move directly in Game Review Key Moments.
-• Sharper game-turning personal puzzles, faster extraction, and Lichess accuracy & clock fixes.
-• Smarter Opening Repertoire diagnosis plus visible iCloud Sync progress in Games.
+• Tap Best to find a better move even when an imported game has only scores.
+• See opening names based on the moves you played and study tips that match the available drills.
+• Know when a puzzle asks you to play the other side.
 ```
 
-This copy is 254 / 300 Unicode characters, including line breaks.
+This copy is 228 / 300 Unicode characters, including line breaks.
 Use the reusable template in
 [`docs/releases/RELEASE_NOTES_TEMPLATE.md`](releases/RELEASE_NOTES_TEMPLATE.md):
 lead with user benefits, use two or three short bullets, and omit raw URLs.
 
-It is stored as `currentVersionWhatsNew` for the canonical 2.1.1 release
-metadata (`ios-v2.1.1-build-1`), with localized What's New copy for all 14
+It is stored as `currentVersionWhatsNew` for the canonical 2.1.2 release
+metadata (`ios-v2.1.2-build-1`), with localized What's New copy for all 14
 App Store Connect locales in `config/app-store-metadata-localizations-v1.json`
-and `docs/releases/ios-v2.1.1-build-1.md`. The release PR retains the exact
+and `docs/releases/ios-v2.1.2-build-1.md`. The release PR retains the exact
 submitted text after owner approval.
 
 ## Accessibility Metadata
