@@ -335,6 +335,9 @@ export const Scanning: Story = {
     await waitForTestId(canvasElement, "game-review-scan-banner");
     await waitForTestId(canvasElement, "game-review-eval-graph");
     await waitForText(canvasElement, "Analyzing game");
+    if (canvasElement.querySelector('[data-testid="game-review-summary-puzzles"]')) {
+      throw new Error("Puzzle results must wait for extraction.");
+    }
   }
 };
 

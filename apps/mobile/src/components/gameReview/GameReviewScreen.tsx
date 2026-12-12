@@ -335,6 +335,7 @@ export function GameReviewScreen({
       <MoveVerdictStrip
         bestMoveRevealed={controller.bestMoveRevealed}
         canRevealBestMove={controller.canRevealBestMove}
+        lookupState={controller.lookupState}
         criticalCount={controller.criticalPlies.length}
         currentPly={activeSelectedPly}
         currentPlyEval={controller.currentPlyEval}
@@ -422,7 +423,7 @@ export function GameReviewScreen({
         />
       ) : null}
 
-      {controller.plyEvaluations.length > 0 || controller.analysisStatus === "complete" ? (
+      {controller.analysisStatus === "complete" || controller.userPuzzles.length > 0 ? (
         <GameReviewSummaryCard
           blackPlayerName={game.black.username}
           enrolledPuzzleIds={controller.enrolledPuzzleIds}
@@ -854,6 +855,7 @@ function MoveClassificationBadgeOverlay({
 function MoveVerdictStrip({
   bestMoveRevealed,
   canRevealBestMove,
+  lookupState,
   criticalCount,
   currentPly,
   currentPlyEval,
@@ -867,6 +869,7 @@ function MoveVerdictStrip({
 }: {
   bestMoveRevealed: boolean;
   canRevealBestMove: boolean;
+  lookupState: ReturnType<typeof useGameReviewController>["lookupState"];
   criticalCount: number;
   currentPly: number;
   currentPlyEval: GamePlyEvaluation | null;
@@ -943,9 +946,10 @@ function MoveVerdictStrip({
       <View style={styles.criticalNavRow}>
         {canRevealBestMove ? (
           <Pressable
-            accessibilityLabel={t("gameReview.verdict.bestA11y")}
+            accessibilityLabel={lookupState === "failed" ? t("gameReview.status.retry") : t("gameReview.verdict.bestA11y")}
             accessibilityRole="button"
-            accessibilityState={{ selected: bestMoveRevealed }}
+            accessibilityState={{ selected: bestMoveRevealed, busy: lookupState === "loading" }}
+            disabled={lookupState === "loading"}
             onPress={onToggleBestMove}
             style={({ pressed }) => [
               styles.bestButton,
@@ -959,7 +963,8 @@ function MoveVerdictStrip({
               style={bestMoveRevealed ? styles.bestButtonTextActive : styles.bestButtonText}
               variant="caption"
             >
-              {t("gameReview.verdict.best")}
+              {lookupState === "loading" ? "…" : lookupState === "failed"
+                ? t("gameReview.status.retry") : t("gameReview.verdict.best")}
             </AppText>
           </Pressable>
         ) : null}

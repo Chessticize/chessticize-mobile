@@ -175,6 +175,7 @@ export interface GameReviewController {
   showEngineArrows: boolean;
   bestMoveRevealed: boolean;
   canRevealBestMove: boolean;
+  lookupState: "idle" | "loading" | "failed";
   revealedBestMoveSan: string | null;
   whyOpen: boolean;
   whyLoading: boolean;

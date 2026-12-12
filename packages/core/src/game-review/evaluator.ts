@@ -898,7 +898,7 @@ function terminalScoreForFen(
   return undefined;
 }
 
-function inferInitialScore(
+export function inferInitialScore(
   parsedGame: ParsedGame,
   evaluatedPlies: readonly GamePlyEvaluation[]
 ): AnalysisScore {
