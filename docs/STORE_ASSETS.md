@@ -110,7 +110,7 @@ model-derived improvement.
 
 ### What's New
 
-For iOS 2.1.2, use the ready-to-paste copy (matching `currentVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json` and `docs/releases/ios-v2.1.2-build-1.md`):
+For iOS 2.1.2, use the ready-to-paste copy (matching `currentVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json` and `docs/releases/ios-v2.1.2-build-2.md`):
 
 ```text
 • Tap Best to find a better move even when an imported game has only scores.
@@ -124,9 +124,9 @@ Use the reusable template in
 lead with user benefits, use two or three short bullets, and omit raw URLs.
 
 It is stored as `currentVersionWhatsNew` for the canonical 2.1.2 release
-metadata (`ios-v2.1.2-build-1`), with localized What's New copy for all 14
+metadata (`ios-v2.1.2-build-2`), with localized What's New copy for all 14
 App Store Connect locales in `config/app-store-metadata-localizations-v1.json`
-and `docs/releases/ios-v2.1.2-build-1.md`. The release PR retains the exact
+and `docs/releases/ios-v2.1.2-build-2.md`. The release PR retains the exact
 submitted text after owner approval.
 
 ## Accessibility Metadata
