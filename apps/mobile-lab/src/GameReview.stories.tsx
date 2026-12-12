@@ -24,7 +24,7 @@ import { usePracticeViewport } from "../../mobile/src/components/PracticeViewpor
 import { useTheme } from "../../mobile/src/theme/index.ts";
 import BoardPlaceholder from "./BoardPlaceholder.tsx";
 import { LabTextSize, ACCESSIBILITY_LARGE_FONT_SCALE } from "./LabTextSize.tsx";
-import { clickTestId, waitForTestId, waitForText } from "./storyPlay.ts";
+import { clickTestId, waitForAbsentTestId, waitForTestId, waitForText } from "./storyPlay.ts";
 
 const STORY_PGN = [
   '[Event "Rated Blitz game"]',
@@ -39,6 +39,7 @@ const STORY_PGN = [
 const PARSED_STORY_GAME = parsePgnGame(STORY_PGN);
 
 type GameReviewStoryFixtureKind =
+  | "verified_best"
   | "scanning"
   | "arrow_duel_prompt"
   | "line_prompt"
@@ -152,6 +153,14 @@ function buildStoryPuzzles(): {
 }
 
 function createStoryEngine(kind: GameReviewStoryFixtureKind): GameReviewLiveEngine {
+  if (kind === "verified_best") {
+    return {
+      analyze: async (req) => [{
+        move: "f1c4", pv: ["f1c4"], multipv: 1, depth: req.depth ?? 16,
+        score: { kind: "cp", sideToMoveCentipawns: -25, whiteCentipawns: -25 }
+      }]
+    };
+  }
   if (kind === "scanning") {
     return {
       analyze: (req: EngineSearchRequest) =>
@@ -243,7 +252,13 @@ function GameReviewStoryFrame({
         analysisCheckpointPly: 4
       });
     } else {
-      memoryStore.saveGamePlyEvaluations(gameId, buildStoryPlyEvals(gameId), {
+      const evaluations = buildStoryPlyEvals(gameId);
+      if (fixture === "verified_best") {
+        const bishopMove = evaluations[4]!;
+        bishopMove.classification = "mistake";
+        bishopMove.fromPreExistingEval = true;
+      }
+      memoryStore.saveGamePlyEvaluations(gameId, evaluations, {
         analysisStatus: "complete",
         analysisCheckpointPly: PARSED_STORY_GAME.plies.length,
         whiteAccuracy: 74,
@@ -255,7 +270,7 @@ function GameReviewStoryFrame({
           ? [arrowDuelPuzzle]
           : fixture === "line_prompt"
             ? [linePuzzle]
-            : fixture === "highlight_caught"
+            : fixture === "highlight_caught" || fixture === "verified_best"
               ? []
               : [linePuzzle, arrowDuelPuzzle];
 
@@ -351,6 +366,20 @@ export const KeyMomentArrowDuel: Story = {
     await waitForTestId(canvasElement, "game-review-best-button");
     await waitForTestId(canvasElement, "game-review-why-button");
     await waitForTestId(canvasElement, "game-review-summary-puzzles");
+  }
+};
+
+export const BestVerificationBefore: Story = {
+  args: { fixture: "verified_best", initialPly: 5 }
+};
+
+export const BestVerificationAfter: Story = {
+  args: { fixture: "verified_best", initialPly: 5 },
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, "game-review-best-button");
+    await waitForAbsentTestId(canvasElement, "game-review-best-button");
+    await waitForAbsentTestId(canvasElement, "game-review-why-button");
+    await waitForTestId(canvasElement, "game-review-verdict-badge");
   }
 };
 

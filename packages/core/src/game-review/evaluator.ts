@@ -5,6 +5,8 @@ import { isOpeningBookPosition } from "../opening-repertoire/book.ts";
  */
 
 import { Chess } from "chess.js";
+import { fenPositionKey } from "../game-puzzles/score.ts";
+import type { EngineSearchRequest } from "../engine-arbiter.ts";
 import type { AnalysisScore, EngineAnalysisLine } from "../engine-analysis.ts";
 import {
   parsePgnGame,
@@ -21,6 +23,7 @@ import {
 
 export interface GameReviewEngineRequest {
   fen: string;
+  history?: EngineSearchRequest["history"];
   depth?: number;
   nodes?: number;
   movetimeMs?: number;
@@ -171,7 +174,11 @@ export function normalizeEvalFenKey(fen: string): string {
   return base;
 }
 
+export const REVIEW_VERIFICATION_LIMIT = { depth: 22, nodes: 1_500_000, multiPv: 2 } as const;
+
 export interface EvaluateGamePass1Options {
+  /** Optional extra budget for the last decision before a recorded repetition draw. */
+  repetitionLimit?: { depth: number; nodes: number; multiPv: number };
   depth?: number;
   nodes?: number;
   movetimeMs?: number;
@@ -326,6 +333,49 @@ export function isKeyMomentCandidatePly({
   return false;
 }
 
+// Only the recorded draw at the end can settle a claim. FEN alone has no history.
+// chess.js supplies canonical castling and legal en-passant rights in these FENs.
+function endsInRepetitionDraw(game: ParsedGame): boolean {
+  const last = game.plies[game.plies.length - 1];
+  if (game.result !== "1/2-1/2" || !last) return false;
+  const key = fenPositionKey(last.fenAfter);
+  let earlier = 0;
+  // fenBefore covers the initial position as well as every earlier ply.
+  for (const ply of game.plies) {
+    if (fenPositionKey(ply.fenBefore) === key && ++earlier === 2) return true;
+  }
+  return false;
+}
+
+export function repetitionHistory(game: ParsedGame): GameReviewEngineRequest["history"] {
+  if (!endsInRepetitionDraw(game)) return undefined;
+  return {
+    initialFen: game.plies[0]!.fenBefore,
+    moves: game.plies.slice(0, -1).map(item => item.uci)
+  };
+}
+
+/** Correct a completed pre-fix report when it is opened, without rescanning the game. */
+export function repairRepetitionDraw(
+  game: ParsedGame,
+  plies: GamePlyEvaluation[],
+  keyMomentThreshold = DEFAULT_KEY_MOMENT_LOSS_THRESHOLD
+): GamePlyEvaluation[] {
+  const index = game.plies.length - 1;
+  const last = plies[index];
+  const prev = plies[index - 1];
+  const ply = game.plies[index];
+  if (!last || !prev || !ply || last.fenAfter !== ply.fenAfter ||
+      (last.scoreAfter.kind === "cp" && last.scoreAfter.whiteCentipawns === 0) ||
+      !endsInRepetitionDraw(game)) return plies;
+  const repaired = plies.slice();
+  repaired[index] = buildPlyEvaluation({
+    ply, scoreBefore: prev.scoreAfter, scoreAfter: EVEN_SCORE,
+    bookMaxPly: 0, keyMomentThreshold, fromPreExistingEval: last.fromPreExistingEval
+  });
+  return repaired;
+}
+
 /**
  * Run bounded foreground Pass-1 evaluation over a game, supporting:
  * - Instant hydration from complete pre-existing `[%eval]` annotations without calling the engine
@@ -378,10 +428,12 @@ export async function evaluateGamePass1({
     });
   }
 
+  const repetitionDraw = endsInRepetitionDraw(parsedGame);
   const hasCompletePreExistingEvals =
     usePreExistingEvals &&
     parsedGame.plies.every(
       (ply, index) =>
+        (repetitionDraw && index === totalPlies - 1) ||
         ply.preExistingEval !== undefined ||
         terminalScoreForFen(ply.fenAfter, ply.color, index === totalPlies - 1) !== undefined
     );
@@ -392,7 +444,7 @@ export async function evaluateGamePass1({
     return buildReport({
       parsedGame,
       ...(userColor !== undefined ? { userColor } : {}),
-      plies: evaluatedPlies,
+      plies: repairRepetitionDraw(parsedGame, evaluatedPlies, keyMomentThreshold),
       initialScore,
       isComplete: true
     });
@@ -442,6 +494,7 @@ export async function evaluateGamePass1({
       }
 
       const scoreAfter =
+        (repetitionDraw && index === totalPlies - 1 ? EVEN_SCORE : undefined) ??
         ply.preExistingEval ??
         terminalScoreForFen(ply.fenAfter, ply.color, index === totalPlies - 1) ??
         prevScore;
@@ -481,12 +534,15 @@ export async function evaluateGamePass1({
   const fenEvalCache = options.fenEvalCache;
 
   const analyzePosition = async (
-    fen: string
+    fen: string,
+    beforePly: number
   ): Promise<{ aborted: true } | { aborted: false; lines: EngineAnalysisLine[] }> => {
     if (signal?.aborted) {
       return { aborted: true };
     }
-    const cacheKey = fenEvalCache ? normalizeEvalFenKey(fen) : undefined;
+    // Evaluate the last choice in context. A shared FEN cache cannot represent a draw claim.
+    const history = repetitionDraw && beforePly === totalPlies ? repetitionHistory(parsedGame) : undefined;
+    const cacheKey = fenEvalCache && !history ? normalizeEvalFenKey(fen) : undefined;
     if (fenEvalCache && cacheKey) {
       const cached = fenEvalCache.get(cacheKey);
       if (
@@ -509,6 +565,7 @@ export async function evaluateGamePass1({
         nodes,
         ...(options.movetimeMs !== undefined ? { movetimeMs: options.movetimeMs } : {}),
         multiPv,
+        ...(history ? { history, ...options.repetitionLimit } : {}),
         newGame: isFirstCall,
         priority,
         ...(signal !== undefined ? { signal } : {})
@@ -545,7 +602,7 @@ export async function evaluateGamePass1({
     });
   }
 
-  const beforeResult = await analyzePosition(firstRemainingPly.fenBefore);
+  const beforeResult = await analyzePosition(firstRemainingPly.fenBefore, firstRemainingPly.ply);
   if (beforeResult.aborted) {
     return buildReport({
       parsedGame,
@@ -585,7 +642,7 @@ export async function evaluateGamePass1({
       break;
     }
 
-    const terminalScore = terminalScoreForFen(
+    const terminalScore = repetitionDraw && index === totalPlies - 1 ? EVEN_SCORE : terminalScoreForFen(
       ply.fenAfter,
       ply.color,
       index === totalPlies - 1
@@ -599,7 +656,7 @@ export async function evaluateGamePass1({
       nextBestMove = undefined;
       nextSecondBestLine = undefined;
     } else {
-      const afterResult = await analyzePosition(ply.fenAfter);
+      const afterResult = await analyzePosition(ply.fenAfter, ply.ply + 1);
       if (afterResult.aborted) {
         return buildReport({
           parsedGame,
