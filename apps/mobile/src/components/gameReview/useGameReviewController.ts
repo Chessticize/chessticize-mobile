@@ -598,7 +598,7 @@ export function useGameReviewController({
     const bestUci = normalizeUciMove(currentPlyEval.bestMove ??
       (resolvedBest?.fen === currentPlyEval.fenBefore ? resolvedBest.move : ""));
     const playedUci = normalizeUciMove(currentPlyEval.uci);
-    if (!bestUci || bestUci === playedUci) {
+    if (!bestUci || !playedUci) {
       return null;
     }
     const applied = tryApplyUciMove(currentPlyEval.fenBefore, bestUci);

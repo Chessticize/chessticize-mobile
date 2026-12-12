@@ -1512,11 +1512,11 @@ describe("GameReviewScreen (#767)", () => {
     act(() => renderer.unmount());
   });
 
-  it("looks up a missing Best on demand, retries errors and reuses the position", async () => {
+  it.each([["g7g6", "g6"], ["g8f6", "Nf6"]])("looks up missing Best %s, retries and reuses the position", async (move, san) => {
     const { store, service, game } = setupAnalyzedStore();
     const analyze = jest.fn(async (req: EngineSearchRequest): Promise<EngineAnalysisLine[]> => {
       expect(req.fen).toBe(PARSED_SAMPLE.plies[5]!.fenBefore);
-      return [{ move: "g7g6", pv: ["g7g6"], multipv: 1, depth: 16,
+      return [{ move, pv: [move], multipv: 1, depth: 16,
         score: { kind: "cp", sideToMoveCentipawns: 25, whiteCentipawns: -25 } }];
     }).mockRejectedValueOnce(new Error("interrupted"));
     let renderer!: TestRenderer.ReactTestRenderer;
@@ -1537,7 +1537,8 @@ describe("GameReviewScreen (#767)", () => {
     expect(textContent(findByTestId(renderer, "game-review-best-button"))).toContain("Retry");
     tap();
     await flushAsync(4);
-    expect(textContent(findByTestId(renderer, "game-review-best-move-label"))).toContain("g6");
+    expect(textContent(findByTestId(renderer, "game-review-best-move-label"))).toContain(san);
+    if (move === "g8f6") expect(queryByTestId(renderer, "game-review-arrow-blunder-g8f6")).toBeNull();
     expect(findByTestId(renderer, "game-review-eval-bar").props.accessibilityLabel).toContain("48");
     tap();
     expect(findByTestId(renderer, "game-review-eval-bar").props.accessibilityLabel).toContain("96");

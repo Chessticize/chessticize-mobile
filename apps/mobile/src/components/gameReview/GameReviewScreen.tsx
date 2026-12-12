@@ -946,7 +946,7 @@ function MoveVerdictStrip({
       <View style={styles.criticalNavRow}>
         {canRevealBestMove ? (
           <Pressable
-            accessibilityLabel={t("gameReview.verdict.bestA11y")}
+            accessibilityLabel={lookupState === "failed" ? t("gameReview.status.retry") : t("gameReview.verdict.bestA11y")}
             accessibilityRole="button"
             accessibilityState={{ selected: bestMoveRevealed, busy: lookupState === "loading" }}
             disabled={lookupState === "loading"}
