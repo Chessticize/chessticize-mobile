@@ -318,7 +318,7 @@ export function isEligibleForRecommendedGamePuzzleReview(
 
 /**
  * Selects recommended game-extracted puzzles for Spaced Repetition Review:
- * 1. Excludes time-pressure (<=15s remaining, or <=10s bullet) and impulsive (<=2s spent) blunders.
+ * 1. Excludes time pressure and impulsive moves using the shared clock classifier.
  * 2. Excludes puzzles above the player's conservative difficulty band (`filterRating <= benchmark + 300`).
  * 3. Keeps all eligible puzzles per game by default (extraction already caps per-game count), or
  *    at most `maxPerGame` highest-caliber puzzles per game when explicitly requested.
