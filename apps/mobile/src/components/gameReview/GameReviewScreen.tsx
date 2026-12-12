@@ -255,15 +255,16 @@ export function GameReviewScreen({
     t
   });
 
-  const studied = useMemo(() => new Set<number>(), [game.id]);
+  const studied = useRef(new Set<number>());
+  useEffect(() => { studied.current.clear(); }, [game.id]);
   const previousPly = useRef(controller.currentPly);
   useEffect(() => {
     if (controller.isFastForwarding) return;
     if (controller.currentPly !== previousPly.current && controller.currentPlyEval) {
-      studied.add(controller.currentPly);
+      studied.current.add(controller.currentPly);
     }
     previousPly.current = controller.currentPly;
-  }, [controller.currentPly, controller.currentPlyEval, controller.isFastForwarding, studied]);
+  }, [controller.currentPly, controller.currentPlyEval, controller.isFastForwarding]);
   const activeSelectedPly = controller.currentPly;
 
   const boardStage = (
@@ -594,7 +595,7 @@ export function GameReviewScreen({
             icon="chevronLeft"
             label={t("gameReview.header.back")}
             onPress={() => {
-              onStudyFinished?.(studied.size);
+              onStudyFinished?.(studied.current.size);
               onBack();
             }}
             size="compact"
