@@ -498,6 +498,10 @@ function OpeningNodeInspectorStoryShell({
         finding={finding}
         initialEngineEnabled={mode === "browser"}
         initialFenKey={startKey}
+        resolveNodePuzzle={target => service.findGamePuzzleForOpeningNode({
+          color: target.color, fenKey: target.fenKey,
+          ...(target.playedUci ? { playedUci: target.playedUci } : {})
+        })}
         resolveSourceGame={(gameId) => {
           const g = service.getImportedGame(gameId);
           if (!g) return undefined;

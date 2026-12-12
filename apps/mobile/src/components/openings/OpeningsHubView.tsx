@@ -99,7 +99,9 @@ function formatLineTitle(finding: RepertoireFinding): string {
       return shortName;
     }
   }
-  return finding.playedSan ? `${finding.canonicalLine} · ${finding.playedSan}` : finding.canonicalLine;
+  if (!finding.playedSan) return finding.canonicalLine;
+  const number = Math.floor(finding.ply / 2) + 1;
+  return `${number}${finding.color === "w" ? "." : "..."} ${finding.playedSan}`;
 }
 
 function formatEvalDrop(finding: RepertoireFinding): string | null {
@@ -306,6 +308,7 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
     finding: RepertoireFinding,
     tone: "negative" | "warning" | "positive" | "neutral"
   ) => {
+    const title = formatLineTitle(finding);
     const evalDrop = formatEvalDrop(finding);
     const gamesText = t("openings.metric.games", { count: finding.moveCount });
     const scoreText = `${Math.round(finding.actualScorePct)}%`;
@@ -339,11 +342,13 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
       >
         <View style={styles.rowBody}>
           <AppText numberOfLines={1} style={styles.rowTitle} variant="headline">
-            {formatLineTitle(finding)}
+            {title}
           </AppText>
-          <AppText numberOfLines={1} style={styles.rowSubtitle} variant="caption">
-            {finding.canonicalLine}
-          </AppText>
+          {title !== finding.canonicalLine ? (
+            <AppText numberOfLines={1} style={styles.rowSubtitle} variant="caption">
+              {finding.canonicalLine}
+            </AppText>
+          ) : null}
           <View style={styles.rowMeta}>
             <AppText numberOfLines={1} style={styles.metaText} variant="caption">
               {subtitleParts.join(" · ")}
@@ -935,9 +940,11 @@ export const OpeningsHubView = React.memo(function OpeningsHubView({
                 <AppText numberOfLines={1} style={styles.rowTitle} variant="headline">
                   {formatLineTitle(item)}
                 </AppText>
-                <AppText numberOfLines={1} style={styles.rowSubtitle} variant="caption">
-                  {item.canonicalLine}
-                </AppText>
+                {formatLineTitle(item) !== item.canonicalLine ? (
+                  <AppText numberOfLines={1} style={styles.rowSubtitle} variant="caption">
+                    {item.canonicalLine}
+                  </AppText>
+                ) : null}
               </Pressable>
               {onRestoreTriage ? (
                 <Button
