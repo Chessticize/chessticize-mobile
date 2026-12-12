@@ -138,4 +138,18 @@ test("auditGameResult catches garbage-time leaks, opponent_caught leaks, Arrow D
   assert.match(joined, /Garbage-time leak/);
   assert.match(joined, /bestMove === blunderMove/);
   assert.match(joined, /missing non-empty punishmentLine/);
+
+  const auditDuel = (prevCp, cp, bestEvalWhite = 400) => {
+    const puzzle = { ...badPuzzles[1], prevCp, cp, arrowDuel: {
+      ...badPuzzles[1].arrowDuel, bestMove: "d2d4", bestEvalWhite,
+      blunderEvalWhite: -cp, punishmentLine: ["e7e5"]
+    } };
+    return auditGameResult(baseGameSpec, {
+      report: baseReport, puzzles: [puzzle], allCandidatePuzzles: [puzzle], highlights: []
+    }, 0, 3).failures.join("\n");
+  };
+  assert.doesNotMatch(auditDuel(-406, -99), /Losing-opportunity/);
+  assert.match(auditDuel(-406, -151), /Losing-opportunity/);
+  assert.match(auditDuel(-40, -99), /Losing-opportunity/);
+  assert.match(auditDuel(-40, 20, 21), /insufficient separation/);
 });

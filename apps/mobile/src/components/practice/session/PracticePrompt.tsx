@@ -332,9 +332,12 @@ export function PracticePrompt({
   const defaultPromptContext = usesArrowDuelPrompt
     ? t("session.prompt.forSideBetweenArrows", { side })
     : t("session.prompt.forSide", { side });
+  const source = currentPuzzle.puzzle.userGameMeta;
   const defaultPromptHint = usesArrowDuelPrompt
     ? t("session.prompt.arrowDuelHint")
-    : null;
+    : source?.puzzleKind === "line" && source.momentKind.startsWith("own_")
+      ? t("games.puzzles.punishOwnMistake")
+      : null;
   const promptContext = promptText === undefined ? defaultPromptContext : promptText;
   const promptHintCopy = promptHint === undefined
     ? defaultPromptHint

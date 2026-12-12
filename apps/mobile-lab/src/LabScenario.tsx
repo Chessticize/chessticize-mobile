@@ -19,6 +19,7 @@ import {
   startSprint,
   submitSprintMove
 } from "../../../packages/core/src/index.ts";
+import { userPuzzleReviewContextFor } from "../../../packages/storage/src/game-review-store.ts";
 import { MemoryStore } from "../../../packages/storage/src/memory-store.ts";
 import { PracticeService } from "../../../packages/storage/src/practice-service.ts";
 import { MemoryTacticalProfileRepository } from "../../../packages/storage/src/tactical-profile-repository.ts";
@@ -1643,9 +1644,12 @@ function createScenarioRuntime(scenarioId: LabScenarioId): ScenarioRuntime {
     case "settings-notifications-not-determined":
       notificationStatus = "not_determined";
       break;
+    case "review-session":
+      service = createReviewService("due", true);
+      configurePuzzleSource = false;
+      break;
     case "review-due":
     case "review-filters":
-    case "review-session":
     case "review-arrow-duel-reply":
     case "review-feedback-analysis":
       service = createReviewService("due");
@@ -2184,10 +2188,31 @@ function createIssue272Service(withDueReview: boolean): PracticeService {
   return new PracticeService(store);
 }
 
-function createReviewService(kind: "due" | "overdue"): PracticeService {
+function createReviewService(kind: "due" | "overdue", showOpponentTask = false): PracticeService {
   const store = new MemoryStore();
   store.seedPuzzles(LAB_PUZZLES);
   const service = new PracticeService(store);
+  if (showOpponentTask) {
+    const id = "lab-review-game";
+    const now = "2026-07-13T12:00:00.000Z";
+    service.upsertImportedGames([{
+      id, platform: "pgn", username: "Alice", userColor: "w", playedAt: now,
+      timeControl: "300+0", timeClass: "blitz", rated: false,
+      white: { username: "Alice", isAi: false }, black: { username: "Bob", isAi: false },
+      winner: "b", termination: "mate",
+      pgn: '[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1'
+    }], now);
+    service.replaceGameUserPuzzles(id, [{
+      idSeed: "lab-g4", ply: 3, moveNumber: 2, puzzleKind: "line",
+      momentKind: "own_blunder_punished", userColor: "w", puzzleColor: "b",
+      initialFen: "rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2",
+      solutionMoves: ["g2g4", "d8h4"], prevCp: 50, cp: 9999, winChanceSwing: 0.9,
+      themes: ["mateIn1"], lengthTag: "oneMove", phaseTag: "opening", caliberScore: 90
+    }], { opponentName: "Bob", timeClass: "blitz" });
+    const puzzle = service.listUserPuzzles({ gameId: id })[0]!;
+    service.enrollReview(userPuzzleReviewContextFor(puzzle), now);
+    return service;
+  }
   const arrowDuelRun = service.getActivePracticeRun("arrow-duel");
   const enrolledAt = kind === "overdue"
     ? "2026-07-13T12:00:00.000Z"

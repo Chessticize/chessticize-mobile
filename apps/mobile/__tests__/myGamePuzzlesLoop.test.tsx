@@ -270,6 +270,35 @@ describe("Wave 4 My Game Puzzles closed-loop experience (#768)", () => {
     act(() => renderer.unmount());
   });
 
+  test("line replay explains switching sides to punish your own mistake", () => {
+    const store = new MemoryStore();
+    const service = new PracticeService(store);
+    const game = makeDraft(1, "blitz");
+    service.upsertImportedGames([game]);
+    service.saveGamePlyEvaluations(game.id, [], {
+      analysisStatus: "complete",
+      analysisCheckpointPly: 4,
+      whiteAccuracy: 71,
+      blackAccuracy: 90
+    });
+    service.replaceGameUserPuzzles(game.id, [{
+      ...makeLinePuzzle(1), momentKind: "own_blunder_punished", puzzleColor: "b",
+      initialFen: LOOP_ARROW_DUEL_FENS[0]!, solutionMoves: ["g2g4", "d8h4"]
+    }], {
+      opponentName: "Rival1",
+      timeClass: "blitz"
+    });
+
+    const capabilities = createTestMobilePlatformCapabilities({ practiceService: service });
+    const renderer = renderWithTheme(<PracticePocScreen platformCapabilities={capabilities} />);
+
+    act(() => {
+      findByTestID(renderer.root, "practice-home-my-game-puzzles")!.props.onPress();
+    });
+    expect(findByTestID(renderer.root, "practice-prompt-hint")?.props.children).toContain("as the opponent");
+    act(() => renderer.unmount());
+  });
+
   test("exiting a My Game Puzzle returns to Puzzles sub-tab when launched from Puzzles and to Practice Home when launched from Practice Home", () => {
     const store = new MemoryStore();
     const service = new PracticeService(store);

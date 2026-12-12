@@ -20,6 +20,9 @@ import { fileURLToPath } from "node:url";
 import { Chess } from "chess.js";
 import {
   ALREADY_WINNING_CP,
+  ARROW_DUEL_MIN_CP_SWING,
+  ARROW_DUEL_THROWN_WIN_BEST_CP,
+  ARROW_DUEL_THROWN_WIN_MAX_BLUNDER_CP,
   DEFAULT_MAX_PUZZLES_PER_GAME,
   MIN_OPPORTUNITY_SCORE_CP,
   UciEngineArbiter,
@@ -440,9 +443,13 @@ export function auditGameResult(gameSpec, pipelineResult, pass1EngineCalls, maxP
         `${gameSpec.id}: Garbage-time leak at ply ${puzzle.ply} (prevCp=${puzzle.prevCp} > ${ALREADY_WINNING_CP} without forced mate 1-5).`
       );
     }
-    if (puzzle.cp < MIN_OPPORTUNITY_SCORE_CP) {
+    // Only the extractor's own thrown-win exception can fall below -75.
+    const thrownWin = puzzle.puzzleKind === "arrow_duel" &&
+      puzzle.momentKind.startsWith("own_") && puzzle.prevCp <= -ARROW_DUEL_THROWN_WIN_BEST_CP;
+    const floor = thrownWin ? -ARROW_DUEL_THROWN_WIN_MAX_BLUNDER_CP : MIN_OPPORTUNITY_SCORE_CP;
+    if (puzzle.cp < floor) {
       failures.push(
-        `${gameSpec.id}: Losing-opportunity leak at ply ${puzzle.ply} (cp=${puzzle.cp} < ${MIN_OPPORTUNITY_SCORE_CP}).`
+        `${gameSpec.id}: Losing-opportunity leak at ply ${puzzle.ply} (cp=${puzzle.cp} < ${floor}).`
       );
     }
     if (puzzle.puzzleKind === "arrow_duel" && puzzle.arrowDuel) {
@@ -493,6 +500,10 @@ export function auditGameResult(gameSpec, pipelineResult, pass1EngineCalls, maxP
       }
       const bestMove = normalizeUci(duel.bestMove);
       const blunderMove = normalizeUci(duel.blunderMove);
+      const gap = (duel.bestEvalWhite - duel.blunderEvalWhite) * (puzzle.userColor === "w" ? 1 : -1);
+      if (!Number.isFinite(gap) || gap < ARROW_DUEL_MIN_CP_SWING) {
+        failures.push(`${gameSpec.id}: insufficient separation (${gap} cp) at ply ${puzzle.ply}.`);
+      }
       if (bestMove === blunderMove) {
         failures.push(`${gameSpec.id}: Arrow Duel bestMove === blunderMove (${bestMove}) at ply ${puzzle.ply}.`);
       }
@@ -588,6 +599,19 @@ export function auditGameResult(gameSpec, pipelineResult, pass1EngineCalls, maxP
   }
 
   // 8. Per-game expected assertions (when explicitly required)
+  if (expected.uniqueMateInOne) {
+    const line = puzzles.find(p => p.puzzleKind === "line" && p.solutionMoves[1] === expected.uniqueMateInOne);
+    if (!line || !line.themes.includes("mateIn1") || line.solutionMoves.length !== 2) {
+      failures.push(`${gameSpec.id}: expected a mateIn1 line with ${expected.uniqueMateInOne}.`);
+    } else {
+      const board = new Chess(line.initialFen);
+      board.move(line.solutionMoves[0]);
+      const mates = board.moves({ verbose: true }).filter(move => move.san.endsWith("#"));
+      if (mates.length !== 1 || mates[0].lan !== expected.uniqueMateInOne) {
+        failures.push(`${gameSpec.id}: answer is not a unique mate in one.`);
+      }
+    }
+  }
   if (expected.minPuzzles !== undefined && puzzles.length < expected.minPuzzles) {
     failures.push(
       `${gameSpec.id}: Expected at least ${expected.minPuzzles} puzzle(s), got ${puzzles.length}.`
