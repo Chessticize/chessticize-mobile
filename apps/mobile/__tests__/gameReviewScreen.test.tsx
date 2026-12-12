@@ -1445,6 +1445,7 @@ describe("GameReviewScreen (#767)", () => {
       );
     });
     await flushAsync(6);
+    expect(queryByTestId(renderer, "game-review-summary-puzzles")).toBeNull();
     act(() => renderer.unmount());
     await flushAsync(4);
 
@@ -1511,6 +1512,41 @@ describe("GameReviewScreen (#767)", () => {
     act(() => renderer.unmount());
   });
 
+  it("looks up a missing Best on demand, retries errors and reuses the position", async () => {
+    const { store, service, game } = setupAnalyzedStore();
+    const analyze = jest.fn(async (req: EngineSearchRequest): Promise<EngineAnalysisLine[]> => {
+      expect(req.fen).toBe(PARSED_SAMPLE.plies[5]!.fenBefore);
+      return [{ move: "g7g6", pv: ["g7g6"], multipv: 1, depth: 16,
+        score: { kind: "cp", sideToMoveCentipawns: 25, whiteCentipawns: -25 } }];
+    }).mockRejectedValueOnce(new Error("interrupted"));
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <ThemeProvider appearance="light">
+          <PracticeViewportProvider value={{ width: 390, height: 844, fontScale: 1 }}>
+            <GameReviewScreen BoardComponent={MockReviewBoard} initialPly={6}
+              engine={{ analyze }} game={game} practiceService={service} store={store} />
+          </PracticeViewportProvider>
+        </ThemeProvider>
+      );
+    });
+    const tap = () => act(() => { findByTestId(renderer, "game-review-best-button").props.onPress(); });
+    expect(analyze).not.toHaveBeenCalled();
+    tap();
+    await flushAsync(4);
+    expect(textContent(findByTestId(renderer, "game-review-best-button"))).toContain("Retry");
+    tap();
+    await flushAsync(4);
+    expect(textContent(findByTestId(renderer, "game-review-best-move-label"))).toContain("g6");
+    expect(findByTestId(renderer, "game-review-eval-bar").props.accessibilityLabel).toContain("48");
+    tap();
+    expect(findByTestId(renderer, "game-review-eval-bar").props.accessibilityLabel).toContain("96");
+    tap();
+    await flushAsync(4);
+    expect(analyze).toHaveBeenCalledTimes(2);
+    act(() => renderer.unmount());
+  });
+
   it("reveals stored Best move with contrastive green/red board arrows on tap at zero engine cost (#879)", async () => {
     const { store, service, game } = setupAnalyzedStore();
     const existingEvals = store.listGamePlyEvaluations(game.id);
@@ -1558,11 +1594,11 @@ describe("GameReviewScreen (#767)", () => {
     expect(queryByTestId(renderer, "game-review-best-button")).toBeNull();
     expect(queryByTestId(renderer, "game-review-best-move-label")).toBeNull();
 
-    // Ply 6 is "blunder" without a stored bestMove: Best button stays hidden.
+    // Ply 6 is "blunder" without a stored bestMove: offer a lazy lookup.
     act(() => {
       findByTestId(renderer, "move-strip-ply-6").props.onPress();
     });
-    expect(queryByTestId(renderer, "game-review-best-button")).toBeNull();
+    expect(findByTestId(renderer, "game-review-best-button")).toBeTruthy();
 
     // Ply 9 is "blunder" (Qc3) with bestMove "f3d1" (Qd1): non-spoiler default hides answer & arrows.
     act(() => {
@@ -1579,6 +1615,7 @@ describe("GameReviewScreen (#767)", () => {
     act(() => {
       findByTestId(renderer, "game-review-best-button").props.onPress();
     });
+    expect(findByTestId(renderer, "game-review-eval-bar").props.accessibilityLabel).toContain("44");
     expect(textContent(findByTestId(renderer, "mock-board-fen"))).toBe(ply9.fenBefore);
     expect(textContent(findByTestId(renderer, "game-review-best-move-label"))).toContain("Qd1");
     expect(findByTestId(renderer, "game-review-arrow-best-f3d1")).toBeTruthy();

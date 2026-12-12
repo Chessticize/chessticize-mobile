@@ -6,6 +6,8 @@ import {
   evaluateGamePass1,
   extractGamePuzzles,
   gameReviewReportToPlyEvalInputs,
+  normalizeEvalFenKey,
+  inferInitialScore,
   normalizeGameRatingToPuzzleScale,
   parsePgnGame,
   selectRecommendedGamePuzzleIds,
@@ -205,13 +207,19 @@ export function useGameReviewController({
     };
   }, []);
 
+  const [lookupState, setLookupState] = useState<"idle" | "loading" | "failed">("idle");
+  const lookupRef = useRef<AbortController | null>(null);
   const closeBestMoveReveal = useCallback(() => {
+    lookupRef.current?.abort();
+    lookupRef.current = null;
+    setLookupState("idle");
     setBestMoveRevealed(false);
   }, []);
 
   useEffect(() => {
-    setBestMoveRevealed(false);
-  }, [currentPly]);
+    closeBestMoveReveal();
+    return () => lookupRef.current?.abort();
+  }, [currentPly, game.id, closeBestMoveReveal]);
 
   const closeWhyRefutation = useCallback(() => {
     whyAbortRef.current?.abort();
@@ -573,6 +581,7 @@ export function useGameReviewController({
     return evalByPly.get(currentPly) ?? null;
   }, [currentPly, evalByPly, isExploringOffLine]);
 
+  const [resolvedBest, setResolvedBest] = useState<{ fen: string; move: string } | null>(null);
   const bestMoveRevealInfo = useMemo<{
     bestMoveUci: string;
     bestMoveSan: string;
@@ -582,12 +591,12 @@ export function useGameReviewController({
     if (
       isExploringOffLine ||
       !currentPlyEval ||
-      !isSuboptimalClassification(currentPlyEval.classification) ||
-      !currentPlyEval.bestMove
+      !isSuboptimalClassification(currentPlyEval.classification)
     ) {
       return null;
     }
-    const bestUci = normalizeUciMove(currentPlyEval.bestMove);
+    const bestUci = normalizeUciMove(currentPlyEval.bestMove ??
+      (resolvedBest?.fen === currentPlyEval.fenBefore ? resolvedBest.move : ""));
     const playedUci = normalizeUciMove(currentPlyEval.uci);
     if (!bestUci || bestUci === playedUci) {
       return null;
@@ -602,9 +611,11 @@ export function useGameReviewController({
       playedMoveUci: playedUci,
       fenBefore: currentPlyEval.fenBefore
     };
-  }, [currentPlyEval, isExploringOffLine]);
+  }, [currentPlyEval, isExploringOffLine, resolvedBest]);
 
-  const canRevealBestMove = bestMoveRevealInfo !== null;
+  const canLookup = Boolean(engine && currentPlyEval && !currentPlyEval.bestMove &&
+    isSuboptimalClassification(currentPlyEval.classification));
+  const canRevealBestMove = bestMoveRevealInfo !== null || canLookup;
   const isBestMoveRevealActive = bestMoveRevealed && bestMoveRevealInfo !== null;
   const revealedBestMoveSan = isBestMoveRevealActive ? bestMoveRevealInfo.bestMoveSan : null;
 
@@ -647,8 +658,11 @@ export function useGameReviewController({
       return {
         currentFen: bestMoveRevealInfo.fenBefore,
         currentLastMoveUci: null,
-        currentScore: currentPlyEval.scoreAfter,
-        currentWhiteWinPercent: currentPlyEval.whiteWinPercent
+        currentScore: evalByPly.get(currentPly - 1)?.scoreAfter ??
+          (parsedGame ? inferInitialScore(parsedGame, plyEvaluations) : EVEN_ANALYSIS_SCORE),
+        currentWhiteWinPercent: currentPlyEval.color === "w"
+          ? currentPlyEval.moverWinPercentBefore
+          : 100 - currentPlyEval.moverWinPercentBefore
       };
     }
 
@@ -662,7 +676,7 @@ export function useGameReviewController({
       return {
         currentFen: parsedGame?.initialFen ?? STANDARD_STARTING_FEN,
         currentLastMoveUci: null,
-        currentScore: EVEN_ANALYSIS_SCORE,
+        currentScore: parsedGame ? inferInitialScore(parsedGame, plyEvaluations) : EVEN_ANALYSIS_SCORE,
         currentWhiteWinPercent: initWin
       };
     }
@@ -768,11 +782,9 @@ export function useGameReviewController({
     const arrows: GameReviewBoardArrow[] = [];
 
     if (isBestMoveRevealActive && bestMoveRevealInfo) {
-      arrows.push({
-        move: bestMoveRevealInfo.playedMoveUci,
-        role: "blunder",
-        selected: false
-      });
+      if (bestMoveRevealInfo.playedMoveUci !== bestMoveRevealInfo.bestMoveUci) {
+        arrows.push({ move: bestMoveRevealInfo.playedMoveUci, role: "blunder", selected: false });
+      }
       arrows.push({
         move: bestMoveRevealInfo.bestMoveUci,
         role: "best",
@@ -1029,19 +1041,56 @@ export function useGameReviewController({
     setShowEngineArrows((value) => !value);
   }, []);
 
-  const toggleBestMoveReveal = useCallback(() => {
+  const toggleBestMoveReveal = useCallback(async () => {
     if (bestMoveRevealed) {
       setBestMoveRevealed(false);
       return;
     }
-    if (!bestMoveRevealInfo) {
-      return;
-    }
+    if (lookupRef.current || !currentPlyEval) return;
     cancelFastForward();
     closeWhyRefutation();
     clearExploration();
-    setBestMoveRevealed(true);
+    if (bestMoveRevealInfo) {
+      setBestMoveRevealed(true);
+      return;
+    }
+    if (!canLookup || !engine) return;
+
+    // PGNs with [%eval] often carry a score but no PV. Resolve only the requested
+    // decision, without restarting either pass or checkpointing a partial game.
+    const { fenBefore, ply } = currentPlyEval;
+    const cache = getSharedFenEvalCacheForStore(store);
+    const key = normalizeEvalFenKey(fenBefore);
+    const cached = cache.get(key);
+    const controller = new AbortController();
+    lookupRef.current = controller;
+    setLookupState("loading");
+    try {
+      const depth = DEFAULT_MOBILE_PASS2_DEEP_LIMIT.depth;
+      const lines = cached && (cached.depth ?? 0) >= depth ? cached.lines :
+        await engine.analyze({
+          fen: fenBefore, multiPv: 1, ...DEFAULT_MOBILE_PASS2_DEEP_LIMIT,
+          priority: "interactive", signal: controller.signal
+        });
+      if (controller.signal.aborted || currentPlyRef.current !== ply) return;
+      const move = normalizeUciMove(lines[0]?.move ?? "");
+      if (!move || !tryApplyUciMove(fenBefore, move)) {
+        setLookupState("failed");
+        return;
+      }
+      if (!cached || (cached.multiPv === 1 && (cached.depth ?? 0) < depth)) {
+        cache.set(key, { lines, depth, multiPv: 1 });
+      }
+      setResolvedBest({ fen: fenBefore, move });
+      setLookupState("idle");
+      setBestMoveRevealed(true);
+    } catch {
+      if (!controller.signal.aborted) setLookupState("failed");
+    } finally {
+      if (lookupRef.current === controller) lookupRef.current = null;
+    }
   }, [
+    currentPlyEval, engine, store, canLookup,
     bestMoveRevealInfo,
     bestMoveRevealed,
     cancelFastForward,
@@ -1312,6 +1361,7 @@ export function useGameReviewController({
     showEngineArrows,
     bestMoveRevealed: isBestMoveRevealActive,
     canRevealBestMove,
+    lookupState,
     revealedBestMoveSan,
     whyOpen,
     whyLoading,
