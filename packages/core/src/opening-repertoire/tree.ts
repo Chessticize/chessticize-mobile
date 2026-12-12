@@ -1,3 +1,4 @@
+import { openingAtPosition } from "./book.ts";
 /**
  * Transposition-aware opening repertoire DAG builder, recency weighting,
  * repertoire drift detection, and paired Phase-2 Stockfish/Maia2 target selection.
@@ -212,7 +213,32 @@ export function repertoireGameFromPgn(
     const maxPly = params.maxPly ?? DEFAULT_REPERTOIRE_MAX_PLY;
     if (!params.pgn || params.pgn.trim().length === 0) return undefined;
 
-    const { headers, sans } = extractOpeningSansFromPgn(params.pgn, maxPly);
+    const parsed = parseOpeningPrefix(params.pgn, maxPly);
+    if (!parsed) return undefined;
+    const { headers, moves } = parsed;
+    const book = lastNamedOpening(moves);
+    const eco = book?.eco ?? params.eco ?? headers.ECO;
+    const openingName = book?.name ?? params.openingName ?? headers.Opening;
+    const timeClass = params.timeClass ?? inferTimeClassFromHeader(headers.TimeControl);
+    return {
+      id: params.id,
+      userColor: params.userColor,
+      outcome: params.outcome,
+      playedAtMs: params.playedAtMs,
+      ...(timeClass !== undefined ? { timeClass } : {}),
+      ...(params.userRating !== undefined ? { userRating: params.userRating } : {}),
+      ...(eco ? { eco } : {}),
+      ...(openingName ? { openingName } : {}),
+      moves
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function parseOpeningPrefix(pgn: string, maxPly: number) {
+  try {
+    const { headers, sans } = extractOpeningSansFromPgn(pgn, maxPly);
 
     // Exclude FEN-seeded / sparring / non-standard-start games from repertoire stats
     if (headers.SetUp === "1") {
@@ -270,23 +296,24 @@ export function repertoireGameFromPgn(
       return undefined;
     }
 
-    const eco = params.eco ?? headers.ECO;
-    const openingName = params.openingName ?? headers.Opening;
-    const timeClass = params.timeClass ?? inferTimeClassFromHeader(headers.TimeControl);
-    return {
-      id: params.id,
-      userColor: params.userColor,
-      outcome: params.outcome,
-      playedAtMs: params.playedAtMs,
-      ...(timeClass !== undefined ? { timeClass } : {}),
-      ...(params.userRating !== undefined ? { userRating: params.userRating } : {}),
-      ...(eco ? { eco } : {}),
-      ...(openingName ? { openingName } : {}),
-      moves
-    };
+    return { headers, moves };
   } catch {
     return undefined;
   }
+}
+
+function lastNamedOpening(moves: readonly RepertoireMoveInput[]) {
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const match = openingAtPosition(moves[i]!.fenAfter);
+    if (match) return match;
+  }
+  return undefined;
+}
+
+/** Game-level label uses the last named position reached in the opening prefix. */
+export function openingNameFromPgn(pgn: string): string | undefined {
+  const game = parseOpeningPrefix(pgn, DEFAULT_REPERTOIRE_MAX_PLY);
+  return game && lastNamedOpening(game.moves)?.name;
 }
 
 export interface RepertoireGameFromSansParams {
@@ -383,7 +410,6 @@ interface MutableTreeNode {
   plySum: number;
   lines: Map<string, number>;
   lastOppMoves: Map<string, { san: string; uci: string; count: number }>;
-  openings: Map<string, number>;
   moves: Map<string, MutableMoveEdge>;
   gameIds: string[];
   lossSampleGameIds: string[];
@@ -476,7 +502,6 @@ export function buildOpeningRepertoireTree(
         plySum: 0,
         lines: new Map(),
         lastOppMoves: new Map(),
-        openings: new Map(),
         moves: new Map(),
         gameIds: [],
         lossSampleGameIds: [],
@@ -550,9 +575,6 @@ export function buildOpeningRepertoireTree(
 
         const lineStr = formatCanonicalMoveLine(sanSeq);
         node.lines.set(lineStr, (node.lines.get(lineStr) ?? 0) + 1);
-        if (game.openingName) {
-          node.openings.set(game.openingName, (node.openings.get(game.openingName) ?? 0) + 1);
-        }
         if (ply > 0 && node.isUserTurn) {
           const prevMove = game.moves[ply - 1];
           if (prevMove) {
@@ -714,7 +736,7 @@ export function buildOpeningRepertoireTree(
     }
 
     const resolvedMinPly = Number.isFinite(node.minPly) ? node.minPly : 0;
-    const topOpeningName = resolveNodeOpeningName(node.openings, resolvedMinPly);
+    const topOpeningName = openingAtPosition(fenKey)?.name;
     nodes[fenKey] = {
       fenKey,
       fullFen: node.fullFen,

@@ -1,3 +1,4 @@
+import { isOpeningBookPosition } from "../opening-repertoire/book.ts";
 /**
  * Pure-TypeScript foreground Pass-1 game evaluator with streaming progress,
  * pre-evaluated PGN hydration, abort handling, and checkpoint resume.
@@ -205,7 +206,9 @@ export interface ClassifyMoveInput {
   bestMove?: string;
   secondBestMoverWinPercent?: number;
   ply?: number;
+  /** @deprecated Pass fenAfter to check the actual position. */
   eco?: string;
+  fenAfter?: string;
   bookMaxPly?: number;
 }
 
@@ -232,6 +235,7 @@ export function classifyMove({
   secondBestMoverWinPercent,
   ply = 0,
   eco,
+  fenAfter,
   bookMaxPly = 0
 }: ClassifyMoveInput): MoveClassification {
   const winPercentLoss = Math.max(0, moverWinPercentBefore - moverWinPercentAfter);
@@ -243,7 +247,7 @@ export function classifyMove({
     bookMaxPly > 0 &&
     ply > 0 &&
     ply <= bookMaxPly &&
-    Boolean(eco) &&
+    (fenAfter ? isOpeningBookPosition(fenAfter) : Boolean(eco)) &&
     winPercentLoss <= 2.5 &&
     Math.abs(moverWinPercentAfter - 50) <= 15
   ) {
@@ -446,7 +450,6 @@ export async function evaluateGamePass1({
         ply,
         scoreBefore: prevScore,
         scoreAfter,
-        ...(parsedGame.eco !== undefined ? { eco: parsedGame.eco } : {}),
         bookMaxPly,
         keyMomentThreshold,
         fromPreExistingEval: true
@@ -623,7 +626,6 @@ export async function evaluateGamePass1({
       ...(secondBestMoverWinPercent !== undefined
         ? { secondBestMoverWinPercent }
         : {}),
-      ...(parsedGame.eco !== undefined ? { eco: parsedGame.eco } : {}),
       bookMaxPly,
       keyMomentThreshold,
       fromPreExistingEval: false
@@ -655,7 +657,6 @@ function buildPlyEvaluation({
   scoreAfter,
   bestMove,
   secondBestMoverWinPercent,
-  eco,
   bookMaxPly,
   keyMomentThreshold,
   fromPreExistingEval
@@ -665,7 +666,6 @@ function buildPlyEvaluation({
   scoreAfter: AnalysisScore;
   bestMove?: string;
   secondBestMoverWinPercent?: number;
-  eco?: string;
   bookMaxPly: number;
   keyMomentThreshold: number;
   fromPreExistingEval: boolean;
@@ -685,7 +685,7 @@ function buildPlyEvaluation({
       ? { secondBestMoverWinPercent }
       : {}),
     ply: ply.ply,
-    ...(eco !== undefined ? { eco } : {}),
+    fenAfter: ply.fenAfter,
     bookMaxPly
   });
 

@@ -1686,3 +1686,23 @@ test("Phase 2 Panel regressions: immediate reply counts, route-invariant Maia pu
     "keptAsWeapon must never be evicted by a full Watchlist cap (maxFindingsPerQuadrant=1)"
   );
 });
+
+test("opening names follow the position, independent of player, headers and future moves", () => {
+  for (const userColor of ["w", "b"] as const) {
+    for (const [sans, expected] of [
+      ["e4 e5", "Open Game"],
+      ["e4 e5 Nc3", "Vienna Game"],
+      ["e4 e5 Bc4", "Bishop's Opening"],
+      ["e4 e5 Nf3 Nc6 Bb5", "Ruy Lopez"],
+      ["e4 c5", "Sicilian Defense"],
+      ["Nf3 Nc6 e4 e5 Bb5", "Ruy Lopez"],
+      ["e4 Nc6 Nf3 e5 Bb5", "Ruy Lopez"]
+    ] as const) {
+      const game = repertoireGameFromSans({ id: "test", userColor, outcome: "win", playedAtMs: 1,
+        sans: sans.split(" "), openingName: "Later Variation" });
+      const tree = buildOpeningRepertoireTree([game], userColor);
+      const key = normalizeRepertoireFenKey(game.moves.at(-1)!.fenAfter);
+      assert.equal(tree.nodes[key]?.topOpeningName?.split(":")[0], expected, sans);
+    }
+  }
+});

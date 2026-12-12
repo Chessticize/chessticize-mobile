@@ -929,3 +929,15 @@ test("createBoundedFenEvalCache uses oldest-half eviction instead of cold-cleari
   assert.ok(cache.get("k4"));
   assert.ok(cache.get("k5"));
 });
+
+test("book recognition needs an actual opening position, not a PGN tag", async () => {
+  for (const eco of ["", '[ECO "C50"]\n']) {
+    const { engine } = createFakeEngine(new Map());
+    const report = await evaluateGamePass1({
+      pgn: eco + '[Result "*"]\n\n1. e4 {[%eval 0.1]} e5 {[%eval 0.1]} 2. Ke2 {[%eval 0.1]} Ke7 {[%eval 0.1]} 3. Ke3 {[%eval 0.1]} *',
+      engine, options: { bookMaxPly: 8 }
+    });
+    assert.equal(report.plies[1]?.classification, "book");
+    assert.notEqual(report.plies[4]?.classification, "book");
+  }
+});

@@ -696,7 +696,7 @@ export interface StoredOpeningRepertoireCache {
   updatedAt: string;
 }
 
-export const OPENING_REPERTOIRE_CACHE_VERSION = "v7";
+export const OPENING_REPERTOIRE_CACHE_VERSION = "v8";
 
 export interface StoredOpeningTriageDecision extends OpeningTriageDecision {
   decisionKey: string;

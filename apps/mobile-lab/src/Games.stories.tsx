@@ -39,8 +39,6 @@ const STORY_PGN_SICILIAN = `[Event "Rated Rapid game"]
 [WhiteElo "1715"]
 [BlackElo "1632"]
 [TimeControl "600+5"]
-[ECO "B90"]
-[Opening "Sicilian Najdorf"]
 
 1. e4 c5 2. Nf3 d6 3. d4 cxd4 1-0`;
 
