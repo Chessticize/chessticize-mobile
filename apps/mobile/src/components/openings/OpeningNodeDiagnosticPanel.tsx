@@ -49,8 +49,12 @@ function findingBadgeInfo(
 }
 
 function studyTipKeyForFinding(
-  finding: RepertoireFinding
+  finding: RepertoireFinding,
+  actions: Pick<OpeningNodeDiagnosticPanelProps, "canArrowDuel" | "canLineDrill" | "canWatchRefutation" | "canSparMaia">
 ):
+  | "openings.studyGuide.duel"
+  | "openings.studyGuide.line"
+  | "openings.studyGuide.refutation"
   | "openings.studyGuide.activeLeaks"
   | "openings.studyGuide.tacticalBlindSpots"
   | "openings.studyGuide.positionalBlindSpots"
@@ -62,20 +66,22 @@ function studyTipKeyForFinding(
   if (finding.dismissedFromQuadrant !== undefined) {
     return null;
   }
+  if (actions.canArrowDuel) return "openings.studyGuide.duel";
+  if (actions.canLineDrill) return "openings.studyGuide.line";
   switch (finding.quadrant) {
     case "active_leak":
-      return "openings.studyGuide.activeLeaks";
+      return actions.canWatchRefutation ? "openings.studyGuide.refutation" : "openings.studyGuide.activeLeaks";
     case "practical_blind_spot":
-      if (finding.alreadyPlaysBestMove) {
+      if (finding.alreadyPlaysBestMove && actions.canSparMaia) {
         return "openings.studyGuide.alreadyPlaysBest";
       }
-      return finding.blindSpotKind === "tactical"
+      return !actions.canSparMaia || finding.blindSpotKind === "tactical"
         ? "openings.studyGuide.tacticalBlindSpots"
         : "openings.studyGuide.positionalBlindSpots";
     case "core_strength":
       return "openings.studyGuide.strengths";
     case "working_trap":
-      return "openings.studyGuide.watchlist";
+      return actions.canWatchRefutation ? "openings.studyGuide.watchlist" : null;
     case "resolved_habit":
       return "openings.studyGuide.fixedHabits";
   }
@@ -139,7 +145,9 @@ export function OpeningNodeDiagnosticPanel({
         return { label: t(info.key), tone: info.tone };
       })()
     : null;
-  const studyTipKey = resolvedNodeFinding ? studyTipKeyForFinding(resolvedNodeFinding) : null;
+  const studyTipKey = resolvedNodeFinding ? studyTipKeyForFinding(resolvedNodeFinding, {
+    canArrowDuel, canLineDrill, canWatchRefutation, canSparMaia
+  }) : null;
   const studyTipText = studyTipKey ? t(studyTipKey) : null;
   const isDismissed = resolvedNodeFinding?.dismissedFromQuadrant !== undefined;
   const isKeptWeapon = Boolean(resolvedNodeFinding?.keptAsWeapon && !isDismissed);

@@ -1531,6 +1531,9 @@ describe("Openings Repertoire UI (#807)", () => {
     expect(renderer.root.findAllByProps({ testID: "opening-action-arrow-duel" })).toHaveLength(0);
     expect(renderer.root.findAllByProps({ testID: "opening-action-line-drill" })).toHaveLength(0);
     expect(renderer.root.findAllByProps({ testID: "opening-action-review" })).toHaveLength(0);
+    const tip = collectText(findByTestId(renderer.root, "opening-node-study-tip")).join(" ");
+    expect(tip).not.toContain("Arrow Duel");
+    expect(tip).toContain("refutation");
     // Spar with Maia remains available as the primary action
     const sparBtn = renderer.root.findByProps({ testID: "opening-action-spar-maia" });
     expect(sparBtn.props.variant).toBe("primary");
