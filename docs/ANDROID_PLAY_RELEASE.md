@@ -582,19 +582,23 @@ Android 2.1.0 build 30 upgrades on-device Stockfish analysis to multi-core threa
 
 Android 2.1.1 build 31 adds tap-to-reveal Best move in Game Review Key Moments, sharpens game-turning personal puzzle extraction with faster Pass-2 analysis, Lichess accuracy and clock diagnosis fixes, and puzzle preservation across re-analysis, upgrades Opening Repertoire Phase 2 diagnosis and triage (SQLite schema v41), and improves Games refresh. Verify the protected production-signed AAB, R8 optimization, 16 KB alignment, packaged GPL/third-party notices, and exact source identity on this candidate before Play submission.
 
+## Android 2.1.2 candidate preparation
+
+Android 2.1.2 build 32 improves Game Review, opening identification and personal puzzle quality. App rating requests wait for sustained practice or study. A pending Play request is cancelled when the user leaves the result. Verify the protected signed AAB, R8 report, source manifest and native review coordinator before submission.
+
 ## Canonical identity
 
 - Application ID: `com.chessticize.mobile`
-- Public version: `apps/mobile/release-version.json` (`2.1.1`)
-- Android version code: `apps/mobile/release-version.json` (`31`)
-- iOS build number: `apps/mobile/release-version.json` (`1`, independent from Android)
+- Public version: `apps/mobile/release-version.json` (`2.1.2`)
+- Android version code: `apps/mobile/release-version.json` (`32`)
+- iOS build number: `apps/mobile/release-version.json` (`3`, independent from Android)
 - Open-development target: `apps/mobile/development-version.json`
   (Debug/E2E only, independent of the Android store identity)
 - Supported ABIs: `arm64-v8a`, `x86_64`
 - Target SDK: API 36
-- Required source tag before any Play track upload: `android-v2.1.1-build-31`
+- Required source tag before any Play track upload: `android-v2.1.2-build-32`
 
-Android `versionCode` must increase for every later Play upload. This coordinated release also allocates iOS 2.1.1 build 1. Settings reads `versionName`
+Android `versionCode` must increase for every later Play upload. This coordinated release also allocates iOS 2.1.2 build 3. Settings reads `versionName`
 and `versionCode` from the installed Android artifact and the corresponding bundle
 keys on iOS; no user-visible version fallback is hardcoded in JavaScript.
 Prepare candidate identities only on the coordinated release branch and advance
