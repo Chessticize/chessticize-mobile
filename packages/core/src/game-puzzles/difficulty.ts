@@ -32,9 +32,11 @@ export const SF_HEURISTIC_V2_MAX_REVIEW_ABOVE_USER_RATING = 400;
  * Minimum `R_refute` threshold at which pure defensive-blunder Arrow Duels also
  * evaluate `R_verify` and take `min(R_refute, R_verify)` (Issue #876).
  *
- * Across 282 real games (190 Arrow Duels), 0/100 defensive blunders with
- * `R_refute < 1600` had `R_verify < R_refute`, whereas above 1600 a subtle
- * multi-move opponent punishment can mask an obvious natural `bestMove`.
+ * Across 282 real games (190 Arrow Duels, 100 defensive blunders), 0/45 (`maia2_sf_v2`)
+ * and 0/35 (`sf_heuristic_v2`) defensive blunders with `R_refute < 1600` had
+ * `R_verify < R_refute`, whereas 15/55 (`maia2_sf_v2`) and 10/65 (`sf_heuristic_v2`)
+ * at or above 1600 had `R_verify < R_refute` because a subtle multi-move opponent
+ * punishment masked an obvious natural `bestMove`.
  */
 export const ARROW_DUEL_DEFENSIVE_VERIFY_MIN_REFUTE_RATING = 1600;
 export const MAIA2_MOBILE_ELOS: readonly number[] = [1000, 1200, 1400, 1600, 1800, 2000];
