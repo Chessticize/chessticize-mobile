@@ -46,7 +46,7 @@ node .codex/skills/chessticize-chess-domain-eval/scripts/fetch-unseen-holdout.mj
 ```
 
 - Queries live/recently finished public standard-chess Lichess arenas across rating caps (`≤1300`, `≤1500`, `≤1700`, `≤2000`, Open) with real clocks and openings.
-- Deduplicates against `fixtures/playtest/beginner-improver-120.json.gz` and `fixtures/game-review/hikaru-magnus-1000.json.gz`, requires `>= 20` plies, and caps games per player so no single account dominates a band.
+- Deduplicates against `fixtures/playtest/beginner-improver-120.json.gz`, `fixtures/game-review/hikaru-magnus-1000.json.gz`, and any prior holdout batch passed via `--exclude` (failing closed if any exclusion file is unreadable), requires `>= 24` plies, balances time controls per band (`--max-speed-fraction 0.6`), caps games per player, and fails closed if any band is incomplete (unless `--allow-partial` is explicitly passed).
 
 ### Step 2: Run Paired Baseline vs Candidate A/B With Real Stockfish 18 + Maia-2
 
@@ -64,13 +64,13 @@ node --experimental-strip-types \
 ```
 
 What `run-domain-ab.mjs` does automatically:
-1. Compiles vendored Stockfish 18 from `apps/mobile/native/stockfish/Stockfish/src` + vendored NNUE in `Resources/` into `/tmp/<work-dir>/stockfish` (100% engine parity with iOS/Android).
-2. Builds the lightweight macOS CoreML Maia-2 worker into `/tmp/<work-dir>/maia_worker`.
-3. Checks out `--baseline` into a temporary detached `git worktree` (always removed in `finally`) and runs **both** `--baseline` and `--candidate` through their **exact** `runFullGameReviewPipeline` (with `estimateDifficulty: true`) on the exact same games.
+1. Compiles provenance-checked vendored Stockfish 18 from `apps/mobile/native/stockfish/Stockfish/src` + vendored NNUE in `Resources/` into `/tmp/<work-dir>/stockfish` (100% engine parity with iOS/Android; rebuilt automatically if the vendored tree changes).
+2. Verifies the SHA-256 of the bundled Maia-2 CoreML weights and builds the macOS CoreML Maia-2 worker into `/tmp/<work-dir>/maia_worker` (failing closed if missing unless `--no-maia` is passed).
+3. Checks out **both** `--baseline` and `--candidate` into unique per-invocation detached `git worktree`s (so uncommitted edits never leak into an advertised commit SHA unless `--allow-dirty-candidate` is explicitly passed; only worktrees owned by the invocation are cleaned up in `finally`) and runs both revisions with deterministic `defaultThreads: 1` through their exact `runFullGameReviewPipeline` (`estimateDifficulty: true`).
 4. Writes `/tmp/<work-dir>/ab-report.json` and prints a stratified comparison across all 4 rating bands:
-   - **Game Review**: Pass-1/2 wall time, mean accuracy, move classification counts (`book`, `great`, `blunder`, `missed_win`), missing-`bestMove` rate, ECO recognition rate.
-   - **Puzzles**: total extracted puzzles, `arrow_duel` vs `line` split, `+300` band inclusion, rating distribution (`mean`, `p10`, `p50`, `p90`, `@400` floor, `@3200` ceiling), `maia2_sf_v2` vs `sf_heuristic_v2` parity (`mean` and `MAE`).
-   - **Paired Deltas & Concrete Inspection**: per-game/per-ply puzzles gained, dropped, or shifted by `>= 200` Elo, classification flips, and ECO recognition changes with FEN + moves for chess sanity inspection.
+   - **Game Review**: Pass-1/2 wall time, mean accuracy, move classification counts (`book`, `great`, `blunder`, `missed_win`), per-ply classification flips, missing-`bestMove` plies, and recognized opening book ply count (`bookPliesTotal`).
+   - **Puzzles**: total extracted puzzles, `missingRatingCount`, `arrow_duel` vs `line` split, `+300` band inclusion, rating distribution (`mean`, `p10`, `p50`, `p90`, `@400` floor, `@3200` ceiling), `maia2_sf_*` vs `sf_heuristic_v2` parity (`n`, `mean`, and `MAE`), and `themes`.
+   - **Paired Deltas & Concrete Inspection**: puzzles paired by `(gameId, decisionPly)` that were gained, dropped, shifted by `>= 200` Elo, or flipped between rated and unrated (`ratingMissingDiffs`), with solver `decisionFen`, moves, and `winChanceSwing` for chess sanity inspection.
 
 ## Anti-Self-Deception Checklist (Mandatory Before Reporting)
 

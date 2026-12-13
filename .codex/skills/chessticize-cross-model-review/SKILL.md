@@ -43,7 +43,10 @@ Run before merging when a PR:
    - If `changes_requested`:
        a. Address every valid P1/P2 finding with real code/data/test fixes (never paper over)
        b. Push follow-up commit and update PR body/evidence
-       c. Prompt the SAME reviewer via `send_agent_prompt` for incremental review of `old_head..new_head`
+       c. Prompt the SAME reviewer via `send_agent_prompt` to verify the follow-up (`old_head..new_head`)
+          against the full PR change set (`merge_base..new_head`) — note that a `changes_requested` head
+          is NOT a passing checkpoint, so the first passing verdict still establishes a `Review-Mode: full`
+          baseline anchored at the PR merge base
    - If `pass`:
        a. Post durable review checkpoint comment on the PR per docs/agents/pr-workflow.md
        b. Archive the advisor agent (`archive_agent`) so Paseo stays tidy
@@ -57,8 +60,8 @@ After receiving `pass`, record a durable comment on the PR (using full 40-charac
 ```markdown
 Independent review completed by <Reviewer Model> (`<provider/model>`).
 
-- `Review-Mode: full` (or `incremental` after follow-up round)
-- `Review-Baseline: <40-char base or prior reviewed SHA>`
+- `Review-Mode: full` (first accepted baseline on the PR, including after a `changes_requested` fix round; use `incremental` only for bounded follow-ups on top of an already-passing ancestor `Reviewed-Through` SHA when no full-review trigger in `docs/agents/pr-workflow.md` applies)
+- `Review-Baseline: <40-char PR merge-base SHA for full, or prior passing Reviewed-Through SHA for incremental>`
 - `Reviewed-Through: <40-char current head SHA>`
 - `Review-Result: pass`
 - `UI-Design-Review: skipped-no-ui-delta` (or `pass` + `UI-Review-Coverage` for UI PRs)

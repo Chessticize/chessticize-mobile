@@ -30,7 +30,9 @@ function parseArgs(argv) {
     perBand: 20,
     minPlies: 24,
     maxPerPlayer: 2,
-    excludeFile: null
+    maxSpeedFraction: 0.6,
+    excludeFiles: [],
+    allowPartial: false
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -38,37 +40,42 @@ function parseArgs(argv) {
     else if (a === "--per-band" && argv[i + 1]) opts.perBand = Number(argv[++i]);
     else if (a === "--min-plies" && argv[i + 1]) opts.minPlies = Number(argv[++i]);
     else if (a === "--max-per-player" && argv[i + 1]) opts.maxPerPlayer = Number(argv[++i]);
-    else if (a === "--exclude" && argv[i + 1]) opts.excludeFile = path.resolve(argv[++i]);
+    else if (a === "--max-speed-fraction" && argv[i + 1]) opts.maxSpeedFraction = Number(argv[++i]);
+    else if (a === "--exclude" && argv[i + 1]) opts.excludeFiles.push(path.resolve(argv[++i]));
+    else if (a === "--allow-partial") opts.allowPartial = true;
   }
   return opts;
 }
 
-function loadExcludedIds(extraPath) {
+function loadExcludedIds(extraPaths) {
   const ids = new Set();
-  for (const rel of [
+  const requiredFixtures = [
     "fixtures/playtest/beginner-improver-120.json.gz",
     "fixtures/game-review/hikaru-magnus-1000.json.gz"
-  ]) {
+  ];
+  for (const rel of requiredFixtures) {
     const full = path.resolve(rel);
-    if (!fs.existsSync(full)) continue;
-    try {
-      const games = JSON.parse(zlib.gunzipSync(fs.readFileSync(full)).toString("utf8"));
-      for (const g of games) {
-        if (g.id) ids.add(String(g.id));
-        if (g.url) ids.add(String(g.url));
-      }
-    } catch {
-      // ignore
+    if (!fs.existsSync(full)) {
+      throw new Error(`Required exclusion fixture missing: ${full}`);
+    }
+    const games = JSON.parse(zlib.gunzipSync(fs.readFileSync(full)).toString("utf8"));
+    for (const g of games) {
+      if (g.id) ids.add(String(g.id));
+      if (g.url) ids.add(String(g.url));
     }
   }
-  if (extraPath && fs.existsSync(extraPath)) {
-    try {
-      const prev = JSON.parse(fs.readFileSync(extraPath, "utf8"));
-      for (const g of prev.games ?? prev) {
-        if (g.id) ids.add(String(g.id));
-      }
-    } catch {
-      // ignore
+  for (const extraPath of extraPaths) {
+    if (!fs.existsSync(extraPath)) {
+      throw new Error(`Explicit --exclude file not found: ${extraPath}`);
+    }
+    const prev = JSON.parse(fs.readFileSync(extraPath, "utf8"));
+    const list = Array.isArray(prev) ? prev : prev.games;
+    if (!Array.isArray(list)) {
+      throw new Error(`Invalid --exclude JSON shape in ${extraPath}`);
+    }
+    for (const g of list) {
+      if (g.id) ids.add(String(g.id));
+      if (g.url) ids.add(String(g.url));
     }
   }
   return ids;
@@ -97,12 +104,12 @@ async function fetchTournamentList() {
       STANDARD_PERFS.has(t.perf?.key) &&
       (t.nbPlayers ?? 0) >= 12
   );
-  // Prioritize rating-capped arenas across diverse tiers + open arenas
+  // Prioritize speed diversity (rapid/blitz before bullet) within capped and open arenas
+  const speedRank = (k) => (k === "rapid" ? 0 : k === "classical" ? 1 : k === "blitz" ? 2 : 3);
   const capped = candidates.filter((t) => Number.isFinite(t.maxRating?.rating));
   const open = candidates.filter((t) => !Number.isFinite(t.maxRating?.rating));
-  // Interleave capped (lowest cap first) and open arenas so all 4 bands fill quickly
-  capped.sort((a, b) => a.maxRating.rating - b.maxRating.rating);
-  open.sort((a, b) => (b.nbPlayers ?? 0) - (a.nbPlayers ?? 0));
+  capped.sort((a, b) => a.maxRating.rating - b.maxRating.rating || speedRank(a.perf?.key) - speedRank(b.perf?.key));
+  open.sort((a, b) => speedRank(a.perf?.key) - speedRank(b.perf?.key) || (b.nbPlayers ?? 0) - (a.nbPlayers ?? 0));
   return [...capped, ...open];
 }
 
@@ -157,103 +164,135 @@ async function fetchArenaGames(arenaId, maxGames = 60, timeoutMs = 15_000) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const excludedIds = loadExcludedIds(opts.excludeFile);
+  const excludedIds = loadExcludedIds(opts.excludeFiles);
   const arenas = await fetchTournamentList();
 
+  const maxPerSpeedInBand = Math.max(1, Math.ceil(opts.perBand * opts.maxSpeedFraction));
   const byBand = Object.fromEntries(BANDS.map((b) => [b.id, []]));
+  const speedCountByBand = Object.fromEntries(BANDS.map((b) => [b.id, {}]));
   const seenGameIds = new Set();
   const playerCounts = new Map();
   const usedArenas = [];
 
   const allFull = () => BANDS.every((b) => byBand[b.id].length >= opts.perBand);
 
+  const tryAddGame = (g, arena, enforceSpeedCap) => {
+    if (!g.id || !g.pgn || g.variant !== "standard" || !g.rated) return false;
+    const canonicalId = `lichess:${g.id}`;
+    const url = `https://lichess.org/${g.id}`;
+    if (seenGameIds.has(g.id) || excludedIds.has(g.id) || excludedIds.has(canonicalId) || excludedIds.has(url)) {
+      return false;
+    }
+    const plies = countPliesFromMoves(g.moves);
+    if (plies < opts.minPlies) return false;
+
+    const wRating = g.players?.white?.rating;
+    const bRating = g.players?.black?.rating;
+    const wName = g.players?.white?.user?.id ?? g.players?.white?.user?.name ?? "";
+    const bName = g.players?.black?.user?.id ?? g.players?.black?.user?.name ?? "";
+    if (!Number.isFinite(wRating) || !Number.isFinite(bRating) || !wName || !bName) return false;
+
+    const speed = g.speed ?? arena.perf?.key ?? "blitz";
+    const sides = [
+      { color: "w", rating: wRating, username: wName },
+      { color: "b", rating: bRating, username: bName }
+    ];
+    if ((g.id.charCodeAt(0) + g.id.charCodeAt(g.id.length - 1)) % 2 === 1) {
+      sides.reverse();
+    }
+
+    let chosen = null;
+    for (const s of sides) {
+      const band = bandForRating(s.rating);
+      if (!band) continue;
+      if (byBand[band.id].length >= opts.perBand) continue;
+      if ((playerCounts.get(s.username) ?? 0) >= opts.maxPerPlayer) continue;
+      if (enforceSpeedCap && (speedCountByBand[band.id][speed] ?? 0) >= maxPerSpeedInBand) {
+        continue;
+      }
+      chosen = { ...s, band };
+      break;
+    }
+    if (!chosen) return false;
+
+    seenGameIds.add(g.id);
+    playerCounts.set(chosen.username, (playerCounts.get(chosen.username) ?? 0) + 1);
+    speedCountByBand[chosen.band.id][speed] = (speedCountByBand[chosen.band.id][speed] ?? 0) + 1;
+    const timeControl =
+      g.clock && Number.isFinite(g.clock.initial)
+        ? `${g.clock.initial}+${g.clock.increment ?? 0}`
+        : undefined;
+
+    byBand[chosen.band.id].push({
+      id: canonicalId,
+      url,
+      platform: "lichess",
+      timeClass: speed,
+      timeControl,
+      band: chosen.band.id,
+      arenaId: arena.id,
+      arenaName: arena.fullName,
+      username: chosen.username,
+      userColor: chosen.color,
+      userRating: chosen.rating,
+      white: { username: wName, rating: wRating },
+      black: { username: bName, rating: bRating },
+      eco: g.opening?.eco ?? null,
+      opening: g.opening?.name ?? null,
+      plies,
+      pgn: g.pgn
+    });
+    return true;
+  };
+
+  // Pass 1: enforce per-band speed cap so no band is dominated by a single time control
+  const cachedArenaGames = [];
   for (const arena of arenas) {
     if (allFull()) break;
-    // Skip arenas whose cap can only fill already-full bands
     const cap = arena.maxRating?.rating;
     if (Number.isFinite(cap)) {
       const neededUnderCap = BANDS.some((b) => b.min <= cap && byBand[b.id].length < opts.perBand);
       if (!neededUnderCap) continue;
     }
-
     const rawGames = await fetchArenaGames(arena.id, 60);
     if (rawGames.length === 0) continue;
+    cachedArenaGames.push({ arena, rawGames });
     let addedHere = 0;
-
     for (const g of rawGames) {
       if (allFull()) break;
-      if (!g.id || !g.pgn || g.variant !== "standard" || !g.rated) continue;
-      const canonicalId = `lichess:${g.id}`;
-      const url = `https://lichess.org/${g.id}`;
-      if (seenGameIds.has(g.id) || excludedIds.has(g.id) || excludedIds.has(canonicalId) || excludedIds.has(url)) {
-        continue;
-      }
-      if (countPliesFromMoves(g.moves) < opts.minPlies) continue;
-
-      const wRating = g.players?.white?.rating;
-      const bRating = g.players?.black?.rating;
-      const wName = g.players?.white?.user?.id ?? g.players?.white?.user?.name ?? "";
-      const bName = g.players?.black?.user?.id ?? g.players?.black?.user?.name ?? "";
-      if (!Number.isFinite(wRating) || !Number.isFinite(bRating) || !wName || !bName) continue;
-
-      // Pick side matching an unfilled band (preferring side whose player is under cap)
-      const sides = [
-        { color: "w", rating: wRating, username: wName },
-        { color: "b", rating: bRating, username: bName }
-      ];
-      // Deterministic alternation by game id hash so White and Black are balanced
-      if ((g.id.charCodeAt(0) + g.id.charCodeAt(g.id.length - 1)) % 2 === 1) {
-        sides.reverse();
-      }
-
-      let chosen = null;
-      for (const s of sides) {
-        const band = bandForRating(s.rating);
-        if (!band) continue;
-        if (byBand[band.id].length >= opts.perBand) continue;
-        if ((playerCounts.get(s.username) ?? 0) >= opts.maxPerPlayer) continue;
-        chosen = { ...s, band };
-        break;
-      }
-      if (!chosen) continue;
-
-      seenGameIds.add(g.id);
-      playerCounts.set(chosen.username, (playerCounts.get(chosen.username) ?? 0) + 1);
-      const timeControl =
-        g.clock && Number.isFinite(g.clock.initial)
-          ? `${g.clock.initial}+${g.clock.increment ?? 0}`
-          : undefined;
-
-      byBand[chosen.band.id].push({
-        id: canonicalId,
-        url,
-        platform: "lichess",
-        timeClass: g.speed ?? arena.perf?.key ?? "blitz",
-        timeControl,
-        band: chosen.band.id,
-        arenaId: arena.id,
-        arenaName: arena.fullName,
-        username: chosen.username,
-        userColor: chosen.color,
-        userRating: chosen.rating,
-        white: { username: wName, rating: wRating },
-        black: { username: bName, rating: bRating },
-        eco: g.opening?.eco ?? null,
-        opening: g.opening?.name ?? null,
-        plies: countPliesFromMoves(g.moves),
-        pgn: g.pgn
-      });
-      addedHere += 1;
+      if (tryAddGame(g, arena, true)) addedHere += 1;
     }
-
     if (addedHere > 0) {
       usedArenas.push({ id: arena.id, name: arena.fullName, added: addedHere });
     }
-    // Polite pacing against Lichess public API
     await new Promise((r) => setTimeout(r, 350));
   }
 
+  // Pass 2 (only if any band still short): relax speed cap on already-fetched arena games
+  if (!allFull()) {
+    for (const { arena, rawGames } of cachedArenaGames) {
+      if (allFull()) break;
+      for (const g of rawGames) {
+        if (allFull()) break;
+        tryAddGame(g, arena, false);
+      }
+    }
+  }
+
   const games = BANDS.flatMap((b) => byBand[b.id]);
+  const bandCounts = Object.fromEntries(BANDS.map((b) => [b.id, byBand[b.id].length]));
+  const incompleteBands = BANDS.filter((b) => byBand[b.id].length < opts.perBand).map(
+    (b) => `${b.id}=${byBand[b.id].length}/${opts.perBand}`
+  );
+  if (incompleteBands.length > 0 && !opts.allowPartial) {
+    throw new Error(
+      `Incomplete unseen holdout (${incompleteBands.join(", ")}). Re-run later or pass --allow-partial.`
+    );
+  }
+  if (games.length === 0) {
+    throw new Error("Fetched 0 unseen games.");
+  }
+
   const uniquePlayers = new Set(games.map((g) => g.username)).size;
   const payload = {
     fetchedAt: new Date().toISOString(),
@@ -261,7 +300,9 @@ async function main() {
     perBandTarget: opts.perBand,
     totalGames: games.length,
     uniqueUsers: uniquePlayers,
-    bands: Object.fromEntries(BANDS.map((b) => [b.id, byBand[b.id].length])),
+    excludedCount: excludedIds.size,
+    bands: bandCounts,
+    speedsByBand: speedCountByBand,
     arenas: usedArenas,
     games
   };
@@ -275,6 +316,7 @@ async function main() {
         totalGames: payload.totalGames,
         uniqueUsers: payload.uniqueUsers,
         bands: payload.bands,
+        speedsByBand: payload.speedsByBand,
         arenasUsed: usedArenas.length
       },
       null,
