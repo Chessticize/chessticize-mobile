@@ -42,6 +42,8 @@ than maintain copies. Current user instructions take precedence.
 | New UI flows and design approval | [UI flow design](docs/agents/ui-flow-design.md) |
 | Automated pre-handoff UI design review | [UI design review skill](.codex/skills/chessticize-ui-design-review/SKILL.md) |
 | Automated pre-handoff blind user playtest | [User playtest skill](.codex/skills/chessticize-user-playtest/SKILL.md) |
+| Empirical chess-domain & unseen holdout evaluation | [Chess domain eval skill](.codex/skills/chessticize-chess-domain-eval/SKILL.md) |
+| Cross-model independent adversarial PR review | [Cross-model review skill](.codex/skills/chessticize-cross-model-review/SKILL.md) |
 | Storybook publication and access | [Storybook deployment](docs/STORYBOOK_DEPLOYMENT.md) |
 | Issues and PRDs | [Issue tracker](docs/agents/issue-tracker.md) |
 | Feedback triage | [Triage skill](.codex/skills/chessticize-issue-triage/SKILL.md), [rubric](docs/agents/issue-triage.md), [labels](docs/agents/triage-labels.md) |
