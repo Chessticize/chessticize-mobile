@@ -32,7 +32,8 @@ function parseArgs(argv) {
     maxPerPlayer: 2,
     maxSpeedFraction: 0.6,
     excludeFiles: [],
-    allowPartial: false
+    allowPartial: false,
+    allowSpeedRelax: false
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -43,6 +44,7 @@ function parseArgs(argv) {
     else if (a === "--max-speed-fraction" && argv[i + 1]) opts.maxSpeedFraction = Number(argv[++i]);
     else if (a === "--exclude" && argv[i + 1]) opts.excludeFiles.push(path.resolve(argv[++i]));
     else if (a === "--allow-partial") opts.allowPartial = true;
+    else if (a === "--allow-speed-relax") opts.allowSpeedRelax = true;
   }
   return opts;
 }
@@ -268,8 +270,8 @@ async function main() {
     await new Promise((r) => setTimeout(r, 350));
   }
 
-  // Pass 2 (only if any band still short): relax speed cap on already-fetched arena games
-  if (!allFull()) {
+  // Pass 2 (opt-in only via --allow-speed-relax): relax speed cap on already-fetched arena games
+  if (!allFull() && opts.allowSpeedRelax) {
     for (const { arena, rawGames } of cachedArenaGames) {
       if (allFull()) break;
       for (const g of rawGames) {

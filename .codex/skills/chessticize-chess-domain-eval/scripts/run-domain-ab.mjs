@@ -62,12 +62,14 @@ function computeStockfishProvenance(refSha) {
   return `${sfTree}:${process.platform}:${process.arch}`;
 }
 
-function ensureStockfish(workDir, refSha) {
-  const sfBin = path.join(workDir, "stockfish");
+function ensureStockfish(workDir, runDir, refSha, sourceRoot, allowDirty) {
+  const sfBin = allowDirty ? path.join(runDir, "stockfish") : path.join(workDir, "stockfish");
   const provPath = path.join(workDir, "stockfish.provenance.json");
-  const expectedProv = computeStockfishProvenance(refSha);
+  const expectedProv = allowDirty
+    ? `${computeStockfishProvenance(refSha)}+dirty`
+    : computeStockfishProvenance(refSha);
 
-  if (fs.existsSync(sfBin) && fs.existsSync(provPath)) {
+  if (!allowDirty && fs.existsSync(sfBin) && fs.existsSync(provPath)) {
     try {
       const saved = JSON.parse(fs.readFileSync(provPath, "utf8"));
       if (saved.provenance === expectedProv) {
@@ -78,12 +80,12 @@ function ensureStockfish(workDir, refSha) {
     }
   }
 
-  const sfSrc = fs.mkdtempSync(path.join(workDir, "sf-src-"));
+  const sfSrc = fs.mkdtempSync(path.join(runDir, "sf-src-"));
   try {
-    fs.cpSync(path.join(REPO_ROOT, "apps/mobile/native/stockfish/Stockfish/src"), sfSrc, {
+    fs.cpSync(path.join(sourceRoot, "apps/mobile/native/stockfish/Stockfish/src"), sfSrc, {
       recursive: true
     });
-    const resDir = path.join(REPO_ROOT, "apps/mobile/native/stockfish/Resources");
+    const resDir = path.join(sourceRoot, "apps/mobile/native/stockfish/Resources");
     for (const f of fs.readdirSync(resDir)) {
       if (f.endsWith(".nnue")) {
         fs.symlinkSync(path.join(resDir, f), path.join(sfSrc, f));
@@ -142,7 +144,9 @@ int main(int argc, char* argv[]) {
       { cwd: sfSrc, stdio: "inherit" }
     );
     fs.renameSync(tmpBin, sfBin);
-    fs.writeFileSync(provPath, JSON.stringify({ provenance: expectedProv, builtAt: new Date().toISOString() }, null, 2));
+    if (!allowDirty) {
+      fs.writeFileSync(provPath, JSON.stringify({ provenance: expectedProv, builtAt: new Date().toISOString() }, null, 2));
+    }
     return { sfBin, provenance: expectedProv };
   } finally {
     fs.rmSync(sfSrc, { recursive: true, force: true });
@@ -262,12 +266,13 @@ let maiaProc = null;
 let maiaRl = null;
 const maiaQueue = [];
 let maiaFailure = null;
+let maiaStopping = false;
 let policyModel = undefined;
 
 function failMaiaQueue(err) {
-  maiaFailure = err;
+  if (!maiaFailure) maiaFailure = err;
   while (maiaQueue.length > 0) {
-    maiaQueue.shift().reject(err);
+    maiaQueue.shift().reject(maiaFailure);
   }
 }
 
@@ -280,7 +285,7 @@ if (maiaBin && maiaBin !== "none") {
   maiaProc.stderr.on("data", (d) => { stderrBuf += String(d); });
   maiaProc.on("error", (err) => failMaiaQueue(new Error(\`Maia worker error: \${err.message}\`)));
   maiaProc.on("exit", (code, sig) => {
-    if (maiaQueue.length > 0) {
+    if (!maiaStopping) {
       failMaiaQueue(new Error(\`Maia worker exited unexpectedly (code=\${code}, sig=\${sig}): \${stderrBuf.trim()}\`));
     }
   });
@@ -289,12 +294,16 @@ if (maiaBin && maiaBin !== "none") {
     const waiter = maiaQueue.shift();
     if (!waiter) return;
     if (line === "ERR") {
-      waiter.reject(new Error("Maia worker returned ERR for inference request"));
+      const err = new Error("Maia worker returned ERR for inference request");
+      if (!maiaFailure) maiaFailure = err;
+      waiter.reject(err);
       return;
     }
     const buf = Buffer.from(line, "base64");
     if (buf.byteLength !== 1880 * 4) {
-      waiter.reject(new Error(\`Maia worker returned invalid logit byteLength \${buf.byteLength} (expected \${1880 * 4})\`));
+      const err = new Error(\`Maia worker returned invalid logit byteLength \${buf.byteLength} (expected \${1880 * 4})\`);
+      if (!maiaFailure) maiaFailure = err;
+      waiter.reject(err);
       return;
     }
     waiter.resolve(buf);
@@ -417,10 +426,7 @@ try {
         typeof core.isWithinReviewDifficultyBand === "function" && Number.isFinite(p.estimatedRating)
           ? core.isWithinReviewDifficultyBand(p.estimatedRating, userRating, undefined, p.ratingSource)
           : null;
-      const decisionPly =
-        p.puzzleKind === "line" && p.momentKind === "opponent_mistake_missed"
-          ? p.ply + 1
-          : p.ply;
+      const decisionPly = p.puzzleKind === "line" ? p.ply + 1 : p.ply;
       const decisionFen =
         p.puzzleKind === "arrow_duel"
           ? (p.arrowDuel?.decisionFen ?? p.initialFen)
@@ -465,12 +471,19 @@ try {
       puzzles
     });
 
+    if (maiaFailure) {
+      throw maiaFailure;
+    }
     if ((i + 1) % 10 === 0 || i + 1 === games.length) {
       const sec = ((Date.now() - started) / 1000).toFixed(1);
       console.error(\`  [\${path.basename(outPath)}] \${i + 1}/\${games.length} games (\${sec}s)\`);
     }
   }
+  if (maiaFailure) {
+    throw maiaFailure;
+  }
 } finally {
+  maiaStopping = true;
   arbiter.terminate();
   maiaRl?.close();
   maiaProc?.kill("SIGTERM");
@@ -572,7 +585,6 @@ function main() {
     throw new Error("--allow-dirty-candidate can only be used with --candidate HEAD");
   }
 
-  const sfInfo = ensureStockfish(opts.workDir, candSha);
   const maia = opts.useMaia ? ensureMaiaWorker(opts.workDir) : null;
   const runDir = fs.mkdtempSync(path.join(opts.workDir, "run-"));
   const runnerPath = writeEvalRunner(runDir);
@@ -610,9 +622,10 @@ function main() {
     const wtBase = createWorktree("baseline", baseSha);
     // Always evaluate --candidate from an isolated worktree unless --allow-dirty-candidate is explicitly passed
     const candRoot = opts.allowDirtyCandidate ? REPO_ROOT : createWorktree("candidate", candSha);
+    const sfInfo = ensureStockfish(opts.workDir, runDir, candSha, candRoot, opts.allowDirtyCandidate);
 
-    const baseOut = path.join(opts.workDir, "baseline-results.json");
-    const candOut = path.join(opts.workDir, "candidate-results.json");
+    const baseOut = path.join(runDir, "baseline-results.json");
+    const candOut = path.join(runDir, "candidate-results.json");
 
     console.error(`\nRunning BASELINE (${opts.baseline} @ ${baseSha.slice(0, 8)})...`);
     execFileSync(
@@ -673,9 +686,15 @@ function main() {
     const classificationFlips = [];
     const accuracyDiffs = [];
 
-    for (let i = 0; i < baseData.results.length; i += 1) {
-      const bg = baseData.results[i];
-      const cg = candData.results[i];
+    const candById = new Map(candData.results.map((g) => [g.id, g]));
+    if (baseData.results.length !== candData.results.length || baseData.results.some((bg) => !candById.has(bg.id))) {
+      throw new Error(
+        `Baseline (${baseData.results.length}) and candidate (${candData.results.length}) game ID sets do not match.`
+      );
+    }
+
+    for (const bg of baseData.results) {
+      const cg = candById.get(bg.id);
       if (Number.isFinite(bg.userAccuracy) && Number.isFinite(cg.userAccuracy)) {
         accuracyDiffs.push({
           id: bg.id,
@@ -795,7 +814,9 @@ function main() {
     };
 
     const reportPath = path.join(opts.workDir, "ab-report.json");
-    fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
+    const tmpReportPath = `${reportPath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpReportPath, JSON.stringify(report, null, 2));
+    fs.renameSync(tmpReportPath, reportPath);
     console.log(
       JSON.stringify(
         {
