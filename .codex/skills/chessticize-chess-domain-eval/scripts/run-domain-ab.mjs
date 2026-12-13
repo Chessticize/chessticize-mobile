@@ -63,21 +63,16 @@ function computeStockfishProvenance(refSha) {
 }
 
 function ensureStockfish(workDir, runDir, refSha, sourceRoot, allowDirty) {
-  const sfBin = allowDirty ? path.join(runDir, "stockfish") : path.join(workDir, "stockfish");
-  const provPath = path.join(workDir, "stockfish.provenance.json");
   const expectedProv = allowDirty
     ? `${computeStockfishProvenance(refSha)}+dirty`
     : computeStockfishProvenance(refSha);
+  const provHash = sha256Text(expectedProv).slice(0, 16);
+  const sfBin = allowDirty
+    ? path.join(runDir, `stockfish-${provHash}`)
+    : path.join(workDir, `stockfish-${provHash}`);
 
-  if (!allowDirty && fs.existsSync(sfBin) && fs.existsSync(provPath)) {
-    try {
-      const saved = JSON.parse(fs.readFileSync(provPath, "utf8"));
-      if (saved.provenance === expectedProv) {
-        return { sfBin, provenance: expectedProv };
-      }
-    } catch {
-      // rebuild on unreadable provenance
-    }
+  if (!allowDirty && fs.existsSync(sfBin)) {
+    return { sfBin, provenance: expectedProv };
   }
 
   const sfSrc = fs.mkdtempSync(path.join(runDir, "sf-src-"));
@@ -144,9 +139,6 @@ int main(int argc, char* argv[]) {
       { cwd: sfSrc, stdio: "inherit" }
     );
     fs.renameSync(tmpBin, sfBin);
-    if (!allowDirty) {
-      fs.writeFileSync(provPath, JSON.stringify({ provenance: expectedProv, builtAt: new Date().toISOString() }, null, 2));
-    }
     return { sfBin, provenance: expectedProv };
   } finally {
     fs.rmSync(sfSrc, { recursive: true, force: true });
@@ -215,19 +207,12 @@ function ensureMaiaWorker(workDir) {
     throw new Error(`Maia-2 CoreML weight SHA mismatch (${actualWeightSha} !== ${expectedWeightSha})`);
   }
 
-  const swiftBin = path.join(workDir, "maia_worker");
-  const provPath = path.join(workDir, "maia_worker.provenance.json");
   const expectedProv = `${sha256Text(MAIA_SWIFT_SOURCE)}:${actualWeightSha}:${process.arch}`;
+  const provHash = sha256Text(expectedProv).slice(0, 16);
+  const swiftBin = path.join(workDir, `maia_worker-${provHash}`);
 
-  if (fs.existsSync(swiftBin) && fs.existsSync(provPath)) {
-    try {
-      const saved = JSON.parse(fs.readFileSync(provPath, "utf8"));
-      if (saved.provenance === expectedProv) {
-        return { swiftBin, modelPath, provenance: expectedProv };
-      }
-    } catch {
-      // rebuild on unreadable provenance
-    }
+  if (fs.existsSync(swiftBin)) {
+    return { swiftBin, modelPath, provenance: expectedProv };
   }
 
   const swiftSrc = path.join(workDir, `maia_worker.${process.pid}.swift`);
@@ -237,7 +222,6 @@ function ensureMaiaWorker(workDir) {
     console.error("Compiling CoreML Maia-2 worker...");
     execFileSync("swiftc", ["-O", swiftSrc, "-o", tmpBin], { stdio: "inherit" });
     fs.renameSync(tmpBin, swiftBin);
-    fs.writeFileSync(provPath, JSON.stringify({ provenance: expectedProv, builtAt: new Date().toISOString() }, null, 2));
     return { swiftBin, modelPath, provenance: expectedProv };
   } finally {
     fs.rmSync(swiftSrc, { force: true });
@@ -626,6 +610,9 @@ function main() {
 
     const baseOut = path.join(runDir, "baseline-results.json");
     const candOut = path.join(runDir, "candidate-results.json");
+    const runId = path.basename(runDir);
+    const savedBaseOut = path.join(opts.workDir, `${runId}-baseline-results.json`);
+    const savedCandOut = path.join(opts.workDir, `${runId}-candidate-results.json`);
 
     console.error(`\nRunning BASELINE (${opts.baseline} @ ${baseSha.slice(0, 8)})...`);
     execFileSync(
@@ -782,10 +769,18 @@ function main() {
       }
     }
 
+    // Preserve complete per-run results under unique filenames alongside ab-report.json for full auditability
+    fs.copyFileSync(baseOut, savedBaseOut);
+    fs.copyFileSync(candOut, savedCandOut);
+
     const report = {
       provenance: {
         stockfish: sfInfo.provenance,
         maia: maia?.provenance ?? "disabled"
+      },
+      artifacts: {
+        baselineResultsPath: savedBaseOut,
+        candidateResultsPath: savedCandOut
       },
       baseline: { ref: opts.baseline, sha: baseSha, totalElapsedMs: baseData.totalElapsedMs },
       candidate: {
