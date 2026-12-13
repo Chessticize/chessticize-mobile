@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  ARROW_DUEL_DEFENSIVE_VERIFY_MIN_REFUTE_RATING,
   ARROW_DUEL_ELO_GRID,
   DEFAULT_MAX_REVIEW_ABOVE_USER_RATING,
   DIFFICULTY_MAX_RATING,
@@ -393,4 +394,298 @@ test("isWithinReviewDifficultyBand uses calibrated v2 filterRating (<= benchmark
       prev = f;
     }
   }
+});
+
+test("estimateGamePuzzleDifficulty checks R_verify on high-R_refute defensive blunders (>= 1600) so obvious best moves are not masked (Issue #876)", async () => {
+  assert.equal(ARROW_DUEL_DEFENSIVE_VERIFY_MIN_REFUTE_RATING, 1600);
+
+  // Modeled on beginner-improver-120 game:098 ply=20: Black has +84 with obvious fianchetto 10...Bg7
+  // vs -172 with 10...e6. Because blunderEvalMover=-172 <= -150 and bestEvalMover=+84 < 150,
+  // it is a pure defensive blunder whose deep refutation rates >2000 while Bg7 is easy.
+  const decisionFen = "r2qkb1r/pp2pp1p/2b3p1/2pnP3/8/3P1N2/PPPB2PP/RN1Q1RK1 b kq - 2 10";
+  const probedFens = new Set<string>();
+  const stubEngine: PuzzleExtractionEngine = {
+    async analyze(req) {
+      probedFens.add(req.fen);
+      if (req.fen === decisionFen) {
+        // Obvious best move f8g7 found immediately at depth 1 with huge gap
+        return [
+          { multipv: 1, depth: req.depth ?? 16, move: "f8g7", pv: ["f8g7"], score: { kind: "cp", whiteCentipawns: -84, sideToMoveCentipawns: 84 } },
+          { multipv: 2, depth: req.depth ?? 16, move: "e7e6", pv: ["e7e6"], score: { kind: "cp", whiteCentipawns: 172, sideToMoveCentipawns: -172 } }
+        ];
+      }
+      // Subtle post-e6 refutation only discovered at 128k nodes -> R_refute >= 2000
+      const found = (req.nodes ?? 0) >= 128000;
+      const m = found ? "b1c3" : "b2b3";
+      return [
+        { multipv: 1, depth: req.depth ?? 16, move: m, pv: [m], score: { kind: "cp", whiteCentipawns: 172, sideToMoveCentipawns: 172 } },
+        { multipv: 2, depth: req.depth ?? 16, move: "a2a3", pv: ["a2a3"], score: { kind: "cp", whiteCentipawns: 150, sideToMoveCentipawns: 150 } }
+      ];
+    }
+  };
+
+  const fakePolicy: HumanPolicyModel = {
+    async scoreMoves(reqs) {
+      return reqs.map((req) => {
+        const byElo: Record<number, { probs: Record<string, number>; top1Prob: number; top2Prob: number; entropy: number }> = {};
+        for (const elo of req.elos) {
+          const isDecision = req.fen === decisionFen;
+          const probs: Record<string, number> = {};
+          for (const m of req.moves) {
+            probs[m] = isDecision ? 0.94 : 0.04;
+          }
+          byElo[elo] = {
+            probs,
+            top1Prob: isDecision ? 0.94 : 0.35,
+            top2Prob: isDecision ? 0.03 : 0.25,
+            entropy: isDecision ? 0.25 : 1.9
+          };
+        }
+        return { byElo };
+      });
+    }
+  };
+
+  const defensiveDuel = {
+    puzzleKind: "arrow_duel" as const,
+    initialFen: decisionFen,
+    solutionMoves: ["e7e6", "b1c3", "d5c3", "d2c3"],
+    arrowDuel: {
+      bestMove: "f8g7",
+      blunderMove: "e7e6",
+      bestEvalWhite: -84,
+      blunderEvalWhite: 172,
+      punishmentLine: ["b1c3", "d5c3", "d2c3"],
+      decisionFen
+    }
+  };
+
+  const refuteOnlyEst = await estimateGamePuzzleDifficulty(
+    {
+      puzzleKind: "line",
+      initialFen: decisionFen,
+      solutionMoves: ["e7e6", "b1c3", "d5c3", "d2c3"]
+    },
+    stubEngine,
+    { humanPolicy: fakePolicy }
+  );
+  assert.ok(
+    refuteOnlyEst.rating >= ARROW_DUEL_DEFENSIVE_VERIFY_MIN_REFUTE_RATING,
+    `Expected subtle R_refute >= 1600, got ${refuteOnlyEst.rating}`
+  );
+
+  probedFens.clear();
+  const duelEst = await estimateGamePuzzleDifficulty(defensiveDuel, stubEngine, {
+    humanPolicy: fakePolicy
+  });
+  assert.ok(
+    probedFens.has(decisionFen),
+    "High-R_refute (>= 1600) defensive blunder must probe decisionFen for R_verify"
+  );
+  assert.ok(probedFens.size >= 2, "Expected both post-blunder R_refute and decisionFen R_verify probes");
+  assert.equal(duelEst.arrowDuelRating, duelEst.rating);
+  assert.equal(duelEst.standardRating, duelEst.rating);
+  assert.ok(
+    duelEst.rating < refuteOnlyEst.rating - 300,
+    `Expected min(R_refute, R_verify) (${duelEst.rating}) to recover well below subtle R_refute (${refuteOnlyEst.rating})`
+  );
+  assert.equal(
+    isWithinReviewDifficultyBand(duelEst.rating, 1469, undefined, duelEst.ratingSource),
+    true,
+    `Expected recovered duel (${duelEst.rating}) to fit within 1469 player's +300 review band`
+  );
+});
+
+test("estimateGamePuzzleDifficulty keeps low-R_refute (< 1600) defensive blunders single-pass without probing R_verify (Issue #876)", async () => {
+  const decisionFen = "rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2";
+  const probedFens = new Set<string>();
+  const stubEngine: PuzzleExtractionEngine = {
+    async analyze(req) {
+      probedFens.add(req.fen);
+      return [
+        { multipv: 1, depth: req.depth ?? 16, move: "d8h4", pv: ["d8h4"], score: { kind: "mate", whiteMate: -1, sideToMoveMate: 1 } },
+        { multipv: 2, depth: req.depth ?? 16, move: "b8c6", pv: ["b8c6"], score: { kind: "cp", whiteCentipawns: 0, sideToMoveCentipawns: 0 } }
+      ];
+    }
+  };
+
+  const est = await estimateGamePuzzleDifficulty(
+    {
+      puzzleKind: "arrow_duel",
+      initialFen: decisionFen,
+      solutionMoves: ["g2g4", "d8h4"],
+      arrowDuel: {
+        bestMove: "e2e4",
+        blunderMove: "g2g4",
+        bestEvalWhite: 0,
+        blunderEvalWhite: -10000,
+        punishmentLine: ["d8h4"],
+        decisionFen
+      }
+    },
+    stubEngine
+  );
+
+  assert.ok(
+    est.rating < ARROW_DUEL_DEFENSIVE_VERIFY_MIN_REFUTE_RATING,
+    `Expected mate-in-1 defensive blunder < 1600, got ${est.rating}`
+  );
+  assert.equal(
+    probedFens.has(decisionFen),
+    false,
+    "Low-R_refute (< 1600) defensive blunder must not waste extra probes on decisionFen"
+  );
+});
+
+test("estimateGamePuzzleDifficulty defensive R_verify gate is inclusive at exactly 1600 and skips 1599 (Issue #876)", async () => {
+  const decisionFen = "r2qkb1r/pp2pp1p/2b3p1/2pnP3/8/3P1N2/PPPB2PP/RN1Q1RK1 b kq - 2 10";
+  const defensiveDuel = {
+    puzzleKind: "arrow_duel" as const,
+    initialFen: decisionFen,
+    solutionMoves: ["e7e6", "b1c3", "d5c3", "d2c3"],
+    arrowDuel: {
+      bestMove: "f8g7",
+      blunderMove: "e7e6",
+      bestEvalWhite: -84,
+      blunderEvalWhite: 172,
+      punishmentLine: ["b1c3", "d5c3", "d2c3"],
+      decisionFen
+    }
+  };
+
+  // Single-split deterministic model on `std_m1_move_dist`:
+  // f8g7 (R_verify) has Chebyshev distance 1 (<= 1.5 -> left -> verifyRating),
+  // b1c3 (R_refute) has Chebyshev distance 2 (> 1.5 -> right -> refuteRating).
+  const makeRouteModel = (refuteRating: number, verifyRating: number) => ({
+    schemaVersion: 2,
+    modelId: "test-boundary-v2",
+    featureNames: ["std_m1_move_dist"],
+    minRating: DIFFICULTY_MIN_RATING,
+    maxRating: DIFFICULTY_MAX_RATING,
+    pointModel: {
+      learningRate: 1,
+      initValue: 0,
+      trees: [
+        {
+          f: [0, -2, -2],
+          t: [1.5, 0, 0],
+          l: [1, -1, -1],
+          r: [2, -1, -1],
+          v: [0, verifyRating, refuteRating]
+        }
+      ]
+    }
+  });
+
+  const probedFens = new Set<string>();
+  const stubEngine: PuzzleExtractionEngine = {
+    async analyze(req) {
+      probedFens.add(req.fen);
+      return [
+        { multipv: 1, depth: req.depth ?? 8, move: "f8g7", pv: ["f8g7"], score: { kind: "cp", whiteCentipawns: -84, sideToMoveCentipawns: 84 } },
+        { multipv: 2, depth: req.depth ?? 8, move: "e7e6", pv: ["e7e6"], score: { kind: "cp", whiteCentipawns: 172, sideToMoveCentipawns: -172 } }
+      ];
+    }
+  };
+
+  // Exactly 1599 -> single-pass, must NOT probe decisionFen
+  probedFens.clear();
+  const at1599 = await estimateGamePuzzleDifficulty(defensiveDuel, stubEngine, {
+    sfHeuristicModel: makeRouteModel(1599, 1100)
+  });
+  assert.equal(probedFens.has(decisionFen), false, "R_refute === 1599 must stay single-pass");
+  assert.equal(at1599.rating, 1599);
+  assert.equal(at1599.ratingSource, "sf_heuristic_v2");
+
+  // Exactly 1600 -> inclusive gate triggers R_verify and returns min(1600, 1100) = 1100 (also covers SF-only high-refute)
+  probedFens.clear();
+  const at1600 = await estimateGamePuzzleDifficulty(defensiveDuel, stubEngine, {
+    sfHeuristicModel: makeRouteModel(1600, 1100)
+  });
+  assert.equal(probedFens.has(decisionFen), true, "R_refute === 1600 must trigger R_verify");
+  assert.equal(at1600.rating, 1100);
+  assert.equal(at1600.standardRating, 1100);
+  assert.equal(at1600.arrowDuelRating, 1100);
+  assert.equal(at1600.ratingSource, "sf_heuristic_v2");
+});
+
+test("estimateGamePuzzleDifficulty preserves winning route ratingSource on mixed-source Arrow Duel fallback (Issue #876)", async () => {
+  const decisionFen = "r2qkb1r/pp2pp1p/2b3p1/2pnP3/8/3P1N2/PPPB2PP/RN1Q1RK1 b kq - 2 10";
+  const defensiveDuel = {
+    puzzleKind: "arrow_duel" as const,
+    initialFen: decisionFen,
+    solutionMoves: ["e7e6", "b1c3", "d5c3", "d2c3"],
+    arrowDuel: {
+      bestMove: "f8g7",
+      blunderMove: "e7e6",
+      bestEvalWhite: -84,
+      blunderEvalWhite: 172,
+      punishmentLine: ["b1c3", "d5c3", "d2c3"],
+      decisionFen
+    }
+  };
+
+  const makeRouteModel = (refuteRating: number, verifyRating: number) => ({
+    schemaVersion: 2,
+    modelId: "test-mixed-source-v2",
+    featureNames: ["std_m1_move_dist"],
+    minRating: DIFFICULTY_MIN_RATING,
+    maxRating: DIFFICULTY_MAX_RATING,
+    pointModel: {
+      learningRate: 1,
+      initValue: 0,
+      trees: [
+        {
+          f: [0, -2, -2],
+          t: [1.5, 0, 0],
+          l: [1, -1, -1],
+          r: [2, -1, -1],
+          v: [0, verifyRating, refuteRating]
+        }
+      ]
+    }
+  });
+
+  const stubEngine: PuzzleExtractionEngine = {
+    async analyze(req) {
+      return [
+        { multipv: 1, depth: req.depth ?? 8, move: "f8g7", pv: ["f8g7"], score: { kind: "cp", whiteCentipawns: -84, sideToMoveCentipawns: 84 } },
+        { multipv: 2, depth: req.depth ?? 8, move: "e7e6", pv: ["e7e6"], score: { kind: "cp", whiteCentipawns: 172, sideToMoveCentipawns: -172 } }
+      ];
+    }
+  };
+
+  // Human policy succeeds on post-blunder R_refute (maia2_sf_v2 -> 1900) and fails on decisionFen R_verify
+  // so R_verify falls back to sf_heuristic_v2 (1350). The winning R_verify route must report sf_heuristic_v2.
+  const flakyPolicy: HumanPolicyModel = {
+    async scoreMoves(reqs) {
+      if (reqs.some((r) => r.fen === decisionFen)) {
+        throw new Error("Simulated Maia-2 failure on verify route");
+      }
+      return reqs.map((req) => ({
+        byElo: Object.fromEntries(
+          req.elos.map((elo) => [
+            elo,
+            {
+              probs: Object.fromEntries(req.moves.map((m) => [m, 0.2])),
+              top1Prob: 0.4,
+              top2Prob: 0.2,
+              entropy: 1.5
+            }
+          ])
+        )
+      }));
+    }
+  };
+
+  const est = await estimateGamePuzzleDifficulty(defensiveDuel, stubEngine, {
+    humanPolicy: flakyPolicy,
+    maia2SfModel: makeRouteModel(1900, 1850),
+    sfHeuristicModel: makeRouteModel(2100, 1350)
+  });
+
+  assert.equal(est.rating, 1350);
+  assert.equal(est.ratingSource, "sf_heuristic_v2");
+  assert.equal(est.standardRating, 1350);
+  assert.equal(est.arrowDuelRating, 1350);
 });

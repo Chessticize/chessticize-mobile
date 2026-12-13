@@ -93,6 +93,7 @@ export {
 export type { EnrichTagsInput, TagPuzzleInput, TagPuzzleResult } from "./tagger.ts";
 
 export {
+  ARROW_DUEL_DEFENSIVE_VERIFY_MIN_REFUTE_RATING,
   ARROW_DUEL_ELO_GRID,
   DEFAULT_MAX_REVIEW_ABOVE_USER_RATING,
   DIFFICULTY_MAX_RATING,
