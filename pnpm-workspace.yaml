@@ -40,15 +40,23 @@ patchedDependencies:
   react-native@0.86.0: patches/react-native@0.86.0.patch
   react-native-chessboard@0.2.0: patches/react-native-chessboard@0.2.0.patch
   react-native-screens@4.30.1: patches/react-native-screens@4.30.1.patch
-# Security overrides for transitive dev-tool dependencies (the Vercel CLI pins
-# these exact versions). Each stays within the same major line; remaining
-# advisories that need a major bump are tracked in the security PR.
+# Security overrides for transitive dev-tool dependencies. Pinned to mature
+# (>= 7 days old) patched releases verified against workspace tests and tooling.
+# Legacy glob@6/7/8 (Jest 29 / Detox 20 / Bunyan) remain pinned on their
+# callback-API majors to avoid breaking test runners.
 overrides:
-  "tar@7.5.7": "7.5.22"
+  "tar@>=7.0.0 <8.1.3": "8.1.3"
+  "cross-spawn@>=7.0.0 <7.1.2": "7.1.2"
+  "ws@>=6.0.0 <6.2.7": "6.2.7"
+  "ws@>=7.0.0 <7.5.14": "7.5.14"
+  "ws@>=8.0.0 <8.23.1": "8.23.1"
+  "terser@>=5.0.0 <5.51.4": "5.51.4"
+  "fast-xml-parser@>=4.0.0 <5.12.1": "5.12.1"
+  "minimatch@>=10.0.0 <11.0.10": "11.0.10"
+  "glob@>=13.0.0 <14.0.7": "14.0.7"
   "path-to-regexp@6.1.0": "^6.3.0"
   "path-to-regexp@8.3.0": "^8.4.2"
   "path-to-regexp@8.2.0": "^8.4.2"
-  "minimatch@10.1.1": "^10.2.6"
   "ajv@8.6.3": "^8.20.0"
   "smol-toml@1.5.2": "^1.9.1"
   "@tootallnate/once@2.0.0": "2.0.1"
