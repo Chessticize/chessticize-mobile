@@ -695,6 +695,38 @@ export async function extractGamePuzzles(
       selected.push(candidate);
     }
   }
+
+  // If difficulty estimation is enabled and an unrated tail candidate was still selected
+  // (e.g., a cluster runnerUp displaced its leader and freed a non-overlapping deferredTail slot),
+  // rate it now so no returned puzzle silently ships without estimatedRating/ratingSource.
+  if (options.estimateDifficulty && !signal?.aborted) {
+    for (let i = 0; i < selected.length; i += 1) {
+      if (signal?.aborted) {
+        break;
+      }
+      const candidate = selected[i]!;
+      if (
+        rankingCaliberByCandidate.has(candidate) ||
+        (candidate.estimatedRating !== undefined && candidate.ratingSource !== undefined)
+      ) {
+        continue;
+      }
+      const estimate = await estimateGamePuzzleDifficulty(candidate, engine, {
+        ...(options.humanPolicy !== undefined ? { humanPolicy: options.humanPolicy } : {}),
+        ...(signal !== undefined ? { signal } : {})
+      });
+      const ratedCandidate: ExtractedGamePuzzle = {
+        ...candidate,
+        estimatedRating: estimate.rating,
+        ratingSource: estimate.ratingSource
+      };
+      selected[i] = ratedCandidate;
+      const rankedIdx = ranked.indexOf(candidate);
+      if (rankedIdx !== -1) {
+        ranked[rankedIdx] = ratedCandidate;
+      }
+    }
+  }
   const puzzles = selected;
 
   return {
