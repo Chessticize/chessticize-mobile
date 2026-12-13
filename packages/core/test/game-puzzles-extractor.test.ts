@@ -2088,3 +2088,136 @@ test("#871 1.3 + #875 2.5 + #881: delayed-exposure ply-2 lookback, stalemate non
   assert.ok(staleRes.puzzles[0]!.themes.length > 0, "Stalemate Arrow Duel must have non-empty themes");
   assert.ok(staleRes.puzzles[0]!.themes.includes("endgame"));
 });
+
+test("extractGamePuzzles rates selected deferredTail candidates when runnerUp displaces cluster leader (unseen holdout XZG74i6G regression)", async () => {
+  // 6-ply legal game where White blunders at plies 1, 3, and 5:
+  // - ply 3 has the highest caliberScore -> Cluster 1 leader
+  // - ply 1 (|3 - 1| = 2 < 4) is within PRECLUSTER_RUNNERUP_CALIBER_GAP -> Cluster 1 runnerUp
+  // - ply 5 (|3 - 5| = 2 < 4) matches Cluster 1 when runnerUp is taken -> pushed to deferredTail (unrated)
+  // After difficulty rating (userRating = 1100), ply 3 rates above the stretch threshold while ply 1
+  // rates in-band, so ply 1 outranks ply 3, skipping ply 3 and freeing ply 5 (|5 - 1| = 4 >= 4)
+  // to be selected into result.puzzles. Every selected puzzle must still be difficulty-rated.
+  const b = new Chess();
+  const moveDefs: Array<{ san: string; uci: string; evalAfterCp: number }> = [
+    { san: "g4", uci: "g2g4", evalAfterCp: -520 },
+    { san: "e6", uci: "e7e6", evalAfterCp: 30 },
+    { san: "f3", uci: "f2f3", evalAfterCp: -560 },
+    { san: "a6", uci: "a7a6", evalAfterCp: 10 },
+    { san: "h4", uci: "h2h4", evalAfterCp: -420 },
+    { san: "d5", uci: "d7d5", evalAfterCp: -420 }
+  ];
+
+  const plies: GamePlyEvalInput[] = [];
+  for (let i = 0; i < moveDefs.length; i += 1) {
+    const m = moveDefs[i]!;
+    const fenBefore = b.fen();
+    b.move(m.san);
+    const fenAfter = b.fen();
+    plies.push({
+      ply: i + 1,
+      san: m.san,
+      uci: m.uci,
+      fenBefore,
+      fenAfter,
+      evalAfter: whiteCp(m.evalAfterCp, fenAfter)
+    });
+  }
+
+  const keyBefore1 = fenPositionKey(plies[0]!.fenBefore);
+  const keyAfter1 = fenPositionKey(plies[0]!.fenAfter);
+  const keyBefore3 = fenPositionKey(plies[2]!.fenBefore);
+  const keyAfter3 = fenPositionKey(plies[2]!.fenAfter);
+  const keyBefore5 = fenPositionKey(plies[4]!.fenBefore);
+  const keyAfter5 = fenPositionKey(plies[4]!.fenAfter);
+
+  const engine = createScriptedEngine((req) => {
+    const key = fenPositionKey(req.fen);
+    if (key === keyBefore1) {
+      return [
+        line(req.fen, "e2e4", whiteCp(30, req.fen), { multipv: 1, pv: ["e2e4", "e7e5"] }),
+        line(req.fen, "d2d4", whiteCp(20, req.fen), { multipv: 2, pv: ["d2d4", "d7d5"] })
+      ];
+    }
+    if (key === keyAfter1) {
+      return [
+        line(req.fen, "d7d5", whiteCp(-520, req.fen), { multipv: 1, pv: ["d7d5"] }),
+        line(req.fen, "a7a6", whiteCp(120, req.fen), { multipv: 2, pv: ["a7a6"] })
+      ];
+    }
+    if (key === keyBefore3) {
+      return [
+        line(req.fen, "e2e4", whiteCp(40, req.fen), { multipv: 1, pv: ["e2e4", "d7d5"] }),
+        line(req.fen, "d2d4", whiteCp(30, req.fen), { multipv: 2, pv: ["d2d4", "d7d5"] })
+      ];
+    }
+    if (key === keyAfter3) {
+      const deep = (req.nodes ?? 0) >= 128000 || (req.depth ?? 0) >= 10;
+      const best = deep ? "b8c6" : "h7h6";
+      const bestCp = deep ? -560 : 20;
+      return [
+        line(req.fen, best, whiteCp(bestCp, req.fen), { multipv: 1, pv: [best] }),
+        line(req.fen, "a7a6", whiteCp(-540, req.fen), { multipv: 2, pv: ["a7a6"] })
+      ];
+    }
+    if (key === keyBefore5) {
+      return [
+        line(req.fen, "e2e4", whiteCp(20, req.fen), { multipv: 1, pv: ["e2e4", "d7d5"] }),
+        line(req.fen, "d2d4", whiteCp(15, req.fen), { multipv: 2, pv: ["d2d4", "d7d5"] })
+      ];
+    }
+    if (key === keyAfter5) {
+      return [
+        line(req.fen, "d8h4", whiteCp(-420, req.fen), { multipv: 1, pv: ["d8h4", "h1h4"] }),
+        line(req.fen, "c7c5", whiteCp(-400, req.fen), { multipv: 2, pv: ["c7c5"] })
+      ];
+    }
+    return [line(req.fen, "a2a3", whiteCp(0, req.fen))];
+  });
+
+  const result = await extractGamePuzzles(
+    {
+      gameId: "deferred-tail-selected-rating",
+      userColor: "w",
+      plies,
+      initialEval: whiteCp(30, plies[0]!.fenBefore)
+    },
+    engine,
+    { estimateDifficulty: true, userRating: 1100, maxPuzzlesPerGame: 4 }
+  );
+
+  assert.equal(result.allCandidatePuzzles.length, 3, "Expected all 3 candidate blunders (plies 1, 3, 5)");
+  assert.deepEqual(
+    result.puzzles.map((p) => p.ply).sort((a, b) => a - b),
+    [1, 5],
+    `Expected runnerUp ply 1 to displace leader ply 3 and free deferredTail ply 5, got plies=${JSON.stringify(result.puzzles.map((p) => p.ply))}`
+  );
+  for (const puzzle of result.puzzles) {
+    assert.ok(
+      typeof puzzle.estimatedRating === "number" && Number.isFinite(puzzle.estimatedRating),
+      `Expected every selected puzzle (ply=${puzzle.ply}) to have a finite estimatedRating when estimateDifficulty: true`
+    );
+    assert.ok(
+      puzzle.ratingSource !== undefined,
+      `Expected every selected puzzle (ply=${puzzle.ply}) to have a ratingSource when estimateDifficulty: true`
+    );
+    const matchingCandidate = result.allCandidatePuzzles.find((c) => c.ply === puzzle.ply);
+    assert.equal(
+      matchingCandidate?.estimatedRating,
+      puzzle.estimatedRating,
+      `Expected allCandidatePuzzles entry for ply=${puzzle.ply} to stay in sync with puzzles`
+    );
+    assert.equal(
+      matchingCandidate?.ratingSource,
+      puzzle.ratingSource,
+      `Expected allCandidatePuzzles ratingSource for ply=${puzzle.ply} to stay in sync with puzzles`
+    );
+  }
+  const displacedLeader = result.allCandidatePuzzles.find((c) => c.ply === 3);
+  const selectedRunnerUp = result.puzzles.find((p) => p.ply === 1);
+  assert.ok(
+    displacedLeader?.estimatedRating !== undefined &&
+      selectedRunnerUp?.estimatedRating !== undefined &&
+      displacedLeader.estimatedRating > selectedRunnerUp.estimatedRating,
+    `Expected displaced leader ply 3 (${displacedLeader?.estimatedRating}) to rate harder than runnerUp ply 1 (${selectedRunnerUp?.estimatedRating})`
+  );
+});
