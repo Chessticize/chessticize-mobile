@@ -28,6 +28,15 @@ export const DIFFICULTY_MIN_RATING = 400;
 export const DIFFICULTY_MAX_RATING = 3200;
 export const DEFAULT_MAX_REVIEW_ABOVE_USER_RATING = 300;
 export const SF_HEURISTIC_V2_MAX_REVIEW_ABOVE_USER_RATING = 400;
+/**
+ * Minimum `R_refute` threshold at which pure defensive-blunder Arrow Duels also
+ * evaluate `R_verify` and take `min(R_refute, R_verify)` (Issue #876).
+ *
+ * Across 282 real games (190 Arrow Duels), 0/100 defensive blunders with
+ * `R_refute < 1600` had `R_verify < R_refute`, whereas above 1600 a subtle
+ * multi-move opponent punishment can mask an obvious natural `bestMove`.
+ */
+export const ARROW_DUEL_DEFENSIVE_VERIFY_MIN_REFUTE_RATING = 1600;
 export const MAIA2_MOBILE_ELOS: readonly number[] = [1000, 1200, 1400, 1600, 1800, 2000];
 export const MAIA2_V2_CENTROIDS: readonly number[] = [1000, 1250, 1450, 1650, 1850, 2100];
 export const ARROW_DUEL_ELO_GRID: readonly number[] = [1000, 1200, 1400, 1600, 1800, 2000];
@@ -244,12 +253,19 @@ export function evaluateTreeEnsemble(
 }
 
 /**
- * First-principles prompted-comparison Arrow Duel rating solver (retained for callers/tests):
+ * First-principles prompted-comparison Arrow Duel rating solver (retained for
+ * Core Pack / offline prompted-comparison callers and tests).
  *
  *   p_refute(E) = checkRate * sigmoid((E - standardRating) / 173.7178)
  *   P_AD(E)     = p_refute(E) + (1 - p_refute(E)) * q_human(E)
  *
  * Solved at `P_AD(E*) = targetProb` (default 0.75).
+ *
+ * Note (Issue #876 calibration audit): NOT used directly for personal-game
+ * `estimateGamePuzzleDifficulty` because clamping `q_human(1000)` flat down to
+ * 400 collapses ~47% of real personal-game Arrow Duels to the 400 Elo floor,
+ * breaks `maia2_sf_v2` vs `sf_heuristic_v2` scale parity (~694 Elo mean shift),
+ * and misaligns with v2 `filterCalibration` knots.
  */
 export function solvePromptedArrowDuelRating(
   standardRating: number,
@@ -1150,8 +1166,11 @@ function punishmentWinsMaterialOrMate(
  *
  * Uses `maia2_sf_v2` (400–3200) when `humanPolicy` is provided; gracefully falls back to `sf_heuristic_v2`.
  * For Arrow Duels, a solver succeeds by EITHER spotting why `blunderMove` gets refuted (`R_refute`)
- * OR spotting why `bestMove` wins (`R_verify`):
- * - Pure defensive blunders (`blunderEvalMover <= -150 && bestEvalMover < 150`): rate `R_refute` only.
+ * OR spotting why `bestMove` is clearly best (`R_verify`):
+ * - Pure defensive blunders (`blunderEvalMover <= -150 && bestEvalMover < 150`): rate `R_refute` first;
+ *   keep single-pass when `R_refute < ARROW_DUEL_DEFENSIVE_VERIFY_MIN_REFUTE_RATING` (1600), and check
+ *   `R_verify` (taking `min(R_refute, R_verify)`) when `R_refute >= 1600` so a subtle computer refutation
+ *   does not mask an obvious natural best move (Issue #876).
  * - Pure missed wins (`blunderEvalMover >= 50` without a concrete tactical material/mate punishment):
  *   rate `R_verify` only.
  * - Overlapping thrown-win / dual-reason duels (`-150 < blunderEvalMover < 50`, losing blunder when
@@ -1235,17 +1254,21 @@ export async function estimateGamePuzzleDifficulty(
 
     const shouldRateRefute =
       hasRefutation && (blunderEvalMover < 50 || isTacticalMaterialRefutation);
-    const shouldRateVerify = !hasRefutation || blunderEvalMover > -150 || bestEvalMover >= 150;
+    const baseShouldRateVerify = !hasRefutation || blunderEvalMover > -150 || bestEvalMover >= 150;
 
     const results: Array<{ rating: number; ratingSource: UserGamePuzzleRatingSource }> = [];
+    let refuteResult: { rating: number; ratingSource: UserGamePuzzleRatingSource } | undefined;
     if (shouldRateRefute) {
-      results.push(
-        await rateTacticLine(decisionFen, [
-          puzzle.arrowDuel.blunderMove,
-          ...puzzle.arrowDuel.punishmentLine
-        ])
-      );
+      refuteResult = await rateTacticLine(decisionFen, [
+        puzzle.arrowDuel.blunderMove,
+        ...puzzle.arrowDuel.punishmentLine
+      ]);
+      results.push(refuteResult);
     }
+    const shouldRateVerify =
+      baseShouldRateVerify ||
+      (refuteResult !== undefined &&
+        refuteResult.rating >= ARROW_DUEL_DEFENSIVE_VERIFY_MIN_REFUTE_RATING);
     if (shouldRateVerify) {
       results.push(await rateTacticLine(decisionFen, ["", puzzle.arrowDuel.bestMove]));
     }
