@@ -138,6 +138,23 @@ The puzzle collection, PGN import, Stockfish analysis and games against Maia wor
 Chessticize is free and open source. No ads, subscriptions or Chessticize account required.
 ```
 
+## Localized global listings and Play tags
+
+Paste-ready global store listings for all 14 Google Play locales live in
+[`config/google-play-metadata-localizations-v1.json`](../config/google-play-metadata-localizations-v1.json):
+the 9 core app locales (`en-US`, `zh-CN`, `zh-TW`, `ja-JP`, `ko-KR`, `es-ES`,
+`de-DE`, `fr-FR`, `pt-BR`) plus 5 regional metadata locales (`en-GB`, `en-AU`,
+`en-CA`, `es-419`, `fr-CA`). All 14 listings avoid third-party chess platform
+trademarks (`Chess.com`, `Lichess`) in store descriptions and stay synced with
+the latest approved Android release notes.
+
+In Play Console (`Grow users > Store presence > Store settings`), keep the
+category set to `Game > Board` and verify up to 5 Play tags matching the real
+product (`Board`, `Chess`, `Puzzle`, `Offline`, `Single player`). Keep the
+India custom store listing separate while its 50% rollout runs so its
+conversion signal remains uncontaminated before deciding whether to run a
+global Store Listing Experiment or refresh the feature graphic.
+
 ## Data safety
 
 The intended answers for the exact local-first artifact are:

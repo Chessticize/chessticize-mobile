@@ -89,6 +89,8 @@ test("App Store localized metadata covers all 14 ASC locales within Apple charac
 const EXPECTED_GOOGLE_PLAY_LOCALES = [
   "en-US",
   "en-GB",
+  "en-AU",
+  "en-CA",
   "zh-CN",
   "zh-TW",
   "ja-JP",
@@ -97,11 +99,15 @@ const EXPECTED_GOOGLE_PLAY_LOCALES = [
   "es-419",
   "de-DE",
   "fr-FR",
+  "fr-CA",
   "pt-BR"
 ];
 
-test("Google Play localized metadata covers all 11 locales within limits and respects Android prohibited claims", () => {
+const PLAY_THIRD_PARTY_TRADEMARKS = ["chess.com", "lichess"];
+
+test("Google Play localized metadata covers all 14 locales within limits and respects Android prohibited claims", () => {
   const data = readJson("config/google-play-metadata-localizations-v1.json");
+  const canonicalEnUs = readJson("config/google-play-metadata-en-us-v1.json");
   const entries = Object.entries(data.locales);
   assert.deepEqual(
     entries.map(([storeLocale]) => storeLocale).sort(),
@@ -110,6 +116,13 @@ test("Google Play localized metadata covers all 11 locales within limits and res
 
   const uniqueAppLocales = [...new Set(entries.map(([, entry]) => entry.appLocale))].sort();
   assert.deepEqual(uniqueAppLocales, [...EXPECTED_APP_LOCALES].sort());
+
+  const localizedEnUs = data.locales["en-US"];
+  assert.equal(localizedEnUs.appName, canonicalEnUs.appName);
+  assert.equal(localizedEnUs.shortDescription, canonicalEnUs.shortDescription);
+  assert.equal(localizedEnUs.fullDescription, canonicalEnUs.fullDescription);
+  assert.equal(localizedEnUs.appIconAltText, canonicalEnUs.previewAssets.appIcon.altText);
+  assert.equal(localizedEnUs.featureGraphicAltText, canonicalEnUs.previewAssets.featureGraphic.altText);
 
   for (const [storeLocale, entry] of entries) {
     assert.ok(charCount(entry.appName) > 0 && charCount(entry.appName) <= data.limits.appNameCharacters, `${storeLocale} appName exceeds limit (${charCount(entry.appName)})`);
@@ -122,7 +135,15 @@ test("Google Play localized metadata covers all 11 locales within limits and res
     assert.ok(!("keywords" in entry), `${storeLocale} must not include Apple keywords field`);
     assert.ok(!/https?:\/\//u.test(entry.fullDescription), `${storeLocale} fullDescription must not include URLs`);
 
-    const combined = `${entry.appName}\n${entry.shortDescription}\n${entry.fullDescription}\n${entry.currentVersionWhatsNew}`.toLowerCase();
+    const listingCopy = `${entry.appName}\n${entry.shortDescription}\n${entry.fullDescription}`.toLowerCase();
+    for (const trademark of PLAY_THIRD_PARTY_TRADEMARKS) {
+      assert.ok(
+        !listingCopy.includes(trademark),
+        `${storeLocale} Google Play listing copy must not mention third-party trademark "${trademark}"`
+      );
+    }
+
+    const combined = `${listingCopy}\n${entry.currentVersionWhatsNew.toLowerCase()}`;
     for (const prohibited of data.prohibitedClaims) {
       assert.ok(
         !combined.includes(prohibited.toLowerCase()),
