@@ -586,19 +586,23 @@ Android 2.1.1 build 31 adds tap-to-reveal Best move in Game Review Key Moments, 
 
 Android 2.1.2 build 32 improves Game Review, opening identification and personal puzzle quality. App rating requests wait for sustained practice or study. A pending Play request is cancelled when the user leaves the result. Verify the protected signed AAB, R8 report, source manifest and native review coordinator before submission.
 
+## Android 2.1.3 candidate preparation
+
+Android 2.1.3 build 33 adds Indonesian (`id`), Russian (`ru`), and Ukrainian (`uk`) in-app localizations (12 languages total with East Slavic pluralization) and improves difficulty ratings for personal Arrow Duel and deferred-tail game puzzles. iOS remains at 2.1.2 (build 3) and will ship these languages with the next feature release. Verify the protected production-signed AAB, R8 report, and exact source identity before Play submission.
+
 ## Canonical identity
 
 - Application ID: `com.chessticize.mobile`
-- Public version: `apps/mobile/release-version.json` (`2.1.2`)
-- Android version code: `apps/mobile/release-version.json` (`32`)
-- iOS build number: `apps/mobile/release-version.json` (`3`, independent from Android)
+- Public version: `apps/mobile/release-version.json` (`2.1.3`)
+- Android version code: `apps/mobile/release-version.json` (`33`)
+- iOS build number: `apps/mobile/release-version.json` (`3`, independent from Android; iOS stays on `2.1.2`)
 - Open-development target: `apps/mobile/development-version.json`
   (Debug/E2E only, independent of the Android store identity)
 - Supported ABIs: `arm64-v8a`, `x86_64`
 - Target SDK: API 36
-- Required source tag before any Play track upload: `android-v2.1.2-build-32`
+- Required source tag before any Play track upload: `android-v2.1.3-build-33`
 
-Android `versionCode` must increase for every later Play upload. This coordinated release also allocates iOS 2.1.2 build 3. Settings reads `versionName`
+Android `versionCode` must increase for every later Play upload. This Android-only release keeps iOS on 2.1.2 build 3. Settings reads `versionName`
 and `versionCode` from the installed Android artifact and the corresponding bundle
 keys on iOS; no user-visible version fallback is hardcoded in JavaScript.
 Prepare candidate identities only on the coordinated release branch and advance

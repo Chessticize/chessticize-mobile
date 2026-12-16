@@ -625,8 +625,8 @@ for (const rcFreezePolicy of [
   );
 }
 
-assert.equal(releaseVersion.publicVersion, "2.1.2");
-assert.equal(releaseVersion.androidVersionCode, 32);
+assert.equal(releaseVersion.publicVersion, "2.1.3");
+assert.equal(releaseVersion.androidVersionCode, 33);
 assert.deepEqual(developmentVersion, {
   schemaVersion: 1,
   plannedPublicVersion: "2.1.3"

@@ -677,7 +677,7 @@ function signedAabFixture({ appendUnsigned = false, addUnexpectedSigner = false 
 }
 
 describe('Android Play release contract', () => {
-  it('pins the Android release to public version 2.1.2 build 32', () => {
+  it('pins the Android release to public version 2.1.3 build 33', () => {
     const sourceTag = canonicalAndroidSourceTag(
       releaseVersion.publicVersion,
       releaseVersion.androidVersionCode,
@@ -707,11 +707,11 @@ describe('Android Play release contract', () => {
 
     expect(releaseVersion).toEqual(
       expect.objectContaining({
-        publicVersion: '2.1.2',
-        androidVersionCode: 32,
+        publicVersion: '2.1.3',
+        androidVersionCode: 33,
       }),
     );
-    expect(sourceTag).toBe('android-v2.1.2-build-32');
+    expect(sourceTag).toBe('android-v2.1.3-build-33');
     expect(ownerEvidenceExample.candidate).toEqual(
       expect.objectContaining(expectedIdentityBinding),
     );
@@ -724,10 +724,10 @@ describe('Android Play release contract', () => {
       ownerEvidenceExample.sourceRelease.reference.endsWith(sourceTag),
     ).toBe(true);
     expect(runbook).toContain(
-      'Android version code: `apps/mobile/release-version.json` (`32`)',
+      'Android version code: `apps/mobile/release-version.json` (`33`)',
     );
-    expect(releaseNote).toContain('Public version: `2.1.2`');
-    expect(releaseNote).toContain('Build or version code: `32`');
+    expect(releaseNote).toContain('Public version: `2.1.3`');
+    expect(releaseNote).toContain('Build or version code: `33`');
     expect(releaseNote).toContain(`Source tag: \`${sourceTag}\``);
     const storeCopy = releaseNote.match(
       /## Store copy \(`en-US`\)\n\n```text\n([\s\S]+?)\n```/,
@@ -735,10 +735,9 @@ describe('Android Play release contract', () => {
     expect(storeCopy).toBeDefined();
     expect(Array.from(storeCopy).length).toBeLessThanOrEqual(300);
     expect(storeCopy).not.toMatch(/https?:\/\//u);
-    expect(storeCopy).toContain('• Tap Best to find a better move even when an imported game has only scores.');
-    expect(storeCopy).toContain('• See opening names based on the moves you played and study tips that match the available drills.');
-    expect(storeCopy).toContain('• Know when a puzzle asks you to play the other side.');
-    expect(storeCopy.split('\n').filter(line => line.startsWith('• '))).toHaveLength(3);
+    expect(storeCopy).toContain('• Added Indonesian, Russian, and Ukrainian languages (now 12 languages total with in-app switching).');
+    expect(storeCopy).toContain('• Improved difficulty ratings for personal Arrow Duel and game puzzles extracted from your games.');
+    expect(storeCopy.split('\n').filter(line => line.startsWith('• '))).toHaveLength(2);
     expect(storeCopy).not.toContain('Progress Backup');
     expect(releaseNote).not.toMatch(/Rating history/i);
     expect(storeCopy).not.toMatch(/across devices|cross-platform sync/i);
