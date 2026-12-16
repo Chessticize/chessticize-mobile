@@ -99,6 +99,31 @@ describe("i18n runtime & locale catalogs", () => {
     expect(translate("pt-BR", "common.puzzlesCount", { count: 1 })).toBe("1 problema");
     expect(translate("pt-BR", "common.puzzlesCount", { count: 3 })).toBe("3 problemas");
 
+    expect(translate("id", "tabs.practice")).toBe("Latihan");
+    expect(translate("id", "themes.fork")).toBe("Garpu");
+    expect(translate("id", "themes.smotheredMate")).toBe("Mat Tercekik");
+    expect(translate("id", "common.puzzlesCount", { count: 3 })).toBe("3 teka-teki");
+
+    expect(translate("ru", "tabs.practice")).toBe("Практика");
+    expect(translate("ru", "themes.fork")).toBe("Вилка");
+    expect(translate("ru", "themes.smotheredMate")).toBe("Спёртый мат");
+    expect(translate("ru", "common.puzzlesCount", { count: 1 })).toBe("1 задача");
+    expect(translate("ru", "common.puzzlesCount", { count: 2 })).toBe("2 задачи");
+    expect(translate("ru", "common.puzzlesCount", { count: 5 })).toBe("5 задач");
+    expect(translate("ru", "common.puzzlesCount", { count: 21 })).toBe("21 задача");
+    expect(translate("ru", "common.puzzlesCount", { count: 22 })).toBe("22 задачи");
+    expect(translate("ru", "gameReview.summary.puzzlesCount", { count: 21 })).toBe("21 задача из этой партии");
+
+    expect(translate("uk", "tabs.practice")).toBe("Практика");
+    expect(translate("uk", "themes.fork")).toBe("Виделка");
+    expect(translate("uk", "themes.smotheredMate")).toBe("Спертий мат");
+    expect(translate("uk", "common.puzzlesCount", { count: 1 })).toBe("1 задача");
+    expect(translate("uk", "common.puzzlesCount", { count: 2 })).toBe("2 задачі");
+    expect(translate("uk", "common.puzzlesCount", { count: 5 })).toBe("5 задач");
+    expect(translate("uk", "common.puzzlesCount", { count: 21 })).toBe("21 задача");
+    expect(translate("uk", "common.puzzlesCount", { count: 22 })).toBe("22 задачі");
+    expect(translate("uk", "gameReview.summary.puzzlesCount", { count: 21 })).toBe("21 задача з цієї партії");
+
     for (const locale of SUPPORTED_LOCALES) {
       expect(customThemeLabel("fork", locale).length).toBeGreaterThan(0);
       expect(customThemeLabel("opening", locale).length).toBeGreaterThan(0);
@@ -119,7 +144,7 @@ describe("i18n runtime & locale catalogs", () => {
     expect(readDevicePreferredLanguages()).toEqual([DEFAULT_LOCALE]);
   });
 
-  it("has 100% key parity, non-empty values, and matching placeholders across all 9 locales", () => {
+  it("has 100% key parity, non-empty values, and matching placeholders across all 12 locales", () => {
     const enKeys = Object.keys(enMessages).sort() as MessageKey[];
     expect(enKeys.length).toBeGreaterThan(200);
 
@@ -139,12 +164,29 @@ describe("i18n runtime & locale catalogs", () => {
         } else {
           const enPlural = enEntry as { readonly one?: string; readonly other: string };
           expect(typeof entry).toBe("object");
-          const plural = entry as { readonly one?: string; readonly other: string };
+          const plural = entry as {
+            readonly one?: string;
+            readonly few?: string;
+            readonly many?: string;
+            readonly other: string;
+          };
           expect(plural.other.trim().length).toBeGreaterThan(0);
           expect(extractPlaceholders(plural.other)).toEqual(extractPlaceholders(enPlural.other));
           if (plural.one !== undefined) {
             expect(plural.one.trim().length).toBeGreaterThan(0);
-            expect(extractPlaceholders(plural.one)).toEqual(extractPlaceholders(enPlural.one ?? enPlural.other));
+            const actualOne = extractPlaceholders(plural.one);
+            const allowedOne = [
+              extractPlaceholders(enPlural.one ?? enPlural.other),
+              extractPlaceholders(enPlural.other)
+            ];
+            expect(allowedOne).toContainEqual(actualOne);
+          }
+          for (const branch of ["few", "many"] as const) {
+            const branchValue = plural[branch];
+            if (branchValue !== undefined) {
+              expect(branchValue.trim().length).toBeGreaterThan(0);
+              expect(extractPlaceholders(branchValue)).toEqual(extractPlaceholders(enPlural.other));
+            }
           }
         }
       }
@@ -250,7 +292,10 @@ describe("i18n runtime & locale catalogs", () => {
       "values-es",
       "values-de",
       "values-fr",
-      "values-pt-rBR"
+      "values-pt-rBR",
+      "values-id",
+      "values-ru",
+      "values-uk"
     ]) {
       const stringsPath = join(appRoot, "android", "app", "src", "main", "res", qualifier, "strings.xml");
       expect(existsSync(stringsPath)).toBe(true);

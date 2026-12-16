@@ -20,7 +20,10 @@
         "es": "Práctica",
         "de": "Training",
         "fr": "Pratique",
-        "pt-BR": "Prática"
+        "pt-BR": "Prática",
+        "id": "Latihan",
+        "ru": "Практика",
+        "uk": "Практика"
       }
     },
     {
@@ -35,7 +38,10 @@
         "es": "Repaso",
         "de": "Wiederholen",
         "fr": "Révision",
-        "pt-BR": "Revisão"
+        "pt-BR": "Revisão",
+        "id": "Ulasan",
+        "ru": "Повтор",
+        "uk": "Повтор"
       }
     },
     {
@@ -50,7 +56,10 @@
         "es": "Partidas",
         "de": "Partien",
         "fr": "Parties",
-        "pt-BR": "Partidas"
+        "pt-BR": "Partidas",
+        "id": "Partai",
+        "ru": "Партии",
+        "uk": "Партії"
       }
     },
     {
@@ -65,7 +74,10 @@
         "es": "Historial",
         "de": "Verlauf",
         "fr": "Historique",
-        "pt-BR": "Histórico"
+        "pt-BR": "Histórico",
+        "id": "Riwayat",
+        "ru": "История",
+        "uk": "Історія"
       }
     },
     {
@@ -80,7 +92,10 @@
         "es": "Ajustes",
         "de": "Optionen",
         "fr": "Réglages",
-        "pt-BR": "Ajustes"
+        "pt-BR": "Ajustes",
+        "id": "Setelan",
+        "ru": "Настройки",
+        "uk": "Параметри"
       }
     },
     {
@@ -95,7 +110,10 @@
         "es": "Duelo de Flechas",
         "de": "Pfeilduell",
         "fr": "Duel de Flèches",
-        "pt-BR": "Duelo de Setas"
+        "pt-BR": "Duelo de Setas",
+        "id": "Duel Panah",
+        "ru": "Дуэль стрелок",
+        "uk": "Дуель стрілок"
       }
     },
     {
@@ -110,7 +128,10 @@
         "es": "Supervivencia",
         "de": "Survival",
         "fr": "Survie",
-        "pt-BR": "Sobrevivência"
+        "pt-BR": "Sobrevivência",
+        "id": "Bertahan",
+        "ru": "Выживание",
+        "uk": "Виживання"
       }
     },
     {
@@ -125,7 +146,10 @@
         "es": "Sprint",
         "de": "Sprint",
         "fr": "Sprint",
-        "pt-BR": "Sprint"
+        "pt-BR": "Sprint",
+        "id": "Sprint",
+        "ru": "Спринт",
+        "uk": "Спринт"
       }
     },
     {
@@ -140,7 +164,10 @@
         "es": "Serie Enfocada",
         "de": "Fokus-Lauf",
         "fr": "Série Ciblée",
-        "pt-BR": "Série Focada"
+        "pt-BR": "Série Focada",
+        "id": "Sesi Fokus",
+        "ru": "Целевая серия",
+        "uk": "Цільова серія"
       }
     },
     {
@@ -155,7 +182,10 @@
         "es": "Rating",
         "de": "Wertung",
         "fr": "Elo",
-        "pt-BR": "Rating"
+        "pt-BR": "Rating",
+        "id": "Rating",
+        "ru": "Рейтинг",
+        "uk": "Рейтинг"
       }
     },
     {
@@ -170,7 +200,10 @@
         "es": "Ataque doble",
         "de": "Gabel",
         "fr": "Fourchette",
-        "pt-BR": "Garfo"
+        "pt-BR": "Garfo",
+        "id": "Garpu",
+        "ru": "Вилка",
+        "uk": "Виделка"
       }
     },
     {
@@ -185,7 +218,10 @@
         "es": "Clavada",
         "de": "Fesselung",
         "fr": "Clouage",
-        "pt-BR": "Cravada"
+        "pt-BR": "Cravada",
+        "id": "Pin",
+        "ru": "Связка",
+        "uk": "Зв’язка"
       }
     },
     {
@@ -200,7 +236,10 @@
         "es": "Enfilada",
         "de": "Spieß",
         "fr": "Enfilade",
-        "pt-BR": "Espeto"
+        "pt-BR": "Espeto",
+        "id": "Tusukan",
+        "ru": "Линейный удар",
+        "uk": "Лінійний удар"
       }
     },
     {
@@ -215,7 +254,10 @@
         "es": "Mate del pasillo",
         "de": "Grundreihenmatt",
         "fr": "Mat du couloir",
-        "pt-BR": "Mate do corredor"
+        "pt-BR": "Mate do corredor",
+        "id": "Mat Baris Belakang",
+        "ru": "Мат по последней горизонтали",
+        "uk": "Мат по останній горизонталі"
       }
     },
     {
@@ -230,7 +272,10 @@
         "es": "Mate de la coz",
         "de": "Ersticktes Matt",
         "fr": "Mat à l’étouffée",
-        "pt-BR": "Mate sufocado"
+        "pt-BR": "Mate sufocado",
+        "id": "Mat Tercekik",
+        "ru": "Спёртый мат",
+        "uk": "Спертий мат"
       }
     },
     {
@@ -245,7 +290,10 @@
         "es": "Zugzwang",
         "de": "Zugzwang",
         "fr": "Zugzwang",
-        "pt-BR": "Zugzwang"
+        "pt-BR": "Zugzwang",
+        "id": "Zugzwang",
+        "ru": "Цугцванг",
+        "uk": "Цугцванг"
       }
     }
   ]

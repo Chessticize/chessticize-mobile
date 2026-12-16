@@ -3132,7 +3132,7 @@ describe("Openings Repertoire UI (#807)", () => {
     expect(ctrl.activeOpeningTree).not.toBeNull();
 
     // Verify dedicated loadError copy exists across all 9 locales and does not reuse engine error copy
-    const localeCodes = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "zh-Hans", "zh-Hant"] as const;
+    const localeCodes = ["en", "de", "es", "fr", "id", "ja", "ko", "pt-BR", "ru", "uk", "zh-Hans", "zh-Hant"] as const;
     for (const code of localeCodes) {
       const mod = require(`../src/i18n/locales/${code}.ts`);
       const dict = mod.default ?? Object.values(mod)[0];
@@ -3795,7 +3795,7 @@ describe("Openings Repertoire UI (#807)", () => {
       "openings.studyGuide.alreadyPlaysBest",
       "openings.dismissed.vanishedLine"
     ];
-    for (const code of ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "zh-Hans", "zh-Hant"]) {
+    for (const code of ["en", "de", "es", "fr", "id", "ja", "ko", "pt-BR", "ru", "uk", "zh-Hans", "zh-Hant"]) {
       const mod = require(`../src/i18n/locales/${code}.ts`);
       const dict = mod.default ?? Object.values(mod)[0];
       for (const key of phase2Keys) {

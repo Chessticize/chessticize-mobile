@@ -16,9 +16,12 @@ import { deMessages } from "./locales/de.ts";
 import { enMessages, type EnMessages, type LocaleCatalog, type MessageKey } from "./locales/en.ts";
 import { esMessages } from "./locales/es.ts";
 import { frMessages } from "./locales/fr.ts";
+import { idMessages } from "./locales/id.ts";
 import { jaMessages } from "./locales/ja.ts";
 import { koMessages } from "./locales/ko.ts";
 import { ptBRMessages } from "./locales/pt-BR.ts";
+import { ruMessages } from "./locales/ru.ts";
+import { ukMessages } from "./locales/uk.ts";
 import { zhHansMessages } from "./locales/zh-Hans.ts";
 import { zhHantMessages } from "./locales/zh-Hant.ts";
 import type { MessageValue, TranslateArgs } from "./types.ts";
@@ -32,7 +35,10 @@ const REGISTERED_CATALOGS: Record<SupportedLocale, LocaleCatalog> = {
   es: esMessages,
   de: deMessages,
   fr: frMessages,
-  "pt-BR": ptBRMessages
+  "pt-BR": ptBRMessages,
+  id: idMessages,
+  ru: ruMessages,
+  uk: ukMessages
 };
 
 let activeLocale: SupportedLocale = DEFAULT_LOCALE;
@@ -88,6 +94,12 @@ function selectMessageTemplate(
   const category = selectPluralCategory(count, locale);
   if (category === "one" && value.one !== undefined) {
     return value.one;
+  }
+  if (category === "few" && value.few !== undefined) {
+    return value.few;
+  }
+  if (category === "many" && value.many !== undefined) {
+    return value.many;
   }
   return value.other;
 }

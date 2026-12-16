@@ -49,6 +49,15 @@ test("matchSupportedLocale resolves regional variants and falls back cleanly", (
   assert.equal(matchSupportedLocale("pt-BR"), "pt-BR");
   assert.equal(matchSupportedLocale("pt"), "pt-BR");
   assert.equal(matchSupportedLocale("pt-PT"), "pt-BR");
+  assert.equal(matchSupportedLocale("id"), "id");
+  assert.equal(matchSupportedLocale("id-ID"), "id");
+  assert.equal(matchSupportedLocale("in"), "id");
+  assert.equal(matchSupportedLocale("in_ID"), "id");
+  assert.equal(matchSupportedLocale("ru"), "ru");
+  assert.equal(matchSupportedLocale("ru-RU"), "ru");
+  assert.equal(matchSupportedLocale("ru-KZ"), "ru");
+  assert.equal(matchSupportedLocale("uk"), "uk");
+  assert.equal(matchSupportedLocale("uk-UA"), "uk");
   assert.equal(matchSupportedLocale("it-IT"), undefined);
   assert.equal(matchSupportedLocale(""), undefined);
   assert.equal(matchSupportedLocale(undefined), undefined);
@@ -59,6 +68,10 @@ test("resolvePreferredLocale respects explicit override over OS language list", 
   assert.equal(resolvePreferredLocale(["ja-JP", "fr-FR", "en-US"], "system"), "ja");
   assert.equal(resolvePreferredLocale(["zh-Hant-TW", "es-ES"], "system"), "zh-Hant");
   assert.equal(resolvePreferredLocale(["ko-KR", "en-US"], "system"), "ko");
+  assert.equal(resolvePreferredLocale(["id-ID", "en-US"], "system"), "id");
+  assert.equal(resolvePreferredLocale(["in-ID", "en-US"], "system"), "id");
+  assert.equal(resolvePreferredLocale(["ru-RU", "en-US"], "system"), "ru");
+  assert.equal(resolvePreferredLocale(["uk-UA", "ru-RU"], "system"), "uk");
   assert.equal(resolvePreferredLocale(["it-IT", "nl-NL"], "system"), DEFAULT_LOCALE);
   assert.equal(resolvePreferredLocale([], "system"), DEFAULT_LOCALE);
   assert.equal(resolvePreferredLocale(undefined, "system"), DEFAULT_LOCALE);
@@ -67,7 +80,7 @@ test("resolvePreferredLocale respects explicit override over OS language list", 
 });
 
 test("supported locales and native labels are complete", () => {
-  assert.equal(SUPPORTED_LOCALES.length, 9);
+  assert.equal(SUPPORTED_LOCALES.length, 12);
   for (const locale of SUPPORTED_LOCALES) {
     assert.equal(isSupportedLocale(locale), true);
     assert.ok(LANGUAGE_NATIVE_LABELS[locale].length > 0);
@@ -79,6 +92,10 @@ test("supported locales and native labels are complete", () => {
   assert.equal(normalizeLanguagePreference("zh-TW"), "zh-Hant");
   assert.equal(normalizeLanguagePreference("ko_KR"), "ko");
   assert.equal(normalizeLanguagePreference("es-MX"), "es");
+  assert.equal(normalizeLanguagePreference("id-ID"), "id");
+  assert.equal(normalizeLanguagePreference("in-ID"), "id");
+  assert.equal(normalizeLanguagePreference("ru-RU"), "ru");
+  assert.equal(normalizeLanguagePreference("uk-UA"), "uk");
   assert.equal(normalizeLanguagePreference("it"), "system");
   assert.equal(normalizeLanguagePreference(null), "system");
 });
@@ -112,6 +129,20 @@ test("selectPluralCategory follows locale plural rules", () => {
   assert.equal(selectPluralCategory(1, "ko"), "other");
   assert.equal(selectPluralCategory(1, "de"), "one");
   assert.equal(selectPluralCategory(2, "de"), "other");
+  assert.equal(selectPluralCategory(1, "id"), "other");
+  assert.equal(selectPluralCategory(5, "id"), "other");
+  for (const slavic of ["ru", "uk"] as const) {
+    assert.equal(selectPluralCategory(1, slavic), "one");
+    assert.equal(selectPluralCategory(2, slavic), "few");
+    assert.equal(selectPluralCategory(4, slavic), "few");
+    assert.equal(selectPluralCategory(5, slavic), "many");
+    assert.equal(selectPluralCategory(11, slavic), "many");
+    assert.equal(selectPluralCategory(12, slavic), "many");
+    assert.equal(selectPluralCategory(21, slavic), "one");
+    assert.equal(selectPluralCategory(22, slavic), "few");
+    assert.equal(selectPluralCategory(25, slavic), "many");
+    assert.equal(selectPluralCategory(0, slavic), "many");
+  }
 });
 
 test("localized number and date formatters produce non-empty locale-aware strings", () => {

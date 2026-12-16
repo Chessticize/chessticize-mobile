@@ -56,7 +56,7 @@ Open source & thoughtful details
 
 Chessticize: Chess Puzzles is an independent, open-source app published under GPL-3.0-or-later, bundling open puzzle data, embedded Stockfish, and on-device Maia-2 (MIT). Source code and licenses are available in Settings and on the public project page.
 
-Also included: 9 languages with in-app language switching, separate Light and Dark board themes plus classic chess piece sets, on-device puzzle difficulty ratings, optional move sounds and haptic feedback, and phone, tablet, foldable, and compatible Chromebook layouts.
+Also included: 12 languages with in-app language switching, separate Light and Dark board themes plus classic chess piece sets, on-device puzzle difficulty ratings, optional move sounds and haptic feedback, and phone, tablet, foldable, and compatible Chromebook layouts.
 ```
 
 - Support email: `support@chessticize.com`
@@ -140,11 +140,11 @@ Chessticize is free and open source. No ads, subscriptions or Chessticize accoun
 
 ## Localized global listings and Play tags
 
-Paste-ready global store listings for all 14 Google Play locales live in
+Paste-ready global store listings for all 17 Google Play locales live in
 [`config/google-play-metadata-localizations-v1.json`](../config/google-play-metadata-localizations-v1.json):
-the 9 core app locales (`en-US`, `zh-CN`, `zh-TW`, `ja-JP`, `ko-KR`, `es-ES`,
-`de-DE`, `fr-FR`, `pt-BR`) plus 5 regional metadata locales (`en-GB`, `en-AU`,
-`en-CA`, `es-419`, `fr-CA`). All 14 listings avoid third-party chess platform
+the 12 core app locales (`en-US`, `zh-CN`, `zh-TW`, `ja-JP`, `ko-KR`, `es-ES`,
+`de-DE`, `fr-FR`, `pt-BR`, `id`, `ru-RU`, `uk`) plus 5 regional metadata locales (`en-GB`, `en-AU`,
+`en-CA`, `es-419`, `fr-CA`). All 17 listings avoid third-party chess platform
 trademarks (`Chess.com`, `Lichess`) in store descriptions and stay synced with
 the latest approved Android release notes.
 

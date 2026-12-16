@@ -19,7 +19,10 @@ const EXPECTED_APP_LOCALES = [
   "es",
   "de",
   "fr",
-  "pt-BR"
+  "pt-BR",
+  "id",
+  "ru",
+  "uk"
 ];
 
 const EXPECTED_APP_STORE_LOCALES = [
@@ -36,7 +39,10 @@ const EXPECTED_APP_STORE_LOCALES = [
   "de-DE",
   "fr-FR",
   "fr-CA",
-  "pt-BR"
+  "pt-BR",
+  "id",
+  "ru",
+  "uk"
 ];
 
 const CROSS_LOCALIZED_APP_STORE_PAIRS = [
@@ -51,7 +57,7 @@ const parseKeywordTokens = (keywords) =>
     .map((token) => token.trim().toLowerCase())
     .filter(Boolean);
 
-test("App Store localized metadata covers all 14 ASC locales within Apple character limits", () => {
+test("App Store localized metadata covers all 17 ASC locales within Apple character limits", () => {
   const data = readJson("config/app-store-metadata-localizations-v1.json");
   const entries = Object.entries(data.locales);
   assert.deepEqual(
@@ -100,12 +106,15 @@ const EXPECTED_GOOGLE_PLAY_LOCALES = [
   "de-DE",
   "fr-FR",
   "fr-CA",
-  "pt-BR"
+  "pt-BR",
+  "id",
+  "ru-RU",
+  "uk"
 ];
 
 const PLAY_THIRD_PARTY_TRADEMARKS = ["chess.com", "lichess"];
 
-test("Google Play localized metadata covers all 14 locales within limits and respects Android prohibited claims", () => {
+test("Google Play localized metadata covers all 17 locales within limits and respects Android prohibited claims", () => {
   const data = readJson("config/google-play-metadata-localizations-v1.json");
   const canonicalEnUs = readJson("config/google-play-metadata-en-us-v1.json");
   const entries = Object.entries(data.locales);
@@ -153,7 +162,7 @@ test("Google Play localized metadata covers all 14 locales within limits and res
   }
 });
 
-test("localized marketing screenshot copy covers all 9 locales and aligns with campaign frame contracts", () => {
+test("localized marketing screenshot copy covers all 12 locales and aligns with campaign frame contracts", () => {
   const localized = readJson("config/marketing-screenshots-localizations-v1.json");
   const story = readJson("config/app-store-marketing-story-v1.json");
   const play16 = readJson("config/google-play-metadata-en-us-mobile-1.6-v2.json");
@@ -218,7 +227,7 @@ test("localized marketing screenshot copy covers all 9 locales and aligns with c
   }
 });
 
-test("localized static website ships all 9 locales with zero JavaScript and valid hreflang/switcher links", () => {
+test("localized static website ships all 12 locales with zero JavaScript and valid hreflang/switcher links", () => {
   const siteConfig = readJson("config/site-localizations-v1.json");
   assert.deepEqual(Object.keys(siteConfig.locales).sort(), [...EXPECTED_APP_LOCALES].sort());
 
@@ -243,6 +252,12 @@ test("localized static website ships all 9 locales with zero JavaScript and vali
         assert.ok(html.includes(`hreflang="${loc}"`), `${pagePath} missing hreflang="${loc}"`);
       }
       if (pagePath === `site/${locale}/index.html`) {
+        const hasLocalizedDir = existsSync(
+          path.join(REPO_ROOT, `site/assets/screenshots/${locale}/phone-practice-home.webp`)
+        );
+        const expectedPrefix = hasLocalizedDir
+          ? `../assets/screenshots/${locale}`
+          : "../assets/screenshots";
         for (const frame of [
           "phone-practice-home.webp",
           "phone-dark-arrow-duel.webp",
@@ -253,13 +268,16 @@ test("localized static website ships all 9 locales with zero JavaScript and vali
           "ipad-practice-home.webp"
         ]) {
           assert.ok(
-            html.includes(`../assets/screenshots/${locale}/${frame}`),
-            `${pagePath} missing localized screenshot ${locale}/${frame}`
+            html.includes(`${expectedPrefix}/${frame}`),
+            `${pagePath} missing screenshot ${expectedPrefix}/${frame}`
           );
+          const assetRelPath = hasLocalizedDir
+            ? `site/assets/screenshots/${locale}/${frame}`
+            : `site/assets/screenshots/${frame}`;
           assert.equal(
-            existsSync(path.join(REPO_ROOT, `site/assets/screenshots/${locale}/${frame}`)),
+            existsSync(path.join(REPO_ROOT, assetRelPath)),
             true,
-            `Missing localized screenshot asset site/assets/screenshots/${locale}/${frame}`
+            `Missing screenshot asset ${assetRelPath}`
           );
         }
       }

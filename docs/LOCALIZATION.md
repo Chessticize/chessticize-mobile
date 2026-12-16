@@ -1,6 +1,6 @@
 # Localization Contract
 
-Chessticize ships in **9 languages**:
+Chessticize ships in **12 languages**:
 
 | Tag | Native label | iOS `.lproj` | Android `values-*` |
 | --- | --- | --- | --- |
@@ -13,11 +13,14 @@ Chessticize ships in **9 languages**:
 | `de` | Deutsch | `de.lproj` | `values-de` |
 | `fr` | Français | `fr.lproj` | `values-fr` |
 | `pt-BR` | Português (Brasil) | `pt-BR.lproj` | `values-pt-rBR` |
+| `id` | Bahasa Indonesia | `id.lproj` | `values-id` |
+| `ru` | Русский | `ru.lproj` | `values-ru` |
+| `uk` | Українська | `uk.lproj` | `values-uk` |
 
 ## Source of Truth & Scope
 
 - **Core locale resolution:** `packages/core/src/locale.ts` defines `SUPPORTED_LOCALES`, `LANGUAGE_NATIVE_LABELS`, `matchSupportedLocale`, `resolvePreferredLocale`, `selectPluralCategory`, and `resolveFormattingLocale`. Keep `packages/core` free of React or React Native imports.
-- **Message catalogs:** `apps/mobile/src/i18n/locales/en.ts` is the typed source of truth (`EnMessages` / `LocaleCatalog`). Every locale catalog (`zh-Hans.ts`, `zh-Hant.ts`, `ja.ts`, `ko.ts`, `es.ts`, `de.ts`, `fr.ts`, `pt-BR.ts`) uses `as const satisfies LocaleCatalog` and is registered in `apps/mobile/src/i18n/translate.ts`.
+- **Message catalogs:** `apps/mobile/src/i18n/locales/en.ts` is the typed source of truth (`EnMessages` / `LocaleCatalog`). Every locale catalog (`zh-Hans.ts`, `zh-Hant.ts`, `ja.ts`, `ko.ts`, `es.ts`, `de.ts`, `fr.ts`, `pt-BR.ts`, `id.ts`, `ru.ts`, `uk.ts`) uses `as const satisfies LocaleCatalog` and is registered in `apps/mobile/src/i18n/translate.ts`.
 - **Device-local preference:** Language preference (`"system"` or a `SupportedLocale`) is stored locally in `PracticeSettings.language` and is **never synced via CloudKit `ProgressV2`**.
 - **Region-independent formatting:** Switching the in-app language preserves the device's regional formatting conventions via `resolveFormattingLocale(locale, preferredLanguages)` while keeping default Jest runs deterministic (`en` → `en-US`).
 - **Chess notation invariant:** Standard Algebraic Notation (SAN) piece letters (`K`, `Q`, `R`, `B`, `N`) and algebraic coordinates (`e4`, `Nf3`) remain international in every locale. Piece names in prose and accessibility labels are localized.
@@ -55,9 +58,9 @@ Chessticize ships in **9 languages**:
 
 ## Store Metadata, Marketing Screenshots, and Static Website
 
-- **App Store metadata (`config/app-store-metadata-localizations-v1.json`):** Paste-ready localized listings for 14 App Store Connect locales — the 9 core app locales (`en-US`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es-ES`, `de-DE`, `fr-FR`, `pt-BR`) plus 5 metadata-only regional ASO locales (`en-GB`, `en-AU`, `en-CA`, `es-MX`, `fr-CA`) that reuse the existing in-app language (`en`, `es`, `fr`) and screenshots — respecting Apple character limits (including 100-character keywords) and non-overlapping cross-localized keyword pairs (`en-GB` ↔ `en-AU`, `en-US` ↔ `es-MX`, `en-CA` ↔ `fr-CA`).
-- **Google Play metadata (`config/google-play-metadata-localizations-v1.json`):** Paste-ready localized listings for 14 Google Play locales — the 9 core app locales (`en-US`, `zh-CN`, `zh-TW`, `ja-JP`, `ko-KR`, `es-ES`, `de-DE`, `fr-FR`, `pt-BR`) plus 5 metadata-only regional locales (`en-GB`, `en-AU`, `en-CA`, `es-419`, `fr-CA`) — enforcing Google character limits, third-party trademark hygiene (no `Chess.com` / `Lichess` brand names in Play descriptions), canonical `en-US` sync, and Android prohibited-claim rules (no `iCloud` claims on Android).
-- **Localized marketing screenshot copy (`config/marketing-screenshots-localizations-v1.json`):** Localized headlines, supporting lines, and Play alt texts for every frame in the `mobile-1.6` and `v1-core` screenshot stories across all 9 locales.
+- **App Store metadata (`config/app-store-metadata-localizations-v1.json`):** Paste-ready localized listings for 17 App Store Connect locales — the 12 core app locales (`en-US`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es-ES`, `de-DE`, `fr-FR`, `pt-BR`, `id`, `ru`, `uk`) plus 5 metadata-only regional ASO locales (`en-GB`, `en-AU`, `en-CA`, `es-MX`, `fr-CA`) that reuse the existing in-app language (`en`, `es`, `fr`) and screenshots — respecting Apple character limits (including 100-character keywords) and non-overlapping cross-localized keyword pairs (`en-GB` ↔ `en-AU`, `en-US` ↔ `es-MX`, `en-CA` ↔ `fr-CA`).
+- **Google Play metadata (`config/google-play-metadata-localizations-v1.json`):** Paste-ready localized listings for 17 Google Play locales — the 12 core app locales (`en-US`, `zh-CN`, `zh-TW`, `ja-JP`, `ko-KR`, `es-ES`, `de-DE`, `fr-FR`, `pt-BR`, `id`, `ru-RU`, `uk`) plus 5 metadata-only regional locales (`en-GB`, `en-AU`, `en-CA`, `es-419`, `fr-CA`) — enforcing Google character limits, third-party trademark hygiene (no `Chess.com` / `Lichess` brand names in Play descriptions), canonical `en-US` sync, and Android prohibited-claim rules (no `iCloud` claims on Android).
+- **Localized marketing screenshot copy (`config/marketing-screenshots-localizations-v1.json`):** Localized headlines, supporting lines, and Play alt texts for every frame in the `mobile-1.6`, `mobile-2.0`, and `v1-core` screenshot stories across all 12 locales.
 - **Static localized website (`config/site-localizations-v1.json` → `site/<locale>/`):** Regenerate all zero-JS localized static pages and `hreflang` / footer language switcher links with:
   ```sh
   pnpm site:build-locales

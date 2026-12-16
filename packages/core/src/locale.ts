@@ -7,7 +7,10 @@ export const SUPPORTED_LOCALES = [
   "es",
   "de",
   "fr",
-  "pt-BR"
+  "pt-BR",
+  "id",
+  "ru",
+  "uk"
 ] as const;
 
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
@@ -24,7 +27,10 @@ export const LANGUAGE_NATIVE_LABELS: Readonly<Record<SupportedLocale, string>> =
   es: "Español",
   de: "Deutsch",
   fr: "Français",
-  "pt-BR": "Português (Brasil)"
+  "pt-BR": "Português (Brasil)",
+  id: "Bahasa Indonesia",
+  ru: "Русский",
+  uk: "Українська"
 };
 
 const SUPPORTED_LOCALE_SET = new Set<string>(SUPPORTED_LOCALES);
@@ -76,6 +82,15 @@ export function matchSupportedLocale(tag: string | null | undefined): SupportedL
   }
   if (language === "pt") {
     return "pt-BR";
+  }
+  if (language === "id" || language === "in") {
+    return "id";
+  }
+  if (language === "ru") {
+    return "ru";
+  }
+  if (language === "uk") {
+    return "uk";
   }
   if (language === "ja") {
     return "ja";
@@ -189,8 +204,29 @@ export function selectPluralCategory(count: number, locale: SupportedLocale): Pl
   if (rules) {
     return rules.select(count) as PluralCategory;
   }
-  if (locale === "zh-Hans" || locale === "zh-Hant" || locale === "ja" || locale === "ko") {
+  if (
+    locale === "zh-Hans" ||
+    locale === "zh-Hant" ||
+    locale === "ja" ||
+    locale === "ko" ||
+    locale === "id"
+  ) {
     return "other";
+  }
+  if (locale === "ru" || locale === "uk") {
+    const absCount = Math.abs(count);
+    if (!Number.isInteger(absCount)) {
+      return "other";
+    }
+    const mod10 = absCount % 10;
+    const mod100 = absCount % 100;
+    if (mod10 === 1 && mod100 !== 11) {
+      return "one";
+    }
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+      return "few";
+    }
+    return "many";
   }
   if (locale === "fr") {
     return count === 0 || count === 1 ? "one" : "other";

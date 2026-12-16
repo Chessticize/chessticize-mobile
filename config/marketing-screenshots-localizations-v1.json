@@ -287,6 +287,96 @@
               "altText": "Fila de Revisão programada com problemas pendentes, botão iniciar e previsão."
             }
           }
+        },
+        "id": {
+          "appStoreLocale": "id",
+          "googlePlayLocale": "id",
+          "frames": {
+            "practice-home": {
+              "headline": "Mulai Teka-teki Berikutnya",
+              "altText": "Beranda Latihan dengan sesi siap dimulai, kartu Fokus Latihan, dan navigasi bawah."
+            },
+            "dark-arrow-duel": {
+              "headline": "Pilih Langkah Terbaik",
+              "altText": "Papan Duel Panah mode gelap meminta balasan lawan dengan progres sesi dan timer."
+            },
+            "tactical-profile": {
+              "headline": "Temukan Fokus Latihanmu",
+              "altText": "Profil Taktis menampilkan rekomendasi terurut dan catatan estimasi awal."
+            },
+            "focused-run": {
+              "headline": "Latih yang Paling Perlu",
+              "altText": "Pratinjau Sesi Fokus dengan acuan Rating dan bilah pembagian tema."
+            },
+            "survival": {
+              "headline": "Pecahkan Rekor Terbaikmu",
+              "altText": "Layar Bertahan mode gelap dengan tantangan terpilih dan tombol mulai."
+            },
+            "review": {
+              "headline": "Belajar dari Setiap Salah",
+              "altText": "Antrean Ulasan terjadwal dengan soal jatuh tempo, tombol mulai, dan perkiraan."
+            }
+          }
+        },
+        "ru": {
+          "appStoreLocale": "ru",
+          "googlePlayLocale": "ru-RU",
+          "frames": {
+            "practice-home": {
+              "headline": "Начните следующую задачу",
+              "altText": "Экран Практики с готовой серией, карточкой фокуса тренировки и нижней навигацией."
+            },
+            "dark-arrow-duel": {
+              "headline": "Выберите лучший ход",
+              "altText": "Тёмная доска Дуэли стрелок с вопросом об ответе соперника и прогрессом сессии."
+            },
+            "tactical-profile": {
+              "headline": "Найдите фокус тренировки",
+              "altText": "Тактический профиль с приоритетной рекомендацией и пометкой ранней оценки."
+            },
+            "focused-run": {
+              "headline": "Тренируйте нужное",
+              "altText": "Предпросмотр Целевой серии с ориентиром рейтинга и шкалой распределения тем."
+            },
+            "survival": {
+              "headline": "Побейте свой рекорд",
+              "altText": "Тёмный экран Выживания с выбранным режимом испытания и кнопкой старта."
+            },
+            "review": {
+              "headline": "Учитесь на каждой ошибке",
+              "altText": "Очередь Повтора с задачами на сегодня, кнопкой старта и прогнозом повторов."
+            }
+          }
+        },
+        "uk": {
+          "appStoreLocale": "uk",
+          "googlePlayLocale": "uk",
+          "frames": {
+            "practice-home": {
+              "headline": "Почніть наступну задачу",
+              "altText": "Екран Практики з готовою серією, карткою фокусу тренування та нижньою навігацією."
+            },
+            "dark-arrow-duel": {
+              "headline": "Оберіть найкращий хід",
+              "altText": "Темна дошка Дуелі стрілок із запитанням про відповідь суперника та прогресом сесії."
+            },
+            "tactical-profile": {
+              "headline": "Знайдіть фокус тренування",
+              "altText": "Тактичний профіль із пріоритетною рекомендацією та позначкою ранньої оцінки."
+            },
+            "focused-run": {
+              "headline": "Тренуйте найважливіше",
+              "altText": "Попередній перегляд Цільової серії з орієнтиром рейтингу та шкалою розподілу тем."
+            },
+            "survival": {
+              "headline": "Побийте свій рекорд",
+              "altText": "Темний екран Виживання з обраним режимом випробування та кнопкою старту."
+            },
+            "review": {
+              "headline": "Навчайтесь на кожній помилці",
+              "altText": "Черга Повтору із задачами на сьогодні, кнопкою старту та прогнозом повторів."
+            }
+          }
         }
       }
     },
@@ -549,6 +639,90 @@
             "private-offline-open-source": {
               "headline": "Privado. Offline. Open Source.",
               "supporting": "Sem anúncios. Sem conta. Sem coleta de dados."
+            }
+          }
+        },
+        "id": {
+          "frames": {
+            "build-tactical-intuition": {
+              "headline": "Bangun Intuisi Taktis",
+              "supporting": "Sprint singkat sesuai rating mengasah pengenalan pola cepat."
+            },
+            "choose-the-best-move": {
+              "headline": "Pilih Langkah Terbaik",
+              "supporting": "Bandingkan dua langkah kandidat dan hindari blunder di Duel Panah."
+            },
+            "focus-your-practice": {
+              "headline": "Fokuskan Latihan Anda",
+              "supporting": "Pilih tema taktis, tempo, durasi, dan rating sesuai kebutuhan."
+            },
+            "make-every-mistake-count": {
+              "headline": "Belajar dari Setiap Salah",
+              "supporting": "Teka-teki yang terlewat kembali pada waktunya di Ulasan terjadwal."
+            },
+            "see-your-progress": {
+              "headline": "Lihat Kemajuan Anda",
+              "supporting": "Pantau tren Rating dan hasil latihan Anda dari waktu ke waktu."
+            },
+            "private-offline-open-source": {
+              "headline": "Privat. Offline. Open Source.",
+              "supporting": "Tanpa iklan. Tanpa akun. Tanpa pelacakan data."
+            }
+          }
+        },
+        "ru": {
+          "frames": {
+            "build-tactical-intuition": {
+              "headline": "Развивайте интуицию",
+              "supporting": "Короткие спринты по рейтингу ускоряют распознавание тактических мотивов."
+            },
+            "choose-the-best-move": {
+              "headline": "Выберите лучший ход",
+              "supporting": "Сравнивайте два хода-кандидата и отбрасывайте зевок в Дуэли стрелок."
+            },
+            "focus-your-practice": {
+              "headline": "Точная настройка практики",
+              "supporting": "Выбирайте тактические темы, темп, длительность и уровень сложности."
+            },
+            "make-every-mistake-count": {
+              "headline": "Учитесь на каждой ошибке",
+              "supporting": "Ошибочные задачи возвращаются вовремя в интервальном Повторе."
+            },
+            "see-your-progress": {
+              "headline": "Следите за прогрессом",
+              "supporting": "Отслеживайте динамику рейтинга и недавние серии со временем."
+            },
+            "private-offline-open-source": {
+              "headline": "Приватно. Офлайн. Open Source.",
+              "supporting": "Без рекламы. Без аккаунта. Без сбора данных."
+            }
+          }
+        },
+        "uk": {
+          "frames": {
+            "build-tactical-intuition": {
+              "headline": "Розвивайте інтуїцію",
+              "supporting": "Короткі спринти за рейтингом прискорюють бачення тактичних мотивів."
+            },
+            "choose-the-best-move": {
+              "headline": "Оберіть найкращий хід",
+              "supporting": "Порівнюйте два ходи-кандидати й відкидайте помилку в Дуелі стрілок."
+            },
+            "focus-your-practice": {
+              "headline": "Точне налаштування практики",
+              "supporting": "Обирайте тактичні теми, темп, тривалість і рівень складності."
+            },
+            "make-every-mistake-count": {
+              "headline": "Навчайтесь на кожній помилці",
+              "supporting": "Помилкові задачі повертаються вчасно в інтервальному Повторі."
+            },
+            "see-your-progress": {
+              "headline": "Стежте за прогресом",
+              "supporting": "Відстежуйте динаміку рейтингу та недавні серії з часом."
+            },
+            "private-offline-open-source": {
+              "headline": "Приватно. Офлайн. Open Source.",
+              "supporting": "Без реклами. Без акаунта. Без збору даних."
             }
           }
         }
@@ -831,6 +1005,96 @@
             "review": {
               "headline": "Faça cada erro valer",
               "altText": "Fila de Revisão com 19 puzzles prontos, dois concluídos hoje, botão iniciar e previsão."
+            }
+          }
+        },
+        "id": {
+          "appStoreLocale": "id",
+          "googlePlayLocale": "id",
+          "frames": {
+            "dark-arrow-duel": {
+              "headline": "Dua Panah. Satu Blunder.",
+              "altText": "Papan Duel Panah mode gelap dengan dua panah langkah kandidat, progres, dan timer."
+            },
+            "game-review": {
+              "headline": "Lihat Mengapa Langkah Gagal",
+              "altText": "Ulasan Partai Stockfish offline menampilkan blunder kuda, bilah evaluasi, dan tombol Mengapa?."
+            },
+            "maia-play": {
+              "headline": "Main Lawan Maia Offline",
+              "altText": "Partai offline mode gelap melawan Maia 1200 dengan jam catur dan pilihan tempo langkah."
+            },
+            "games-hub": {
+              "headline": "Ubah Blunder Jadi Teka-teki",
+              "altText": "Daftar partai dengan lawan, akurasi, dan teka-teki pribadi, termasuk partai melawan Maia."
+            },
+            "practice-home": {
+              "headline": "Mulai Sprint Berikutnya",
+              "altText": "Beranda Latihan dengan sesi Standar dan Duel Panah, rating, tombol mulai, dan progres mingguan."
+            },
+            "review": {
+              "headline": "Kuasai Taktik yang Terlewat",
+              "altText": "Antrean Ulasan dengan 19 teka-teki siap, dua selesai hari ini, tombol mulai, dan perkiraan."
+            }
+          }
+        },
+        "ru": {
+          "appStoreLocale": "ru",
+          "googlePlayLocale": "ru-RU",
+          "frames": {
+            "dark-arrow-duel": {
+              "headline": "Две стрелки. Один зевок.",
+              "altText": "Тёмная доска Дуэли стрелок с двумя стрелками ходов-кандидатов, прогрессом и таймером."
+            },
+            "game-review": {
+              "headline": "Узнайте, почему ход плох",
+              "altText": "Офлайн-разбор Stockfish с зевком коня, шкалой оценки и кнопкой «Почему?»."
+            },
+            "maia-play": {
+              "headline": "Играйте с Maia офлайн",
+              "altText": "Офлайн-партия в тёмной теме против Maia 1200 с часами и переключателем темпа."
+            },
+            "games-hub": {
+              "headline": "Ошибки станут задачами",
+              "altText": "Список партий с соперниками, точностью и личными задачами, включая партию с Maia."
+            },
+            "practice-home": {
+              "headline": "Запустите новый спринт",
+              "altText": "Экран Практики с сериями Стандарт и Дуэль стрелок, рейтингом и прогрессом за неделю."
+            },
+            "review": {
+              "headline": "Закрепите каждую ошибку",
+              "altText": "Очередь Повтора с 19 задачами, двумя выполненными сегодня, кнопкой старта и прогнозом."
+            }
+          }
+        },
+        "uk": {
+          "appStoreLocale": "uk",
+          "googlePlayLocale": "uk",
+          "frames": {
+            "dark-arrow-duel": {
+              "headline": "Дві стрілки. Одна помилка.",
+              "altText": "Темна дошка Дуелі стрілок із двома стрілками ходів-кандидатів, прогресом і таймером."
+            },
+            "game-review": {
+              "headline": "Дізнайтесь, чому хід хибний",
+              "altText": "Офлайн-розбір Stockfish із грубою помилкою коня, шкалою оцінки та кнопкою «Чому?»."
+            },
+            "maia-play": {
+              "headline": "Грайте з Maia офлайн",
+              "altText": "Офлайн-партія в темній темі проти Maia 1200 із годинником і перемикачем темпу."
+            },
+            "games-hub": {
+              "headline": "Помилки стануть задачами",
+              "altText": "Список партій із суперниками, точністю та власними задачами, включно з партією проти Maia."
+            },
+            "practice-home": {
+              "headline": "Запустіть новий спринт",
+              "altText": "Екран Практики із серіями Стандарт і Дуель стрілок, рейтингом і прогресом за тиждень."
+            },
+            "review": {
+              "headline": "Закріпіть кожну помилку",
+              "altText": "Черга Повтору з 19 задачами, двома виконаними сьогодні, кнопкою старту та прогнозом."
             }
           }
         }

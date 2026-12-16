@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Текущее состояние поддержки доступности и известные ограничения Chessticize." />
+    <meta name="theme-color" content="#f7fbff" />
+    <link rel="canonical" href="https://chessticize.com/ru/accessibility/" />
+    <link rel="alternate" hreflang="en" href="https://chessticize.com/accessibility/" />
+    <link rel="alternate" hreflang="zh-Hans" href="https://chessticize.com/zh-Hans/accessibility/" />
+    <link rel="alternate" hreflang="zh-Hant" href="https://chessticize.com/zh-Hant/accessibility/" />
+    <link rel="alternate" hreflang="ja" href="https://chessticize.com/ja/accessibility/" />
+    <link rel="alternate" hreflang="ko" href="https://chessticize.com/ko/accessibility/" />
+    <link rel="alternate" hreflang="es" href="https://chessticize.com/es/accessibility/" />
+    <link rel="alternate" hreflang="de" href="https://chessticize.com/de/accessibility/" />
+    <link rel="alternate" hreflang="fr" href="https://chessticize.com/fr/accessibility/" />
+    <link rel="alternate" hreflang="pt-BR" href="https://chessticize.com/pt-BR/accessibility/" />
+    <link rel="alternate" hreflang="id" href="https://chessticize.com/id/accessibility/" />
+    <link rel="alternate" hreflang="ru" href="https://chessticize.com/ru/accessibility/" />
+    <link rel="alternate" hreflang="uk" href="https://chessticize.com/uk/accessibility/" />
+    <link rel="alternate" hreflang="x-default" href="https://chessticize.com/accessibility/" />
+    <link rel="icon" href="../../assets/app-icon-192.png" sizes="192x192" />
+    <link rel="stylesheet" href="../../styles.css" />
+    <title>Доступность Chessticize</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Перейти к содержимому</a>
+    <header class="site-header">
+      <a class="brand" href="../" aria-label="Главная страница Chessticize">
+        <img src="../../assets/app-icon-192.png" width="42" height="42" alt="" />
+        <span>Chessticize</span>
+      </a>
+      <nav aria-label="Основная навигация">
+        <a href="../#puzzle-story">Как это работает</a>
+        <a href="../#privacy">Приватность</a>
+        <a href="../support/">Поддержка</a>
+        <details class="locale-menu"><summary aria-label="Язык: Русский"><svg class="locale-globe" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>Русский</span><svg class="locale-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><ul class="locale-menu-list" aria-label="Язык"><li><a href="../../accessibility/" lang="en">English</a></li><li><a href="../../zh-Hans/accessibility/" lang="zh-Hans">简体中文</a></li><li><a href="../../zh-Hant/accessibility/" lang="zh-Hant">繁體中文</a></li><li><a href="../../ja/accessibility/" lang="ja">日本語</a></li><li><a href="../../ko/accessibility/" lang="ko">한국어</a></li><li><a href="../../es/accessibility/" lang="es">Español</a></li><li><a href="../../de/accessibility/" lang="de">Deutsch</a></li><li><a href="../../fr/accessibility/" lang="fr">Français</a></li><li><a href="../../pt-BR/accessibility/" lang="pt-BR">Português (Brasil)</a></li><li><a href="../../id/accessibility/" lang="id">Bahasa Indonesia</a></li><li><a href="../../ru/accessibility/" lang="ru" aria-current="page">Русский</a></li><li><a href="../../uk/accessibility/" lang="uk">Українська</a></li></ul></details>
+        <a class="nav-source" href="https://github.com/Chessticize/chessticize-mobile">Исходный код</a>
+      </nav>
+    </header>
+    <main id="main" class="simple-page section-shell">
+      <div class="simple-page-header">
+        <p class="eyebrow">Доступность</p>
+        <h1>Что поддерживает текущее приложение</h1>
+        <p>Chessticize в настоящее время не заявляет поддержку специальных возможностей в App Store. У части элементов управления есть понятные подписи, но сама шахматная доска ещё не имеет полного доступного сценария ввода ходов, и не все типовые задачи проверены.</p>
+        <p>Масштабная переработка доступности сейчас не запланирована. Связанные задачи закрыты как не запланированные без изменения работы текущего приложения.</p>
+      </div>
+      <div class="info-grid">
+        <section class="info-card">
+          <h2>Экранные дикторы и голос</h2>
+          <p>У меню, вкладок и кнопок есть подписи, однако для доски пока нет полного сценария работы с VoiceOver или голосовым управлением.</p>
+        </section>
+        <section class="info-card">
+          <h2>Текст и отображение</h2>
+          <p>При очень крупных размерах шрифта элементы могут обрезаться или перекрываться, поэтому соответствующие метки в App Store не заявлены.</p>
+        </section>
+        <section class="info-card">
+          <h2>Визуальные проверки и движение</h2>
+          <p>Сохраняются известные ограничения по контрасту, зонам нажатия 44 pt и уменьшению движения, а полная проверка в оттенках серого ещё не завершена.</p>
+        </section>
+        <section class="info-card">
+          <h2>Ориентация и iPad</h2>
+          <p>На iPhone используется портретная ориентация. iPad поддерживает портретную и альбомную ориентацию с приоритетом альбомной.</p>
+        </section>
+      </div>
+      <section class="simple-page-header simple-page-section">
+        <h2>Текущие ограничения и проверки</h2>
+        <p>Подтверждённые ограничения сохраняются для доски, размера текста, контраста, зон нажатия и анимаций. В оттенках серого критичных цветовых барьеров не выявлено, но полная проверка ещё не зафиксирована.</p>
+      </section>
+      <section class="simple-page-header simple-page-section">
+        <h2>Обратная связь по доступности</h2>
+        <p>Укажите сценарий тренировки, устройство и используемую вспомогательную технологию. Публичные отчёты принимаются на GitHub, приватные вопросы — через поддержку.</p>
+        <div class="button-row">
+          <a class="button button-primary" href="https://github.com/Chessticize/chessticize-mobile/issues/new?title=Accessibility%3A%20">
+            <strong>Сообщить о доступности</strong>
+          </a>
+          <a class="button button-secondary" href="../support/">
+            <strong>Связаться с поддержкой</strong>
+          </a>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="section-shell footer-grid">
+        <div>
+          <a class="brand footer-brand" href="../">
+            <img src="../../assets/app-icon-192.png" width="36" height="36" alt="" />
+            <span>Chessticize</span>
+          </a>
+          <p>Бесплатные, приватные офлайн-шахматные задачи и Дуэль стрелок.</p>
+        </div>
+        <nav aria-label="Навигация в подвале">
+          <a href="https://apps.apple.com/us/app/chessticize/id6788610123">App Store</a>
+          <a href="../android/">Android</a>
+          <a href="../support/">Поддержка</a>
+          <a href="https://github.com/Chessticize/chessticize-mobile">Исходный код</a>
+        </nav>
+      </div>
+      <nav class="section-shell locale-switcher" aria-label="Язык"><a href="../../accessibility/" lang="en">English</a><a href="../../zh-Hans/accessibility/" lang="zh-Hans">简体中文</a><a href="../../zh-Hant/accessibility/" lang="zh-Hant">繁體中文</a><a href="../../ja/accessibility/" lang="ja">日本語</a><a href="../../ko/accessibility/" lang="ko">한국어</a><a href="../../es/accessibility/" lang="es">Español</a><a href="../../de/accessibility/" lang="de">Deutsch</a><a href="../../fr/accessibility/" lang="fr">Français</a><a href="../../pt-BR/accessibility/" lang="pt-BR">Português (Brasil)</a><a href="../../id/accessibility/" lang="id">Bahasa Indonesia</a><a href="../../ru/accessibility/" lang="ru" aria-current="page">Русский</a><a href="../../uk/accessibility/" lang="uk">Українська</a></nav>
+    </footer>
+  </body>
+</html>

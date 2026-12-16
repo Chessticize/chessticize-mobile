@@ -1,4 +1,4 @@
-import type { MessageValue } from "../types.ts";
+import type { MessageValue, PluralMessage } from "../types.ts";
 
 /**
  * Canonical English message catalog (source of truth and fallback).
@@ -1940,5 +1940,5 @@ export const enMessages = {
 export type EnMessages = typeof enMessages;
 export type MessageKey = keyof EnMessages;
 export type LocaleCatalog = {
-  readonly [K in MessageKey]: EnMessages[K] extends string ? string : { readonly one?: string; readonly other: string };
+  readonly [K in MessageKey]: EnMessages[K] extends string ? string : PluralMessage;
 };
