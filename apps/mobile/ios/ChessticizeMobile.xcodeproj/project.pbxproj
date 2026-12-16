@@ -76,6 +76,9 @@
 		D47430172F10000100A00001 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = ChessticizeMobile/de.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		D47430182F10000100A00001 /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = ChessticizeMobile/fr.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		D47430192F10000100A00001 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "ChessticizeMobile/pt-BR.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		D474301A2F10000100A00001 /* id */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = id; path = ChessticizeMobile/id.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		D474301B2F10000100A00001 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ChessticizeMobile/ru.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		D474301C2F10000100A00001 /* uk */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = uk; path = ChessticizeMobile/uk.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
@@ -236,6 +239,9 @@
 				de,
 				fr,
 				"pt-BR",
+				id,
+				ru,
+				uk,
 			);
 			mainGroup = 83CBB9F61A601CBA00E9B192;
 			productRefGroup = 83CBBA001A601CBA00E9B192 /* Products */;
@@ -392,6 +398,9 @@
 				D47430172F10000100A00001 /* de */,
 				D47430182F10000100A00001 /* fr */,
 				D47430192F10000100A00001 /* pt-BR */,
+				D474301A2F10000100A00001 /* id */,
+				D474301B2F10000100A00001 /* ru */,
+				D474301C2F10000100A00001 /* uk */,
 			);
 			name = InfoPlist.strings;
 			sourceTree = "<group>";

@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Chessticize</string>
+    <string name="review_reminders_channel_name">Напоминания о повторе</string>
+    <string name="review_reminders_channel_description">Напоминания о задачах, готовых к повтору в Chessticize</string>
+    <string name="batch_analysis_progress_channel_name">Ход анализа партий</string>
+    <string name="batch_analysis_progress_channel_description">Показывает прогресс анализа импортированных партий в Chessticize</string>
+    <string name="batch_analysis_complete_channel_name">Анализ партий завершён</string>
+    <string name="batch_analysis_complete_channel_description">Уведомляет о завершении фонового анализа партий</string>
+</resources>

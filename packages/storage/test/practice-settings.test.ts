@@ -206,12 +206,33 @@ test("language defaults to following the system and normalizes supported or unkn
   } as PracticeSettings;
   assert.equal(clonePracticeSettings(legacySettings).language, "system");
 
-  for (const language of ["system", "en", "zh-Hans", "zh-Hant", "ja", "ko", "es", "de", "fr", "pt-BR"] as const) {
+  for (const language of ["system", "en", "zh-Hans", "zh-Hant", "ja", "ko", "es", "de", "fr", "pt-BR", "id", "ru", "uk"] as const) {
     assert.equal(
       clonePracticeSettings({ ...defaultPracticeSettings(), language }).language,
       language
     );
   }
+  assert.equal(
+    clonePracticeSettings({
+      ...defaultPracticeSettings(),
+      language: "in-ID" as unknown as "en"
+    }).language,
+    "id"
+  );
+  assert.equal(
+    clonePracticeSettings({
+      ...defaultPracticeSettings(),
+      language: "ru-RU" as unknown as "en"
+    }).language,
+    "ru"
+  );
+  assert.equal(
+    clonePracticeSettings({
+      ...defaultPracticeSettings(),
+      language: "uk-UA" as unknown as "en"
+    }).language,
+    "uk"
+  );
   assert.equal(
     clonePracticeSettings({
       ...defaultPracticeSettings(),

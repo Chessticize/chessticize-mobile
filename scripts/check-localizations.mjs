@@ -16,7 +16,10 @@ const ANDROID_QUALIFIERS_BY_LOCALE = {
   es: ["values-es"],
   de: ["values-de"],
   fr: ["values-fr"],
-  "pt-BR": ["values-pt-rBR"]
+  "pt-BR": ["values-pt-rBR"],
+  id: ["values-id"],
+  ru: ["values-ru"],
+  uk: ["values-uk"]
 };
 
 const REQUIRED_ANDROID_STRINGS = [
@@ -103,16 +106,27 @@ export function validateCatalogs({ supportedLocales, catalogs, glossary }) {
             `[${locale}] Plural key "${key}.other" placeholder mismatch: expected ${JSON.stringify(expectedOther)}, got ${JSON.stringify(actualOther)}.`
           );
         }
-        if (value.one !== undefined) {
-          if (typeof value.one !== "string" || value.one.trim().length === 0) {
-            errors.push(`[${locale}] Plural key "${key}.one" must be a non-empty string when provided.`);
-          } else {
-            const expectedOne = extractPlaceholders(enValue.one ?? enValue.other);
-            const actualOne = extractPlaceholders(value.one);
-            if (JSON.stringify(actualOne) !== JSON.stringify(expectedOne)) {
-              errors.push(
-                `[${locale}] Plural key "${key}.one" placeholder mismatch: expected ${JSON.stringify(expectedOne)}, got ${JSON.stringify(actualOne)}.`
+        for (const branch of ["one", "few", "many"]) {
+          if (value[branch] !== undefined) {
+            if (typeof value[branch] !== "string" || value[branch].trim().length === 0) {
+              errors.push(`[${locale}] Plural key "${key}.${branch}" must be a non-empty string when provided.`);
+            } else {
+              const actualBranch = extractPlaceholders(value[branch]);
+              const allowed =
+                branch === "one"
+                  ? [
+                      extractPlaceholders(enValue.one ?? enValue.other),
+                      extractPlaceholders(enValue.other)
+                    ]
+                  : [extractPlaceholders(enValue[branch] ?? enValue.other)];
+              const matchesAllowed = allowed.some(
+                (expected) => JSON.stringify(actualBranch) === JSON.stringify(expected)
               );
+              if (!matchesAllowed) {
+                errors.push(
+                  `[${locale}] Plural key "${key}.${branch}" placeholder mismatch: expected ${JSON.stringify(allowed[0])}, got ${JSON.stringify(actualBranch)}.`
+                );
+              }
             }
           }
         }

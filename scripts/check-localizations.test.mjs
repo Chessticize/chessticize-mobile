@@ -10,11 +10,11 @@ import {
 } from "./check-localizations.mjs";
 import { buildLocalizationReport } from "./build-localization-report.mjs";
 
-test("repository localization check passes across all 9 locales, glossary, and native configs", async () => {
+test("repository localization check passes across all 12 locales, glossary, and native configs", async () => {
   const result = await checkLocalizations();
   assert.deepEqual(result.errors, []);
   assert.equal(result.ok, true);
-  assert.equal(result.localeCount, 9);
+  assert.equal(result.localeCount, 12);
   assert.ok(result.keyCount > 400);
   assert.ok(result.glossaryTermCount >= 15);
 });

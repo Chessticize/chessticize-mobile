@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Chessticize</string>
+    <string name="review_reminders_channel_name">Нагадування про повтор</string>
+    <string name="review_reminders_channel_description">Нагадування про задачі, готові до повтору в Chessticize</string>
+    <string name="batch_analysis_progress_channel_name">Перебіг аналізу партій</string>
+    <string name="batch_analysis_progress_channel_description">Показує перебіг аналізу імпортованих партій у Chessticize</string>
+    <string name="batch_analysis_complete_channel_name">Аналіз партій завершено</string>
+    <string name="batch_analysis_complete_channel_description">Сповіщає про завершення фонового аналізу партій</string>
+</resources>

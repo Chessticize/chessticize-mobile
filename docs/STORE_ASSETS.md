@@ -100,7 +100,7 @@ OPEN SOURCE & THOUGHTFUL DETAILS
 
 Chessticize: Chess Puzzles is an independent, open-source app published under GPL-3.0-or-later, bundling open puzzle data, embedded Stockfish, and on-device Maia-2 (MIT). Source code and licenses are available in Settings and on the public project page.
 
-Also included: 9 languages with in-app language switching, separate Light and Dark board themes with classic chess piece sets, on-device puzzle difficulty ratings, optional move sounds and haptic feedback, and native iPhone and iPad layouts.
+Also included: 12 languages with in-app language switching, separate Light and Dark board themes with classic chess piece sets, on-device puzzle difficulty ratings, optional move sounds and haptic feedback, and native iPhone and iPad layouts.
 ```
 
 The description is 3,257 / 4,000 Unicode characters, including line breaks.

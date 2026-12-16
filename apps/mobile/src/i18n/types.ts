@@ -1,5 +1,7 @@
 export type PluralMessage = {
   readonly one?: string;
+  readonly few?: string;
+  readonly many?: string;
   readonly other: string;
 };
 
@@ -14,7 +16,10 @@ export type ExtractMessagePlaceholders<V extends MessageValue> =
   V extends string
     ? ExtractPlaceholders<V>
     : V extends PluralMessage
-      ? ExtractPlaceholders<V["other"]> | (V["one"] extends string ? ExtractPlaceholders<V["one"]> : never)
+      ? ExtractPlaceholders<V["other"]>
+        | (V["one"] extends string ? ExtractPlaceholders<V["one"]> : never)
+        | (V["few"] extends string ? ExtractPlaceholders<V["few"]> : never)
+        | (V["many"] extends string ? ExtractPlaceholders<V["many"]> : never)
       : never;
 
 export type InterpolationValues<V extends MessageValue> =

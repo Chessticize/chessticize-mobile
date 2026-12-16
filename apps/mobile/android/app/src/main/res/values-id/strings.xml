@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Chessticize</string>
+    <string name="review_reminders_channel_name">Pengingat ulasan</string>
+    <string name="review_reminders_channel_description">Pengingat saat ulasan siap di Chessticize</string>
+    <string name="batch_analysis_progress_channel_name">Progres analisis partai</string>
+    <string name="batch_analysis_progress_channel_description">Menampilkan progres saat Chessticize menganalisis partai yang diimpor</string>
+    <string name="batch_analysis_complete_channel_name">Analisis partai selesai</string>
+    <string name="batch_analysis_complete_channel_description">Memberi tahu saat analisis partai di latar belakang selesai</string>
+</resources>

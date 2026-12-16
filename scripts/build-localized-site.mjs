@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -92,7 +92,15 @@ function renderLocalizedIndex(config, locale) {
   const hreflangs = buildHreflangLinks(config.siteOrigin, localeKeys, "");
   const headerLocaleMenu = buildHeaderLocaleMenu(config, locale, "");
   const switcher = buildLanguageSwitcher(config, locale, "");
-  const locScreenshots = `../assets/screenshots/${locale}`;
+  const hasLocalizedScreenshots = existsSync(
+    path.join(SITE_DIR, "assets", "screenshots", locale, "phone-practice-home.webp")
+  );
+  const locScreenshots = hasLocalizedScreenshots
+    ? `../assets/screenshots/${locale}`
+    : "../assets/screenshots";
+  const ogImageUrl = hasLocalizedScreenshots
+    ? `${config.siteOrigin}/assets/screenshots/${esc(locale)}/phone-practice-home.webp`
+    : `${config.siteOrigin}/assets/screenshots/phone-practice-home.webp`;
 
   return `<!DOCTYPE html>
 <html lang="${esc(locale)}">
@@ -108,7 +116,7 @@ ${hreflangs}
     <meta property="og:type" content="website" />
     <meta property="og:title" content="${esc(p.ogTitle)}" />
     <meta property="og:description" content="${esc(p.ogDescription)}" />
-    <meta property="og:image" content="${config.siteOrigin}/assets/screenshots/${esc(locale)}/phone-practice-home.webp" />
+    <meta property="og:image" content="${ogImageUrl}" />
     <title>${esc(p.title)}</title>
   </head>
   <body>
