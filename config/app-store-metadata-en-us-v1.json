@@ -48,8 +48,8 @@
     ]
   },
   "currentVersionWhatsNew": {
-    "sourceTag": "ios-v2.1.2-build-3",
+    "sourceTag": "ios-v2.1.3-build-1",
     "status": "release-candidate",
-    "storeCopy": "• Tap Best to find a better move even when an imported game has only scores.\n• See opening names based on the moves you played and study tips that match the available drills.\n• Know when a puzzle asks you to play the other side."
+    "storeCopy": "• Added Indonesian, Russian, and Ukrainian languages (now 12 languages total with in-app switching).\n• Improved difficulty ratings for personal Arrow Duel and game puzzles extracted from your games."
   }
 }

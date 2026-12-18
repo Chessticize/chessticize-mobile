@@ -103,7 +103,7 @@ Chessticize: Chess Puzzles is an independent, open-source app published under GP
 Also included: 12 languages with in-app language switching, separate Light and Dark board themes with classic chess piece sets, on-device puzzle difficulty ratings, optional move sounds and haptic feedback, and native iPhone and iPad layouts.
 ```
 
-The description is 3,257 / 4,000 Unicode characters, including line breaks.
+The description is 3,258 / 4,000 Unicode characters, including line breaks.
 It deliberately presents user-controlled Custom Runs, offline Game Review,
 personal game puzzles, Play with Maia (Early preview), and Opening Repertoire
 (Early preview). It does not market Tactical Profile, inferred weaknesses, or
@@ -111,23 +111,22 @@ model-derived improvement.
 
 ### What's New
 
-For iOS 2.1.2, use the ready-to-paste copy (matching `currentVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json` and `docs/releases/ios-v2.1.2-build-3.md`):
+For iOS 2.1.3, use the ready-to-paste copy (matching `currentVersionWhatsNew` in `config/app-store-metadata-en-us-v1.json` and `docs/releases/ios-v2.1.3-build-1.md`):
 
 ```text
-• Tap Best to find a better move even when an imported game has only scores.
-• See opening names based on the moves you played and study tips that match the available drills.
-• Know when a puzzle asks you to play the other side.
+• Added Indonesian, Russian, and Ukrainian languages (now 12 languages total with in-app switching).
+• Improved difficulty ratings for personal Arrow Duel and game puzzles extracted from your games.
 ```
 
-This copy is 228 / 300 Unicode characters, including line breaks.
+This copy is 198 / 300 Unicode characters, including line breaks.
 Use the reusable template in
 [`docs/releases/RELEASE_NOTES_TEMPLATE.md`](releases/RELEASE_NOTES_TEMPLATE.md):
 lead with user benefits, use two or three short bullets, and omit raw URLs.
 
-It is stored as `currentVersionWhatsNew` for the canonical 2.1.2 release
-metadata (`ios-v2.1.2-build-3`), with localized What's New copy for all 14
+It is stored as `currentVersionWhatsNew` for the canonical 2.1.3 release
+metadata (`ios-v2.1.3-build-1`), with localized What's New copy for all 17
 App Store Connect locales in `config/app-store-metadata-localizations-v1.json`
-and `docs/releases/ios-v2.1.2-build-3.md`. The release PR retains the exact
+and `docs/releases/ios-v2.1.3-build-1.md`. The release PR retains the exact
 submitted text after owner approval.
 
 ## Accessibility Metadata
