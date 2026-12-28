@@ -146,11 +146,30 @@ async function dragAndroidElementToElement(
   await sleep(750);
 }
 
+// Fresh installs can present Welcome only after the Sprint rules close.
+// Use the visible Skip action before interacting with Practice underneath.
+async function dismissWelcomeIfPresent() {
+  const skip = element(by.id('welcome-onboarding-skip'));
+  if (!(await detoxElementExists('welcome-onboarding-sheet'))) {
+    return;
+  }
+  await waitFor(skip).toBeVisible().withTimeout(5000);
+  if (device.getPlatform() === 'ios') {
+    await sleep(IOS_MODAL_TRANSITION_SETTLE_MS);
+  }
+  await skip.tap();
+  await waitFor(element(by.id('welcome-onboarding-sheet'))).not.toExist().withTimeout(5000);
+  if (device.getPlatform() === 'ios') {
+    await sleep(IOS_MODAL_TRANSITION_SETTLE_MS);
+  }
+}
+
 async function startSelectedPracticeRun() {
   await element(by.id('practice-main-scroll')).scrollTo('top', 0.5, 0.5);
   if (await detoxElementExists('practice-sprint-rules-dismiss')) {
     await waitForVisibleInPracticeScroll('practice-sprint-rules-dismiss', 100);
     await tapUntilExists('practice-sprint-rules-dismiss', 'practice-sprint-rules-open', 3);
+    await dismissWelcomeIfPresent();
     await element(by.id('practice-main-scroll')).scrollTo('top', 0.5, 0.5);
   }
   await waitFor(element(by.id('practice-run-start'))).toBeVisible().withTimeout(10000);
@@ -1163,6 +1182,7 @@ async function failStandardSprint() {
 }
 
 module.exports = {
+  dismissWelcomeIfPresent,
   androidAppIsResumed,
   beginAndroidPredictiveBackGesture,
   bringAndroidAppToForeground,

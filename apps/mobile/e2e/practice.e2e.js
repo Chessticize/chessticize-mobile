@@ -9,6 +9,7 @@ const {
   sleep,
   frameFor,
   historyAttemptRowTestIDForResult,
+  dismissWelcomeIfPresent,
   launchWithDisabledSynchronization,
   openTab,
   openStandardHistoryTrend,
@@ -320,6 +321,7 @@ describe('Practice POC', () => {
   it('persists first-use Sprint guidance and replays it after Settings reset', async () => {
     await waitFor(element(by.id('practice-sprint-rules-guide'))).toExist().withTimeout(180000);
     await element(by.id('practice-sprint-rules-dismiss')).tap();
+    await dismissWelcomeIfPresent();
     await waitFor(element(by.id('practice-sprint-rules-open'))).toExist().withTimeout(10000);
 
     await waitForVisibleInPracticeScroll('practice-run-standard');
@@ -356,6 +358,7 @@ describe('Practice POC', () => {
   it('opens the real local Tactical Profile and returns to Practice', async () => {
     await waitFor(element(by.id('practice-sprint-rules-guide'))).toExist().withTimeout(180000);
     await element(by.id('practice-sprint-rules-dismiss')).tap();
+    await dismissWelcomeIfPresent();
     await waitForVisibleInPracticeScroll('training-focus-open-profile');
     await element(by.id('training-focus-open-profile')).tap();
 
