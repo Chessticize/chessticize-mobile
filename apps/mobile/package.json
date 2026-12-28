@@ -5,7 +5,7 @@
   "scripts": {
     "android": "react-native run-android",
     "android:dev:device": "bash scripts/android-run-dev-device.sh",
-    "ios": "node scripts/ios-release-version.js && react-native run-ios",
+    "ios": "node scripts/ios-release-version.js && react-native run-ios --xcconfig Config/LocalBuild.xcconfig",
     "ios:dev:device": "bash scripts/ios-run-dev-device.sh",
     "lint": "eslint .",
     "start": "react-native start",

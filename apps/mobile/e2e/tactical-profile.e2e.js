@@ -4,6 +4,7 @@ const { config: detoxConfig } = require('detox/internals');
 const {
   completeFirstUseSessionGuides,
   elementText,
+  dismissWelcomeIfPresent,
   launchWithDisabledSynchronization,
   playBoardMove,
   sleep,
@@ -27,6 +28,7 @@ describeDevBuild('Seeded Tactical Profile history', () => {
     await launchWithDisabledSynchronization({ newInstance: true, delete: true });
     await waitFor(element(by.id('practice-sprint-rules-guide'))).toExist().withTimeout(180000);
     await element(by.id('practice-sprint-rules-dismiss')).tap();
+    await dismissWelcomeIfPresent();
 
     await waitForVisibleInPracticeScroll('test-seed-tactical-history-slow-fork-speed');
     await device.takeScreenshot('seeded-history-controls');

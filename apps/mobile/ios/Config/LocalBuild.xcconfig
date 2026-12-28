@@ -1,0 +1,15 @@
+// Passed to local workspace builds only, including the generated Pods project.
+// Xcode 27 rejects several pods' older targets. Match the app's minimum.
+IPHONEOS_DEPLOYMENT_TARGET = 15.1
+
+// Keep DerivedData private to each checkout. Only compiler results are shared.
+COMPILATION_CACHE_ENABLE_CACHING = YES
+COMPILATION_CACHE_CAS_PATH = $(HOME)/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+
+// WORKSPACE_DIR is apps/mobile/ios for both projects. Include the monorepo
+// above it so pnpm dependencies and native sources have stable cache keys.
+CHESSTICIZE_ROOT_PATH = $(WORKSPACE_DIR)/../../..
+CHESSTICIZE_ROOT = $(CHESSTICIZE_ROOT_PATH:standardizepath)
+CLANG_ENABLE_PREFIX_MAPPING = YES
+CLANG_ENABLE_PROJECT_PREFIX_MAPPING = YES
+CLANG_OTHER_PREFIX_MAPPINGS = "$(CHESSTICIZE_ROOT)=/^wt"

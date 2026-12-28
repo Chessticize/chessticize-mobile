@@ -120,6 +120,25 @@ describe("iOS App Store identity artifacts", () => {
     expect(detoxBuildScript).toContain('[[ ! -f "$marker" ]]');
   });
 
+  it("shares the local compiler cache across worktrees without changing archive settings", () => {
+    const config = "Config/LocalBuild.xcconfig";
+    const local = readText(join(appRoot, "ios", config));
+    const { scripts } = JSON.parse(readText(join(appRoot, "package.json")));
+    expect(scripts.ios).toContain(`--xcconfig ${config}`);
+    for (const script of ["ios-build-for-detox.sh", "ios-build-release-for-detox.sh"]) {
+      const build = readText(join(appRoot, "scripts", script));
+      expect(build).toContain(`-xcconfig ios/${config}`);
+      expect(build).toContain("-derivedDataPath ios/build");
+    }
+    expect(local).toContain("COMPILATION_CACHE_ENABLE_CACHING = YES");
+    expect(local).toContain("COMPILATION_CACHE_CAS_PATH = $(HOME)/");
+    expect(local).toContain("CLANG_ENABLE_PROJECT_PREFIX_MAPPING = YES");
+    expect(local).toContain('CLANG_OTHER_PREFIX_MAPPINGS = "$(CHESSTICIZE_ROOT)=/^wt"');
+    expect(readText(join(appRoot, "ios", "Config", "Release.xcconfig"))).not.toContain(
+      "LocalBuild.xcconfig"
+    );
+  });
+
   it("keeps both Detox build paths pinned to the committed CocoaPods lockfile", () => {
     const debugBuildScript = readText(join(appRoot, "scripts", "ios-build-for-detox.sh"));
     const releaseBuildScript = readText(join(appRoot, "scripts", "ios-build-release-for-detox.sh"));
