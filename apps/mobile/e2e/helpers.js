@@ -149,10 +149,17 @@ async function dragAndroidElementToElement(
 // Fresh installs can present Welcome only after the Sprint rules close.
 // Use the visible Skip action before interacting with Practice underneath.
 async function dismissWelcomeIfPresent() {
-  const skip = element(by.id('welcome-onboarding-skip'));
-  if (!(await detoxElementExists('welcome-onboarding-sheet'))) {
-    return;
+  // The sheet mounts after the guide's state update. Returning users
+  // who reset the Sprint rules may already have completed Welcome.
+  await waitFor(element(by.id('practice-sprint-rules-open'))).toExist().withTimeout(10000);
+  const deadline = Date.now() + 2000;
+  while (!(await detoxElementExists('welcome-onboarding-sheet'))) {
+    if (Date.now() >= deadline) {
+      return;
+    }
+    await sleep(100);
   }
+  const skip = element(by.id('welcome-onboarding-skip'));
   await waitFor(skip).toBeVisible().withTimeout(5000);
   if (device.getPlatform() === 'ios') {
     await sleep(IOS_MODAL_TRANSITION_SETTLE_MS);
