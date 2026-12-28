@@ -12,6 +12,7 @@ const {
   dismissWelcomeIfPresent,
   launchWithDisabledSynchronization,
   openTab,
+  topLevelTab,
   openStandardHistoryTrend,
   playBoardMove,
   setAndroidDisplayOrientation,
@@ -345,6 +346,7 @@ describe('Practice POC', () => {
     await waitFor(element(by.id('sprint-result-headline'))).toHaveText('Sprint abandoned').withTimeout(10000);
     await expect(element(by.id('sprint-result-headline'))).toBeVisible(100);
     await element(by.id('back-practice-button')).tap();
+    await waitFor(topLevelTab('settings-tab')).toBeVisible().withTimeout(10000);
 
     await openTab('settings-tab', 'settings-show-sprint-guide');
     await element(by.id('settings-show-sprint-guide')).tap();
@@ -719,7 +721,7 @@ describe('Practice POC', () => {
     }
 
     const screenshotPath = await device.takeScreenshot('review-analysis-arrows');
-    expectScreenshotContainsGreenAnalysisArrow(screenshotPath);
+    expectScreenshotContainsGreenAnalysisArrow(screenshotPath, await frameFor(element(by.id('review-board'))));
 
     // Kill the process with a real native runner active, relaunch against the
     // saved attempt, and start analysis again through public History UI.
@@ -988,12 +990,16 @@ function pixelFrameForBoard(png, boardFrame) {
   };
 }
 
-function expectScreenshotContainsGreenAnalysisArrow(screenshotPath) {
+function expectScreenshotContainsGreenAnalysisArrow(screenshotPath, boardFrame) {
   const png = readRgbaPng(screenshotPath);
+  const board = pixelFrameForBoard(png, boardFrame);
+  const square = board.width / 8;
   let arrowLikePixels = 0;
 
-  for (let y = 0; y < png.height; y += 1) {
-    for (let x = 0; x < png.width; x += 1) {
+  // Kg3 runs from f4 to g3 on the flipped board. Restrict the sample to
+  // those squares. The light theme's green over slate renders as #36764D.
+  for (let y = Math.floor(board.y + 2 * square); y < board.y + 4 * square; y += 1) {
+    for (let x = Math.floor(board.x + square); x < board.x + 3 * square; x += 1) {
       const offset = (y * png.width + x) * 4;
       const r = png.data[offset];
       const g = png.data[offset + 1];
@@ -1003,9 +1009,9 @@ function expectScreenshotContainsGreenAnalysisArrow(screenshotPath) {
       if (
         a > 220 &&
         r >= 10 && r <= 70 &&
-        g >= 120 && g <= 190 &&
+        g >= 110 && g <= 190 &&
         b >= 55 && b <= 120 &&
-        g > r + 70 &&
+        g > r + 55 &&
         g > b + 35
       ) {
         arrowLikePixels += 1;

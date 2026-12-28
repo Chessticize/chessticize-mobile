@@ -30,7 +30,7 @@ describe('In-app language settings', () => {
     // Switch to Japanese and verify live update without restart.
     await openLanguagePicker();
     await element(by.id('settings-language-option-ja')).tap();
-    await waitFor(element(by.text('言語'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.text('言語').withAncestor(by.id('settings-language-row')))).toBeVisible().withTimeout(10000);
 
     await openTab('practice-tab', 'practice-run-start');
     await waitFor(element(by.text('練習'))).toBeVisible().withTimeout(10000);
@@ -44,6 +44,6 @@ describe('In-app language settings', () => {
     // Switch back to System (English on test simulator) and verify live restoration.
     await openLanguagePicker();
     await element(by.id('settings-language-option-system')).tap();
-    await waitFor(element(by.text('Language'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.text('Language').withAncestor(by.id('settings-language-row')))).toBeVisible().withTimeout(10000);
   });
 });
