@@ -33,13 +33,13 @@ describe('In-app language settings', () => {
     await waitFor(element(by.text('言語').withAncestor(by.id('settings-language-row')))).toBeVisible().withTimeout(10000);
 
     await openTab('practice-tab', 'practice-run-start');
-    await waitFor(element(by.text('練習'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('practice-header-title').and(by.text('ランを開始')))).toBeVisible().withTimeout(10000);
 
     // Cold relaunch and verify Japanese persisted locally.
     await device.terminateApp();
     await launchWithDisabledSynchronization({ newInstance: true });
     await waitFor(element(by.id('practice-home'))).toExist().withTimeout(180000);
-    await waitFor(element(by.text('練習'))).toBeVisible().withTimeout(15000);
+    await waitFor(element(by.id('practice-header-title').and(by.text('ランを開始')))).toBeVisible().withTimeout(15000);
 
     // Switch back to System (English on test simulator) and verify live restoration.
     await openLanguagePicker();
