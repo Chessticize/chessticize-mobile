@@ -17,6 +17,21 @@ Dev App ID. Debug also uses the purple-banded `AppIconDev` icon so it remains
 visually distinct from the App Store app on the Home Screen; Release continues
 to use the production `AppIcon` asset.
 
+## Local compilation cache
+
+`pnpm mobile:ios`, `pnpm mobile:ios:dev:device` and both iOS Detox builds
+automatically pass `apps/mobile/ios/Config/LocalBuild.xcconfig` to the workspace.
+Each checkout keeps its own DerivedData. On Xcode 27, Clang maps paths for the
+whole worktree, including pnpm dependencies, so separate checkouts can reuse
+eligible C, C++, Objective-C and Objective-C++ compilations.
+
+Each Mac warms its own cache under
+`~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex`. No shell
+setup or sync is needed. Look for `Cache hit` in the second checkout's
+xcodebuild output with the same SDK, architecture and configuration.
+Swift explicit modules remain disabled for React Native compatibility.
+Direct Xcode builds and distribution archives keep their existing settings.
+
 ## One-Time Apple Developer Setup
 
 The repository declares the identifiers, but Apple must authorize them before

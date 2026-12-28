@@ -51,6 +51,7 @@ elif [[ -n "${DETOX_IOS_DEVICE:-}" ]]; then
 fi
 
 xcodebuild_args=(
+  -xcconfig ios/Config/LocalBuild.xcconfig \
   -workspace ios/ChessticizeMobile.xcworkspace \
   -scheme ChessticizeMobile \
   -configuration Debug \

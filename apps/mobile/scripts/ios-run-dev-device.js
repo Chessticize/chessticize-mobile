@@ -117,6 +117,7 @@ function buildIosDevicePlan({appDir, device}) {
         label: `Build ${CONFIGURATION} for ${device.name}`,
         command: "xcodebuild",
         args: [
+          "-xcconfig", "ios/Config/LocalBuild.xcconfig",
           "-workspace", WORKSPACE,
           "-scheme", SCHEME,
           "-configuration", CONFIGURATION,

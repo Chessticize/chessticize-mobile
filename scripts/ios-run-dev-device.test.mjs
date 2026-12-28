@@ -100,6 +100,7 @@ test("the plan builds Debug for the device UDID, bundles JS and installs the Dev
 
   assert.equal(bundleId, DEV_BUNDLE_ID);
   assert.equal(argAfter("-configuration"), "Debug");
+  assert.equal(argAfter("-xcconfig"), "ios/Config/LocalBuild.xcconfig");
   assert.equal(argAfter("-destination"), "id=00008150-PHONE");
   assert.equal(build.env.FORCE_BUNDLING, "1");
   assert.match(appPath, /Debug-iphoneos\/Chessticize\.app$/u);
